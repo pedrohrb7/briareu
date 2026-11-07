@@ -9,7 +9,7 @@
 - [ ] `git init`, first commit, push to GitHub (CI runs from there).
 - [ ] Resolve the three open questions that block phase 1: worker command approval, Rust-to-TypeScript types, SQLite library (`OPEN_QUESTIONS.md`).
 - [ ] Write the phase 1 spec from `docs/plans/2026-11-07-phase-1-workers-plan.md` with `@planner`.
-- [ ] Fill `DESIGN_SYSTEM.md` with the `design-system` skill and align `src/styles/tokens.css` (provisional today).
+- [ ] Fill `DESIGN_SYSTEM.md` with the `design-system` skill and align `src/styles/tokens.css` (provisional today). Decide whether to bundle a UI font: `system-ui` resolves to Cantarell in WebKitGTK and to DejaVu Sans in Chromium on the same machine, and to other fonts on macOS and Windows.
 
 ## Backlog
 

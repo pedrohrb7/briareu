@@ -7,7 +7,7 @@ export function DelegationIllustration({ className }: DelegationIllustrationProp
   return (
     <svg
       className={className}
-      viewBox="0 0 112 80"
+      viewBox="4 4 104 60"
       fill="none"
       aria-hidden="true"
       focusable="false"

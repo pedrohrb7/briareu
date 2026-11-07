@@ -16,6 +16,7 @@ Project-wide conventions are in the root `CLAUDE.md`; this file covers working i
 
 - Component and hook tests colocated (`*.test.tsx`), Vitest + Testing Library, run with `npm test`.
 - End-to-end tests against the running desktop app are not set up yet; they will live in `test/e2e/` when the first real screen lands.
+- Visual check in the real WebView without a desktop (needs `xorg-server-xvfb` and `ImageMagick`): start `Xvfb :99 -screen 0 1280x800x24 -nolisten tcp` and `npm run dev`, then run `DISPLAY=:99 WEBKIT_DISABLE_DMABUF_RENDERER=1 ./target/debug/orquestra-desktop` (add `GTK_THEME=Adwaita:dark` for the dark theme) and capture with `import -display :99 -window root shot.png`. Without a window manager the window fills the 1280x800 screen exactly.
 
 ## Gotchas
 
