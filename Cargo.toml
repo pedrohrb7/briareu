@@ -35,8 +35,9 @@ tauri = { version = "2.12.5", features = [] }
 tauri-build = { version = "2.7.4", features = [] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-# Only what the store needs for now; later steps add the runtime features they use.
-tokio = { version = "1.54.1", features = ["sync"] }
+# Only what the modules need for now; later steps add the runtime features they use.
+# process: git.rs runs the git CLI.
+tokio = { version = "1.54.1", features = ["sync", "process"] }
 tracing = "0.1.44"
 # Generates the TypeScript for every type that crosses the Tauri bridge (see .cargo/config.toml).
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }

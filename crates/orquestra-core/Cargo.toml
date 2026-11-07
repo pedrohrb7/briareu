@@ -18,6 +18,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# macros + rt: #[tokio::test] in the git tests.
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true

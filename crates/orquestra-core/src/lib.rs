@@ -14,12 +14,22 @@ pub mod event;
     not(test),
     expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
 )]
+mod git;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
+)]
 mod id;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
 )]
 mod log;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
+)]
+mod slug;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
