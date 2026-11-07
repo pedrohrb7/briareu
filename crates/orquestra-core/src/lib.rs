@@ -24,7 +24,22 @@ mod id;
     not(test),
     expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
 )]
+mod live;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
+)]
 mod log;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
+)]
+mod pricing;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
+)]
+mod runner;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
@@ -40,3 +55,8 @@ mod state;
     expect(dead_code, reason = "used by the orchestrator from phase 1 step 7")
 )]
 mod store;
+
+/// Test helpers shared with the integration tests (the fake agent, temporary repositories).
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod support;

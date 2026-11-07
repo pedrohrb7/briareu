@@ -6,7 +6,7 @@
 
 ## Up next
 
-- [ ] Implement phase 1 in the 17 steps of `docs/specs/2026-11-07-phase-1-workers-design.md` (Implementation order). Next: step 6, the runner and live state.
+- [ ] Implement phase 1 in the 17 steps of `docs/specs/2026-11-07-phase-1-workers-design.md` (Implementation order). Next: step 7, the orchestrator (create, dispatch queue, cancel, repository watcher, recovery, shutdown).
 - [ ] Before step 13: fill `DESIGN_SYSTEM.md` with the `design-system` skill and align `src/styles/tokens.css` (provisional today). Decide whether to bundle a UI font: `system-ui` resolves to Cantarell in WebKitGTK and to DejaVu Sans in Chromium on the same machine, and to other fonts on macOS and Windows.
 - [ ] Push the repository to GitHub so CI runs.
 
@@ -23,6 +23,7 @@
 - [x] Idea validation: technical feasibility and market review (2026-11-07) - `docs/concepts/agent-cli-contracts.md`, `docs/concepts/market-landscape.md`.
 - [x] Project scaffold (2026-11-07): Cargo workspace, Claude Code adapter tested on recorded streams, `orquestra replay` CLI, React shell, Tauri shell, CI.
 - [x] Phase 1 blockers resolved (2026-11-07): command allowlist per orchestration, `ts-rs` + `src/lib/bridge.ts`, `rusqlite` bundled with a single writer (`OPEN_QUESTIONS.md`, Resolved).
+- [x] Phase 1, step 6 (2026-11-07): `runner.rs` (worktree under the repository lock with pre-checks, spawn in a process group, brief on stdin from its own task, capped line reading, stop with SIGTERM then SIGKILL, group always killed at the end, changed files from git, exit classification), `live.rs` (live usage, cost, last step, denials), `pricing.rs` (empty table until step 10) and `classify_exit`; 221 tests stable over repeated runs with no leaked processes. Windows paths designed but not built or tested.
 - [x] Phase 1, step 5 (2026-11-07): `git.rs` (repository checks, dirty state, worktrees, changed files vs the base commit, inherited `GIT_DIR`-style variables scrubbed) and `slug.rs` (slugs, branch and worktree names); tested on real temporary repositories. Notes in the spec's addendum, including the branch `git worktree add` leaves behind on a non-empty path.
 - [x] Phase 1, step 4 (2026-11-07): store in `crates/orquestra-core/src/store/` (schema 0001, single writer thread with ~16 ms batches, per-data-dir lock, refusal of newer schemas, online backup before migrating, broadcast after commit, restart recovery in the database) plus the domain types it persists (`id`, `state`, `log`); 26 store tests, stable over repeated runs. Implementation notes in the spec's addendum.
 - [x] Phase 1, step 3 (2026-11-07): `crates/orquestra-fake-agent` (every scenario option tested through the real binary) and `crates/orquestra-core/tests/support/` (`fake_agent()`, `claude_fixture()`, `temp_repo()`); the adapter drives the fake agent end to end; the helper works from an empty target dir; `core.yml` lints and tests the new crate.

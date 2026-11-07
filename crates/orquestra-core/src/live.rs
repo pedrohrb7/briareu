@@ -1,0 +1,734 @@
+//! Live state of one running worker (spec 4.3 step 7, 4.6, rule 13).
+//!
+//! [`LiveState`] reads the canonical events of each stdout line and returns a [`WorkerPatch`]
+//! with only the columns that changed: model and session from `SessionStarted`, token usage,
+//! the cost estimate, the last step and the denials. When `Completed` arrives, the provider's
+//! totals replace the estimates and the `*_final` flags are set.
+//!
+//! The store drops the patch of a line that produced no events, so the runner only asks for a
+//! patch when the adapter yielded events; [`LiveState::apply`] on an empty slice returns an
+//! empty patch anyway.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::event::{AgentEvent, PermissionDenial, RunResult, TokenUsage};
+use crate::log::LastStep;
+use crate::pricing::{self, PriceTable};
+use crate::store::rows::WorkerPatch;
+
+/// Longest text kept in a [`LastStep`], in characters.
+pub(crate) const LAST_STEP_MAX_CHARS: usize = 200;
+
+/// Tool input fields that name what the tool works on, most telling first.
+const TARGET_FIELDS: [&str; 8] = [
+    "file_path",
+    "path",
+    "notebook_path",
+    "pattern",
+    "url",
+    "query",
+    "command",
+    "description",
+];
+
+/// What the worker row shows, as far as the stream told us.
+#[derive(Debug, Clone, PartialEq)]
+struct View {
+    usage: TokenUsage,
+    cost_usd: Option<f64>,
+    session_id: Option<String>,
+    denials: Vec<PermissionDenial>,
+    usage_final: bool,
+    cost_final: bool,
+}
+
+/// Per-worker state turning events into row patches.
+#[derive(Debug)]
+pub(crate) struct LiveState {
+    prices: &'static PriceTable,
+    /// The model the cost is priced with: the requested one until `SessionStarted` names it.
+    model: Option<String>,
+    session_id: Option<String>,
+    session_started: bool,
+    /// The newest usage of each model call, by message id. Claude repeats the usage of one call
+    /// while it streams, each time with larger numbers, so the calls are summed, not the lines.
+    usage_by_message: HashMap<String, TokenUsage>,
+    /// Usage events without a message id; each counts as a call of its own.
+    usage_unidentified: TokenUsage,
+    denials: Vec<PermissionDenial>,
+    completed: Option<RunResult>,
+    sent: Sent,
+}
+
+/// What the previous patches already told the store.
+#[derive(Debug, Default)]
+struct Sent {
+    model: Option<String>,
+    view: Option<View>,
+    last_step: Option<LastStep>,
+}
+
+impl LiveState {
+    /// A fresh state. `requested_model` is only used for pricing until the CLI reports its own.
+    pub(crate) fn new(requested_model: Option<String>) -> Self {
+        Self::with_prices(requested_model, pricing::DEFAULT_PRICES)
+    }
+
+    /// [`LiveState::new`] with an explicit price table.
+    pub(crate) fn with_prices(
+        requested_model: Option<String>,
+        prices: &'static PriceTable,
+    ) -> Self {
+        Self {
+            prices,
+            model: requested_model,
+            session_id: None,
+            session_started: false,
+            usage_by_message: HashMap::new(),
+            usage_unidentified: TokenUsage::default(),
+            denials: Vec::new(),
+            completed: None,
+            sent: Sent::default(),
+        }
+    }
+
+    /// Whether a `SessionStarted` event was seen (the `log_in` hint depends on it).
+    pub(crate) fn session_started(&self) -> bool {
+        self.session_started
+    }
+
+    /// The provider's final result, once a `Completed` event was seen.
+    pub(crate) fn completed(&self) -> Option<&RunResult> {
+        self.completed.as_ref()
+    }
+
+    /// Takes in the events of one line and returns what changed since the last call.
+    pub(crate) fn apply(&mut self, events: &[AgentEvent]) -> WorkerPatch {
+        let mut step = None;
+        for event in events {
+            match event {
+                AgentEvent::SessionStarted {
+                    session_id, model, ..
+                } => {
+                    self.session_started = true;
+                    self.session_id = Some(session_id.clone());
+                    if model.is_some() {
+                        self.model.clone_from(model);
+                    }
+                }
+                AgentEvent::Usage { message_id, usage } => self.record_usage(message_id, *usage),
+                AgentEvent::PermissionDenied {
+                    call_id,
+                    tool,
+                    summary,
+                } => self.denials.push(PermissionDenial {
+                    call_id: call_id.clone(),
+                    tool: tool.clone(),
+                    summary: summary.clone(),
+                    // The live signal carries no input; the final list has it.
+                    input: Value::Null,
+                }),
+                AgentEvent::Completed(result) => self.completed = Some(result.clone()),
+                AgentEvent::Message { .. }
+                | AgentEvent::Command { .. }
+                | AgentEvent::ToolCall { .. } => step = last_step_of(event).or(step),
+                AgentEvent::ToolResult { .. }
+                | AgentEvent::FileChanged { .. }
+                | AgentEvent::Error { .. } => {}
+            }
+        }
+
+        let mut patch = WorkerPatch::default();
+        if self.model != self.sent.model {
+            patch.model.clone_from(&self.model);
+            self.sent.model.clone_from(&self.model);
+        }
+        let view = self.view();
+        let before = self.sent.view.as_ref();
+        if before.is_none_or(|before| before.usage != view.usage) {
+            patch.usage = Some(view.usage);
+        }
+        if let Some(cost) = view.cost_usd
+            && before.is_none_or(|before| before.cost_usd != view.cost_usd)
+        {
+            patch.cost_usd = Some(cost);
+        }
+        if view.session_id.is_some() && before.is_none_or(|b| b.session_id != view.session_id) {
+            patch.session_id.clone_from(&view.session_id);
+        }
+        if before.is_none_or(|before| before.denials != view.denials) {
+            patch.denials = Some(view.denials.clone());
+        }
+        if view.usage_final && !before.is_some_and(|before| before.usage_final) {
+            patch.usage_final = Some(true);
+        }
+        if view.cost_final && !before.is_some_and(|before| before.cost_final) {
+            patch.cost_final = Some(true);
+        }
+        if let Some(step) = step
+            && self.sent.last_step.as_ref() != Some(&step)
+        {
+            self.sent.last_step = Some(step.clone());
+            patch.last_step = Some(step);
+        }
+        // Nothing the store does not already hold is worth a column write: a first patch that
+        // only repeats the all-zero defaults is dropped.
+        if patch.usage == Some(TokenUsage::default()) && self.sent.view.is_none() {
+            patch.usage = None;
+        }
+        if patch.denials.as_ref().is_some_and(Vec::is_empty) && self.sent.view.is_none() {
+            patch.denials = None;
+        }
+        self.sent.view = Some(view);
+        patch
+    }
+
+    /// The row columns the provider's final result decides, or an empty patch when no
+    /// `Completed` was seen (the estimates then stay, still labeled as estimates). Applied again
+    /// with the final transition so the last row always holds the provider's totals.
+    pub(crate) fn final_patch(&self) -> WorkerPatch {
+        if self.completed.is_none() {
+            return WorkerPatch::default();
+        }
+        let view = self.view();
+        WorkerPatch {
+            usage: Some(view.usage),
+            usage_final: Some(view.usage_final),
+            cost_usd: view.cost_usd,
+            cost_final: Some(view.cost_final),
+            session_id: view.session_id,
+            denials: Some(view.denials),
+            ..WorkerPatch::default()
+        }
+    }
+
+    fn record_usage(&mut self, message_id: &Option<String>, usage: TokenUsage) {
+        if self.completed.is_some() {
+            return;
+        }
+        match message_id {
+            Some(id) => {
+                self.usage_by_message.insert(id.clone(), usage);
+            }
+            None => {
+                let total = &mut self.usage_unidentified;
+                total.input += usage.input;
+                total.output += usage.output;
+                total.cache_read += usage.cache_read;
+                total.cache_write += usage.cache_write;
+            }
+        }
+    }
+
+    fn summed_usage(&self) -> TokenUsage {
+        self.usage_by_message
+            .values()
+            .fold(self.usage_unidentified, |total, usage| TokenUsage {
+                input: total.input + usage.input,
+                output: total.output + usage.output,
+                cache_read: total.cache_read + usage.cache_read,
+                cache_write: total.cache_write + usage.cache_write,
+            })
+    }
+
+    fn estimate(&self, usage: &TokenUsage) -> Option<f64> {
+        let model = self.model.as_deref()?;
+        pricing::estimate_with(self.prices, model, usage)
+    }
+
+    fn view(&self) -> View {
+        match &self.completed {
+            Some(result) => View {
+                usage: result.usage,
+                // The provider's cost when it reports one; otherwise the estimate from the
+                // final usage, which stays labeled as an estimate.
+                cost_usd: result.cost_usd.or_else(|| self.estimate(&result.usage)),
+                session_id: result
+                    .session_id
+                    .clone()
+                    .or_else(|| self.session_id.clone()),
+                denials: result.permission_denials.clone(),
+                usage_final: true,
+                cost_final: result.cost_usd.is_some(),
+            },
+            None => {
+                let usage = self.summed_usage();
+                View {
+                    usage,
+                    cost_usd: self.estimate(&usage),
+                    session_id: self.session_id.clone(),
+                    denials: self.denials.clone(),
+                    usage_final: false,
+                    cost_final: false,
+                }
+            }
+        }
+    }
+}
+
+/// The board-card step an event stands for, if it is one.
+fn last_step_of(event: &AgentEvent) -> Option<LastStep> {
+    match event {
+        AgentEvent::Message { text } => Some(LastStep::Message {
+            text: cut(text, LAST_STEP_MAX_CHARS),
+        }),
+        AgentEvent::Command { command, .. } => Some(LastStep::Command {
+            command: cut(command, LAST_STEP_MAX_CHARS),
+        }),
+        AgentEvent::ToolCall { tool, input, .. } => Some(LastStep::ToolCall {
+            tool: cut(tool, LAST_STEP_MAX_CHARS),
+            target: cut(&tool_target(input), LAST_STEP_MAX_CHARS),
+        }),
+        _ => None,
+    }
+}
+
+/// What a tool call works on: the first of [`TARGET_FIELDS`] that holds a string, else empty.
+fn tool_target(input: &Value) -> String {
+    TARGET_FIELDS
+        .iter()
+        .find_map(|field| input.get(field).and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The first `max` characters of `text`.
+fn cut(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => text[..end].to_owned(),
+        None => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::adapter::AgentAdapter;
+    use crate::adapter::claude_code::ClaudeCodeAdapter;
+    use crate::pricing::ModelPrice;
+    use crate::support::fake_agent::claude_fixture;
+
+    const PRICES: &PriceTable = &[(
+        "claude-test",
+        ModelPrice {
+            input: 1.0,
+            output: 2.0,
+            cache_read: 0.5,
+            cache_write: 4.0,
+        },
+    )];
+
+    fn usage(input: u64, output: u64) -> TokenUsage {
+        TokenUsage {
+            input,
+            output,
+            cache_read: 0,
+            cache_write: 0,
+        }
+    }
+
+    fn usage_event(id: Option<&str>, usage: TokenUsage) -> AgentEvent {
+        AgentEvent::Usage {
+            message_id: id.map(str::to_owned),
+            usage,
+        }
+    }
+
+    fn started(model: Option<&str>) -> AgentEvent {
+        AgentEvent::SessionStarted {
+            session_id: "s1".into(),
+            model: model.map(str::to_owned),
+            tools: Vec::new(),
+            cli_version: None,
+        }
+    }
+
+    fn result(cost: Option<f64>) -> RunResult {
+        RunResult {
+            is_error: false,
+            text: Some("done".into()),
+            session_id: Some("s-final".into()),
+            cost_usd: cost,
+            usage: usage(100, 50),
+            num_turns: Some(1),
+            duration_ms: Some(10),
+            permission_denials: vec![PermissionDenial {
+                call_id: Some("t1".into()),
+                tool: "Bash".into(),
+                summary: "perl -e 1".into(),
+                input: json!({ "command": "perl -e 1" }),
+            }],
+        }
+    }
+
+    #[test]
+    fn session_started_sets_model_and_session() {
+        let mut live = LiveState::new(Some("haiku".into()));
+
+        let patch = live.apply(&[started(Some("claude-haiku-5-5"))]);
+
+        assert_eq!(patch.model.as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!(patch.session_id.as_deref(), Some("s1"));
+        assert_eq!(patch.usage, None);
+        assert!(live.session_started());
+    }
+
+    #[test]
+    fn only_what_changed_is_in_the_patch() {
+        let mut live = LiveState::with_prices(None, PRICES);
+
+        let first = live.apply(&[
+            started(Some("claude-test")),
+            usage_event(Some("m1"), usage(10, 1)),
+        ]);
+        let again = live.apply(&[usage_event(Some("m1"), usage(10, 1))]);
+        let grown = live.apply(&[usage_event(Some("m1"), usage(10, 5))]);
+
+        assert_eq!(first.usage, Some(usage(10, 1)));
+        assert!(first.cost_usd.is_some());
+        assert!(again.is_empty(), "{again:?}");
+        assert_eq!(grown.usage, Some(usage(10, 5)));
+        assert_eq!(grown.model, None);
+        assert_eq!(grown.session_id, None);
+    }
+
+    #[test]
+    fn the_latest_usage_per_message_is_summed() {
+        let mut live = LiveState::new(None);
+
+        live.apply(&[usage_event(Some("m1"), usage(2, 1))]);
+        live.apply(&[usage_event(Some("m1"), usage(2, 16))]);
+        live.apply(&[usage_event(Some("m2"), usage(3, 4))]);
+        let patch = live.apply(&[usage_event(Some("m2"), usage(3, 9))]);
+
+        assert_eq!(patch.usage, Some(usage(5, 25)));
+    }
+
+    #[test]
+    fn usage_without_a_message_id_counts_each_time() {
+        let mut live = LiveState::new(None);
+
+        live.apply(&[usage_event(None, usage(1, 1))]);
+        let patch = live.apply(&[usage_event(None, usage(1, 1))]);
+
+        assert_eq!(patch.usage, Some(usage(2, 2)));
+    }
+
+    #[test]
+    fn the_cost_estimate_follows_the_model_in_the_table() {
+        let mut live = LiveState::with_prices(None, PRICES);
+        let events = [usage_event(
+            Some("m1"),
+            TokenUsage {
+                input: 1_000_000,
+                output: 1_000_000,
+                cache_read: 2_000_000,
+                cache_write: 1_000_000,
+            },
+        )];
+
+        let unknown = live.apply(&events);
+        let known = live.apply(&[started(Some("claude-test"))]);
+
+        assert_eq!(unknown.cost_usd, None);
+        // 1 + 2 + 2 x 0.5 + 4
+        assert_eq!(known.cost_usd, Some(8.0));
+    }
+
+    #[test]
+    fn the_default_table_gives_no_estimate() {
+        let mut live = LiveState::new(Some("claude-test".into()));
+
+        let patch = live.apply(&[usage_event(Some("m1"), usage(5, 5))]);
+
+        assert_eq!(patch.usage, Some(usage(5, 5)));
+        assert_eq!(patch.cost_usd, None);
+    }
+
+    #[test]
+    fn last_step_is_the_newest_message_command_or_tool_call() {
+        let mut live = LiveState::new(None);
+
+        let message = live.apply(&[AgentEvent::Message {
+            text: "hello".into(),
+        }]);
+        let command = live.apply(&[AgentEvent::Command {
+            call_id: "c".into(),
+            command: "cargo test".into(),
+        }]);
+        let tool = live.apply(&[AgentEvent::ToolCall {
+            call_id: "t".into(),
+            tool: "Write".into(),
+            input: json!({ "file_path": "src/a.rs", "content": "x" }),
+        }]);
+
+        assert_eq!(
+            message.last_step,
+            Some(LastStep::Message {
+                text: "hello".into()
+            })
+        );
+        assert_eq!(
+            command.last_step,
+            Some(LastStep::Command {
+                command: "cargo test".into()
+            })
+        );
+        assert_eq!(
+            tool.last_step,
+            Some(LastStep::ToolCall {
+                tool: "Write".into(),
+                target: "src/a.rs".into()
+            })
+        );
+    }
+
+    #[test]
+    fn the_last_event_of_a_line_wins_and_results_are_not_steps() {
+        let mut live = LiveState::new(None);
+
+        let patch = live.apply(&[
+            AgentEvent::Message {
+                text: "first".into(),
+            },
+            AgentEvent::ToolResult {
+                call_id: "t".into(),
+                is_error: false,
+                output: "ok".into(),
+            },
+            AgentEvent::Message {
+                text: "second".into(),
+            },
+        ]);
+        let result_only = live.apply(&[AgentEvent::ToolResult {
+            call_id: "t".into(),
+            is_error: false,
+            output: "ok".into(),
+        }]);
+
+        assert_eq!(
+            patch.last_step,
+            Some(LastStep::Message {
+                text: "second".into()
+            })
+        );
+        assert!(result_only.is_empty());
+    }
+
+    #[test]
+    fn tool_targets_fall_back_through_known_fields() {
+        let target = |input: Value| {
+            let mut live = LiveState::new(None);
+            let patch = live.apply(&[AgentEvent::ToolCall {
+                call_id: "t".into(),
+                tool: "Tool".into(),
+                input,
+            }]);
+            match patch.last_step {
+                Some(LastStep::ToolCall { target, .. }) => target,
+                other => panic!("not a tool call step: {other:?}"),
+            }
+        };
+
+        assert_eq!(target(json!({ "pattern": "TODO", "path": "src" })), "src");
+        assert_eq!(target(json!({ "pattern": "TODO" })), "TODO");
+        assert_eq!(
+            target(json!({ "file_path": 5, "url": "https://x" })),
+            "https://x"
+        );
+        assert_eq!(target(json!({ "other": "x" })), "");
+        assert_eq!(target(Value::Null), "");
+    }
+
+    #[test]
+    fn step_text_is_cut_to_200_characters_not_bytes() {
+        let mut live = LiveState::new(None);
+        let long = "é".repeat(300);
+        let exact = "x".repeat(200);
+
+        let cut_message = live.apply(&[AgentEvent::Message { text: long }]);
+        let kept = live.apply(&[AgentEvent::Command {
+            call_id: "c".into(),
+            command: exact.clone(),
+        }]);
+        let cut_target = live.apply(&[AgentEvent::ToolCall {
+            call_id: "t".into(),
+            tool: "Read".into(),
+            input: json!({ "file_path": "p".repeat(500) }),
+        }]);
+
+        assert_eq!(
+            cut_message.last_step,
+            Some(LastStep::Message {
+                text: "é".repeat(200)
+            })
+        );
+        assert_eq!(kept.last_step, Some(LastStep::Command { command: exact }));
+        assert_eq!(
+            cut_target.last_step,
+            Some(LastStep::ToolCall {
+                tool: "Read".into(),
+                target: "p".repeat(200)
+            })
+        );
+    }
+
+    #[test]
+    fn denials_are_appended_with_a_null_input() {
+        let mut live = LiveState::new(None);
+        let denied = |summary: &str| AgentEvent::PermissionDenied {
+            call_id: Some("t".into()),
+            tool: "Bash".into(),
+            summary: summary.into(),
+        };
+
+        live.apply(&[denied("perl -e 1")]);
+        let patch = live.apply(&[denied("ruby -e 1")]);
+
+        let denials = patch.denials.expect("denials changed");
+        assert_eq!(denials.len(), 2);
+        assert_eq!(denials[0].summary, "perl -e 1");
+        assert_eq!(denials[1].summary, "ruby -e 1");
+        assert!(denials.iter().all(|denial| denial.input.is_null()));
+    }
+
+    #[test]
+    fn completed_replaces_the_estimates_with_the_providers_totals() {
+        let mut live = LiveState::with_prices(None, PRICES);
+        live.apply(&[
+            started(Some("claude-test")),
+            usage_event(Some("m1"), usage(7, 7)),
+            AgentEvent::PermissionDenied {
+                call_id: None,
+                tool: "Bash".into(),
+                summary: "live".into(),
+            },
+        ]);
+
+        let patch = live.apply(&[AgentEvent::Completed(result(Some(0.25)))]);
+
+        assert_eq!(patch.usage, Some(usage(100, 50)));
+        assert_eq!(patch.usage_final, Some(true));
+        assert_eq!(patch.cost_usd, Some(0.25));
+        assert_eq!(patch.cost_final, Some(true));
+        assert_eq!(patch.session_id.as_deref(), Some("s-final"));
+        let denials = patch.denials.expect("denials replaced");
+        assert_eq!(denials.len(), 1);
+        assert_eq!(denials[0].input, json!({ "command": "perl -e 1" }));
+        assert!(live.completed().is_some());
+        assert_eq!(live.final_patch().usage, Some(usage(100, 50)));
+        // A late usage line cannot undo the totals.
+        assert!(
+            live.apply(&[usage_event(Some("m9"), usage(1, 1))])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_result_without_cost_keeps_an_estimate_flagged_as_one() {
+        let mut live = LiveState::with_prices(None, PRICES);
+        live.apply(&[started(Some("claude-test"))]);
+
+        let patch = live.apply(&[AgentEvent::Completed(result(None))]);
+
+        assert_eq!(patch.usage_final, Some(true));
+        // 100 x 1.0 + 50 x 2.0 per million.
+        assert_eq!(patch.cost_usd, Some(200.0 / 1e6));
+        assert_eq!(patch.cost_final, None);
+        assert_eq!(live.final_patch().cost_final, Some(false));
+    }
+
+    #[test]
+    fn without_a_result_there_is_no_final_patch() {
+        let mut live = LiveState::new(None);
+        live.apply(&[usage_event(Some("m1"), usage(1, 1))]);
+
+        assert!(live.final_patch().is_empty());
+        assert!(live.completed().is_none());
+    }
+
+    #[test]
+    fn no_events_no_patch() {
+        let mut live = LiveState::new(None);
+
+        assert!(live.apply(&[]).is_empty());
+    }
+
+    /// Feeds a recorded stream line by line and returns the state and every patch.
+    fn replay(fixture: &str) -> (LiveState, Vec<WorkerPatch>) {
+        let adapter = ClaudeCodeAdapter::new();
+        let mut parser = adapter.parser();
+        let mut live = LiveState::new(None);
+        let mut patches = Vec::new();
+        let text = std::fs::read_to_string(claude_fixture(fixture)).expect("fixture");
+        for line in text.lines().filter(|line| !line.is_empty()) {
+            let events = parser.parse_line(line).expect("line parses");
+            if !events.is_empty() {
+                patches.push(live.apply(&events));
+            }
+        }
+        (live, patches)
+    }
+
+    #[test]
+    fn the_write_edit_stream_sums_usage_per_message() {
+        let (live, patches) = replay("write_edit.jsonl");
+
+        // The three assistant lines (each its own message id) as the stream showed them.
+        let live_usage: Vec<TokenUsage> = patches.iter().filter_map(|p| p.usage).collect();
+        assert_eq!(
+            live_usage[..3],
+            [
+                TokenUsage {
+                    input: 2,
+                    output: 16,
+                    cache_read: 5148,
+                    cache_write: 3463
+                },
+                TokenUsage {
+                    input: 4,
+                    output: 32,
+                    cache_read: 13759,
+                    cache_write: 3766
+                },
+                TokenUsage {
+                    input: 6,
+                    output: 35,
+                    cache_read: 22673,
+                    cache_write: 4093
+                },
+            ]
+        );
+        // The result replaces them with the provider's totals.
+        let completed = live.completed().expect("the stream ends with a result");
+        assert_eq!(completed.usage.output, 316);
+        let last = patches.last().expect("patches");
+        assert_eq!(last.usage, Some(completed.usage));
+        assert_eq!(last.usage_final, Some(true));
+        assert_eq!(last.cost_usd, completed.cost_usd);
+        assert_eq!(last.cost_final, Some(true));
+        assert!(
+            patches
+                .iter()
+                .any(|p| matches!(p.last_step, Some(LastStep::ToolCall { .. })))
+        );
+    }
+
+    #[test]
+    fn the_denied_stream_counts_the_denial_live_and_in_the_end() {
+        let (live, patches) = replay("permission_denied.jsonl");
+
+        let first_denials = patches
+            .iter()
+            .find_map(|p| p.denials.as_ref().filter(|d| !d.is_empty()))
+            .expect("a live denial");
+        assert!(first_denials[0].input.is_null());
+        let final_denials = live.final_patch().denials.expect("final denials");
+        assert_eq!(final_denials.len(), 1);
+        assert!(!final_denials[0].input.is_null());
+    }
+}

@@ -1,7 +1,10 @@
-//! Worker state machine (spec 4.4): the states, why a worker ended up in one, and the only
-//! allowed transitions. `classify_exit` belongs to the runner step.
+//! Worker state machine (spec 4.4): the states, why a worker ended up in one, the only allowed
+//! transitions, and [`classify_exit`], which turns how a process ended into a final state.
 
 use serde::{Deserialize, Serialize};
+
+use crate::event::RunResult;
+use crate::log::WorkerHint;
 
 text_enum! {
     /// Where a worker is in its life (rule 10).
@@ -48,6 +51,140 @@ text_enum! {
 pub(crate) enum StateReason {
     Failure(WorkerFailureReason),
     Interrupt(InterruptReason),
+}
+
+/// Why the orchestrator stopped a worker that was still active. Set once per worker.
+///
+/// The three reasons end in three different states, which `classify_exit` decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StopReason {
+    /// The user cancelled the worker: `cancelled`.
+    Cancel,
+    /// The repository watcher found the repository gone: `failed(repo_missing)`.
+    RepoMissing,
+    /// The application is shutting down: `interrupted(app_closed)`.
+    Shutdown,
+}
+
+/// How the worker process ended, as the operating system reported it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ExitInfo {
+    /// The exit code, when the process exited by itself.
+    pub(crate) code: Option<i32>,
+    /// The signal that killed it (Unix only).
+    pub(crate) signal: Option<i32>,
+}
+
+/// The final state of a worker and everything the final transition records about why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExitClassification {
+    pub(crate) state: WorkerState,
+    pub(crate) reason: Option<StateReason>,
+    /// Shown next to the reason (for `result_error`, the provider's own text).
+    pub(crate) message: Option<String>,
+    pub(crate) hints: Vec<WorkerHint>,
+}
+
+/// Decides how a worker ended (spec 4.4), first match wins:
+///
+/// 1. stopped by the orchestrator: `Cancel` gives `cancelled`, `RepoMissing` gives
+///    `failed(repo_missing)`, `Shutdown` gives `interrupted(app_closed)`. `stop` is only `Some`
+///    when the stop was requested before the process exited;
+/// 2. killed by a signal Orquestra did not send: `failed(killed_by_signal)`;
+/// 3. exit code other than 0: `failed(exit_nonzero)`;
+/// 4. no `Completed` event: `failed(no_result)`;
+/// 5. `Completed.is_error`: `failed(result_error)` with the result text as message;
+/// 6. otherwise `succeeded`.
+///
+/// `session_started` says whether a `SessionStarted` event was seen; a failure of reason 3, 4
+/// or 5 before one gets the `log_in` hint.
+pub(crate) fn classify_exit(
+    stop: Option<StopReason>,
+    exit: ExitInfo,
+    result: Option<&RunResult>,
+    session_started: bool,
+) -> ExitClassification {
+    let ended = |state, reason: Option<StateReason>, message: Option<String>| {
+        let hints = match reason {
+            Some(StateReason::Failure(failure)) => failure_hints(failure, session_started),
+            _ => Vec::new(),
+        };
+        ExitClassification {
+            state,
+            reason,
+            message,
+            hints,
+        }
+    };
+    let failed = |reason, message| {
+        ended(
+            WorkerState::Failed,
+            Some(StateReason::Failure(reason)),
+            Some(message),
+        )
+    };
+
+    match stop {
+        Some(StopReason::Cancel) => return ended(WorkerState::Cancelled, None, None),
+        Some(StopReason::RepoMissing) => {
+            return failed(
+                WorkerFailureReason::RepoMissing,
+                "the repository is no longer available".to_owned(),
+            );
+        }
+        Some(StopReason::Shutdown) => {
+            return ended(
+                WorkerState::Interrupted,
+                Some(StateReason::Interrupt(InterruptReason::AppClosed)),
+                None,
+            );
+        }
+        None => {}
+    }
+    if let Some(signal) = exit.signal {
+        return failed(
+            WorkerFailureReason::KilledBySignal,
+            format!("the agent was killed by signal {signal}"),
+        );
+    }
+    if exit.code != Some(0) {
+        let message = exit.code.map_or_else(
+            || "the agent did not exit normally".to_owned(),
+            |code| format!("the agent exited with code {code}"),
+        );
+        return failed(WorkerFailureReason::ExitNonzero, message);
+    }
+    match result {
+        None => failed(
+            WorkerFailureReason::NoResult,
+            "the agent ended without reporting a result".to_owned(),
+        ),
+        Some(result) if result.is_error => failed(
+            WorkerFailureReason::ResultError,
+            result
+                .text
+                .clone()
+                .unwrap_or_else(|| "the agent reported an error".to_owned()),
+        ),
+        Some(_) => ended(WorkerState::Succeeded, None, None),
+    }
+}
+
+/// The advice that goes with a failure: `install_cli` for `cli_not_found`; `log_in` for
+/// `exit_nonzero`, `no_result` and `result_error` when no `SessionStarted` was seen (the CLI
+/// probably needs a login, refined in open question 4).
+pub(crate) fn failure_hints(reason: WorkerFailureReason, session_started: bool) -> Vec<WorkerHint> {
+    match reason {
+        WorkerFailureReason::CliNotFound => vec![WorkerHint::InstallCli],
+        WorkerFailureReason::ExitNonzero
+        | WorkerFailureReason::NoResult
+        | WorkerFailureReason::ResultError
+            if !session_started =>
+        {
+            vec![WorkerHint::LogIn]
+        }
+        _ => Vec::new(),
+    }
 }
 
 #[cfg(test)]
@@ -196,6 +333,174 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<StateReason>("\"exit_nonzero\"").unwrap(),
             { StateReason::Failure(WorkerFailureReason::ExitNonzero) }
+        );
+    }
+
+    fn result(is_error: bool, text: Option<&str>) -> RunResult {
+        RunResult {
+            is_error,
+            text: text.map(str::to_owned),
+            session_id: None,
+            cost_usd: None,
+            usage: crate::event::TokenUsage::default(),
+            num_turns: None,
+            duration_ms: None,
+            permission_denials: Vec::new(),
+        }
+    }
+
+    const CLEAN: ExitInfo = ExitInfo {
+        code: Some(0),
+        signal: None,
+    };
+
+    fn reason(failure: WorkerFailureReason) -> Option<StateReason> {
+        Some(StateReason::Failure(failure))
+    }
+
+    #[test]
+    fn a_stop_wins_over_everything_else() {
+        let killed = ExitInfo {
+            code: None,
+            signal: Some(15),
+        };
+        let error = result(true, Some("boom"));
+
+        let cancel = classify_exit(Some(StopReason::Cancel), killed, Some(&error), false);
+        let missing = classify_exit(Some(StopReason::RepoMissing), killed, None, true);
+        let shutdown = classify_exit(Some(StopReason::Shutdown), killed, None, false);
+
+        assert_eq!((cancel.state, cancel.reason), (Cancelled, None));
+        assert_eq!(missing.state, Failed);
+        assert_eq!(missing.reason, reason(WorkerFailureReason::RepoMissing));
+        assert_eq!(shutdown.state, Interrupted);
+        assert_eq!(
+            shutdown.reason,
+            Some(StateReason::Interrupt(InterruptReason::AppClosed))
+        );
+        // A stop never carries the log-in advice, even before a session started.
+        assert!(cancel.hints.is_empty() && shutdown.hints.is_empty());
+        assert!(missing.hints.is_empty());
+    }
+
+    #[test]
+    fn a_signal_nobody_sent_is_killed_by_signal() {
+        let exit = ExitInfo {
+            code: None,
+            signal: Some(9),
+        };
+
+        let got = classify_exit(None, exit, Some(&result(false, None)), true);
+
+        assert_eq!(got.state, Failed);
+        assert_eq!(got.reason, reason(WorkerFailureReason::KilledBySignal));
+        assert!(got.hints.is_empty());
+    }
+
+    #[test]
+    fn a_nonzero_exit_beats_a_missing_or_failed_result() {
+        let exit = ExitInfo {
+            code: Some(3),
+            signal: None,
+        };
+
+        let without = classify_exit(None, exit, None, true);
+        let with_error = classify_exit(None, exit, Some(&result(true, Some("x"))), true);
+
+        assert_eq!(without.reason, reason(WorkerFailureReason::ExitNonzero));
+        assert_eq!(with_error.reason, reason(WorkerFailureReason::ExitNonzero));
+        assert_eq!(
+            without.message.as_deref(),
+            Some("the agent exited with code 3")
+        );
+    }
+
+    #[test]
+    fn exit_without_a_code_or_signal_counts_as_nonzero() {
+        let got = classify_exit(None, ExitInfo::default(), None, true);
+
+        assert_eq!(got.reason, reason(WorkerFailureReason::ExitNonzero));
+    }
+
+    #[test]
+    fn a_clean_exit_without_a_result_is_no_result() {
+        let got = classify_exit(None, CLEAN, None, true);
+
+        assert_eq!(got.state, Failed);
+        assert_eq!(got.reason, reason(WorkerFailureReason::NoResult));
+    }
+
+    #[test]
+    fn an_error_result_carries_the_providers_text() {
+        let got = classify_exit(
+            None,
+            CLEAN,
+            Some(&result(true, Some("budget exceeded"))),
+            true,
+        );
+
+        assert_eq!(got.state, Failed);
+        assert_eq!(got.reason, reason(WorkerFailureReason::ResultError));
+        assert_eq!(got.message.as_deref(), Some("budget exceeded"));
+        let blank = classify_exit(None, CLEAN, Some(&result(true, None)), true);
+        assert_eq!(
+            blank.message.as_deref(),
+            Some("the agent reported an error")
+        );
+    }
+
+    #[test]
+    fn a_clean_exit_with_a_good_result_succeeds() {
+        let got = classify_exit(None, CLEAN, Some(&result(false, Some("done"))), false);
+
+        assert_eq!(
+            got,
+            ExitClassification {
+                state: Succeeded,
+                reason: None,
+                message: None,
+                hints: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn log_in_is_suggested_only_before_a_session_started() {
+        let nonzero = ExitInfo {
+            code: Some(1),
+            signal: None,
+        };
+        let error = result(true, Some("x"));
+
+        for (exit, result) in [(nonzero, None), (CLEAN, None), (CLEAN, Some(&error))] {
+            let before = classify_exit(None, exit, result, false);
+            let after = classify_exit(None, exit, result, true);
+            assert_eq!(before.hints, [WorkerHint::LogIn], "{exit:?}");
+            assert!(after.hints.is_empty(), "{exit:?}");
+        }
+        let killed = ExitInfo {
+            code: None,
+            signal: Some(9),
+        };
+        assert!(classify_exit(None, killed, None, false).hints.is_empty());
+    }
+
+    #[test]
+    fn failure_hints_cover_every_reason() {
+        for failure in [
+            WorkerFailureReason::SpawnFailed,
+            WorkerFailureReason::WorktreeExists,
+            WorkerFailureReason::BranchExists,
+            WorkerFailureReason::WorktreeFailed,
+            WorkerFailureReason::RepoMissing,
+            WorkerFailureReason::KilledBySignal,
+            WorkerFailureReason::Internal,
+        ] {
+            assert!(failure_hints(failure, false).is_empty(), "{failure:?}");
+        }
+        assert_eq!(
+            failure_hints(WorkerFailureReason::CliNotFound, true),
+            [WorkerHint::InstallCli]
         );
     }
 }

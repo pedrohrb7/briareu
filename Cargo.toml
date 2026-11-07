@@ -35,9 +35,12 @@ tauri = { version = "2.12.5", features = [] }
 tauri-build = { version = "2.7.4", features = [] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-# Only what the modules need for now; later steps add the runtime features they use.
-# process: git.rs runs the git CLI.
-tokio = { version = "1.54.1", features = ["sync", "process"] }
+# sync: channels; process: git.rs and the runner spawn processes; rt: tasks; time: timeouts;
+# io-util: buffered line reading of the worker pipes; fs: existence checks without blocking.
+tokio = { version = "1.54.1", features = ["sync", "process", "rt", "time", "io-util", "fs"] }
+tokio-util = { version = "0.7.20", default-features = false }
+# Process groups (Unix) and job objects (Windows) around the worker process, killed on drop.
+process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
 tracing = "0.1.44"
 # Generates the TypeScript for every type that crosses the Tauri bridge (see .cargo/config.toml).
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
