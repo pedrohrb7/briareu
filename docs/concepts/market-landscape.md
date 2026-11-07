@@ -34,6 +34,8 @@ Closed in 2026: Terragon (cloud background agents), Vibe Kanban's company, Googl
 2. **Typed MCP leader tools with enforced budgets and routing:** hard caps that stop workers, and YAML playbooks that route across providers.
 3. **Review loop back to the same worker:** "request changes" resumes that worker's session (`--resume`, `codex exec resume`), and merges follow dependency order. Linux-first.
 
+4. **The user's own servers over SSH** (added 2026-11-07): one app drives local and remote hosts, any provider, with workers that outlive the laptop session. Claude Code's own remote options (cloud sessions, Remote Control) are Claude-only and Anthropic-hosted. Independent tools were not reviewed for this angle yet; check before treating it as a differentiator.
+
 ## Threats
 
 - **Alethe** has the same stack and concept and is moving fast. Fine for a learning project; contributing there remains an option.

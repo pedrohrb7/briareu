@@ -1,0 +1,904 @@
+# Phase 1 - Workers with hand-written subtasks: technical design
+
+- **Date:** 2026-11-07
+- **Status:** Approved (2026-11-07)
+- **Related plan:** [`docs/plans/2026-11-07-phase-1-workers-plan.md`](../plans/2026-11-07-phase-1-workers-plan.md)
+
+## Summary
+
+Phase 1 turns the scaffold into a working orchestrator: the user writes subtasks by hand, Orquestra runs each one as a Claude Code worker in its own git worktree with a concurrency limit, records everything in a local SQLite event log, and shows it live on a board and in a worker panel.
+
+What changes, by layer:
+
+| Layer | Path | Change |
+| --- | --- | --- |
+| Core | `crates/orquestra-core/` | New modules `store` (SQLite, single writer), `git` (git CLI), `runner` (one worker process), `orchestrator` (queue, state machine, cancel, recovery) and `api` (transport-agnostic request/response types, dispatch and a catch-up event subscription). Small additive changes to `event.rs`, `adapter/mod.rs` and `adapter/claude_code.rs` (allowlist, permission denials). All bridge types derive `ts_rs::TS`. |
+| Test support | `crates/orquestra-fake-agent/` (new) | A fake `claude` binary that replays recorded fixtures, so runner, orchestrator and end-to-end tests are free and deterministic. |
+| Headless CLI | `crates/orquestra-cli/` | New `run`, `list`, `show`, `log` subcommands over the core API. |
+| Desktop shell | `src-tauri/` | One thin transport: `api_call`, `api_subscribe` (Tauri `Channel`), `api_unsubscribe`, plus the host-local `pick_directory`. Data dir wiring, capabilities, graceful shutdown. |
+| Frontend | `src/` | Generated bindings in `src/bindings/`, `src/lib/bridge.ts`, one external store fed only by snapshots plus the subscription stream, and the four screens of the plan. |
+
+## Background
+
+This spec implements exactly the plan's scope: business rules 1-20 plus 9a, its edge cases and its four screens. It follows these decisions:
+
+- **Resolved 2026-11-07 (`OPEN_QUESTIONS.md`):** per-orchestration command allowlist passed as `--allowedTools` rules; `ts-rs` generated types plus a single `src/lib/bridge.ts`; `rusqlite` (bundled) with one writer thread, WAL and `rusqlite_migration`.
+- **Constraints (`CONSTRAINTS.md`):** core has no Tauri dependency; workers only through `AgentAdapter`; one worktree and branch per worker; every stdout line stored raw before it is parsed; mandatory Claude Code isolation flags; minimal Tauri capabilities; nothing leaves the machine except what the CLI sends to its provider.
+- **Remote mode seam (decided 2026-11-07, coordinator message):** the core will later also run as a daemon (`orquestra serve`) on a server, reached by the desktop app through an SSH tunnel. Phase 1 does not build it, but the core API is transport-agnostic and the UI builds its state only from snapshots plus a catch-up stream, so a remote transport can be added without touching the UI or the core internals. See "Remote readiness".
+
+Existing code it builds on:
+
+- `crates/orquestra-core/src/event.rs`: `AgentEvent` (`kind`-tagged), `TokenUsage`, `RunResult`.
+- `crates/orquestra-core/src/adapter/mod.rs`: `AgentAdapter`, `StreamParser`, `LaunchRequest`, `LaunchSpec`, `PermissionMode`, `Provider`.
+- `crates/orquestra-core/src/adapter/claude_code.rs`: verified launch flags (`--flag=value` form, brief on stdin), parser tested on five recorded fixtures, `ClaudeCodeAdapter::with_program` for tests.
+- `crates/orquestra-cli/src/main.rs`: `orquestra replay`.
+- `src-tauri/src/lib.rs`: window startup with the no-display check. `src/`: React 19 shell with the empty state and `src/styles/tokens.css`.
+
+Verified facts this design relies on (2026-11-07, Claude Code 2.1.319): the launch command in `docs/concepts/agent-cli-contracts.md`; `result.is_error` is authoritative; per-call usage on `assistant` lines is an estimate and totals come from `result`; shell writes leave no file event; denials arrive as a `tool_result` with `is_error`, a `tool_result_meta[].permission_decision.decision: "reject"` and an entry in `result.permission_denials` (fixture `permission_denied.jsonl`, which also contains a `system`/`permission_denied` line, now listed in the contracts doc). Repeated `--allowedTools=` arguments with the `Bash(<prefix> *)` form work (fixture `allowlist_two_rules.jsonl`).
+
+## Design
+
+### 1. Shape
+
+```
+                       +--------------------- orquestra-core ----------------------+
+ src/ (React)          |  api        Orquestra handle, ApiRequest/ApiResponse,     |
+  store <- bridge.ts --+--> dispatch(), subscribe(from cursor) -> StreamMessage    |
+         (Tauri IPC)   |   |                                   ^                   |
+ orquestra-cli --------+-->|                                   | committed batches |
+  (in-process)         |   v                                   |                   |
+                       |  orchestrator  (tokio)  --- WriteMsg --> store writer     |
+                       |   queue, state machine,    (bounded      thread (sqlite,  |
+                       |   cancel, recovery          mpsc)        WAL, ~16 ms tx)  |
+                       |   |                                      store readers    |
+                       |   v                                      (spawn_blocking) |
+                       |  runner (tokio, one task per worker)                      |
+                       |   spawn via adapter, read stdout/stderr, parse, classify  |
+                       |   git (git CLI): worktrees, dirty check, changed files    |
+                       +-----------------------------------------------------------+
+```
+
+Rules that hold everywhere:
+
+- `api` is the only public entry point for clients (CLI, Tauri, future daemon). `store`, `git`, `runner` and `orchestrator` are `pub(crate)`. `adapter` and `event` stay public (vocabulary, used by `replay`).
+- The writer thread is the single place where state changes are persisted and sequenced. Every committed change to a worker or orchestration row appends at least one log entry in the same transaction, so a global cursor fully determines client state.
+- Publish after commit: clients only ever see what is already stored (rule 15, and replay fidelity in the PRD).
+
+### 2. Changes to existing core types
+
+**`crates/orquestra-core/src/event.rs`**
+
+- New variant, live signal of a denial (rule 20):
+
+  ```rust
+  /// The provider refused a tool call or command that needed approval nobody could give.
+  /// The run goes on. The authoritative list is `RunResult::permission_denials`.
+  PermissionDenied { call_id: Option<String>, tool: String, summary: String },
+  ```
+
+- `RunResult` gains the final list, with `#[serde(default)]` so events stored before this field still deserialize:
+
+  ```rust
+  #[serde(default)]
+  pub permission_denials: Vec<PermissionDenial>,
+
+  pub struct PermissionDenial {
+      pub call_id: Option<String>,
+      pub tool: String,
+      /// Human-readable target: the command for shell tools, the path for file tools,
+      /// otherwise the tool name.
+      pub summary: String,
+      /// The tool input exactly as the provider reported it.
+      pub input: serde_json::Value,
+  }
+  ```
+
+- Every public type derives `ts_rs::TS` with `#[ts(export)]`. Evolution policy for stored JSON: changes to `AgentEvent` are additive with serde defaults. A breaking change needs a migration that re-parses from `raw_lines`.
+
+**`crates/orquestra-core/src/adapter/mod.rs`**
+
+- `LaunchRequest` gains `pub allowed_commands: Vec<String>`: provider-neutral command prefixes from the orchestration's allowlist (rule 9a). `LaunchRequest::new` sets it empty.
+- `validate()` rejects entries that are empty after trimming, contain control characters or `(` / `)` (they would break the rule syntax), or are duplicates: new `LaunchError::InvalidAllowedCommand { command: String, reason: &'static str }`.
+- `Provider` and `PermissionMode` derive `TS`.
+
+**`crates/orquestra-core/src/adapter/claude_code.rs`**
+
+- Launch: one `--allowedTools=Bash(<prefix> *)` argument per entry, after `--permission-mode`. Verified 2026-11-07 with two repeated arguments (fixture `allowlist_two_rules.jsonl`): `Bash(node -e *)` allowed `node -e "console.log(7)"`, `Bash(npm test *)` allowed the bare `npm test`, and `perl -e` was denied. `:*` is the equivalent older suffix used in `permission_denied.jsonl`. Values keep the `--flag=value` form.
+- Parser: `tools_by_call` stores `(tool, summary)` per call id (summary: `input.command` for `Bash`, `input.file_path` / `input.path` for file tools, else the tool name).
+- `user` lines: for each `tool_result_meta[]` entry with `permission_decision.decision == "reject"`, emit `PermissionDenied` after that call's `ToolResult`. The `system`/`permission_denied` line stays ignored, so a denial is counted once (see Alternatives).
+- `result` line: map `permission_denials[]` (`tool_name`, `tool_use_id`, `tool_input`) into `RunResult::permission_denials`, with the same summary rule.
+- Tests: `permission_denied.jsonl` yields exactly one `PermissionDenied { tool: "Bash", summary: "python3 -c \"print(42)\"" }` and one entry in `permission_denials`; launch with an allowlist; invalid allowlist entries rejected; other fixtures yield no denials.
+
+### 3. Data model and storage
+
+#### 3.1 Data directory (host-local)
+
+The core owns one data directory on the host that runs it.
+
+| Item | Path |
+| --- | --- |
+| Database | `<data>/orquestra.sqlite3` (+ `-wal`, `-shm`) |
+| Single-instance lock | `<data>/orquestra.lock` (`std::fs::File::try_lock`, stable since Rust 1.89) |
+| Worktrees | `<data>/worktrees/<orchestration short id>/<task slug>/` |
+| Logs | `<data>/logs/` |
+
+`<data>` resolution:
+
+- Desktop: `ORQUESTRA_DATA_DIR` if set (tests, Xvfb checks), else Tauri `app.path().app_local_data_dir()` (`<local data dir>/dev.orquestra.desktop`).
+- CLI: `--data-dir`, else `ORQUESTRA_DATA_DIR`, else `dirs::data_local_dir()/dev.orquestra.desktop`, the same folder the desktop uses, so headless runs appear in the app.
+- The local (not roaming) data dir is used because worktrees are large and machine-specific; on Linux and macOS it equals the data dir, on Windows it is `LocalAppData` instead of `RoamingAppData`.
+- Created with mode `0700` on Unix: the database holds everything workers printed.
+
+The lock means one process owns a data dir at a time; a second desktop or CLI on the same dir fails with `OpenError::AlreadyRunning`. Without it, restart recovery in one process would mark the other's running workers `interrupted`.
+
+#### 3.2 Identifiers and time
+
+- IDs are UUID v4, stored as hyphenated `TEXT`. The orchestration short id is the first 8 hex characters of its id (32 random bits). A collision with a leftover branch is handled by the "branch already exists" edge case.
+- Timestamps are Unix milliseconds (`INTEGER`) in UTC, created from `SystemTime`. No date crate in the core; the frontend formats them.
+
+#### 3.3 Migration `0001_initial.sql`
+
+Embedded with `include_str!` and applied by `rusqlite_migration` (`Migrations::from_slice(&[M::up(..)])`, `to_latest`), which keeps the schema version in `PRAGMA user_version`.
+
+```sql
+CREATE TABLE orchestrations (
+  id               TEXT PRIMARY KEY,
+  short_id         TEXT NOT NULL UNIQUE,
+  goal             TEXT NOT NULL CHECK (length(trim(goal)) > 0),
+  repo_path        TEXT NOT NULL,              -- repository root on the host
+  base_commit      TEXT NOT NULL,              -- full SHA of HEAD at start (rule 3)
+  base_ref         TEXT,                       -- branch name at start, NULL when detached
+  dirty_at_start   INTEGER NOT NULL CHECK (dirty_at_start IN (0, 1)),  -- user confirmed (rule 4)
+  provider         TEXT NOT NULL,              -- 'claude_code'
+  model            TEXT,                       -- requested model, NULL = CLI default
+  concurrency      INTEGER NOT NULL CHECK (concurrency BETWEEN 1 AND 8),
+  permission_mode  TEXT NOT NULL CHECK (permission_mode IN ('accept_edits', 'bypass_permissions')),
+  allowed_commands TEXT NOT NULL,              -- JSON array of strings (rule 9a), never updated
+  created_at       INTEGER NOT NULL,
+  finished_at      INTEGER,                    -- set when the last worker reaches a final state
+  last_event_id    INTEGER NOT NULL DEFAULT 0  -- id of the last log entry that changed this row
+);
+
+CREATE TABLE tasks (
+  id               TEXT PRIMARY KEY,
+  orchestration_id TEXT NOT NULL REFERENCES orchestrations (id),
+  position         INTEGER NOT NULL,           -- order written by the user (rule 8)
+  title            TEXT NOT NULL,
+  slug             TEXT NOT NULL,
+  brief            TEXT NOT NULL,
+  UNIQUE (orchestration_id, position),
+  UNIQUE (orchestration_id, title),
+  UNIQUE (orchestration_id, slug)
+);
+
+CREATE TABLE workers (
+  id                  TEXT PRIMARY KEY,
+  orchestration_id    TEXT NOT NULL REFERENCES orchestrations (id),
+  task_id             TEXT NOT NULL REFERENCES tasks (id),
+  provider            TEXT NOT NULL,
+  model               TEXT,                    -- from session_started, else the requested one
+  state               TEXT NOT NULL CHECK (state IN
+                        ('queued', 'starting', 'running', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+  failure_reason      TEXT,                    -- WorkerFailureReason, snake_case
+  failure_message     TEXT,
+  branch              TEXT NOT NULL,           -- orquestra/<short id>/<slug>
+  worktree_path       TEXT NOT NULL,
+  pid                 INTEGER,
+  session_id          TEXT,
+  exit_code           INTEGER,
+  exit_signal         INTEGER,
+  started_at          INTEGER,                 -- process spawned
+  ended_at            INTEGER,
+  cancel_requested_at INTEGER,
+  usage_input         INTEGER NOT NULL DEFAULT 0,
+  usage_output        INTEGER NOT NULL DEFAULT 0,
+  usage_cache_read    INTEGER NOT NULL DEFAULT 0,
+  usage_cache_write   INTEGER NOT NULL DEFAULT 0,
+  usage_final         INTEGER NOT NULL DEFAULT 0,  -- 1 once replaced by result totals (rule 13)
+  cost_usd            REAL,                        -- NULL = unknown
+  cost_final          INTEGER NOT NULL DEFAULT 0,
+  last_step           TEXT,                        -- JSON LastStep (rule 12)
+  denials             TEXT NOT NULL DEFAULT '[]',  -- JSON PermissionDenial[] (rule 20)
+  changed_files       TEXT,                        -- JSON ChangedFile[], NULL until computed (rule 16)
+  hints               TEXT NOT NULL DEFAULT '[]',  -- JSON WorkerHint[]
+  created_at          INTEGER NOT NULL,
+  last_event_id       INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (task_id)                                 -- one worker per subtask in phase 1 (rule 6)
+);
+CREATE INDEX workers_by_orchestration ON workers (orchestration_id);
+CREATE INDEX workers_by_last_event    ON workers (last_event_id);
+CREATE INDEX workers_active           ON workers (state) WHERE state IN ('queued', 'starting', 'running');
+CREATE INDEX orchestrations_by_last_event ON orchestrations (last_event_id);
+
+-- Every stdout line, stored before it is parsed (rule 15).
+CREATE TABLE raw_lines (
+  worker_id   TEXT NOT NULL REFERENCES workers (id),
+  line_seq    INTEGER NOT NULL,                -- 1-based, per worker
+  received_at INTEGER NOT NULL,
+  bytes       BLOB NOT NULL,                   -- exact bytes without the trailing newline
+  truncated   INTEGER NOT NULL DEFAULT 0,      -- 1 only past the 64 MiB guard
+  PRIMARY KEY (worker_id, line_seq)
+);
+
+-- The log: canonical events and runner lifecycle records in one ordered sequence per worker.
+CREATE TABLE events (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,  -- global cursor, commit order, never reused
+  orchestration_id TEXT NOT NULL REFERENCES orchestrations (id),
+  worker_id        TEXT NOT NULL REFERENCES workers (id),
+  seq              INTEGER NOT NULL,                   -- 1-based, per worker
+  ts               INTEGER NOT NULL,
+  raw_line_seq     INTEGER,                            -- the raw line it came from, if any
+  source           TEXT NOT NULL CHECK (source IN ('agent', 'runner')),
+  kind             TEXT NOT NULL,                      -- AgentEvent or RunnerRecord kind
+  payload          TEXT NOT NULL,                      -- JSON, see 3.4
+  UNIQUE (worker_id, seq),
+  FOREIGN KEY (worker_id, raw_line_seq) REFERENCES raw_lines (worker_id, line_seq)
+);
+CREATE INDEX events_by_orchestration ON events (orchestration_id, id);
+```
+
+Notes:
+
+- `events` and `raw_lines` are rowid tables, not `WITHOUT ROWID`: payloads and lines can be large (tool output), which the SQLite docs advise against for `WITHOUT ROWID`.
+- `AUTOINCREMENT` guarantees ids are never reused, which matters because remote clients will persist cursors.
+- Tasks and workers are separate tables although phase 1 is 1:1, because phase 3 reruns create several workers per task. `UNIQUE (task_id)` is dropped then.
+- In-order reads: a worker's log is `WHERE worker_id = ? AND seq > ? ORDER BY seq LIMIT ?` (unique index). Catch-up for an orchestration is `WHERE orchestration_id = ? AND id > ? ORDER BY id` (`events_by_orchestration`), and the global stream is `WHERE id > ? ORDER BY id` (primary key).
+
+#### 3.4 How log entries are serialized
+
+- `source = 'agent'`: `payload` is `serde_json::to_string(&AgentEvent)`, exactly the JSON `orquestra replay` prints today, `kind` tag included. `kind` duplicates the tag for filtering.
+- `source = 'runner'`: `payload` is the JSON of `RunnerRecord` (new, `#[serde(tag = "kind", rename_all = "snake_case")]`):
+
+| `kind` | Fields | Written when |
+| --- | --- | --- |
+| `state_changed` | `state`, `reason: Option<WorkerFailureReason \| InterruptReason>`, `message: Option<String>` | Every worker state change, including the initial `queued` |
+| `spawned` | `pid`, `program`, `args` | Process started |
+| `stderr` | `text` (lossy UTF-8, one line) | Each stderr line |
+| `parse_error` | `message` (row has `raw_line_seq`) | A stdout line fails to parse or is not UTF-8 |
+| `cancel_requested` | - | User asked to cancel |
+| `exited` | `code: Option<i32>`, `signal: Option<i32>` | Process ended |
+| `changed_files` | `files: ChangedFile[]` | After the worker ends (rule 16) |
+| `changed_files_error` | `message` | Git could not compute them (worktree missing, ...) |
+| `orphan_terminated` | `pid` | Restart recovery killed a leftover process group |
+| `internal_error` | `message` | A runner task failed unexpectedly |
+
+Reading builds `LogEntry { id, orchestration_id, worker_id, seq, ts, raw_line_seq, body }` where `body` is `EntryBody` (`#[serde(tag = "source")]`): `{ source: "agent", event: AgentEvent }` or `{ source: "runner", record: RunnerRecord }`.
+
+#### 3.5 Connections and pragmas
+
+- Writer: `journal_mode = WAL`, `synchronous = NORMAL` (no corruption on power loss; an app crash loses nothing that was committed), `foreign_keys = ON`.
+- Readers: `foreign_keys = ON`, `query_only = ON`, `busy_timeout = 5000`. A small pool (up to 4) of reader connections, used inside `tokio::task::spawn_blocking`. A snapshot that returns a cursor runs inside one read transaction, so the rows and the cursor agree.
+
+#### 3.6 Migration policy and rollback
+
+- Before migrating, the store reads `user_version`. If it is higher than the binary's latest migration, `open` fails with `OpenError::SchemaTooNew { found, supported }` instead of relying on `rusqlite_migration` behavior, which its docs leave unspecified.
+- Before applying any migration to a non-empty database (`user_version > 0`), the file is copied to `orquestra.sqlite3.bak-v<old>` using SQLite's online backup (`rusqlite` `backup` feature). Rollback of a bad release = install the previous build and restore that file.
+- No down migrations. No backfill in phase 1 (new database). Zero-downtime does not apply to a local single-user app; migrations run at open, before the writer starts.
+
+### 4. Core modules
+
+New files under `crates/orquestra-core/src/`:
+
+| File | Visibility | Contents |
+| --- | --- | --- |
+| `lib.rs` | - | `pub mod adapter; pub mod event; pub mod api;` and `pub(crate)` modules below |
+| `api/mod.rs` | pub | `Orquestra` handle, `CoreConfig`, `OpenError` |
+| `api/types.rs` | pub | All request/response and view types (section 5) |
+| `api/dispatch.rs` | pub | `ApiRequest`, `ApiResponse`, `ApiError`, `Orquestra::dispatch` |
+| `api/subscription.rs` | pub | `SubscribeRequest`, `Subscription`, catch-up then live |
+| `store/mod.rs` | crate | `Store::open` (lock, pragmas, migrations, backup, writer thread), `Store::reader()` |
+| `store/migrations/0001_initial.sql` | - | Schema above |
+| `store/writer.rs` | crate | Writer thread, `WriteMsg`, batching, sequencing, publish |
+| `store/read.rs` | crate | Queries returning `api::types` views |
+| `git.rs` | crate | `Git` over the git CLI (section 6) |
+| `runner.rs` | crate | `run_worker`: spawn, read, parse, cancel, classify |
+| `live.rs` | crate | `LiveState`: per-worker live usage (latest per `message_id`), last step, denials, session |
+| `pricing.rs` | crate | Live cost estimate table (open question 3) |
+| `orchestrator.rs` | crate | Create, dispatch queue, cancel, repo watcher, recovery, shutdown |
+| `state.rs` | crate | `WorkerState` transitions and `classify_exit` |
+| `slug.rs` | crate | Title to slug, collision suffixes |
+
+New dependencies of `orquestra-core`: `tokio` 1.x (`rt`, `process`, `io-util`, `sync`, `time`, `macros`), `tokio-util` (`CancellationToken`), `rusqlite` 0.41.1 (`bundled`, `backup`), `rusqlite_migration` 2.6.0, `uuid` 1.x (`v4`, `serde`), `ts-rs` 12.0.1 (`serde-json-impl`, `uuid-impl`), `process-wrap` 10.x (`tokio1`, `process-group`, `job-object`, `kill-on-drop`), `nix` 0.31 (`signal`, Unix only, safe API for `killpg`), `dirs` 7.x, `tracing`. All versions pinned exactly in the workspace. Latest stable on crates.io, checked 2026-11-07: process-wrap 10.0.1, nix 0.31.3, dirs 7.0.0, tokio-util 0.7.20, uuid 1.29.1, tracing 0.1.44, signal-hook 0.4.6 (fake agent), tauri-plugin-dialog 2.8.4.
+
+#### 4.1 Threading model
+
+- **Tokio** runs everything async: the orchestrator, one supervisor task per worker plus its stdout and stderr readers, git commands (`tokio::process`), subscriptions. The core does not create a runtime. `Orquestra::open` takes a `tokio::runtime::Handle`: the CLI passes its `#[tokio::main]` runtime, the desktop passes `tauri::async_runtime::handle().inner()`.
+- **Writer thread** (`std::thread`, named `orquestra-writer`) owns the only write connection. Producers send `WriteMsg` over a bounded `tokio::sync::mpsc` (capacity 8192). The thread waits with `handle.block_on(rx.recv())`, which is valid from a non-runtime thread.
+- **Readers** run on `spawn_blocking`.
+- **Broadcast**: after each commit the writer sends one `Arc<CommittedBatch>` on a `tokio::sync::broadcast` channel (capacity 1024 batches, about 16 s at 60 commits per second).
+
+#### 4.2 Batching: one batch reaches SQLite and the UI
+
+```
+runner task --WriteMsg--> [bounded mpsc] --> writer: first msg received at t0
+                                              collect until t0 + 16 ms, 4000 msgs,
+                                              or a msg that carries an ack
+                                              BEGIN; insert/update; COMMIT
+                                              re-read changed worker/orchestration rows
+                                              ack waiters; broadcast Arc<CommittedBatch>
+                                                     |
+                     subscription task per client <--+--> maps to StreamMessage::Batch
+                                                          (Tauri Channel / CLI stdout)
+                     frontend store: queue messages, apply once per requestAnimationFrame
+```
+
+- The 16 ms window starts at the first message, so an idle system uses no CPU and a lone event waits at most 16 ms.
+- Messages with an ack (create orchestration, state transitions that callers wait on) end the window immediately.
+- The same commit produces exactly one published batch, so the SQLite transaction rate and the UI message rate are the same (at most about 60 per second).
+- Backpressure: the mpsc is bounded, so if the writer falls behind the runner awaits `send`, stops reading stdout, the pipe fills and the CLI blocks. Memory stays bounded.
+- Latency budget against the 300 ms floor: queue wait up to 16 ms, commit (WAL, `NORMAL`) a few ms, IPC a few ms, frame up to 16 ms: typically under 60 ms.
+
+`WriteMsg` (crate-private):
+
+| Variant | Effect in one transaction |
+| --- | --- |
+| `CreateOrchestration { orchestration, tasks, workers, ack }` | Insert rows; one `state_changed(queued)` entry per worker |
+| `Transition { worker_id, to, reason, patch, ack: Option }` | Check the transition (4.4), update row, `state_changed` entry |
+| `Line { worker_id, received_at, bytes, truncated, outcome, patch }` | Insert raw line (next `line_seq`), then its entries (`Events(Vec<AgentEvent>)` or `ParseError(String)`) with `raw_line_seq` set, then apply the live `patch` |
+| `Record { worker_id, record, patch, ack: Option }` | One runner entry plus an optional row patch |
+| `Recover { ack }` | Startup recovery (4.7) |
+
+The writer assigns `line_seq`, `seq` and the global `id`, keeping `next_seq` per worker in memory (loaded with `MAX(seq)` on first use). Because sequencing happens in one thread, entries from the orchestrator (cancel requested) and from the runner (lines) can never get out of order or collide. Every row patch sets `last_event_id` to the id of the entry it came with.
+
+`CommittedBatch { cursor, entries: Vec<LogEntry>, workers: Vec<WorkerView>, orchestrations: Vec<OrchestrationSummary> }`, where `workers` and `orchestrations` are the rows changed in that commit, re-read after commit.
+
+#### 4.3 Runner (`runner.rs`)
+
+```rust
+pub(crate) async fn run_worker(ctx: WorkerContext, cancel: CancellationToken) -> WorkerOutcome;
+```
+
+`WorkerContext` holds the adapter (`Arc<dyn AgentAdapter>`), the `LaunchRequest`, the worker and orchestration ids, the base commit, the `Git` handle, the writer sender and the timing config (`kill_grace` 5 s, `pipe_drain` 2 s, `max_line_bytes` 64 MiB).
+
+Steps:
+
+1. `Transition(starting)` (acked).
+2. Repository still present, else `failed(repo_missing)`.
+3. Under the per-repository git mutex: refuse if the worktree path exists (`failed(worktree_exists)`, message names the path) or the branch exists (`failed(branch_exists)`); else `git worktree add`. Git failure: `failed(worktree_failed)` with git's stderr. Nothing existing is ever overwritten.
+4. `adapter.launch_spec(&request)` then spawn through `process-wrap`: `ProcessGroup::leader()` on Unix, `JobObject` on Windows, `KillOnDrop`; stdin, stdout and stderr piped; cwd = worktree. `ErrorKind::NotFound` gives `failed(cli_not_found)` with hint `install_cli`; other spawn errors give `failed(spawn_failed)`.
+5. One `Record(spawned)` plus `Transition(running)` with `pid` and `started_at`.
+6. Write the brief to stdin and close it. A broken pipe is ignored (the CLI exited early; stderr and the exit code explain it).
+7. `tokio::select!` loop until the process exits:
+   - stdout: `read_until(b'\n')` into a buffer capped at `max_line_bytes` (beyond it the rest of the line is discarded, the stored line is flagged `truncated` and a `parse_error` notes it). Strip `\n` / `\r\n`. Invalid UTF-8 gives `ParseError("line is not valid UTF-8")`. Else `parser.parse_line`. `LiveState` updates the patch: usage (sum of the latest usage per `message_id`), cost estimate (`pricing.rs`, `None` when the model is unknown), `last_step`, `model` and `session_id` from `SessionStarted`, `denials` from `PermissionDenied`. One `WriteMsg::Line` carries the raw line, its outcome and the patch, so they commit together and the raw line comes first.
+   - stderr: one `Record(stderr)` per line (lossy UTF-8, same cap).
+   - `cancel` fired: `Record(cancel_requested)`; on Unix `SIGTERM` to the process group; wait up to `kill_grace`; then `start_kill()` (SIGKILL to the group, or terminate the job on Windows).
+8. After exit: wait up to `pipe_drain` for both pipes to reach EOF, then kill the process group anyway (a background process the agent started may still hold the pipes), and `Record(exited)`.
+9. `git.changed_files(worktree, base)`: `Record(changed_files)` (also stored on the row) or `Record(changed_files_error)`.
+10. `classify_exit` (4.4) then `Transition(final)` with the final patch: when a `Completed` was seen, its `usage`, `cost_usd`, `session_id` and `permission_denials` replace the live values and `usage_final` / `cost_final` become 1 (rule 13). Without a result, the estimates stay and are still labeled as estimates.
+
+Parsing happens in the runner task, not in the writer, so a slow parser cannot stall commits for other workers. A panic in a worker task is caught by the orchestrator through its `JoinHandle`: `Record(internal_error)` and `failed(internal)`.
+
+#### 4.4 Worker state machine (`state.rs`)
+
+Rule 10 states and the only allowed transitions:
+
+| From | To |
+| --- | --- |
+| (new) | `queued` |
+| `queued` | `starting`, `cancelled`, `failed` (repo missing at dispatch), `interrupted` |
+| `starting` | `running`, `failed`, `cancelled`, `interrupted` |
+| `running` | `succeeded`, `failed`, `cancelled`, `interrupted` |
+| `succeeded`, `failed`, `cancelled`, `interrupted` | none (final in phase 1) |
+
+The writer rejects any other transition (logged as an error, ack returns `Err`), as a second line of defense behind the orchestrator.
+
+`classify_exit(cancel_requested_before_exit, exit, result, repo_missing) -> (WorkerState, Option<WorkerFailureReason>)` (rule 11 and edge cases), first match wins:
+
+| Condition | State | Reason |
+| --- | --- | --- |
+| Cancel requested before the process exited | `cancelled` | - |
+| Repository watcher stopped it | `failed` | `repo_missing` |
+| Killed by a signal not sent by Orquestra | `failed` | `killed_by_signal` |
+| Exit code not 0 | `failed` | `exit_nonzero` |
+| No `Completed` event | `failed` | `no_result` |
+| `Completed.is_error` | `failed` | `result_error` (message = result text, for example the provider's budget message) |
+| Otherwise (code 0, result not an error) | `succeeded` | - |
+
+`WorkerFailureReason`: `cli_not_found`, `spawn_failed`, `worktree_exists`, `branch_exists`, `worktree_failed`, `repo_missing`, `killed_by_signal`, `exit_nonzero`, `no_result`, `result_error`, `internal`.
+
+`WorkerHint` (shown by the panel): `install_cli` (reason `cli_not_found`); `log_in` (failed before any `SessionStarted` with reason `exit_nonzero`, `no_result` or `result_error`: "run `claude` once to log in"; refined once a not-logged-in fixture is recorded, open question 4); `may_still_be_running { pid }` (recovery could not verify an orphan, 4.7).
+
+#### 4.5 Orchestrator (`orchestrator.rs`) and the concurrency queue
+
+- `create(input: NewOrchestration) -> OrchestrationDetail`: validate (5.4), resolve the repository (`git.repo_root`), read `HEAD` (rule 3), check dirty (`git.dirty_paths`); if dirty and `confirm_dirty` is false, fail with `dirty_tree_unconfirmed` and the dirty paths (rule 4, checked again here so a change after the preflight is caught). Compute short id, slugs, branches and worktree paths, send `CreateOrchestration` (acked), then start the dispatcher. Creation and start are one step: a phase 1 draft lives only in the form (open question 10).
+- **Dispatcher**, one tokio task per orchestration, holding a `Semaphore` with `concurrency` permits. It walks the queued workers in `position` order: `acquire_owned().await`, then skips the worker if its token is cancelled, else spawns `run_worker` with the permit moved in (released when it ends). Acquiring in one loop keeps the start order equal to the written order (rule 8); spawning all workers at once and letting them race for permits would not.
+- `cancel(worker_id)`: queued worker: `Transition(cancelled)` right away and the dispatcher skips it, so it never spawns (rule 17). Starting or running: fire the worker's `CancellationToken`; the runner does the rest. Final workers: `ApiError::Conflict`.
+- **Repository watcher**: while an orchestration has active workers, every 5 s check that `repo_path` and its git dir exist. When missing: running and starting workers are stopped like a cancel but end as `failed(repo_missing)`; queued workers fail with the same reason when dispatched. `OrchestrationSummary.repo_missing` is computed on read.
+- `shutdown()`: called by the desktop on exit and by the CLI after Ctrl-C. Cancels all active workers with the normal grace (the total is bounded by `kill_grace`, since they stop in parallel), records them as `interrupted` with reason `app_closed`, flushes and joins the writer. Closing the window while workers run asks for confirmation first (decided, open question 9; see section 8).
+- Registry: `HashMap<WorkerId, CancellationToken>` and dispatcher handles behind a `Mutex`, plus `HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>` for per-repository git mutations (parallel `git worktree add` in one repository contend on ref and config locks).
+
+#### 4.6 Live cost estimates (`pricing.rs`)
+
+Claude Code reports no per-call cost, so the live cost is `usage x price(model)` from a built-in table keyed by model id, used only while the worker runs and always labeled as an estimate. An unknown model gives `cost_usd = NULL` (shown as "-"). The result's `total_cost_usd` replaces it. The table contents and how they are kept current are open question 3; Codex (phase 2) needs the same table.
+
+#### 4.7 Restart recovery (rule 19)
+
+At `Orquestra::open`, after migrations and before accepting requests, `WriteMsg::Recover` in one transaction:
+
+1. Every worker in `queued`, `starting` or `running` becomes `interrupted` (`state_changed` with reason `app_closed`). Queued workers are included, so nothing starts spending on its own after a restart (open question 8). Their orchestrations get `finished_at`.
+2. Orphans: a crash does not kill child process groups on Unix. For each recovered worker with a `pid`: on Linux, if `/proc/<pid>/cwd` resolves to the worker's worktree, `SIGTERM` the group, `SIGKILL` after the grace, and record `orphan_terminated`. When the process exists but cannot be verified (macOS, Windows, other cwd), only add the hint `may_still_be_running { pid }`. On Windows the job object (`KillOnDrop`) should end the tree when the app dies; verified in task 6 (open question 5).
+3. Everything recorded before stays untouched and is shown as it was.
+
+### 5. Core API (transport-agnostic)
+
+`orquestra_core::api` is the whole contract between the core and any client. Every type is `serde` serializable and exported with `ts-rs`. The Tauri shell and the CLI are transports over it; neither reaches core internals.
+
+#### 5.1 Handle
+
+```rust
+pub struct CoreConfig {
+    pub data_dir: PathBuf,
+    pub claude_program: String,      // "claude"; tests pass the fake agent
+    pub kill_grace: Duration,        // 5 s (rule 17); tests shorten it
+    pub batch_window: Duration,      // 16 ms
+    pub broadcast_capacity: usize,   // 1024 batches; tests shrink it to force lag
+}
+
+impl Orquestra {
+    pub async fn open(config: CoreConfig, runtime: tokio::runtime::Handle) -> Result<Orquestra, OpenError>;
+    pub async fn dispatch(&self, request: ApiRequest) -> Result<ApiResponse, ApiError>;
+    pub async fn subscribe(&self, request: SubscribeRequest) -> Result<Subscription, ApiError>;
+    pub async fn shutdown(self);
+    // Typed convenience methods with the same semantics, used in-process by the CLI and tests:
+    pub async fn create_orchestration(&self, input: NewOrchestration) -> Result<OrchestrationDetail, ApiError>;
+    // ... one per ApiRequest variant
+}
+
+impl Subscription { pub async fn next(&mut self) -> Option<StreamMessage>; }
+```
+
+`OpenError`: `AlreadyRunning { lock_path }`, `SchemaTooNew { found, supported }`, `Io`, `Sqlite`, `Migration`.
+
+#### 5.2 Requests and responses
+
+`ApiRequest` is `#[serde(tag = "method", content = "params", rename_all = "snake_case")]`; `ApiResponse` uses the same variant names with `content = "result"`. The TypeScript bridge derives the response type of each method from these two generated unions, with no hand-written mirror.
+
+| Method | Params | Result | Errors |
+| --- | --- | --- | --- |
+| `app_info` | - | `AppInfo { version, host: HostInfo { os, hostname, data_dir, worktrees_dir }, limits: Limits, tools: ToolStatus { git_version, claude_found } }` | - |
+| `preflight_repository` | `{ path }` | `RepoPreflight { repo_root, head_commit, head_ref, dirty_count, dirty_paths (first 50) }` | `repo_not_found`, `repo_not_git`, `repo_bare`, `repo_no_commits` |
+| `create_orchestration` | `NewOrchestration` | `OrchestrationDetail` | `invalid_input` (field errors), the four repo errors, `dirty_tree_unconfirmed { dirty_paths }` |
+| `list_orchestrations` | - | `OrchestrationList { cursor, items: OrchestrationSummary[] }` (newest first) | - |
+| `get_orchestration` | `{ id }` | `OrchestrationDetail { cursor, summary, tasks: TaskView[], workers: WorkerView[] }` | `not_found` |
+| `get_worker_log` | `{ worker_id, after_seq, limit (<= 1000) }` | `LogPage { entries: LogEntryView[], last_seq, more }` | `not_found` |
+| `get_log_entry` | `{ worker_id, seq }` | `LogEntryView` (never truncated) | `not_found` |
+| `get_raw_lines` | `{ worker_id, after_line_seq, limit (<= 1000) }` | `RawLinePage { lines: RawLineView[], more }` | `not_found` |
+| `get_raw_line` | `{ worker_id, line_seq }` | `RawLineView` (never truncated) | `not_found` |
+| `cancel_worker` | `{ worker_id }` | `WorkerView` | `not_found`, `conflict` (already final) |
+
+Auth: in-process callers only in phase 1; the Tauri capability allows the main window (section 8). The remote transport authenticates through SSH (section 12).
+
+Main view types:
+
+| Type | Fields |
+| --- | --- |
+| `NewOrchestration` | `goal`, `repo_path`, `tasks: { title, brief }[]`, `concurrency` (default 4), `model: Option`, `allowed_commands: string[]`, `bypass_permissions: bool`, `confirm_dirty: bool` |
+| `OrchestrationSummary` | `id`, `short_id`, `goal`, `repo_path`, `repo_missing`, `base_commit`, `base_ref`, `state: running \| finished`, `permission_mode`, `allowed_commands`, `concurrency`, `model`, `created_at`, `finished_at`, `worker_counts` (per state), `totals: Totals`, `last_event_id` |
+| `Totals` | `usage: TokenUsage`, `cost_usd: Option<f64>`, `is_estimate` (some worker not final), `cost_partial` (some worker cost unknown). Sum of the workers (rule 13). |
+| `TaskView` | `id`, `position`, `title`, `slug`, `brief` |
+| `WorkerView` | `id`, `orchestration_id`, `task_id`, `position`, `title`, `provider`, `model`, `state`, `failure: Option<{ reason, message }>`, `hints`, `branch`, `worktree_path`, `pid`, `session_id`, `started_at`, `ended_at`, `usage`, `usage_final`, `cost_usd`, `cost_final`, `last_step: Option<LastStep>`, `denials: PermissionDenial[]`, `changed_files: Option<ChangedFile[]>`, `exit: Option<{ code, signal }>`, `bypass_permissions`, `last_event_id` |
+| `LastStep` | `message { text }` \| `command { command }` \| `tool_call { tool, target }`, text cut to 200 characters |
+| `ChangedFile` | `path`, `status: added \| modified \| deleted \| type_changed` |
+| `LogEntryView` | `LogEntry` fields plus `truncated: bool`. In pages and streams, string fields longer than 16 KiB (tool output, messages, stderr) are cut and flagged; `get_log_entry` returns the full entry (edge case "very long lines"). |
+| `RawLineView` | `worker_id`, `line_seq`, `received_at`, `byte_len`, `text` (lossy UTF-8, cut to 16 KiB in pages), `valid_utf8`, `truncated` |
+| `Limits` | `concurrency { min: 1, max: 8, default: 4 }`, `title_max: 120`, `brief_max: 100000`, `goal_max: 4000`, `tasks_max: 50`, `allowed_commands_max: 50`, `allowed_command_max: 200` |
+
+`u64` fields map to TypeScript `number` through `TS_RS_LARGE_INT=number` (section 9.1); every value stays far below 2^53.
+
+#### 5.3 Subscription with catch-up
+
+```rust
+pub struct SubscribeRequest { pub from: u64, pub entries: EntryScope }
+pub enum EntryScope { None, Orchestration { id: Uuid }, Worker { id: Uuid }, All }
+pub enum StreamMessage {
+    Batch(LogBatch),                 // { cursor, entries, workers, orchestrations }
+    CaughtUp { cursor: u64 },        // end of the catch-up phase
+}
+```
+
+- `from` is the global cursor (`events.id`). It serves both the global and the per-orchestration case: the per-orchestration sequence is the same ids filtered by `orchestration_id`, which keeps one cursor type for every client.
+- Summary changes (workers and orchestrations) are always sent; log entries only for the requested scope. Changing focus means subscribing again from the last cursor seen and dropping the old subscription.
+- Algorithm, without gaps or duplicates: (1) subscribe to the broadcast first and buffer; (2) in a read transaction, read entries in scope with `id > from` and the workers and orchestrations with `last_event_id > from`, up to the current max id `M`; send them as `Batch` messages of at most 1000 entries; (3) send `CaughtUp { cursor: M }`; (4) forward live batches, dropping entries with `id <= M`.
+- Lag: if the broadcast reports `Lagged`, the subscription task catches up again from the last cursor it sent. The client never sees a gap and has no resync logic.
+- Snapshots (`list_orchestrations`, `get_orchestration`) return the cursor they were read at, so a client loads a snapshot and subscribes from its cursor.
+
+#### 5.4 Validation (rules 1, 2, 5, 8, 9a)
+
+| Field | Rule | Error |
+| --- | --- | --- |
+| `goal` | non-empty after trim, at most `goal_max` | `invalid_input` field `goal` |
+| `repo_path` | non-empty; git repo with at least one commit and a working tree | field `repo_path`, or the repo error codes |
+| `tasks` | 1 to `tasks_max` | field `tasks` |
+| `tasks[i].title` | non-empty after trim, at most `title_max`, unique after trim (exact match) | field `tasks[i].title` |
+| `tasks[i].brief` | non-empty after trim, at most `brief_max` | field `tasks[i].brief` |
+| `concurrency` | 1..8 | field `concurrency` |
+| `model` | when set, non-empty after trim | field `model` |
+| `allowed_commands` | at most 50 entries, each `LaunchRequest` rules (2) and at most 200 characters | field `allowed_commands[i]` |
+
+`ApiError { code, message, fields: FieldError[] }`, where `FieldError { field, message }`, so the form shows errors next to inputs. The frontend mirrors these checks for instant feedback; the core is authoritative.
+
+### 6. Git
+
+#### 6.1 Choice: git CLI
+
+| Criterion | `git` CLI (chosen) | `git2` (libgit2) | `gix` (gitoxide) |
+| --- | --- | --- | --- |
+| Correctness vs the user's git | Same binary the user and the agent use: same repository format, extensions, config includes, `safe.directory`, LFS and other filters, hooks | Reimplementation that trails git on newer repository formats and extensions; external filter processes (LFS smudge) are not run the same way | Pure Rust, younger API for mutating operations such as worktree creation |
+| Build | Nothing to build | C library (vendored) in every build and CI job | Large dependency tree |
+| Worktree add, status, diff vs commit | One command each, stable porcelain with `-z` | Available, but untracked plus tracked vs a commit needs hand-assembly | Partly available |
+| Cost | A process per call (milliseconds; a handful of calls per worker) | In-process | In-process |
+| Parsing | Porcelain `-z` output is stable by contract | Typed | Typed |
+
+The CLI wins on correctness and maintainability: worktrees must behave exactly as if the user had created them, and git is already a prerequisite of the workflows Orquestra runs. The cost (process spawns, parsing) is negligible at this call rate.
+
+#### 6.2 `git.rs` API
+
+```rust
+pub(crate) struct Git { program: PathBuf }
+impl Git {
+    async fn version(&self) -> Result<String, GitError>;
+    async fn repo_root(&self, path: &Path) -> Result<PathBuf, GitError>;        // NotFound, NotARepository, Bare
+    async fn head_commit(&self, root: &Path) -> Result<Option<String>, GitError>; // None = no commits
+    async fn head_ref(&self, root: &Path) -> Result<Option<String>, GitError>;    // None = detached
+    async fn dirty_paths(&self, root: &Path, limit: usize) -> Result<(usize, Vec<String>), GitError>;
+    async fn branch_exists(&self, root: &Path, branch: &str) -> Result<bool, GitError>;
+    async fn add_worktree(&self, root: &Path, path: &Path, branch: &str, base: &str) -> Result<(), GitError>;
+    async fn changed_files(&self, worktree: &Path, base: &str) -> Result<Vec<ChangedFile>, GitError>;
+}
+```
+
+| Operation | Command |
+| --- | --- |
+| Repository root | `git -C <path> rev-parse --is-bare-repository --show-toplevel` (bare: refused, no working tree) |
+| Base commit (rule 3) | `git -C <root> rev-parse --verify --quiet HEAD^{commit}` (exit 1 = no commits, rule 2) |
+| Base ref | `git -C <root> symbolic-ref --quiet --short HEAD` |
+| Dirty (rule 4) | `git -C <root> status --porcelain=v1 -z --untracked-files=normal` (renames carry a second path field). Untracked files count as dirty (open question 7). |
+| Branch exists | `git -C <root> show-ref --verify --quiet refs/heads/<branch>` |
+| Worktree (rules 6, 7) | `git -C <root> worktree add -b <branch> <path> <base_commit>` |
+| Changed files (rule 16) | `git -C <wt> diff --name-status -z --no-renames --no-ext-diff <base> --` (tracked files: commits on the branch, staged and unstaged changes) plus `git -C <wt> ls-files --others --exclude-standard -z` (untracked, reported as `added`) |
+
+Every call: arguments as an array (no shell), `-c color.ui=false`, environment `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`, plus `GIT_OPTIONAL_LOCKS=0` for read-only calls so Orquestra never contends with a worker's own git use. `GitError` keeps the command and git's stderr for the message shown to the user.
+
+Naming:
+
+- **Slug** (`slug.rs`): lowercase ASCII letters and digits kept, every other run of characters becomes one `-`, trimmed, cut to 48 characters; empty gives `task`. Collisions within an orchestration get `-2`, `-3`, ... in written order (edge case "same slug"). Slugs only contain `[a-z0-9-]`, so branch names are always valid refs.
+- **Branch**: `orquestra/<short id>/<slug>` (rule 6). **Worktree**: `<data>/worktrees/<short id>/<slug>` (rule 7), outside the repository by construction.
+- Worktrees and branches are never removed in phase 1 (rule 18). `git worktree add` registers metadata under the repository's git dir and creates the branch; it never touches the user's checked-out branch, index or working tree (rule 6).
+
+Known limitations, documented in the panel help and the README: submodules are not initialized in worktrees (open question 13); the repository's `post-checkout` hook runs during `git worktree add` as it would for the user (open question 6). Minimum git version: open question 12 (`app_info` reports the version).
+
+### 7. Headless CLI (`crates/orquestra-cli`)
+
+| Command | Behavior |
+| --- | --- |
+| `orquestra replay --provider claude-code <file>` | Unchanged |
+| `orquestra run <orchestration.json> [--yes] [--json] [--data-dir D] [--claude-program P]` | Reads a `NewOrchestration` as JSON (the API type, so the CLI exercises the same contract), creates it (`--yes` sets `confirm_dirty`), subscribes from the returned cursor, prints progress until every worker is final. Human output: one line per state change and last step. `--json`: one `StreamMessage` JSON per line. Ctrl-C: `shutdown()` (workers end `interrupted`), exit 130. Exit 0 when every worker succeeded, 1 when any did not, 2 for invalid input or repository errors. |
+| `orquestra list [--json]` | `list_orchestrations` |
+| `orquestra show <orchestration id> [--json]` | `get_orchestration` with workers, totals, branches, worktree paths, changed files, denials |
+| `orquestra log <worker id> [--raw] [--json]` | Pages through `get_worker_log` or `get_raw_lines` (full entries) |
+
+New dependencies: `tokio` (`rt-multi-thread`, `macros`, `signal`), `uuid`. The CLI never touches `store`, `runner` or `git` directly.
+
+### 8. Tauri layer (`src-tauri/`)
+
+| File | Change |
+| --- | --- |
+| `Cargo.toml` | Add `orquestra-core`, `tauri-plugin-dialog` 2.8.4, `serde`, `tracing`, `tracing-subscriber`, `tracing-appender` |
+| `build.rs` | `tauri_build::try_build(Attributes::new().app_manifest(AppManifest::new().commands(&["api_call", "api_subscribe", "api_unsubscribe", "pick_directory"])))`, so each command gets an `allow-` permission and is no longer allowed by default |
+| `capabilities/default.json` | `"permissions": ["core:default", "allow-api-call", "allow-api-subscribe", "allow-api-unsubscribe", "allow-pick-directory"]` (identifier format verified in task 11, open question 15) |
+| `src/lib.rs` | `setup`: resolve the data dir (3.1), `Orquestra::open(config, tauri::async_runtime::handle().inner().clone())`, `app.manage(Desktop { core, subscriptions })`; an open error is shown in a native dialog and exits. `WindowEvent::CloseRequested`: when workers are active, `prevent_close()` and ask with a native `tauri-plugin-dialog` confirmation naming how many are running; on confirm (or when none run) close. `RunEvent::Exit`: `block_on(core.shutdown())`. Logging to `<data>/logs/` with daily rotation. |
+| `src/commands.rs` | The four commands below |
+| `src/subscriptions.rs` | One subscription per window label: a new `api_subscribe` replaces the previous one (page reloads, focus changes); the forwarding task ends when `Channel::send` fails or on unsubscribe |
+
+| Command | Signature | Notes |
+| --- | --- | --- |
+| `api_call` | `async (state, request: ApiRequest) -> Result<ApiResponse, ApiError>` | One line: `state.core.dispatch(request).await` |
+| `api_subscribe` | `async (window, state, request: SubscribeRequest, on_message: Channel<StreamMessage>) -> Result<SubscriptionId, ApiError>` | Spawns a task forwarding `Subscription::next()` into the channel |
+| `api_unsubscribe` | `(state, id: SubscriptionId)` | Idempotent |
+| `pick_directory` | `async (app) -> Option<String>` | Host-local: native folder dialog through `tauri-plugin-dialog` from Rust, so the frontend needs no `dialog:` permission |
+
+Why a Tauri `Channel` and not Tauri events: the Tauri docs describe the event system as not designed for low latency or high throughput and warn that listeners may process rapid events out of order, while channels "are designed to be fast and deliver ordered data". Ordered delivery is required by the cursor protocol.
+
+The core never depends on Tauri: the shell only converts between Tauri IPC and `api` types. `SubscriptionId` is defined in the core so it is exported with the other types.
+
+### 9. Frontend (`src/`)
+
+#### 9.1 Generated types
+
+- `.cargo/config.toml` (new): `[env] TS_RS_EXPORT_DIR = { value = "src/bindings", relative = true }` and `TS_RS_LARGE_INT = "number"`. The global setting cannot be forgotten on a new field, unlike `#[ts(type = "number")]` per field. Verified 2026-11-07 with ts-rs 12.0.1: with the variable set, `u64` fields are exported as `number`.
+- `src/bindings/*.ts`: generated by `cargo test -p orquestra-core export_bindings`, committed, never edited by hand (root `CLAUDE.md` already lists future bindings as generated). Excluded from ESLint.
+- All exported types live in `orquestra-core`, so the export runs in the core CI job without WebKit.
+
+#### 9.2 `src/lib/bridge.ts` (the only module importing `@tauri-apps/api`)
+
+```ts
+export type Method = ApiRequest["method"];
+export type ResultOf<M extends Method> = Extract<ApiResponse, { method: M }>["result"];
+
+export interface Transport {
+  call<M extends Method>(request: Extract<ApiRequest, { method: M }>): Promise<ResultOf<M>>;
+  subscribe(request: SubscribeRequest, onMessage: (message: StreamMessage) => void): Promise<() => Promise<void>>;
+  pickDirectory(): Promise<string | null>;
+}
+export const tauriTransport: Transport; // invoke("api_call"), new Channel<StreamMessage>(), invoke("api_subscribe")
+export class ApiCallError extends Error { readonly error: ApiError }
+```
+
+An ESLint `no-restricted-imports` rule forbids `@tauri-apps/*` everywhere except `src/lib/bridge.ts`. Tests use `src/test/fakeTransport.ts`, which implements `Transport` from scripted responses and batches.
+
+#### 9.3 State management
+
+One external store, hand-written (`src/lib/appStore.ts`, about 150 lines), read with React's built-in `useSyncExternalStore` through `src/hooks/useAppStore.ts` with selectors.
+
+- **Justification:** the state has one writer (the stream plus snapshot loads) and many readers, which is exactly what `useSyncExternalStore` serves, with no dependency. Zustand would add a package for a few lines of glue; Redux Toolkit brings concepts this app does not need; React context re-renders every consumer on each batch. The reducer stays a pure function, tested without React.
+- **Shape:** `cursor`, `connection` (`connecting | catching_up | live | error`), `orchestrations: Map<id, OrchestrationSummary>`, `details: Map<id, { tasks, workerIds }>`, `workers: Map<id, WorkerView>`, `logs: Map<workerId, { entries, lastSeq, complete, loading }>`, `view` (`home | new | orchestration { id, workerId? }`). No router: a desktop window with four screens does not need URLs.
+- **Flow:** startup: `list_orchestrations`, then `subscribe({ from: cursor, entries: none })`. Opening an orchestration: `get_orchestration`, then subscribe again from the store cursor with `entries: orchestration`. Opening a worker panel: page `get_worker_log` from `after_seq = 0`; live entries then append.
+- **Applying a batch** (`applyBatch(state, batch)`): rows replace stored ones only when their `last_event_id` is newer (snapshots and stream can arrive in any order); entries with `id <= cursor` or `seq <= lastSeq` are dropped; a `seq` gap triggers a `get_worker_log` from `lastSeq`. Messages are queued and applied once per `requestAnimationFrame`, so React renders at most once per frame. Ticking elapsed times use `useNow(1000)` only on mounted cards of active workers.
+- The UI's state comes only from snapshots plus the stream, never from in-process shortcuts, so a remote transport changes nothing above `bridge.ts`.
+- New-orchestration form state is local (`useReducer` in the page), not global.
+
+#### 9.4 Screens and components
+
+| Screen / component | File(s) | States and behavior |
+| --- | --- | --- |
+| App shell | `App.tsx` (providers), `pages/AppShell.tsx` | Sidebar plus main area; a connection banner while `connecting`/`error` with retry |
+| Orchestrations list | `components/orchestrations/OrchestrationList.tsx` | Goal, state, total cost (estimate label while running), repository-missing badge; empty state = today's `HomePage`; loading skeleton; error with retry |
+| New orchestration | `pages/NewOrchestrationPage.tsx`, `components/new-orchestration/{SubtaskEditor,AllowlistEditor,RepositoryField,DirtyTreeDialog}.tsx` | Goal; repository (Browse button via `pickDirectory`, plus a text field, debounced `preflight_repository` showing root, `HEAD` and dirty count, or the refusal reason); subtasks add, edit, reorder (buttons and keyboard), remove; concurrency 1-8 (default 4); model (optional text); allowlist entries; bypass opt-in with a warning. Start enabled only when rules 1, 2 and 5 hold. Dirty tree: confirmation dialog listing the paths, then `create_orchestration` with `confirm_dirty`. Server field errors shown next to inputs. Submitting state; error toast for other failures. |
+| Orchestration view | `pages/OrchestrationPage.tsx`, `components/board/{OrchestrationHeader,Board,WorkerCard}.tsx` | Header: goal, base commit (short SHA plus base ref), state, totals with estimate label, allowlist (read-only, rule 9a), bypass warning, repository-missing notice. Board columns: Queued, Running (`starting` + `running`), Succeeded, Failed, Stopped (`cancelled` + `interrupted`) (open question 11). Card (rule 12): title, state, provider, model, elapsed, input/output tokens, cost (with "est." until final, rule 13), last step, denial count, bypass warning (rule 9). Loading and not-found states. |
+| Worker panel | `components/worker/{WorkerPanel,EventStream,EventRow,RawLines,ChangedFiles,DenialsList,FullEntryDialog}.tsx` | Side panel with tabs: Events (default), Raw, Changed files; worktree path and branch with a copy button (rule 18); denied commands (rule 20); hints (install, log in, may still be running); Cancel button while `queued`, `starting` or `running` (rule 17). Events: messages, commands with output, tool calls with results, file-change hints, stderr, parse warnings (rule 14); truncated entries show "Show full" (`get_log_entry`). Raw: original lines, lossy text with byte length, "Show full" (`get_raw_line`). Changed files: list with status after the worker ends, "available when the worker ends" before. Empty, loading and error states per tab. |
+| Primitives | `ui/{Button,Badge,Tabs,Dialog,TextField,Spinner}.tsx` | Created only as the first screen needs them |
+| Formatting | `lib/format.ts` | Tokens (compact), USD (4 decimals under $1), elapsed, short SHA, last step |
+| Form checks | `lib/validation.ts` | Mirror of 5.4 for instant feedback |
+
+**Virtualization:** `@tanstack/react-virtual` 3.14.26 (`--save-exact`) for the event stream and raw lines: headless (styling stays in CSS modules and tokens), dynamic row heights through `measureElement`, small. The list follows the tail while the user is at the bottom and stops following when they scroll up, with a "Jump to latest" button. Overscan 10 rows.
+
+**Tokens:** every new color, size and spacing (state colors for the seven states, card and panel sizes, monospace sizes for logs) goes in `src/styles/tokens.css` and `DESIGN_SYSTEM.md`, never inline. `DESIGN_SYSTEM.md` is still an empty template; filling it with the `design-system` skill before task 13 is open question 14.
+
+**Accessibility:** cards are buttons with an accessible name (title and state); the panel is a labeled region; tabs follow the ARIA tabs pattern; state is never shown by color alone (text label plus color).
+
+### 10. Security and privacy
+
+- Workers launch only through the adapter with the mandatory isolation flags; the existing test asserting them stays. `bypassPermissions` only when `bypass_permissions` is set on the orchestration, recorded in `permission_mode`, and shown on the orchestration and every card (rule 9).
+- The allowlist only adds `Bash(<prefix> *)` allow rules; entries cannot contain parentheses or control characters, so one entry cannot inject another rule. Commands outside it that need approval are denied, never prompted (rule 20, `--permission-prompts=none`).
+- No shell anywhere: process and git arguments are arrays; values use `--flag=value`.
+- Worktrees only under `<data>/worktrees`; Orquestra never writes to the user's working tree.
+- The database stores everything workers printed, which can include secrets read from files: data dir `0700` on Unix, nothing sent anywhere, no telemetry. No credentials stored.
+- Tauri: four app commands, each with an explicit permission; CSP unchanged; folder picking happens in Rust.
+
+### 11. Observability
+
+- `tracing` with spans carrying `orchestration_id` and `worker_id`. CLI: stderr (`RUST_LOG`-style filter via `ORQUESTRA_LOG`). Desktop: `<data>/logs/orquestra.log`, daily rotation, 7 files kept.
+- Logged at `warn`: a commit slower than 100 ms, a batch whose oldest message waited more than 250 ms before commit (the 300 ms floor at risk), subscription lag and re-catch-up, rejected state transitions, orphan handling at recovery.
+- Counters kept in memory (batches, entries, max commit time, max queue wait, lag events) are logged on shutdown and at `debug` every 60 s. No metrics backend or alerts: a local app has nobody to page.
+
+### 12. Remote readiness
+
+Decided 2026-11-07, built in its own phase after phase 2:
+
+- **Daemon:** `orquestra serve` (in `orquestra-cli`) runs the same `Orquestra` handle on a server (for example a VPS with Claude Code installed) and owns that host's SQLite, worktrees and worker processes. Workers keep running when the laptop disconnects.
+- **Transport:** the desktop app connects through an SSH tunnel using the user's SSH keys and config. The daemon listens only on a Unix socket (or `127.0.0.1`), never on a public port; SSH provides authentication and encryption.
+- **Catch-up:** on reconnect, the UI subscribes from its last cursor and receives everything after it, then live batches (5.3), which is the same path it uses locally today.
+
+What phase 1 does to keep that seam:
+
+| Seam | Phase 1 |
+| --- | --- |
+| One API | `ApiRequest` / `ApiResponse` / `SubscribeRequest` / `StreamMessage` are serde types: the wire messages of any future protocol, unchanged |
+| Thin transports | Tauri commands are a one-line pass-through; the CLI uses the same API |
+| Client state | Built only from cursor-stamped snapshots plus the catch-up stream |
+| Cursors | Global, monotonic, never reused (`AUTOINCREMENT`), safe to persist on a client |
+| Host-local values | Repository paths, `data_dir`, `worktrees_dir`, worktree paths and `repo_missing` are host values, labeled as such in `AppInfo.host` |
+
+Where the UI assumes the local filesystem today, and how that changes for a remote host:
+
+- **Repository picker:** `pick_directory` opens a native dialog on the desktop's own filesystem. Remote: replaced by a host-side `list_directories { path }` API method (or a typed path validated with `preflight_repository` on the host).
+- **Worktree path:** shown with a copy button only. "Open in editor or file manager" actions would be local-only; remote would need an `ssh` URL or an editor remote integration.
+- **Data dir:** displayed from `AppInfo.host`, never computed by the UI.
+- **`claude` and `git`:** must be installed and logged in on the host; `app_info.tools` reports it per host.
+
+Deliberately left out of phase 1: `orquestra serve`, any socket listener, the SSH tunnel management in the desktop app, connection profiles, reconnect logic, client-persisted cursors, the directory-listing API, and multi-client concurrency rules (two UIs on one daemon). The wire protocol choice is open question 1:
+
+| Option | Fit |
+| --- | --- |
+| JSON-RPC 2.0 over a Unix socket, forwarded with OpenSSH stream-local forwarding (`ssh -L local.sock:/run/orquestra.sock`) | Requests map to `ApiRequest` methods; subscriptions as server notifications; nothing listens on TCP at all |
+| WebSocket on `127.0.0.1`, forwarded with `ssh -L` | Familiar framing, browser-compatible if ever needed; needs a TCP port and a per-run token on shared servers |
+| JSON-RPC over the stdin/stdout of `ssh host orquestra attach`, a thin relay into the persistent daemon's Unix socket | The daemon still outlives the SSH session (the relay ends, the daemon does not); works with any SSH setup the user's `git` already uses (jump hosts, agents), and needs no forwarding feature that a server may disable (`AllowStreamLocalForwarding`) |
+
+Not decided here: the choice is tracked in `OPEN_QUESTIONS.md` ("Which wire protocol connects the desktop app to a remote daemon?"), whose current leaning is the `attach` relay. Either way the daemon listens only on a Unix socket, and the messages are the `api` types unchanged.
+
+### 13. Rollout
+
+- No feature flag: the app has no users and nothing to keep working. Each task in the implementation order is a self-contained, mergeable step; the UI keeps today's empty state until task 13 replaces it.
+- Revert: revert the task's commits. The database is new (schema v1); later schema changes follow 3.6 (backup before migrating, refuse newer schemas).
+- Requires the user's approval before merging, per the global instructions: the new `.cargo/config.toml`, the CI changes in tasks 2 and 3, and the ESLint rule change in task 12.
+
+## Alternatives considered
+
+| Decision | Chosen | Rejected and why |
+| --- | --- | --- |
+| UI stream transport | Tauri `Channel` per subscription | Tauri events: documented as not for high throughput or low latency, may process out of order; the cursor protocol needs ordered delivery |
+| Tauri command surface | One `api_call` dispatching `ApiRequest`, plus subscribe, unsubscribe and the picker | One Tauri command per method: finer capability grain, but every method duplicated in `src-tauri` and in `bridge.ts`, and a second, different client path for remote. The UI needs every API method anyway, so per-method permissions would grant the same set. |
+| Log tables | One `events` table for agent events and runner records, one per-worker `seq` | Separate lifecycle table: in-order panel reads would need a merge by timestamp, which is ambiguous at millisecond resolution |
+| Who assigns sequence numbers | The writer thread | The runner with an atomic counter: the orchestrator also writes entries (cancel), so allocation and send must be atomic across tasks, which needs a lock held across an `await` |
+| Publish point | After commit | Before commit (lower latency by a few ms): the UI could show an entry that a crash then loses, breaking "stored before shown" and replay fidelity |
+| Writer batching | 16 ms window from the first message, cut short by acks | One transaction per line: too slow for 8 streams; natural batching (whatever queued during the last commit): unpredictable UI rate and no bound on the wait under load |
+| Git | git CLI | `git2`, `gix` (section 6.1) |
+| Live denial signal | `tool_result_meta[].permission_decision.decision == "reject"` | `system`/`permission_denied` line: also present in the fixture but undocumented in the contracts doc and carries no input; using both would double count |
+| Allowlist in `LaunchRequest` | Provider-neutral command prefixes; the adapter renders `Bash(<prefix> *)` | Raw Claude permission rules: leaks Claude syntax into the orchestrator and the UI, and Codex (phase 2) has no such syntax |
+| IDs | UUID v4, short id = first 8 hex | UUID v7: its leading hex digits are a timestamp, so short ids of orchestrations created close together would collide |
+| Fake agent | Dedicated Rust binary crate, scenario sent as the brief on stdin | Shell script: Unix only, harder to make honor signals and long lines precisely. Bin target inside `orquestra-core`: pulls test-only dependencies (signal handling) into the core crate. A test-only `AgentAdapter`: would not exercise `ClaudeCodeAdapter::launch_spec` and the real flags. |
+| Fake agent configuration | JSON scenario on stdin | Environment variables: tests run in parallel in one process and `set_var` is `unsafe` in edition 2024 (`unsafe` is forbidden) |
+| Frontend state | Hand-written store plus `useSyncExternalStore` | Zustand, Redux Toolkit, React context (9.3) |
+| Virtualization | `@tanstack/react-virtual` | `react-virtuoso`: built-in tail following, but heavier and opinionated about markup; hand-rolled: variable row heights and measurement are the hard part |
+| Live cost | Built-in price table, estimate labeled | No live cost until the result: contradicts rule 13 |
+| CLI orchestration file | JSON of `NewOrchestration` | TOML: nicer multi-line briefs but a second format to keep in sync with the API |
+| Desktop E2E | Not in phase 1; core and CLI end-to-end tests with the fake agent, Vitest, Xvfb visual check | WebDriver now (`tauri-driver` on Linux and Windows only, not macOS): UI still changing fast; the behavior it would check is already covered headlessly. Revisit after task 16 (Testing). |
+
+## Trade-offs
+
+- **Single `api_call` command:** gains one contract for local and remote and no duplicated wrappers; gives up per-method Tauri permissions (acceptable: the UI is the API's only local client and needs all of it).
+- **Writer as sequencer and publish-after-commit:** gains strict ordering, atomic raw line plus events, and "the UI shows only stored data"; costs up to 16 ms of added latency and one thread that every write passes through (far from its limit at 8 workers).
+- **git CLI:** gains exact git semantics and no C build; costs a process per call and parsing of porcelain output.
+- **Interrupted, not resumed:** safe and simple (nothing spends money on its own after a restart); the user must start a new orchestration to rerun until phase 3.
+- **Orphan cleanup only verified on Linux:** a crashed app on macOS or Windows may leave a worker running; the panel says so instead of guessing.
+- **Truncating in views at 16 KiB:** keeps IPC and rendering fast; full content is one request away.
+- **Price table:** live cost needs maintenance and can drift; the final cost always comes from the provider.
+- **One process per data dir:** the desktop and a headless `orquestra run` cannot share a data dir at the same time; the CLI can use its own `--data-dir`.
+
+## Testing
+
+Fixtures stay real recordings (`crates/orquestra-core/tests/fixtures/claude_code/`). Process-level tests use the fake agent, never the real CLI.
+
+### Fake agent (`crates/orquestra-fake-agent`)
+
+A binary that `ClaudeCodeAdapter::with_program(<path>)` launches instead of `claude`. It accepts the real Claude Code arguments, reads stdin to EOF and parses it as a JSON scenario:
+
+```json
+{ "fixture": "/abs/path/permission_denied.jsonl", "delay_ms": 5,
+  "stdout_before": ["not json", "<bytes:ff fe>"], "huge_line_bytes": 0,
+  "stderr": ["warning: something"], "write_files": [{ "path": "out.txt", "content": "x" }],
+  "commit": false, "hang": false, "ignore_term": false, "spawn_background_child": false,
+  "echo_invocation": true, "exit_code": 0 }
+```
+
+- Replays the fixture lines to stdout (with `delay_ms` between them), optionally after extra raw lines (non-JSON, invalid UTF-8, a huge line).
+- `write_files` writes into its cwd without any stream event (a shell write); `commit` runs `git add -A && git commit` in its cwd.
+- `hang` sleeps until killed; `ignore_term` ignores `SIGTERM` (through `signal-hook`, safe API) to test the forced kill; `spawn_background_child` leaves a child holding stdout open to test pipe draining and group kill.
+- `echo_invocation` prints one stderr line `fake-agent-invocation {"args":[...],"stdin_bytes":N}` so tests assert the flags and the allowlist.
+- A brief that is not a JSON scenario exits 2 with a message on stderr.
+
+Test helper `crates/orquestra-core/tests/support/fake_agent.rs` (shared by core unit tests, core integration tests and CLI tests, which include it with `#[path = ...]`): builds the binary once per test process (`OnceLock`, `$CARGO build -p orquestra-fake-agent --locked --message-format=json`) and returns the `executable` path from cargo's output, so `cargo test -p orquestra-core` works on its own and target-dir overrides are respected. Also: `temp_repo()` (git init, one commit, temp data dir) and `wait_for(predicate, timeout)` over a subscription.
+
+### Per module
+
+| Module | Tests (cases) |
+| --- | --- |
+| `adapter/claude_code.rs` (unit + `tests/claude_code_adapter.rs`) | Allowlist rendered as one `--allowedTools=Bash(<p> *)` per entry, after the existing flags; invalid entries (empty, parentheses, control chars, duplicates) rejected; isolation flags unchanged; `permission_denied.jsonl` gives one `PermissionDenied` with the python command and one `permission_denials` entry; other fixtures give none; `RunResult` without `permission_denials` in old JSON still deserializes |
+| `event.rs` | Serde round trip of every variant; `PermissionDenied` JSON shape (`kind: "permission_denied"`) |
+| `slug.rs` | ASCII, punctuation runs, non-ASCII only gives `task`, 48-character cut, collisions `-2`, `-3` in order |
+| `state.rs` | Full transition table (allowed and rejected); `classify_exit` table of 4.4 |
+| `live.rs` | Latest usage per `message_id` summed (the `write_edit.jsonl` sequence); last step for message, command, tool call; 200-character cut; denials appended |
+| `pricing.rs` | Known model gives an estimate; unknown model gives `None` |
+| `git.rs` (temp repos, real git) | Not a repo, bare, no commits refused; root from a subdirectory; dirty: modified, staged, untracked, rename with `-z`; clean; `add_worktree` creates the branch at the base commit outside the repo; existing branch and existing path refused with nothing overwritten; `changed_files` with a commit on the branch, staged, unstaged, untracked, deleted, a file written without any event; paths with spaces and non-ASCII |
+| `store` (unit, temp dir) | Migrations `validate()`; fresh open has `user_version = 1`; newer version refused with `SchemaTooNew`; backup file created before migrating a non-empty database; lock: a second open fails with `AlreadyRunning`; writer: raw line and its events commit together, raw line first, `raw_line_seq` set; `seq` per worker gapless and ordered across runner and orchestrator writes; `id` strictly increasing; batches cut by the window, the cap and acks; invalid transition rejected; every row change sets `last_event_id`; invalid UTF-8 line stored byte-exact |
+| `runner` (unit, fake agent) | Success from `bash_tool.jsonl`; brief arrives on stdin; flags and allowlist in the invocation; non-zero exit; result error (`model_error.jsonl`); no result; program not found gives `cli_not_found` and `install_cli`; non-JSON and invalid UTF-8 lines give `parse_error` and the worker still succeeds; a 10 MiB line is stored in full; stderr lines recorded; cancel: `SIGTERM` honored gives `cancelled`; `ignore_term` killed after `kill_grace` (shortened); external `SIGKILL` gives `failed(killed_by_signal)`; background child: run still ends, child killed; final totals replace estimates |
+| `orchestrator` (unit, fake agent) | Concurrency 2 with 5 hanging workers: never more than 2 running, start order = position; cancel queued: never spawned (no `spawned` entry); repository deleted while running: running workers `failed(repo_missing)`; base commit fixed even when the repository gets a new commit mid-run; recovery: rows left `running`/`queued` become `interrupted` with earlier entries unchanged; shutdown marks active workers `interrupted` |
+| `api` (integration, `tests/api_*.rs`, public API only) | Validation table of 5.4 with field errors; dirty without confirmation refused, with confirmation accepted and `dirty_at_start` stored; every `ApiRequest` gets the `ApiResponse` with the same method tag; subscription: catch-up from 0 equals the stored log, then live batches, no duplicates or gaps across the switch; subscribe from a mid cursor; forced lag (tiny broadcast capacity in a test config) recovers without gaps; `entries` scopes filter entries but not summaries; truncation at 16 KiB with `get_log_entry` full; `cancel_worker` on a final worker gives `conflict` |
+| ts-rs | `cargo test -p orquestra-core export_bindings` writes `src/bindings/`; CI fails when the committed files differ (Verification) |
+| CLI (`crates/orquestra-cli/tests/run.rs`, real binary, fake agent, temp repo and data dir) | `run` with two tasks succeeds, exit 0, branches `orquestra/<short>/<slug>` exist, worktrees under the data dir, user's `HEAD`, branch, index and `git status` unchanged; a failing task gives exit 1; invalid file gives exit 2 with field errors; `--json` lines parse as `StreamMessage`; `list`, `show`, `log --raw` after the run; restart scenario: `run` killed with `SIGKILL` mid-run (fake agent `hang`), then `show` reports `interrupted` and the earlier entries |
+| Tauri shell (`src-tauri`, unit) | Data dir resolution order (env override, then the Tauri path); subscription registry replaces per window label. The commands themselves are one-line pass-throughs covered by the API tests. |
+| Frontend: `lib/appStore.ts` | `applyBatch`: upsert by newer `last_event_id`, stale rows ignored, duplicate and old entries dropped, `seq` gap triggers a refetch, totals; bootstrap order (list, then subscribe from its cursor); focus change resubscribes from the store cursor |
+| Frontend: `lib/validation.ts`, `lib/format.ts` | Rules 1, 5, 8, 9a mirrored; token, USD, elapsed, short SHA formats |
+| Frontend: components (Vitest + Testing Library, `fakeTransport`) | `NewOrchestrationPage`: Start disabled until goal, valid repository and valid subtasks; duplicate title error; reorder; repository refusal message; dirty dialog then create with `confirm_dirty`; server field errors shown. `WorkerCard`: all rule 12 fields, "est." until final, bypass warning, denial count. `Board`: grouping. `WorkerPanel`: tabs, Cancel only while active, path and branch, hints, denied commands, changed files after end. `EventStream`: renders each entry kind, "Show full" fetches the entry; virtualization renders a window of rows (element sizes mocked in jsdom). `OrchestrationList`: empty, loading, error, items. |
+| Frontend: bridge | No module except `bridge.ts` imports `@tauri-apps/*` (ESLint rule); `npm run typecheck` checks `ResultOf<M>` against the generated unions |
+
+### Business rule coverage
+
+| Rule | Tests |
+| --- | --- |
+| 1 | api validation (goal, repo, tasks); `NewOrchestrationPage` Start disabled |
+| 2 | git: not a repo, bare, no commits; api repo error codes; form refusal message |
+| 3 | orchestrator: base commit fixed despite a new commit; git: worktree at base; CLI `show` base commit |
+| 4 | git dirty cases; api dirty without/with confirmation; dirty dialog component |
+| 5 | api title/brief validation and duplicates; slug collisions; runner: brief on stdin |
+| 6 | git branch naming; CLI: user's branch, index and working tree unchanged |
+| 7 | git: worktree outside the repo; CLI: worktrees under the data dir |
+| 8 | orchestrator concurrency and order; api concurrency bounds |
+| 9 | adapter isolation flags; api `permission_mode`; `WorkerCard` and header bypass warning |
+| 9a | adapter allowlist rendering and validation; api allowlist validation; header shows a read-only list; no API method mutates it |
+| 10 | state transition table; store rejects invalid transitions |
+| 11 | `classify_exit` table; runner exit, result error, no result, not found |
+| 12 | `WorkerView` mapping (api); `WorkerCard` |
+| 13 | live usage per message id; runner final totals replace estimates; store and list totals; "est." label |
+| 14 | store log order; `EventStream` entry kinds; raw tab |
+| 15 | store raw line before events; runner parse errors do not stop the worker; long line stored in full |
+| 16 | git `changed_files` cases including shell writes; runner records `changed_files`; panel tab |
+| 17 | runner cancel with `SIGTERM` and forced kill; orchestrator cancel queued never spawns |
+| 18 | CLI: worktrees and branches remain after success and failure; panel shows the path |
+| 19 | orchestrator recovery; CLI kill and restart scenario |
+| 20 | adapter `PermissionDenied` and `permission_denials`; runner denials on the row; `WorkerCard` count and panel list |
+
+Edge cases: `claude` missing (runner not found, hint), repository without commits (git, api), dirty tree (rule 4 tests), same slug (slug), branch or path exists (git, runner), provider budget (`result_error` classification with the provider's message), long lines (runner, api truncation), killed from outside (runner), non-JSON stdout (runner), repository deleted (orchestrator).
+
+### Desktop UI checks
+
+- Vitest for components and the store (above).
+- Visual check in the real WebView with Xvfb, as in `src/CLAUDE.md`, light and dark (`GTK_THEME=Adwaita:dark`), with `ORQUESTRA_DATA_DIR` pointing at a data dir prepared by `orquestra run` with the fake agent (succeeded, failed, cancelled, interrupted workers, denials, long lines), so every state is reproducible without spending tokens.
+- WebDriver end-to-end tests are not added in phase 1; revisit once the screens are stable, starting in `test/e2e/` with `tauri-driver` on Linux.
+
+## Implementation order
+
+Each task is one PR, reviewable on its own, with `cargo fmt`, clippy and tests green.
+
+1. **Core types: allowlist and permission denials.** Stack: backend-rust. Files: `crates/orquestra-core/src/{event.rs,adapter/mod.rs,adapter/claude_code.rs}`, `tests/claude_code_adapter.rs`, `docs/concepts/agent-cli-contracts.md`. Depends on: none. Done when: `PermissionDenied`, `RunResult::permission_denials` and `LaunchRequest::allowed_commands` exist with tests, including `allowlist_two_rules.jsonl` (two accepted commands, one denial). The multi-rule form and the `system`/`permission_denied` line are already verified and documented (2026-11-07).
+2. **ts-rs export and CI check.** Stack: backend-rust. Files: core `Cargo.toml`, derives on `event.rs` and `adapter/mod.rs`, `.cargo/config.toml`, `src/bindings/`, `eslint.config.js` (ignore bindings), `.github/workflows/core.yml` (check step, `src/bindings/**` in paths). Depends on: 1. Done when: `cargo test -p orquestra-core export_bindings` regenerates identical files; `u64` fields are `number`; CI fails on a stale binding.
+3. **Fake agent crate and test support.** Stack: backend-rust. Files: `crates/orquestra-fake-agent/`, root `Cargo.toml` (member and default member), `crates/orquestra-core/tests/support/`, `.github/workflows/core.yml` (test the new crate). Depends on: 1. Done when: every scenario option works, covered by the crate's own tests; the helper builds and locates the binary from a clean target dir.
+4. **Store.** Stack: backend-rust. Files: `src/store/{mod.rs,writer.rs,read.rs,migrations/0001_initial.sql}`, data dir and lock. Depends on: 1. Done when: store tests in Testing pass, including batching, sequencing, lock, schema checks and backup.
+5. **Git module.** Stack: backend-rust. Files: `src/git.rs`, `src/slug.rs`. Depends on: none. Done when: git and slug tests pass on temp repositories.
+6. **Decided 2026-11-07, as recommended.** **Runner and live state.** Stack: backend-rust. Files: `src/{runner.rs,live.rs,pricing.rs,state.rs}`. Depends on: 3, 4, 5. Done when: runner tests pass, including cancellation, forced kill, background child and parse warnings; Windows job-object behavior noted (open question 5).
+7. **Decided 2026-11-07, as recommended.** **Orchestrator.** Stack: backend-rust. Files: `src/orchestrator.rs`. Depends on: 6. Done when: concurrency order, queued cancel, repository watcher, recovery and shutdown tests pass.
+8. **Decided 2026-11-07, as recommended.** **Core API and subscription.** Stack: backend-rust. Files: `src/api/{mod.rs,types.rs,dispatch.rs,subscription.rs}`, `src/lib.rs` visibility, `tests/api_*.rs`, regenerated `src/bindings/`. Depends on: 2, 7. Done when: api tests pass, internals are `pub(crate)`, bindings regenerated and committed.
+9. **Decided 2026-11-07, as recommended.** **Headless CLI.** Stack: backend-rust. Files: `crates/orquestra-cli/src/main.rs` (split into `src/commands/` as it grows), `crates/orquestra-cli/tests/run.rs`. Depends on: 8. Done when: CLI tests pass, including the kill and restart scenario.
+10. **Decided 2026-11-07, as recommended.** **Real-run check and fixtures.** Stack: backend-rust. Files: new fixture in `tests/fixtures/claude_code/` (not logged in), `docs/concepts/agent-cli-contracts.md`, `pricing.rs` values. Depends on: 9. Done when: the headless scenario in Verification passes with real Claude Code; open questions 3 and 4 answered in the docs.
+11. **Decided 2026-11-07, as recommended.** **Tauri transport.** Stack: backend-rust. Files: `src-tauri/{Cargo.toml,build.rs,capabilities/default.json,src/lib.rs,src/commands.rs,src/subscriptions.rs}`. Depends on: 8. Done when: `cargo clippy -p orquestra-desktop` is clean; the app starts, opens the database in the data dir, refuses a second instance with a clear dialog, and shuts workers down on exit.
+12. **Frontend bridge and store.** Stack: frontend-react. Files: `src/lib/{bridge.ts,appStore.ts,validation.ts,format.ts}`, `src/hooks/useAppStore.ts`, `src/test/fakeTransport.ts`, `eslint.config.js` (restricted imports), `package.json` (`@tanstack/react-virtual` exact). Depends on: 8 (bindings), 11. Done when: store, validation and format tests pass; lint, typecheck and tests green.
+13. **Decided 2026-11-07, as recommended.** **App shell and orchestrations list.** Stack: frontend-react. Files: `src/App.tsx`, `src/pages/AppShell.tsx`, `src/components/orchestrations/`, `src/ui/`, `src/styles/tokens.css`, `DESIGN_SYSTEM.md`. Depends on: 12. Done when: empty, loading, error and populated list render in Vitest and in the Xvfb check.
+14. **New orchestration screen.** Stack: frontend-react. Files: `src/pages/NewOrchestrationPage.tsx`, `src/components/new-orchestration/`. Depends on: 13. Done when: component tests pass; an orchestration started from the form runs with the fake agent in the desktop app.
+15. **Orchestration view and board.** Stack: frontend-react. Files: `src/pages/OrchestrationPage.tsx`, `src/components/board/`. Depends on: 13. Done when: component tests pass; cards update live with eight fake workers without visible lag.
+16. **Worker panel.** Stack: frontend-react. Files: `src/components/worker/`. Depends on: 15. Done when: component tests pass; event stream, raw lines, changed files, denials, hints and cancel work against the fake agent; tail following and "Show full" work on a long run.
+17. **End-to-end check and docs.** Stack: frontend-react. Files: `docs/concepts/architecture.md` (mark built parts, `LogEntry` instead of `LoggedEvent`), `PRD.md` phase table (spec link), `TASKS.md`, `README.md` (worktree cleanup, limitations), bugs found in `docs/backlog/`. Depends on: 10, 16. Done when: the full Verification passes, including the manual desktop scenario.
+
+## Verification
+
+Commands (all green):
+
+```
+cargo fmt --all --check
+cargo clippy -p orquestra-core -p orquestra-cli -p orquestra-fake-agent --all-targets --locked -- -D warnings
+cargo test -p orquestra-core -p orquestra-cli -p orquestra-fake-agent --locked
+rm -rf src/bindings && cargo test -p orquestra-core export_bindings --locked \
+  && git diff --exit-code -- src/bindings && test -z "$(git status --porcelain -- src/bindings)"
+npm run lint && npm run typecheck && npm test && npm run build
+cargo clippy -p orquestra-desktop --all-targets --locked -- -D warnings
+```
+
+Headless scenario with real Claude Code (task 10, costs a few cents with `haiku`):
+
+1. Throwaway repository outside the project: `git init /tmp/orq-demo && cd /tmp/orq-demo && echo "# demo" > README.md && git add . && git commit -m init`.
+2. `orchestration.json`: goal, `repo_path: "/tmp/orq-demo"`, `concurrency: 2`, `model: "haiku"`, `allowed_commands: ["node -e"]`, three tasks: one writes a file with the `Write` tool, one creates a file through a shell redirect, one runs `node -e "console.log(7)"` and then `python3 -c "print(42)"`.
+3. `cargo run -p orquestra-cli -- run orchestration.json --data-dir /tmp/orq-data`: exit 0; at most two workers running at once; the third task shows one denial (`python3 -c ...`) and still succeeds; every worker's changed files include its file, including the shell-written one; final cost and tokens printed per worker and in total.
+4. `git -C /tmp/orq-demo status` clean, current branch unchanged; `git -C /tmp/orq-demo branch --list 'orquestra/*'` shows three branches; worktrees under `/tmp/orq-data/worktrees/<short id>/`.
+5. `orquestra show <id> --data-dir /tmp/orq-data` and `orquestra log <worker id> --raw` match what was printed live.
+6. Cancel: a task with a long brief, Ctrl-C during the run: workers end `interrupted`, `show` lists them after the restart.
+7. Missing CLI: `--claude-program /nonexistent`: worker `failed(cli_not_found)` with the install hint.
+
+Manual desktop scenario (X11 forwarding over SSH, or Xvfb with screenshots), on a real repository with real Claude Code:
+
+1. `npm run tauri dev`; the list shows the empty state, or the headless run from above when sharing its data dir.
+2. New orchestration: pick the repository with Browse; a dirty repository shows the warning and requires confirmation; an empty goal, a duplicate title or a non-git folder keeps Start disabled with the reason visible.
+3. Start four subtasks with concurrency 2: cards move Queued, Running, then Succeeded or Failed; tokens and cost show "est." while running and change to final values at the end; the header total equals the sum of the cards.
+4. Open a running worker: events stream live within a fraction of a second, the list follows the tail, raw lines match, a long tool output shows "Show full".
+5. Cancel a running worker: it reaches `cancelled` within 5 s; cancel a queued one: it never starts.
+6. A denied command shows the count on the card and the command in the panel.
+7. Quit the app while a worker runs: a confirmation names the running workers; cancel keeps the app open, confirm quits. Start it again: the worker is `interrupted` and its earlier events are shown as they were.
+8. Bypass opt-in: the warning shows on the orchestration and every card.
+9. Check both themes and an eight-worker run for layout problems and lag, as `src/CLAUDE.md` describes.
+
+## Open questions
+
+1. **Remote wire protocol** (non-blocking, decide in the remote phase): tracked in `OPEN_QUESTIONS.md`; options in section 12.
+2. **Multiple `--allowedTools` rules:** resolved 2026-11-07. Repeated `--allowedTools=<rule>` arguments work, and the ` *` wildcard matches the bare command (fixture `allowlist_two_rules.jsonl`).
+3. **Price table for live cost estimates** (task 10): which models and prices, taken from the official pricing page, and how they are updated. Recommendation: a small table of current Claude models in `pricing.rs`, with unknown models showing "-" until the final cost.
+4. **"Not logged in" output** (task 10): record a fixture (for example with an empty `CLAUDE_CONFIG_DIR`) to see whether the CLI prints an `init` line, a result error or only stderr, and make the `log_in` hint precise.
+5. **Windows and macOS process handling**: no graceful terminate on Windows (the job object kill is immediate), and orphan verification after a crash exists only on Linux. Recommendation: accept for phase 1 (development and CI are Linux) and revisit when Windows and macOS builds are tested.
+6. **Repository hooks during `git worktree add`** (product): let the repository's `post-checkout` hook run, as it would for the user, or disable hooks for worktree creation. Recommendation: let them run, and record their failure as a worktree error.
+7. **Untracked files and rule 4** (product): do untracked (not ignored) files make the working tree dirty? Recommendation: yes, they are also missing from the base commit.
+8. **Queued workers after a restart** (product): rule 19 names running workers; this design also marks queued ones `interrupted` instead of starting them on the next launch. Recommendation: interrupted, so nothing spends money on its own.
+9. **Closing the app while workers run** (product): close immediately (workers stop and become `interrupted`) or ask for confirmation first. Recommendation: confirmation dialog naming the number of running workers.
+10. **Persisted drafts** (product): the plan lists a "draft" state; this design keeps drafts only in the form until Start. Recommendation: no persisted drafts in phase 1.
+11. **Board grouping** (product): five columns (Queued, Running, Succeeded, Failed, Stopped) for seven states. Recommendation: as proposed.
+12. **Minimum git version**: the commands used need a reasonably recent git; the exact floor is not verified. Recommendation: test on the oldest git shipped by the supported Linux distributions and macOS, then refuse older versions in `app_info` with a clear message.
+13. **Submodules** (product): worktrees do not initialize submodules. Recommendation: document it as a phase 1 limitation; consider `git submodule update --init` per worktree later.
+14. **Design system before UI work**: `DESIGN_SYSTEM.md` is an empty template and `tokens.css` is provisional (`TASKS.md`). Recommendation: fill it with the `design-system` skill before task 13.
+15. **Capability identifiers for app commands** (verify in task 11): the exact identifier format that `AppManifest::commands` generates for use in `capabilities/default.json` (`allow-api-call` is assumed).
+16. **`Channel::send` after a webview reload** (verify in task 11): whether sending to a channel whose page has reloaded returns an error. The per-window subscription replacement covers either case, but forwarding tasks should end promptly.

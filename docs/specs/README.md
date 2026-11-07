@@ -13,3 +13,4 @@ Specs written before implementing a non-trivial feature or change, one file per 
 
 | Spec | Status |
 | --- | --- |
+| [Phase 1 - Workers with hand-written subtasks: technical design](2026-11-07-phase-1-workers-design.md) | Approved |

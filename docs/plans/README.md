@@ -13,4 +13,4 @@ Plans written before starting non-trivial work, one file per plan. A plan descri
 
 | Plan | Status |
 | --- | --- |
-| [Phase 1 - Workers with hand-written subtasks](2026-11-07-phase-1-workers-plan.md) | Draft |
+| [Phase 1 - Workers with hand-written subtasks](2026-11-07-phase-1-workers-plan.md) | Approved |

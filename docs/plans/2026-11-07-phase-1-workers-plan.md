@@ -1,8 +1,8 @@
 # Phase 1 - Workers with hand-written subtasks
 
 - **Date:** 2026-11-07
-- **Status:** Draft
-- **Related spec:** not written yet (`docs/specs/2026-11-07-phase-1-workers-design.md` once written)
+- **Status:** Approved (2026-11-07)
+- **Related spec:** [`docs/specs/2026-11-07-phase-1-workers-design.md`](../specs/2026-11-07-phase-1-workers-design.md)
 
 ## Goal
 
@@ -11,6 +11,18 @@ The user writes the subtasks of a goal by hand, Orquestra runs each one as a Cla
 ## Context
 
 Phase 1 of `PRD.md` (requirements O1-O5 and O16). It deliberately has no leader: it solves the hard parts first (launching CLIs, reading their streams, isolating worktrees, showing it all live), so the phase 2 leader becomes just another client of the orchestrator. It builds on the scaffold from 2026-11-07: the Claude Code adapter (`crates/orquestra-core/src/adapter/claude_code.rs`), tested on recorded streams, and the verified CLI contract (`docs/concepts/agent-cli-contracts.md`).
+
+**Addendum 2026-11-07 (after approval):** remote mode was decided for a later phase (PRD O18: the core as a daemon on the user's server, reached over SSH). Phase 1 therefore also lays the transport-independent core API (PRD O17): the UI talks to the core only through commands and an event stream that resumes from a sequence number. This changes no screen or business rule in this plan; the technical detail is in the spec.
+
+**Addendum 2026-11-07 (spec review):** decisions that refine the rules below, recorded in `OPEN_QUESTIONS.md` ("Phase 1 product details left open by the spec"):
+
+- Rule 4: untracked, non-ignored files make the working tree dirty.
+- Rule 19: queued workers also become `interrupted` after a restart; nothing starts on its own.
+- Closing the app while workers run asks for confirmation, naming how many are running; confirming stops them as `interrupted`.
+- The "draft" orchestration state is not persisted: a new orchestration exists only in the form until Start.
+- The board shows five columns: Queued, Running, Succeeded, Failed, Stopped (cancelled and interrupted).
+- The repository's hooks run when a worktree is created; a failing hook fails the worker with the hook's output.
+- Submodules are not initialized in worktrees (known limitation).
 
 ## Scope
 
@@ -21,7 +33,7 @@ Phase 1 of `PRD.md` (requirements O1-O5 and O16). It deliberately has no leader:
 - Board of worker cards and a worker panel with the live event stream.
 - Persist orchestrations, workers, raw lines and canonical events locally, and show them again after a restart.
 - Cancel a running worker.
-- Per-orchestration command allowlist for workers (pending the decision in `OPEN_QUESTIONS.md`).
+- Per-orchestration command allowlist for workers (decided 2026-11-07, see `OPEN_QUESTIONS.md`).
 
 **Out of scope:** the leader and plans (phase 2), the graph (phase 2), Codex (phase 2), diff review and merge (phase 3), pause/reassign/rerun (phase 3), budgets with automatic stop (phase 3), timeline and replay (phase 3), playbooks (phase 3; phase 1 uses built-in defaults), resuming interrupted workers (phase 3).
 
@@ -36,6 +48,7 @@ Phase 1 of `PRD.md` (requirements O1-O5 and O16). It deliberately has no leader:
 7. Worktrees live outside the repository's working tree, in Orquestra's data directory, one folder per worker.
 8. At most N workers run at once; N defaults to 4 and can be set from 1 to 8 per orchestration. Subtasks beyond the limit wait in the order they were written.
 9. Workers launch with the isolation flags in `CONSTRAINTS.md` and permission mode `acceptEdits`. `bypassPermissions` is available only through an explicit per-orchestration opt-in, shown with a warning on the orchestration and on every card.
+9a. Each orchestration has a command allowlist: a list of command patterns (for example `npm test`, `cargo test`) that every worker of that orchestration may run. It starts empty and is set when the orchestration is created. Read-only commands such as `git status` and `ls` need no entry. The allowlist is shown on the orchestration and cannot change while workers run.
 10. A worker is in exactly one state: `queued`, `starting`, `running`, `succeeded`, `failed`, `cancelled` or `interrupted`.
 11. A worker is `succeeded` when its process exits with code 0 and its final result is not an error. It is `failed` when the process exits non-zero, the result is an error, the process ends without a result, or it cannot be started (for example `claude` is not installed).
 12. Each card shows: subtask title, state, provider, model, elapsed time, input and output tokens, cost in USD and the last step (latest message, command or tool call).
@@ -46,7 +59,7 @@ Phase 1 of `PRD.md` (requirements O1-O5 and O16). It deliberately has no leader:
 17. Cancelling a worker stops its process (gracefully first, forcibly after 5 seconds) and marks it `cancelled`. A queued worker that is cancelled never starts.
 18. Worktrees and branches are kept after a worker ends, whatever its state, and the panel shows their path. Cleanup is manual in phase 1.
 19. If the app closes or crashes while workers run, those workers are `interrupted` when the app starts again, and everything recorded before is shown as it was.
-20. Commands that the worker is not allowed to run are denied, never prompted. The number of denials and the denied commands are shown on the card and in the panel.
+20. Commands outside the allowlist that would need approval are denied, never prompted, and the worker continues. The number of denials and the denied commands are shown on the card and in the panel, so the user can add them to the allowlist of a next run.
 
 ## Edge cases
 
@@ -74,11 +87,11 @@ States per orchestration: draft, running (at least one worker queued, starting o
 
 ## Risks & mitigations
 
-- **Workers cannot run tests or builds** because commands are denied: per-orchestration allowlist (open question in `OPEN_QUESTIONS.md`).
+- **Workers cannot run tests or builds** because commands are denied: per-orchestration allowlist (rule 9a), with denials visible so the list can be fixed for the next run.
 - **Claude Code stream format changes:** raw lines stored, adapter tested on recorded fixtures, parse failures visible instead of silent.
 - **Too many events for the UI with 8 workers:** batching about every 16 ms, and virtualized lists in the panel.
 - **Worktrees fill the disk:** paths always visible; automatic cleanup is a phase 3 decision.
 
 ## Open questions
 
-Blocking this phase (tracked in `OPEN_QUESTIONS.md`): how workers get approval for commands, how Rust event types reach TypeScript, and which SQLite library to use.
+None blocking. The three that blocked this phase (command approval, Rust-to-TypeScript types, SQLite library) were resolved on 2026-11-07; see `OPEN_QUESTIONS.md`, Resolved.
