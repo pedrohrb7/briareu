@@ -1,0 +1,77 @@
+# Agent CLI contracts
+
+What Orquestra relies on from each agent CLI, verified by running it or against its current docs. Re-verify after CLI upgrades: adapters break silently when these change.
+
+Last verified: 2026-11-07.
+
+## Claude Code
+
+Verified locally with Claude Code 2.1.319, plus the [CLI reference](https://code.claude.com/docs/en/cli-reference) and [headless docs](https://code.claude.com/docs/en/headless).
+
+### Launch
+
+```
+claude --print --output-format=stream-json --verbose \
+  --setting-sources=project --strict-mcp-config --permission-prompts=none \
+  --tools=Read,Edit,Write,Glob,Grep,Bash --permission-mode=acceptEdits \
+  [--model=<m>] [--max-budget-usd=<x>] [--resume=<session>] [--mcp-config=<file>]
+```
+
+The brief is written to stdin, then stdin is closed (verified: `printf 'brief' | claude -p ...` works). Values always use the `--flag=value` form (verified to work for every flag above), so a value that starts with `-` cannot be read as another flag.
+
+| Flag | Why |
+| --- | --- |
+| `--output-format stream-json --verbose` | One JSON object per line, including tool calls |
+| `--setting-sources project` | Without it, the user's global settings apply. Verified: a SessionStart hook from `~/.claude` ran inside the worker |
+| `--strict-mcp-config` | Ignore the user's MCP servers; only `--mcp-config` ones load |
+| `--tools <list>` | Without it, workers also get `Task`, `Workflow`, `SendMessage`, `EnterWorktree`, `CronCreate` and other tools that act outside the orchestrator (verified in the `init` line) |
+| `--permission-mode` | Since v2.1.302, `-p` starts in Manual mode when nothing sets a mode |
+| `--permission-prompts none` | Nothing answers prompts yet, so they are denied instead of blocking; denials are listed in the result's `permission_denials` |
+| `--max-budget-usd` | Provider-side spend cap per run (client-side estimate; can overshoot slightly; print mode only) |
+| `--resume <id>` | Continue a session, for "request changes" and restarts |
+| `--mcp-config` | Connects the leader to Orquestra's MCP server |
+
+Also available and relevant later: `--permission-prompt-tool` (route permission prompts to an MCP tool), `--json-schema` (structured final output), `--input-format stream-json` (multi-turn over stdin), `--include-partial-messages`, `--fork-session`, `-w/--worktree`, and `claude agents --json` (lists sessions, useful for importing outside sessions).
+
+**Do not use `--bare`:** it skips OAuth and keychain, so subscription users cannot authenticate. The docs say it will become the default for `-p`; see `OPEN_QUESTIONS.md`.
+
+### Stream format
+
+| Line | What Orquestra reads |
+| --- | --- |
+| `system` / `init` | `session_id`, `model`, `tools`, `claude_code_version`, `cwd`, `permissionMode` |
+| other `system` subtypes | ignored (`hook_started`, `hook_progress`, `hook_response`, `commands_changed`, ...) |
+| `assistant` | `message.id`, `message.content[]` blocks (`text`, `tool_use` with `id`/`name`/`input`, `thinking`), `message.usage` |
+| `user` | `message.content[]` `tool_result` blocks (`tool_use_id`, `is_error`, `content` as string or blocks) and top-level `tool_use_result` |
+| `result` | `is_error`, `result`, `session_id`, `total_cost_usd`, `usage`, `modelUsage` (per model, with `costUSD`), `num_turns`, `duration_ms`, `permission_denials` |
+| `rate_limit_event` | ignored for now (account-level quota status) |
+
+Gotchas found in real output:
+
+- **`result.is_error` is authoritative.** An unknown model produced `subtype: "success"` with `is_error: true` and `api_error_status: 404`.
+- **API failures look like assistant messages.** The CLI writes an `assistant` line with `message.model: "<synthetic>"`, `is_api_error_message: true`, an `error` code (`model_not_found`) and zero usage under a made-up id. The adapter turns it into an `error` event, not a `message`.
+- **`null` is everywhere** (`container`, `stop_details`, `diagnostics`, sometimes counts). The adapter treats `null` like a missing field.
+- **Per-call usage is not final.** `assistant` lines carry usage from the start of the call (output tokens 16 and 1, against 218 in the result). Only `result.usage` and `total_cost_usd` are totals.
+- **One call can span several `assistant` lines** sharing `message.id`.
+- **Shell writes leave no file trace.** `printf ... > hello.txt` shows only as a `Bash` tool call. `Write`/`Edit` results have `tool_use_result.filePath`, and `Write` adds `type: "create" | "update"`.
+- **Costs need exact float parsing.** `total_cost_usd` values such as `0.0018191000000000001` lose a unit in the last place with serde_json's default parser; the workspace enables `float_roundtrip`.
+
+## Codex
+
+Not installed locally yet; from the [non-interactive docs](https://learn.chatgpt.com/docs/non-interactive-mode) and [`codex-rs/exec/src/cli.rs`](https://github.com/openai/codex/blob/main/codex-rs/exec/src/cli.rs).
+
+- **Launch:** `codex exec --json --sandbox workspace-write [--model <m>] -` (the `-` reading the prompt from stdin is unverified; check when the adapter is built). `--full-auto` is no longer supported; the default sandbox is read-only. Other flags: `--output-schema`, `-o <file>`, `--ephemeral`, `--skip-git-repo-check`, `codex exec resume <id>|--last`.
+- **Events:** `thread.started`, `turn.started`, `turn.completed` (usage: `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`), `turn.failed`, `item.started` / `item.updated` / `item.completed` (agent messages, reasoning, command executions, file changes, MCP calls, web search, plan updates), `error`.
+- **Gaps:** no schema version, no USD cost and no budget flag. Orquestra prices tokens itself and enforces budgets by stopping the process. `cached_input_tokens` is a subset of `input_tokens`, so the adapter subtracts it (see `TokenUsage`).
+
+## Recording fixtures
+
+Adapters are tested on real output. To record a new Claude Code fixture:
+
+1. Create a throwaway repo outside the project: `git init` and one empty commit.
+2. Run the worker command above in it with a cheap model (`--model haiku`) and a small `--max-budget-usd`, redirecting stdout to a `.jsonl` file.
+3. Sanitize before committing: replace local paths and the home directory, blank hook output, reset `rate_limit_info`, drop `credential_expires_at`, and trim long `commands` / `slash_commands` lists. Then `grep` the file for your username, email and temp paths.
+4. Save it in `crates/orquestra-core/tests/fixtures/<provider>/` and add a test in `crates/orquestra-core/tests/`.
+5. Check it end to end: `cargo run -p orquestra-cli -- replay --provider claude-code <file>`.
+
+Current Claude Code fixtures: `bash_tool.jsonl` (shell command), `write_edit.jsonl` (file tools), `model_error.jsonl` (failed run), `with_user_hooks.jsonl` (recorded without isolation flags, so it has hook lines).

@@ -1,0 +1,143 @@
+//! Agent adapters: how to launch each CLI and how to read what it prints.
+//!
+//! Adding a CLI means implementing [`AgentAdapter`] and [`StreamParser`]; the orchestrator and
+//! the UI only ever see [`crate::event::AgentEvent`]s.
+
+pub mod claude_code;
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::event::AgentEvent;
+
+/// The agent CLIs Orquestra can run as workers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    ClaudeCode,
+}
+
+/// What may a worker do without asking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionMode {
+    /// File edits inside the worktree are allowed; anything else that would prompt is denied.
+    #[default]
+    AcceptEdits,
+    /// Read-only planning.
+    Plan,
+    /// Skips every permission check. Only allowed when the user opted in for the orchestration.
+    BypassPermissions,
+}
+
+/// Everything needed to start one worker run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaunchRequest {
+    /// The subtask brief, sent as the prompt.
+    pub brief: String,
+    /// The worker's git worktree.
+    pub working_dir: PathBuf,
+    pub model: Option<String>,
+    pub permission_mode: PermissionMode,
+    /// Provider-side spend cap for this run, when the CLI supports one.
+    pub max_budget_usd: Option<f64>,
+    /// Continue an earlier session instead of starting a new one.
+    pub resume_session_id: Option<String>,
+    /// MCP servers to connect, replacing any the user configured globally.
+    pub mcp_config: Option<PathBuf>,
+}
+
+impl LaunchRequest {
+    pub fn new(brief: impl Into<String>, working_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            brief: brief.into(),
+            working_dir: working_dir.into(),
+            model: None,
+            permission_mode: PermissionMode::default(),
+            max_budget_usd: None,
+            resume_session_id: None,
+            mcp_config: None,
+        }
+    }
+
+    /// Checks the provider-neutral rules every adapter relies on.
+    pub fn validate(&self) -> Result<(), LaunchError> {
+        if self.brief.trim().is_empty() {
+            return Err(LaunchError::Empty { field: "brief" });
+        }
+        if self
+            .model
+            .as_deref()
+            .is_some_and(|model| model.trim().is_empty())
+        {
+            return Err(LaunchError::Empty { field: "model" });
+        }
+        if self
+            .resume_session_id
+            .as_deref()
+            .is_some_and(|session_id| session_id.trim().is_empty())
+        {
+            return Err(LaunchError::Empty {
+                field: "resume_session_id",
+            });
+        }
+        if let Some(budget) = self.max_budget_usd
+            && !(budget.is_finite() && budget > 0.0)
+        {
+            return Err(LaunchError::InvalidBudget(budget));
+        }
+        Ok(())
+    }
+}
+
+/// A launch request that no adapter should turn into a process.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum LaunchError {
+    #[error("`{field}` must not be empty")]
+    Empty { field: &'static str },
+    #[error("the budget must be a positive number of USD, got {0}")]
+    InvalidBudget(f64),
+}
+
+/// A concrete process invocation, built by an adapter and spawned by the runner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchSpec {
+    pub program: String,
+    pub args: Vec<String>,
+    pub working_dir: PathBuf,
+    /// Written to the process's stdin, then stdin is closed. Keeps long briefs off the command
+    /// line, which is length-limited on Windows.
+    pub stdin: Option<String>,
+}
+
+/// Knows how to launch one CLI and how to read its output.
+pub trait AgentAdapter: Send + Sync {
+    fn provider(&self) -> Provider;
+    /// Builds the process invocation. Fails when the request breaks [`LaunchRequest::validate`].
+    fn launch_spec(&self, request: &LaunchRequest) -> Result<LaunchSpec, LaunchError>;
+    /// A fresh parser for one run. Parsers keep per-run state, so never share one across runs.
+    fn parser(&self) -> Box<dyn StreamParser>;
+}
+
+/// Turns the lines of one run's stdout into canonical events.
+pub trait StreamParser: Send {
+    /// Parses one line. Lines the adapter does not care about yield no events; unknown fields
+    /// are ignored. An error means the line is not what the adapter expects, which usually
+    /// signals a CLI format change, and is recorded with the raw line by the runner.
+    fn parse_line(&mut self, line: &str) -> Result<Vec<AgentEvent>, ParseError>;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ParseError {
+    #[error("line is not valid JSON: {0}")]
+    InvalidJson(#[source] serde_json::Error),
+    #[error("line is not a JSON object")]
+    NotAnObject,
+    #[error("`{line_type}` line has an unexpected shape: {source}")]
+    UnexpectedShape {
+        line_type: String,
+        #[source]
+        source: serde_json::Error,
+    },
+}

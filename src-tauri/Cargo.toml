@@ -1,0 +1,19 @@
+[package]
+name = "orquestra-desktop"
+description = "Orquestra desktop shell: Tauri window, commands and event bridge over orquestra-core."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "orquestra_desktop"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+tauri.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

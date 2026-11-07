@@ -1,0 +1,23 @@
+# --- shared ---
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+coverage/
+
+# --- node ---
+node_modules/
+dist/
+*.tsbuildinfo
+
+# --- rust ---
+target/
+
+# --- tauri ---
+src-tauri/gen/schemas/

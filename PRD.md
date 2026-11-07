@@ -1,0 +1,132 @@
+# PRD - Orquestra
+
+Orquestra (codename) is a local-first desktop app (Tauri + Rust + React) where a leader agent splits a coding task and delegates the parts to worker agents (Claude Code, Codex and other CLIs), each in its own git worktree. Every worker's output is recorded in one event log, and the UI turns that log into a live delegation graph, a board, a timeline and a replay: who is doing what, what it costs and what changed in the code.
+
+- **Original:** Portuguese draft by Pedro, 2026-11-06 (the `PRD ... Visualizador de orquestração de agents.md` file at the repo root). This file replaces it.
+- **Revision 2026-11-07:** translated to English, technical facts corrected after the validation (`docs/concepts/agent-cli-contracts.md`), and focus adjusted to "observable orchestration" after the market review (`docs/concepts/market-landscape.md`).
+
+## Problem
+
+Running several coding agents in parallel today means several terminal windows and a lot of manual coordination:
+
+- **Coordinating:** splitting the task, writing a brief per agent and merging the results is human work.
+- **Seeing:** there is no view of the whole; to know who is stuck or done you check terminal by terminal.
+- **Controlling cost:** tokens and spend are scattered across CLIs, and nothing stops the most expensive model from doing a trivial task.
+- **Avoiding conflicts:** two agents editing the same repository step on each other.
+- **Learning:** orchestration patterns (orchestrator-workers, parallel fan-out, evaluator-optimizer) stay abstract until you watch them happen.
+
+## Positioning
+
+The space is crowded (Alethe, Orchestrator.inc, Bernstein, Agor, and first-party features in Claude Code, Codex and Cursor; see `docs/concepts/market-landscape.md`). Orquestra's angle is **observable orchestration**:
+
+- **The event log is the product.** Every line every CLI prints is stored raw and normalized into canonical events. The graph, the board, the timeline, the replay and the cost numbers are all views over that one log.
+- **The leader is a client, not a privileged process.** It acts only through typed MCP tools, the same orchestrator API the UI uses, so every decision is visible and controllable.
+- **Hard limits, not dashboards only.** Budgets and concurrency are enforced by the orchestrator, across providers.
+
+The primary goal remains learning multi-agent patterns and daily personal use, not a commercial product.
+
+## Target users
+
+The primary user is the author: a developer learning to build agents who already uses Claude Code daily.
+
+| Persona | Context | Needs |
+| --- | --- | --- |
+| Developer learning agents | Uses Claude Code, wants to understand multi-agent work in practice | See orchestration happen and tinker with it |
+| Developer with several CLIs | Has Claude Code and Codex installed with their own accounts | Use both on one task without switching terminals |
+| Cost-conscious developer | Pays per use or has limited quotas | Expensive model only for planning and review; execution on cheaper workers |
+
+## Goals
+
+1. Leader-to-workers orchestration using real CLIs, starting with Claude Code and Codex, each worker in its own git worktree.
+2. One append-only event log per orchestration: raw CLI lines plus canonical events, persisted locally and replayable.
+3. Live views over the log: delegation graph, board of worker cards and timeline, with status, tokens, cost and diff per worker.
+4. Provider-agnostic: each CLI plugs in through an adapter that launches the process and translates its JSON output into canonical events.
+5. Human in control: approve the plan, pause, cancel, reassign, and accept or reject each diff.
+
+## Non-goals
+
+- Full terminal, project and layout manager (Alethe's focus).
+- Code editor or IDE.
+- Managing the CLIs' MCP servers and skills.
+- Cloud sync, accounts or multi-user use.
+- Observing sessions that run outside the app (phase 4 at the earliest).
+- A commercial product, hosted service or telemetry.
+
+## Success criteria
+
+| Metric | v1 target |
+| --- | --- |
+| Time from install to first orchestration | < 10 min |
+| Latency from worker event to screen | < 300 ms |
+| Concurrent workers without UI lag | >= 8 |
+| Idle app memory | < 150 MB |
+| Providers as worker | Claude Code + Codex |
+| Own use | 10 real tasks orchestrated, >= 50% of diffs accepted |
+| Replay fidelity | A finished orchestration replays to the same board, graph and totals as when it ran live |
+
+## Key user flows
+
+### Flow: "Implement feature X"
+
+1. The user describes the goal, picks the repository and a playbook.
+2. The leader proposes 4 subtasks with providers and dependencies; the user approves or edits the plan.
+3. Workers run in parallel in their own worktrees; the graph lights up as each one progresses.
+4. The user reviews each worker's diff and accepts (merges the worktree) or asks for changes.
+
+### Flow: "Cheap first"
+
+1. A playbook sends simple subtasks (tests, docs) to a cheaper worker and reserves the expensive model for the plan and the review.
+2. The board shows cost per worker and the orchestration total against its budget.
+
+### Flow: "Something got stuck"
+
+1. A card turns red or stops progressing.
+2. The user opens the worker's stream, cancels it and reassigns the subtask to another provider.
+
+### Flow: "Review the result"
+
+1. Diffs per worker side by side.
+2. Accept (merge the worktree) or request changes, which resumes the same worker session with the feedback.
+
+### Flow: "Understand a pattern"
+
+1. Run an evaluator-optimizer playbook.
+2. Replay it step by step from the event log.
+
+## Scope
+
+Requirements, prioritized. Phases are each usable on their own: first workers with hand-written subtasks, then the automatic leader, then fine control.
+
+| ID | Requirement | Priority | Phase |
+| --- | --- | --- | --- |
+| O1 | Create an orchestration: goal, repository and playbook | P0 | 1 |
+| O2 | Hand-written subtasks dispatched to workers (no leader) | P0 | 1 |
+| O3 | Workers in isolated git worktrees, in parallel, with a concurrency limit | P0 | 1 |
+| O4 | Board of worker cards: status, provider, model, time, tokens, cost, last step | P0 | 1 |
+| O5 | Worker panel: event stream (messages, commands, tool calls, changed files) | P0 | 1 |
+| O16 | Append-only event log in SQLite: raw lines plus canonical events | P0 | 1 |
+| O6 | Leader via MCP: generates the plan (subtasks, provider, dependencies) for the user to approve or edit | P0 | 2 |
+| O7 | Live graph leader -> workers, with dependencies and status by color | P0 | 2 |
+| O8 | Diff review per worker: accept (merge), reject or request changes | P0 | 3 |
+| O9 | Controls: pause, cancel, reassign to another provider, rerun with an edited brief | P1 | 3 |
+| O10 | Budget per orchestration with automatic stop | P1 | 3 |
+| O11 | Timeline (Gantt) with parallelism and critical path | P1 | 3 |
+| O12 | Saved playbooks in YAML: rules by task type, cost and quota | P1 | 3 |
+| O13 | Conflict detection between worktrees before merging | P2 | 3 |
+| O14 | History and replay of past orchestrations | P1 | 3 |
+| O15 | Import Claude Code sessions run outside the app (JSONL transcripts) | P2 | 4 |
+
+Changes from the original draft: O16 is new (the log is the foundation of every view), and O14 moved from phase 4 to phase 3 because replay reads the same log the timeline does.
+
+| Phase | Contents | Plan | Spec |
+| --- | --- | --- | --- |
+| 1 - Workers | O1-O5, O16 | `docs/plans/2026-11-07-phase-1-workers-plan.md` | not written yet |
+| 2 - Leader | O6, O7, Codex adapter | not written yet | not written yet |
+| 3 - Control | O8-O14 | not written yet | not written yet |
+| 4 - Ecosystem | O15, adapter plugins | not written yet | not written yet |
+
+Starting without a leader is deliberate: phase 1 forces solving the hardest parts (launching CLIs, reading the stream, isolating worktrees, showing everything live), and the phase 2 leader becomes just another client of the orchestrator. Each phase should ship with an example task in `examples/` for its orchestration pattern. Dates stay open, at the pace of a personal project.
+
+## Constraints and open questions
+
+See `CONSTRAINTS.md` for hard limits and `OPEN_QUESTIONS.md` for unresolved decisions. The architecture is described in `docs/concepts/architecture.md`.

@@ -1,0 +1,64 @@
+/*
+ * Design tokens. Provisional until DESIGN_SYSTEM.md is filled in with the design-system skill;
+ * from then on this file mirrors it. Never hardcode a one-off value in a component: add a token.
+ */
+:root {
+  color-scheme: light dark;
+
+  --color-background: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-text-primary: #16181d;
+  --color-text-secondary: #565c69;
+  --color-border: #e1e4ea;
+  --color-accent: #4f46e5;
+  --color-success: #15803d;
+  --color-warning: #b45309;
+  --color-danger: #b91c1c;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  --font-sans:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+
+  --weight-regular: 400;
+  --weight-semibold: 600;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+
+  --size-header: 44px;
+  --size-illustration: 112px;
+  --measure-text: 44ch;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-background: #0f1115;
+    --color-surface: #171a21;
+    --color-text-primary: #e6e8ec;
+    --color-text-secondary: #9aa1ad;
+    --color-border: #272b34;
+    --color-accent: #8b85ff;
+    --color-success: #4ade80;
+    --color-warning: #fbbf24;
+    --color-danger: #f87171;
+  }
+}
