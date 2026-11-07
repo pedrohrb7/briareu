@@ -27,6 +27,7 @@ The brief is written to stdin, then stdin is closed (verified: `printf 'brief' |
 | `--tools <list>` | Without it, workers also get `Task`, `Workflow`, `SendMessage`, `EnterWorktree`, `CronCreate` and other tools that act outside the orchestrator (verified in the `init` line) |
 | `--permission-mode` | Since v2.1.302, `-p` starts in Manual mode when nothing sets a mode |
 | `--permission-prompts none` | Nothing answers prompts yet, so they are denied instead of blocking; denials are listed in the result's `permission_denials` |
+| `--allowedTools=<rule>` | The orchestration's command allowlist, one argument per rule, in permission-rule syntax: `Bash(npm test *)` matches `npm test` and `npm test -- foo` (the older `Bash(npm test:*)` suffix also works). Verified with two repeated arguments: matching commands run, any other command that needs approval is denied without blocking |
 | `--max-budget-usd` | Provider-side spend cap per run (client-side estimate; can overshoot slightly; print mode only) |
 | `--resume <id>` | Continue a session, for "request changes" and restarts |
 | `--mcp-config` | Connects the leader to Orquestra's MCP server |
@@ -50,6 +51,7 @@ Gotchas found in real output:
 
 - **`result.is_error` is authoritative.** An unknown model produced `subtype: "success"` with `is_error: true` and `api_error_status: 404`.
 - **API failures look like assistant messages.** The CLI writes an `assistant` line with `message.model: "<synthetic>"`, `is_api_error_message: true`, an `error` code (`model_not_found`) and zero usage under a made-up id. The adapter turns it into an `error` event, not a `message`.
+- **Denied commands are reported four ways.** The `tool_result` has `is_error: true` and an explanation; the `user` line's `tool_result_meta` has `permission_decision.decision: "reject"`; a `system` line with `subtype: "permission_denied"` carries `tool_name`, `tool_use_id`, `decision_reason` and a message, but not the input; the `result` line lists `{tool_name, tool_use_id, tool_input}` in `permission_denials`. The run goes on. The adapter uses `tool_result_meta` for the live signal and `permission_denials` for the final list, so a denial is counted once. Read-only commands (`git status`, `ls`) and file operations under `acceptEdits` never need a rule.
 - **`null` is everywhere** (`container`, `stop_details`, `diagnostics`, sometimes counts). The adapter treats `null` like a missing field.
 - **Per-call usage is not final.** `assistant` lines carry usage from the start of the call (output tokens 16 and 1, against 218 in the result). Only `result.usage` and `total_cost_usd` are totals.
 - **One call can span several `assistant` lines** sharing `message.id`.
@@ -70,8 +72,8 @@ Adapters are tested on real output. To record a new Claude Code fixture:
 
 1. Create a throwaway repo outside the project: `git init` and one empty commit.
 2. Run the worker command above in it with a cheap model (`--model haiku`) and a small `--max-budget-usd`, redirecting stdout to a `.jsonl` file.
-3. Sanitize before committing: replace local paths and the home directory, blank hook output, reset `rate_limit_info`, drop `credential_expires_at`, and trim long `commands` / `slash_commands` lists. Then `grep` the file for your username, email and temp paths.
+3. Sanitize before committing: replace local paths and the home directory, blank hook output, reset `rate_limit_info`, drop `credential_expires_at`, and trim long `commands` / `slash_commands` lists. Match temp paths with a pattern, not the literal path: tool output can show them partly masked (for example `/tmp/claude-1000/<project>/***/scratchpad/...` inside an `npm` error). Then `grep` the file for your username, email and temp path prefixes.
 4. Save it in `crates/orquestra-core/tests/fixtures/<provider>/` and add a test in `crates/orquestra-core/tests/`.
 5. Check it end to end: `cargo run -p orquestra-cli -- replay --provider claude-code <file>`.
 
-Current Claude Code fixtures: `bash_tool.jsonl` (shell command), `write_edit.jsonl` (file tools), `model_error.jsonl` (failed run), `with_user_hooks.jsonl` (recorded without isolation flags, so it has hook lines).
+Current Claude Code fixtures: `bash_tool.jsonl` (shell command), `write_edit.jsonl` (file tools), `model_error.jsonl` (failed run), `with_user_hooks.jsonl` (recorded without isolation flags, so it has hook lines), `permission_denied.jsonl` (allowlist `Bash(node -e:*)`: `node -e` runs, `python3 -c` is denied), `allowlist_two_rules.jsonl` (rules `Bash(node -e *)` and `Bash(npm test *)`: both run, `perl -e` is denied).

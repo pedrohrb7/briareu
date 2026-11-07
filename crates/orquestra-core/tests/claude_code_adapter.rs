@@ -45,6 +45,119 @@ fn completed(events: &[AgentEvent]) -> &RunResult {
 
 #[test]
 fn every_fixture_line_parses() {
+    let mut names: Vec<String> = fs::read_dir(fixture_path(""))
+        .expect("fixture directory exists")
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".jsonl"))
+        .collect();
+    names.sort();
+    assert!(names.len() >= 5, "fixtures missing: {names:?}");
+
+    for name in &names {
+        let events = replay(name);
+        assert!(
+            matches!(events.first(), Some(AgentEvent::SessionStarted { .. })),
+            "{name} should start with SessionStarted"
+        );
+        completed(&events);
+    }
+}
+
+#[test]
+fn commands_outside_the_allowlist_are_denied_and_the_run_goes_on() {
+    let events = replay("permission_denied.jsonl");
+
+    let results: Vec<(&str, bool)> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::ToolResult {
+                is_error, output, ..
+            } => Some((output.as_str(), *is_error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert_eq!(results[0], ("7", false), "the allowlisted node command ran");
+    assert!(results[1].1, "python3 is outside the allowlist");
+    assert!(
+        results[1]
+            .0
+            .starts_with("Permission for this tool use was denied")
+    );
+    assert!(!completed(&events).is_error);
+}
+
+fn live_denials(events: &[AgentEvent]) -> Vec<(&str, &str)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::PermissionDenied { tool, summary, .. } => {
+                Some((tool.as_str(), summary.as_str()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn final_denials(events: &[AgentEvent]) -> Vec<(&str, &str)> {
+    completed(events)
+        .permission_denials
+        .iter()
+        .map(|denial| (denial.tool.as_str(), denial.summary.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_denial_is_reported_live_right_after_its_result_and_in_the_final_list() {
+    let events = replay("permission_denied.jsonl");
+
+    let denied = [("Bash", r#"python3 -c "print(42)""#)];
+    assert_eq!(live_denials(&events), denied);
+    assert_eq!(final_denials(&events), denied);
+
+    let position = events
+        .iter()
+        .position(|event| matches!(event, AgentEvent::PermissionDenied { .. }))
+        .unwrap();
+    assert!(
+        matches!(
+            &events[position - 1],
+            AgentEvent::ToolResult { is_error: true, .. }
+        ),
+        "the denial follows the refused call's result"
+    );
+    let denial = &completed(&events).permission_denials[0];
+    assert_eq!(denial.input["command"], r#"python3 -c "print(42)""#);
+    assert!(denial.call_id.is_some());
+}
+
+#[test]
+fn two_allowlist_rules_let_both_commands_run_and_deny_the_rest() {
+    let events = replay("allowlist_two_rules.jsonl");
+
+    let denied = [("Bash", r#"perl -e "print 1""#)];
+    assert_eq!(live_denials(&events), denied);
+    assert_eq!(final_denials(&events), denied);
+
+    let commands: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Command { command, .. } => Some(command.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            r#"node -e "console.log(7)""#,
+            "npm test",
+            r#"perl -e "print 1""#
+        ]
+    );
+}
+
+#[test]
+fn fixtures_without_denials_report_none() {
     for name in [
         "bash_tool.jsonl",
         "write_edit.jsonl",
@@ -52,11 +165,8 @@ fn every_fixture_line_parses() {
         "with_user_hooks.jsonl",
     ] {
         let events = replay(name);
-        assert!(
-            matches!(events.first(), Some(AgentEvent::SessionStarted { .. })),
-            "{name} should start with SessionStarted"
-        );
-        completed(&events);
+        assert!(live_denials(&events).is_empty(), "{name}");
+        assert!(final_denials(&events).is_empty(), "{name}");
     }
 }
 

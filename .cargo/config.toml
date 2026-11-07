@@ -1,0 +1,7 @@
+# ts-rs writes the TypeScript bindings of the core's bridge types when `cargo test` runs the
+# generated `export_bindings_*` tests. The files are committed and never edited by hand; CI
+# regenerates them and fails on any difference.
+[env]
+TS_RS_EXPORT_DIR = { value = "src/bindings", relative = true }
+# u64 fields arrive in JSON as numbers, not bigints; every value stays far below 2^53.
+TS_RS_LARGE_INT = "number"

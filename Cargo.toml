@@ -1,9 +1,18 @@
 [workspace]
 resolver = "3"
-members = ["crates/orquestra-core", "crates/orquestra-cli", "src-tauri"]
+members = [
+  "crates/orquestra-core",
+  "crates/orquestra-cli",
+  "crates/orquestra-fake-agent",
+  "src-tauri",
+]
 # `cargo build` / `cargo test` at the root skip the Tauri shell, so the core builds without the
 # WebKitGTK system libraries. Use `-p orquestra-desktop` or `--workspace` to include it.
-default-members = ["crates/orquestra-core", "crates/orquestra-cli"]
+default-members = [
+  "crates/orquestra-core",
+  "crates/orquestra-cli",
+  "crates/orquestra-fake-agent",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,11 +23,15 @@ publish = false
 orquestra-core = { path = "crates/orquestra-core" }
 clap = { version = "4.6.7", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }
+signal-hook = "0.4.6"
 # float_roundtrip: costs must parse to exactly the value the provider reported.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tauri = { version = "2.12.5", features = [] }
 tauri-build = { version = "2.7.4", features = [] }
+tempfile = "3.27.0"
 thiserror = "2.0.21"
+# Generates the TypeScript for every type that crosses the Tauri bridge (see .cargo/config.toml).
+ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

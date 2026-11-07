@@ -3,16 +3,18 @@
 //! Stream format, as verified against Claude Code 2.1.319 (see
 //! `docs/concepts/agent-cli-contracts.md`):
 //! - `system` / `init` opens the run with the session id, model, tools and CLI version. Other
-//!   `system` subtypes (hooks, status) are ignored.
+//!   `system` subtypes (hooks, status, `permission_denied`) are ignored; denials are read from
+//!   `tool_result_meta` and the `result` line instead, so each is counted once.
 //! - `assistant` lines carry content blocks (`text`, `tool_use`, `thinking`). Several lines can
 //!   belong to one model call: they share `message.id`, and their usage grows as the call
 //!   streams, so it is only an estimate until the `result` line. API failures arrive as
 //!   synthetic `assistant` lines flagged `is_api_error_message`.
 //! - `user` lines carry `tool_result` blocks, plus a top-level `tool_use_result` with structured
 //!   details. For `Write` and `Edit` it has `filePath`, and `Write` adds `type`: `create` or
-//!   `update`.
+//!   `update`. Their `tool_result_meta` entries carry the permission decision per call; a
+//!   `reject` is a denied call.
 //! - `result` closes the run. Its `is_error` is authoritative: a failed run can still report
-//!   `subtype: "success"`.
+//!   `subtype: "success"`. Its `permission_denials` lists every denied call with its input.
 //! - Any other line type (for example `rate_limit_event`) is ignored.
 //!
 //! JSON `null` is treated like a missing field throughout, since the CLI emits it freely.
@@ -28,7 +30,7 @@ use super::{
     AgentAdapter, LaunchError, LaunchRequest, LaunchSpec, ParseError, PermissionMode, Provider,
     StreamParser,
 };
-use crate::event::{AgentEvent, FileChange, RunResult, TokenUsage};
+use crate::event::{AgentEvent, FileChange, PermissionDenial, RunResult, TokenUsage};
 
 /// Tools a worker gets. Without an explicit list Claude Code also exposes orchestration tools
 /// (subagents, workflows, messaging, worktrees, cron) that would let a worker act outside the
@@ -92,6 +94,11 @@ impl AgentAdapter for ClaudeCodeAdapter {
                 permission_mode_arg(request.permission_mode)
             ),
         ];
+        // `Bash(<prefix> *)` matches the bare command and the command with arguments.
+        // Validation guarantees no entry contains a parenthesis, so none can close the rule.
+        for command in &request.allowed_commands {
+            args.push(format!("--allowedTools=Bash({} *)", command.trim()));
+        }
         if let Some(model) = &request.model {
             args.push(format!("--model={model}"));
         }
@@ -127,11 +134,32 @@ fn permission_mode_arg(mode: PermissionMode) -> &'static str {
 }
 
 /// Parses one Claude Code run. Remembers the session's working directory and which tool each
-/// call id belongs to, so results can be attributed.
+/// call id belongs to, so results and denials can be attributed.
 #[derive(Debug, Default)]
 pub struct ClaudeCodeParser {
     cwd: Option<String>,
-    tools_by_call: HashMap<String, String>,
+    calls: HashMap<String, CallInfo>,
+}
+
+#[derive(Debug)]
+struct CallInfo {
+    tool: String,
+    summary: String,
+}
+
+/// What a call targets, for people: the command for the shell tool, the path for file tools,
+/// otherwise the tool name.
+fn call_summary(tool: &str, input: &Value) -> String {
+    let field = if tool == SHELL_TOOL {
+        input.get("command")
+    } else {
+        ["file_path", "notebook_path", "path"]
+            .iter()
+            .find_map(|key| input.get(*key))
+    };
+    field
+        .and_then(Value::as_str)
+        .map_or_else(|| tool.to_owned(), str::to_owned)
 }
 
 impl StreamParser for ClaudeCodeParser {
@@ -199,6 +227,7 @@ impl ClaudeCodeParser {
                     events.push(AgentEvent::Message { text });
                 }
                 AssistantBlock::ToolUse { id, name, input } => {
+                    let summary = call_summary(&name, &input);
                     if name == SHELL_TOOL {
                         let command = input
                             .get("command")
@@ -216,7 +245,13 @@ impl ClaudeCodeParser {
                             input,
                         });
                     }
-                    self.tools_by_call.insert(id, name);
+                    self.calls.insert(
+                        id,
+                        CallInfo {
+                            tool: name,
+                            summary,
+                        },
+                    );
                 }
                 AssistantBlock::Text { .. } | AssistantBlock::Other => {}
             }
@@ -252,21 +287,43 @@ impl ClaudeCodeParser {
             ([(call_id, false, _)], Some(details)) => self.file_change(call_id, details),
             _ => None,
         };
+        let rejected: Vec<&str> = line
+            .tool_result_meta
+            .iter()
+            .filter(|meta| meta.is_rejection())
+            .filter_map(|meta| meta.id.as_deref())
+            .collect();
 
-        let mut events: Vec<AgentEvent> = results
-            .into_iter()
-            .map(|(call_id, is_error, content)| AgentEvent::ToolResult {
+        let mut events = Vec::new();
+        for (call_id, is_error, content) in results {
+            let denial = rejected
+                .contains(&call_id.as_str())
+                .then(|| self.denial_event(&call_id));
+            events.push(AgentEvent::ToolResult {
                 call_id,
                 is_error,
                 output: flatten_text(&content),
-            })
-            .collect();
+            });
+            events.extend(denial);
+        }
         events.extend(file_change);
         events
     }
 
+    fn denial_event(&self, call_id: &str) -> AgentEvent {
+        let (tool, summary) = self.calls.get(call_id).map_or_else(
+            || ("unknown".to_owned(), "unknown".to_owned()),
+            |call| (call.tool.clone(), call.summary.clone()),
+        );
+        AgentEvent::PermissionDenied {
+            call_id: Some(call_id.to_owned()),
+            tool,
+            summary,
+        }
+    }
+
     fn file_change(&self, call_id: &str, details: &Value) -> Option<AgentEvent> {
-        let tool = self.tools_by_call.get(call_id)?;
+        let tool = &self.calls.get(call_id)?.tool;
         if !FILE_WRITING_TOOLS.contains(&tool.as_str()) {
             return None;
         }
@@ -377,6 +434,29 @@ enum AssistantBlock {
 struct UserLine {
     message: UserMessage,
     tool_use_result: Option<Value>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    tool_result_meta: Vec<ToolResultMeta>,
+}
+
+/// Per-call metadata on `user` lines, including the permission decision for that call.
+#[derive(Deserialize)]
+struct ToolResultMeta {
+    id: Option<String>,
+    permission_decision: Option<PermissionDecision>,
+}
+
+impl ToolResultMeta {
+    fn is_rejection(&self) -> bool {
+        self.permission_decision
+            .as_ref()
+            .and_then(|decision| decision.decision.as_deref())
+            == Some("reject")
+    }
+}
+
+#[derive(Deserialize)]
+struct PermissionDecision {
+    decision: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -418,6 +498,28 @@ struct ResultLine {
     usage: WireUsage,
     num_turns: Option<u32>,
     duration_ms: Option<u64>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    permission_denials: Vec<WireDenial>,
+}
+
+#[derive(Deserialize)]
+struct WireDenial {
+    tool_name: Option<String>,
+    tool_use_id: Option<String>,
+    #[serde(default)]
+    tool_input: Value,
+}
+
+impl From<WireDenial> for PermissionDenial {
+    fn from(wire: WireDenial) -> Self {
+        let tool = wire.tool_name.unwrap_or_else(|| "unknown".to_owned());
+        Self {
+            summary: call_summary(&tool, &wire.tool_input),
+            call_id: wire.tool_use_id,
+            tool,
+            input: wire.tool_input,
+        }
+    }
 }
 
 impl From<ResultLine> for RunResult {
@@ -437,6 +539,11 @@ impl From<ResultLine> for RunResult {
             usage: line.usage.into(),
             num_turns: line.num_turns,
             duration_ms: line.duration_ms,
+            permission_denials: line
+                .permission_denials
+                .into_iter()
+                .map(PermissionDenial::from)
+                .collect(),
         }
     }
 }
@@ -705,5 +812,90 @@ mod tests {
         assert!(result.is_error);
         assert_eq!(result.text.as_deref(), Some("Reached max turns"));
         assert_eq!(result.cost_usd, None);
+    }
+
+    #[test]
+    fn allowlist_becomes_one_rule_per_command_after_the_permission_mode() {
+        let mut request = LaunchRequest::new("brief", "/tmp/wt-5");
+        request.model = Some("haiku".into());
+        request.allowed_commands = vec!["npm test".into(), "  cargo test  ".into()];
+
+        let spec = launch(&request);
+
+        let tail: Vec<&str> = spec.args[7..].iter().map(String::as_str).collect();
+        assert_eq!(
+            tail,
+            [
+                "--permission-mode=acceptEdits",
+                "--allowedTools=Bash(npm test *)",
+                "--allowedTools=Bash(cargo test *)",
+                "--model=haiku",
+            ]
+        );
+    }
+
+    #[test]
+    fn allowlist_entries_that_could_break_a_rule_are_rejected() {
+        let adapter = ClaudeCodeAdapter::new();
+        let cases = [
+            (vec!["  "], "is empty"),
+            (vec!["npm test) Bash(rm"], "contains a parenthesis"),
+            (vec!["npm\ntest"], "contains a control character"),
+            (vec!["npm test", " npm test "], "is listed more than once"),
+        ];
+
+        for (commands, expected_reason) in cases {
+            let mut request = LaunchRequest::new("brief", "/tmp/wt-6");
+            request.allowed_commands = commands.iter().map(|c| (*c).to_owned()).collect();
+
+            let error = adapter.launch_spec(&request).unwrap_err();
+
+            assert!(
+                matches!(&error, LaunchError::InvalidAllowedCommand { reason, .. } if *reason == expected_reason),
+                "{commands:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn call_summary_names_the_command_the_path_or_the_tool() {
+        assert_eq!(
+            call_summary("Bash", &serde_json::json!({ "command": "ls -la" })),
+            "ls -la"
+        );
+        assert_eq!(
+            call_summary("Write", &serde_json::json!({ "file_path": "/w/a.md" })),
+            "/w/a.md"
+        );
+        assert_eq!(
+            call_summary(
+                "Grep",
+                &serde_json::json!({ "pattern": "x", "path": "src" })
+            ),
+            "src"
+        );
+        assert_eq!(
+            call_summary("WebSearch", &serde_json::json!({ "query": "x" })),
+            "WebSearch"
+        );
+    }
+
+    #[test]
+    fn a_rejection_for_an_unknown_call_is_still_reported() {
+        let mut parser = ClaudeCodeParser::default();
+
+        let events = parse(
+            &mut parser,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t9","is_error":true,"content":"denied"}]},"tool_result_meta":[{"id":"t9","permission_decision":{"decision":"reject"}}]}"#,
+        );
+
+        assert_eq!(
+            events[1],
+            AgentEvent::PermissionDenied {
+                call_id: Some("t9".into()),
+                tool: "unknown".into(),
+                summary: "unknown".into(),
+            }
+        );
     }
 }

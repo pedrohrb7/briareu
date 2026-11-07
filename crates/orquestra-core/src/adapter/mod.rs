@@ -8,18 +8,21 @@ pub mod claude_code;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::event::AgentEvent;
 
 /// The agent CLIs Orquestra can run as workers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
     ClaudeCode,
 }
 
 /// What may a worker do without asking.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
     /// File edits inside the worktree are allowed; anything else that would prompt is denied.
@@ -46,6 +49,10 @@ pub struct LaunchRequest {
     pub resume_session_id: Option<String>,
     /// MCP servers to connect, replacing any the user configured globally.
     pub mcp_config: Option<PathBuf>,
+    /// The orchestration's command allowlist: provider-neutral command prefixes (for example
+    /// `npm test`) the worker may run without approval. Each adapter renders them in its own
+    /// syntax; anything else that needs approval is denied.
+    pub allowed_commands: Vec<String>,
 }
 
 impl LaunchRequest {
@@ -58,6 +65,7 @@ impl LaunchRequest {
             max_budget_usd: None,
             resume_session_id: None,
             mcp_config: None,
+            allowed_commands: Vec::new(),
         }
     }
 
@@ -87,6 +95,32 @@ impl LaunchRequest {
         {
             return Err(LaunchError::InvalidBudget(budget));
         }
+        self.validate_allowed_commands()
+    }
+
+    /// Allowlist entries become permission rules, so they must not be able to break out of
+    /// one: no parentheses, no control characters, and no empty or repeated entries.
+    fn validate_allowed_commands(&self) -> Result<(), LaunchError> {
+        let mut seen = std::collections::HashSet::new();
+        for command in &self.allowed_commands {
+            let invalid = |reason| LaunchError::InvalidAllowedCommand {
+                command: command.clone(),
+                reason,
+            };
+            let trimmed = command.trim();
+            if trimmed.is_empty() {
+                return Err(invalid("is empty"));
+            }
+            if trimmed.chars().any(char::is_control) {
+                return Err(invalid("contains a control character"));
+            }
+            if trimmed.contains(['(', ')']) {
+                return Err(invalid("contains a parenthesis"));
+            }
+            if !seen.insert(trimmed) {
+                return Err(invalid("is listed more than once"));
+            }
+        }
         Ok(())
     }
 }
@@ -98,6 +132,11 @@ pub enum LaunchError {
     Empty { field: &'static str },
     #[error("the budget must be a positive number of USD, got {0}")]
     InvalidBudget(f64),
+    #[error("allowed command `{command}` {reason}")]
+    InvalidAllowedCommand {
+        command: String,
+        reason: &'static str,
+    },
 }
 
 /// A concrete process invocation, built by an adapter and spawned by the runner.

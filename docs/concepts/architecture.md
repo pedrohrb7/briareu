@@ -46,9 +46,10 @@ The log is the product: every view, total and replay is computed from it.
 4. The runner adds lifecycle records that adapters cannot see: spawned (pid), stderr output, exit code, cancellation.
 5. Events go to the UI in batches (about every 16 ms) to keep up with 8 parallel streams.
 
-Canonical event kinds (**built**): `session_started`, `message`, `tool_call`, `command`, `tool_result`, `file_changed`, `usage`, `error`, `completed`. Two rules matter for consumers:
+Canonical event kinds (**built**): `session_started`, `message`, `tool_call`, `command`, `tool_result`, `file_changed`, `usage`, `permission_denied`, `error`, `completed`. `completed` carries the run's `permission_denials` (tool, summary, input). Three rules matter for consumers:
 
 - **`usage` is a live estimate.** Claude Code repeats and grows the usage of one model call across lines, so consumers keep the latest `usage` per `message_id`. The authoritative totals and cost are in `completed`.
+- **`permission_denied` is the live signal, `completed.permission_denials` the record.** Both describe the same denials; count them from one or the other, never both.
 - **`file_changed` is a hint.** A shell command can write files without any structured trace (verified: `printf ... > hello.txt` produced no file event). The worktree's git status is the source of truth for what changed.
 
 Planned envelope stored around each event:
@@ -64,11 +65,26 @@ struct LoggedEvent {
 }
 ```
 
+## Storage
+
+SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every platform runs the same SQLite version.
+
+- **One writer.** A dedicated thread owns the only write connection. The runner and orchestrator send it records over a channel; it commits them in batched transactions (about every 16 ms), which keeps up with 8 streams without one transaction per line.
+- **Many readers.** Views and replay read through separate connections; WAL mode lets them read while the writer commits.
+- **Migrations** with `rusqlite_migration`, embedded in the binary and applied at startup.
+
+## Bridge to the UI
+
+- Every Rust type that crosses the Tauri bridge derives `ts_rs::TS`, and `ts-rs` writes the matching TypeScript into `src/bindings/`. Those files are committed and never edited by hand; CI regenerates them and fails on any difference.
+- `u64` fields become `number`: JSON carries them as numbers, while `ts-rs` would otherwise declare `bigint`. Set once for every type with `TS_RS_LARGE_INT = "number"` in `.cargo/config.toml`, next to `TS_RS_EXPORT_DIR = "src/bindings"` (**built**).
+- `src/lib/bridge.ts` is the only frontend module that calls `invoke` or `listen`, and it types both with the generated types. Commands are the Tauri commands in `src-tauri/`; events are the batched log records.
+
 ## Workers
 
 - One worker = one subtask run = one CLI process in its own git worktree, on a branch created from the orchestration's base commit. The user's branch and working tree are never touched.
 - The adapter builds the launch (`LaunchSpec`: program, args, working directory, stdin). The brief goes on stdin.
 - Claude Code workers are isolated from the user's global configuration: `--setting-sources project`, `--strict-mcp-config`, `--tools Read,Edit,Write,Glob,Grep,Bash`, an explicit `--permission-mode`, and `--permission-prompts none` (anything that would prompt is denied and listed in the result). Rationale and verification: `agent-cli-contracts.md`.
+- Commands beyond edits come from the orchestration's allowlist, passed as `--allowedTools` rules (phase 1). Live approval from the UI through `--permission-prompt-tool` comes with the MCP server (phase 2).
 - Cancellation is generic (terminate, then kill after a grace period), so adapters do not implement it.
 
 ## Leader (phase 2)
@@ -84,6 +100,24 @@ The leader is an agent CLI (Claude Code by default) connected to Orquestra's MCP
 | `cancel_worker` | Stops a worker and marks its subtask |
 
 The transport is an open question (`OPEN_QUESTIONS.md`); the leaning is a Streamable HTTP endpoint inside the app on 127.0.0.1 with a per-run token, passed to the leader with `--mcp-config`. The same server can later answer worker permission prompts through `--permission-prompt-tool`.
+
+## Remote mode (phase 2.5)
+
+Decided 2026-11-07: the same core can run on the user's server.
+
+```
+laptop                                   server (VPS)
++------------------+   SSH (user keys)   +-------------------------------+
+| desktop app (UI) | <-----------------> | orquestra serve (daemon)      |
+|  local core      |                     |  orchestrator, runner, SQLite |
++------------------+                     |  worktrees, worker CLIs       |
+                                         +-------------------------------+
+```
+
+- **The core API is the seam.** Clients use only commands and an event stream that resumes from a sequence number (PRD O17, built in phase 1). Locally the transport is in-process through Tauri; remotely it is a wire protocol over SSH (open question in `OPEN_QUESTIONS.md`).
+- **Host-local things stay on their host:** repository paths, the data directory, worktrees, CLIs and their credentials. A remote orchestration points at a repository on the server, so pickers and paths in the UI are per host.
+- **Reconnecting is catching up:** the app resubscribes from the last sequence number it saw and receives everything that happened while it was away.
+- **No exposed ports:** the daemon is reachable only through SSH.
 
 ## Data model (target)
 

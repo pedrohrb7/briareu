@@ -6,15 +6,15 @@
 
 ## Up next
 
-- [ ] `git init`, first commit, push to GitHub (CI runs from there).
-- [ ] Resolve the three open questions that block phase 1: worker command approval, Rust-to-TypeScript types, SQLite library (`OPEN_QUESTIONS.md`).
-- [ ] Write the phase 1 spec from `docs/plans/2026-11-07-phase-1-workers-plan.md` with `@planner`.
-- [ ] Fill `DESIGN_SYSTEM.md` with the `design-system` skill and align `src/styles/tokens.css` (provisional today). Decide whether to bundle a UI font: `system-ui` resolves to Cantarell in WebKitGTK and to DejaVu Sans in Chromium on the same machine, and to other fonts on macOS and Windows.
+- [ ] Implement phase 1 in the 17 steps of `docs/specs/2026-11-07-phase-1-workers-design.md` (Implementation order). Next: step 4, the store (SQLite schema, single writer, lock, backups). Step 5 (git module) does not depend on it and can go in parallel.
+- [ ] Before step 13: fill `DESIGN_SYSTEM.md` with the `design-system` skill and align `src/styles/tokens.css` (provisional today). Decide whether to bundle a UI font: `system-ui` resolves to Cantarell in WebKitGTK and to DejaVu Sans in Chromium on the same machine, and to other fonts on macOS and Windows.
+- [ ] Push the repository to GitHub so CI runs.
 
 ## Backlog
 
 - [ ] Codex adapter (phase 2): install the Codex CLI, record fixtures, map `thread.*` / `turn.*` / `item.*` events, price tokens (Codex reports no USD cost).
 - [ ] Leader MCP server with `rmcp` (phase 2).
+- [ ] Remote mode (phase 2.5): `orquestra serve` daemon, SSH transport, host switcher in the UI; decide the wire protocol and the daemon lifecycle first (`OPEN_QUESTIONS.md`).
 - [ ] Example task per orchestration pattern in `examples/`.
 - [ ] Choose the final name and license.
 
@@ -22,4 +22,10 @@
 
 - [x] Idea validation: technical feasibility and market review (2026-11-07) - `docs/concepts/agent-cli-contracts.md`, `docs/concepts/market-landscape.md`.
 - [x] Project scaffold (2026-11-07): Cargo workspace, Claude Code adapter tested on recorded streams, `orquestra replay` CLI, React shell, Tauri shell, CI.
+- [x] Phase 1 blockers resolved (2026-11-07): command allowlist per orchestration, `ts-rs` + `src/lib/bridge.ts`, `rusqlite` bundled with a single writer (`OPEN_QUESTIONS.md`, Resolved).
+- [x] Phase 1, step 3 (2026-11-07): `crates/orquestra-fake-agent` (every scenario option tested through the real binary) and `crates/orquestra-core/tests/support/` (`fake_agent()`, `claude_fixture()`, `temp_repo()`); the adapter drives the fake agent end to end; the helper works from an empty target dir; `core.yml` lints and tests the new crate.
+- [x] Phase 1, step 2 (2026-11-07): ts-rs exports the core's bridge types to `src/bindings/` (`.cargo/config.toml`: export dir, `u64` as `number`); `core.yml` fails when the committed bindings are stale, missing or left over (all three cases checked in a scratch copy of the repo).
+- [x] Phase 1, step 1 (2026-11-07): `LaunchRequest.allowed_commands` rendered as `--allowedTools=Bash(<prefix> *)`, `AgentEvent::PermissionDenied`, `RunResult.permission_denials`; tested on the recorded fixtures and checked end to end with real Claude Code.
+- [x] Phase 1 spec written and approved (2026-11-07) - `docs/specs/2026-11-07-phase-1-workers-design.md`; its unverified points (multi-rule allowlist, `TS_RS_LARGE_INT`, crate versions) checked the same day, and its product questions decided (`OPEN_QUESTIONS.md`).
+- [x] Remote mode decided (2026-11-07): daemon on the server reached over SSH, phase 2.5; phase 1 lays the transport-independent API (PRD O17, O18).
 - [x] Desktop window opens on Linux (2026-11-07): Tauri system libraries installed, `npm run tauri dev` over SSH with X11 forwarding; clear error instead of a GTK panic when there is no display.

@@ -11,11 +11,14 @@ Project-wide conventions are in the root `CLAUDE.md`; this file covers working i
 - Wire structs (the CLI's JSON) are private to their adapter and separate from canonical types, even when they look alike.
 - Errors: `thiserror` enums in library code. No `unwrap` or `expect` outside tests and `main`, except to document a real invariant.
 - `unsafe` is forbidden workspace-wide.
+- Every type that crosses the Tauri bridge derives `ts_rs::TS` with `#[ts(export)]`. After changing one, run `cargo test -p orquestra-core export_bindings` and commit `src/bindings/`; CI fails otherwise. `u64` becomes `number` through `TS_RS_LARGE_INT` in `.cargo/config.toml`, so no per-field attribute is needed.
 
 ## Testing
 
 - Unit tests in `#[cfg(test)]` modules next to the code (launch specs, edge cases with small inline JSON).
 - Integration tests in `tests/` use only the public API, against real recorded streams in `tests/fixtures/<provider>/`. Record new ones as described in `docs/concepts/agent-cli-contracts.md`; never hand-write a fixture that claims to be real output.
+- Tests that need a process never call the real CLI. They point the adapter at `crates/orquestra-fake-agent` (`ClaudeCodeAdapter::with_program(fake_agent())`) and send a JSON scenario as the brief: a fixture to replay, delays, extra or invalid lines, file writes and commits, hanging, ignoring SIGTERM, a background child holding the pipes, the exit code, and an echo of the arguments. The scenario fields are documented in `crates/orquestra-fake-agent/src/main.rs`.
+- Shared helpers live in `tests/support/`: `fake_agent()` builds and locates the binary (once per test process, same cargo and target dir), `claude_fixture(name)`, and `temp_repo()` (a git repository with one commit, identity set per command). Other crates include them with `#[path = "../../orquestra-core/tests/support/mod.rs"] mod support;`.
 - `crates/orquestra-cli/tests/` runs the real binary end to end.
 
 ## Gotchas

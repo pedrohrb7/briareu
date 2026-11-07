@@ -53,6 +53,7 @@ cargo test                                   # core + CLI
 cargo clippy -p orquestra-core -p orquestra-cli --all-targets -- -D warnings
 cargo fmt --all --check
 npm run lint && npm run typecheck && npm test
+cargo test -p orquestra-core export_bindings  # regenerate src/bindings/ after changing a bridge type
 ```
 
 The desktop shell needs the system libraries and a built frontend: `npm run build && cargo clippy -p orquestra-desktop --all-targets -- -D warnings`.
@@ -70,6 +71,7 @@ Produces installers for the current platform under `target/release/bundle/`. See
 ```
 crates/orquestra-core/   canonical events, adapters (Claude Code), later orchestrator, git, store, MCP
 crates/orquestra-cli/    `orquestra` binary: replay recorded streams, later headless runs
+crates/orquestra-fake-agent/  test-only stand-in for an agent CLI (replays recorded streams)
 src-tauri/               Tauri shell: window, commands, event bridge
 src/                     React app
 docs/                    concepts, plans, specs, backlog, quality
