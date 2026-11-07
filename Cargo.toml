@@ -22,6 +22,11 @@ publish = false
 [workspace.dependencies]
 orquestra-core = { path = "crates/orquestra-core" }
 clap = { version = "4.6.7", features = ["derive"] }
+# 0.40.x, not 0.41: rusqlite_migration 2.6.0 depends on rusqlite ^0.40 and two rusqlite majors cannot link sqlite3 twice.
+# bundled: the app ships its own SQLite; backup: online copy before migrations (spec 3.6);
+# fallible_uint: u64 columns (ids, timestamps), range-checked on read and write.
+rusqlite = { version = "0.40.2", features = ["bundled", "backup", "fallible_uint"] }
+rusqlite_migration = "2.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
 signal-hook = "0.4.6"
 # float_roundtrip: costs must parse to exactly the value the provider reported.
@@ -30,8 +35,12 @@ tauri = { version = "2.12.5", features = [] }
 tauri-build = { version = "2.7.4", features = [] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+# Only what the store needs for now; later steps add the runtime features they use.
+tokio = { version = "1.54.1", features = ["sync"] }
+tracing = "0.1.44"
 # Generates the TypeScript for every type that crosses the Tauri bridge (see .cargo/config.toml).
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
+uuid = { version = "1.29.1", features = ["v4", "serde"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

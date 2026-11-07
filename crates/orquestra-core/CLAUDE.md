@@ -11,6 +11,9 @@ Project-wide conventions are in the root `CLAUDE.md`; this file covers working i
 - Wire structs (the CLI's JSON) are private to their adapter and separate from canonical types, even when they look alike.
 - Errors: `thiserror` enums in library code. No `unwrap` or `expect` outside tests and `main`, except to document a real invariant.
 - `unsafe` is forbidden workspace-wide.
+- `store/` is the only code that touches SQLite. One writer thread (`orquestra-writer`) owns the write connection and assigns `line_seq`, per-worker `seq` and the global event id; nothing else writes. The thread never uses a tokio runtime (`blocking_recv` plus `try_recv`), so the store works under any runtime flavor. Schema changes are new numbered files in `store/migrations/` appended to `MIGRATIONS`; never edit a shipped one. The `store` tests are unit tests in `store/tests.rs` because the module is crate-private.
+- `rusqlite` is pinned to 0.40.x because `rusqlite_migration` 2.6.0 depends on it; move both together.
+- Every change to a worker or orchestration row is written together with at least one log entry, and sets the row's `last_event_id` to it. Cursor catch-up (and so remote mode) depends on it: a row change without an entry is invisible to a client resubscribing from a cursor.
 - Every type that crosses the Tauri bridge derives `ts_rs::TS` with `#[ts(export)]`. After changing one, run `cargo test -p orquestra-core export_bindings` and commit `src/bindings/`; CI fails otherwise. `u64` becomes `number` through `TS_RS_LARGE_INT` in `.cargo/config.toml`, so no per-field attribute is needed.
 
 ## Testing

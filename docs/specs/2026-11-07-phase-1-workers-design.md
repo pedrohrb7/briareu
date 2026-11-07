@@ -902,3 +902,16 @@ Manual desktop scenario (X11 forwarding over SSH, or Xvfb with screenshots), on 
 14. **Design system before UI work**: `DESIGN_SYSTEM.md` is an empty template and `tokens.css` is provisional (`TASKS.md`). Recommendation: fill it with the `design-system` skill before task 13.
 15. **Capability identifiers for app commands** (verify in task 11): the exact identifier format that `AppManifest::commands` generates for use in `capabilities/default.json` (`allow-api-call` is assumed).
 16. **`Channel::send` after a webview reload** (verify in task 11): whether sending to a channel whose page has reloaded returns an error. The per-window subscription replacement covers either case, but forwarding tasks should end promptly.
+
+## Addendum 2026-11-07: implementation of step 4 (store)
+
+Decisions taken while building the store, where the code differs from the text above:
+
+- **Writer without a tokio runtime (4.1).** The writer does not call `Handle::block_on`, which cannot drive timers on a `current_thread` runtime. It takes the first message of a batch with `blocking_recv`, then gathers more with `try_recv` (sleeping at most 1 ms while the channel is empty) until the 16 ms window, the cap or an acked message closes the batch. The store works under any runtime flavor, and `Orquestra::open` no longer needs to hand the store a runtime handle.
+- **`rusqlite` 0.40.2, not 0.41.1 (4).** `rusqlite_migration` 2.6.0, the latest, requires `rusqlite ^0.40`, and two `rusqlite` versions cannot link SQLite twice. Both move together. The extra feature `fallible_uint` range-checks `u64` columns.
+- **Acks after the publish (4.2).** An ack means "committed and published", so a caller woken by its ack already finds the batch on the subscriptions it opened earlier.
+- **Nothing to publish, nothing sent.** A commit that added no entry and changed no row (for example a raw line whose parser yielded nothing) sends no batch.
+- **A line without events never patches a row.** Its patch is dropped with a warning, keeping the rule that every row change comes with a log entry (section 1), which cursor catch-up depends on.
+- **`finished_at` from any final transition.** The writer sets `orchestrations.finished_at` (and its `last_event_id`) when a transition leaves no active worker; recovery gets it for free. Recovery also sets `ended_at` on the workers it interrupts, queued ones included.
+- **Extra messages and types.** `WriteMsg::Flush` and `WriteMsg::Shutdown`; `Transition` carries an optional `message`, and a failure reason fills `failure` on the row; `OrchestrationInsert` and `WorkerInsert` keep meaningless columns out of create inputs; `OpenError` lives in `store` until the API module exists (step 8).
+- **Readers.** `Store::reader()` opens a fresh read-only connection per call; the pool of 4 can replace it without changing callers.
