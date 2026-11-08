@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 
+import type { SubtaskView } from "../bindings/SubtaskView";
 import type { WorkerState } from "../bindings/WorkerState";
-import { worker } from "../test/fixtures";
-import { BOARD_COLUMNS, boardColumnOf, boardColumnsEqual, groupByColumn, isCancellable, isTicking } from "./board";
+import { subtask, worker } from "../test/fixtures";
+import {
+  BOARD_COLUMNS,
+  boardColumnOf,
+  boardColumnsEqual,
+  cardsEqual,
+  groupByColumn,
+  groupCards,
+  isCancellable,
+  isTicking,
+  subtaskCard,
+} from "./board";
 
 const ALL: WorkerState[] = ["queued", "starting", "running", "succeeded", "failed", "cancelled", "interrupted"];
 
@@ -58,5 +69,45 @@ describe("board columns", () => {
     expect(boardColumnsEqual(groupByColumn([a, b]), groupByColumn([a, b]))).toBe(true);
     expect(boardColumnsEqual(groupByColumn([a, b]), groupByColumn([{ ...a }, b]))).toBe(false);
     expect(boardColumnsEqual(groupByColumn([a, b]), groupByColumn([a]))).toBe(false);
+  });
+});
+
+describe("subtask cards (leader mode)", () => {
+  const lane = (status: SubtaskView["status"], workerState?: WorkerState, blockedBy: string[] = []) =>
+    subtaskCard(
+      subtask("s1", { status, blocked_by: blockedBy }),
+      workerState === undefined ? null : worker("w1", "o1", { state: workerState }),
+    );
+
+  it("puts planned, ready and queued in Queued; a planned one is blocked", () => {
+    expect(lane("planned", undefined, ["s0"])).toMatchObject({ state: "blocked", column: "queued" });
+    expect(lane("ready")).toMatchObject({ state: "ready", column: "queued" });
+    expect(lane("active", "queued")).toMatchObject({ state: "queued", column: "queued" });
+    expect(lane("active")).toMatchObject({ state: "queued", column: "queued" });
+  });
+
+  it("puts starting, running and waiting in Running", () => {
+    expect(lane("active", "starting")).toMatchObject({ state: "starting", column: "running" });
+    expect(lane("active", "running")).toMatchObject({ state: "running", column: "running" });
+    expect(lane("active", "waiting")).toMatchObject({ state: "waiting", column: "running" });
+  });
+
+  it("puts succeeded and accepted in Done and the rest in Problems", () => {
+    expect(lane("succeeded", "succeeded")).toMatchObject({ state: "succeeded", column: "done" });
+    expect(lane("accepted", "succeeded")).toMatchObject({ state: "accepted", column: "done" });
+    for (const status of ["failed", "conflict", "cancelled", "interrupted"] as const) {
+      expect(lane(status, "failed")).toMatchObject({ state: status, column: "problems" });
+    }
+  });
+
+  it("groups in plan order and compares by row identity", () => {
+    const a = subtaskCard(subtask("s1", { status: "accepted" }), null);
+    const b = subtaskCard(subtask("s2"), null);
+    const c = subtaskCard(subtask("s3", { status: "accepted" }), null);
+    const columns = groupCards([a, b, c]);
+    expect(columns.done.map((card) => card.subtask.ref)).toEqual(["s1", "s3"]);
+    expect(columns.queued).toEqual([b]);
+    expect(cardsEqual([a, b], [subtaskCard(a.subtask, null), subtaskCard(b.subtask, null)])).toBe(true);
+    expect(cardsEqual([a], [b])).toBe(false);
   });
 });

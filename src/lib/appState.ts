@@ -3,15 +3,22 @@
 
 import type { ApiError } from "../bindings/ApiError";
 import type { AppInfo } from "../bindings/AppInfo";
+import type { CheckView } from "../bindings/CheckView";
+import type { LeaderMessageView } from "../bindings/LeaderMessageView";
 import type { LogBatch } from "../bindings/LogBatch";
 import type { LogEntryView } from "../bindings/LogEntryView";
 import type { LogPage } from "../bindings/LogPage";
+import type { MergeStatus } from "../bindings/MergeStatus";
 import type { OrchestrationDetail } from "../bindings/OrchestrationDetail";
 import type { OrchestrationId } from "../bindings/OrchestrationId";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
+import type { PlanVersionView } from "../bindings/PlanVersionView";
+import type { QuestionView } from "../bindings/QuestionView";
 import type { RawLinePage } from "../bindings/RawLinePage";
 import type { RawLineView } from "../bindings/RawLineView";
+import type { ReviewSummaryView } from "../bindings/ReviewSummaryView";
 import type { StreamMessage } from "../bindings/StreamMessage";
+import type { SubtaskView } from "../bindings/SubtaskView";
 import type { TaskView } from "../bindings/TaskView";
 import type { WorkerId } from "../bindings/WorkerId";
 import type { WorkerView } from "../bindings/WorkerView";
@@ -25,10 +32,58 @@ export type View =
 
 export interface DetailEntry {
   status: "loading" | "ready" | "not_found" | "error";
+  /** The hand-written subtasks of a manual orchestration; empty in leader mode. */
   tasks: readonly TaskView[];
   workerIds: readonly WorkerId[];
   error: ApiError | null;
+  /** Leader mode, by `position`; removed subtasks included (`status`). */
+  subtasks: readonly SubtaskView[];
+  /** Every plan version, by `version`. */
+  plans: readonly PlanVersionView[];
+  /** By creation time, oldest first. */
+  questions: readonly QuestionView[];
+  /** By request time, oldest first. */
+  checks: readonly CheckView[];
+  /** By `round`. */
+  summaries: readonly ReviewSummaryView[];
+  /** By `seq`: the order the leader receives them in. */
+  leaderMessages: readonly LeaderMessageView[];
 }
+
+/** A detail entry with no rows, in the given status. */
+export function emptyDetail(status: DetailEntry["status"], error: ApiError | null = null): DetailEntry {
+  return {
+    status,
+    tasks: [],
+    workerIds: [],
+    error,
+    subtasks: [],
+    plans: [],
+    questions: [],
+    checks: [],
+    summaries: [],
+    leaderMessages: [],
+  };
+}
+
+/** The leader-mode detail rows, as snapshots (`OrchestrationDetail`) and batches (`LogBatch`) carry them. */
+export interface LeaderRows {
+  subtasks: readonly SubtaskView[];
+  plans: readonly PlanVersionView[];
+  questions: readonly QuestionView[];
+  checks: readonly CheckView[];
+  summaries: readonly ReviewSummaryView[];
+  leader_messages: readonly LeaderMessageView[];
+}
+
+/** What the last `get_merge_status` said for the orchestration in focus (the summary area asks for it). */
+export interface MergeState {
+  status: MergeStatus | null;
+  loading: boolean;
+  error: ApiError | null;
+}
+
+export const emptyMergeState: MergeState = { status: null, loading: false, error: null };
 
 export interface LogState {
   /** In `seq` order, gapless from 1. */
@@ -68,6 +123,8 @@ export interface AppState {
   logs: ReadonlyMap<WorkerId, LogState>;
   /** Raw stdout lines of the worker whose panel is open (the Raw tab asks for them). */
   rawLines: ReadonlyMap<WorkerId, RawLinesState>;
+  /** Merge availability of the orchestration in focus, once its summary area asked for it. */
+  mergeStatus: ReadonlyMap<OrchestrationId, MergeState>;
   view: View;
 }
 
@@ -82,6 +139,7 @@ export const initialState: AppState = {
   workers: new Map(),
   logs: new Map(),
   rawLines: new Map(),
+  mergeStatus: new Map(),
   view: { kind: "home" },
 };
 
@@ -140,6 +198,148 @@ export function upsertSummaries(
   return upsert(summaries, incoming, (stored, row) => row.last_event_id >= stored.last_event_id);
 }
 
+/**
+ * Merges rows into a sorted list. A stored row is replaced only when `replaces(stored, incoming)`;
+ * the same array comes back when nothing changed.
+ */
+function mergeRows<T>(
+  stored: readonly T[],
+  incoming: readonly T[],
+  keyOf: (row: T) => string | number,
+  replaces: (stored: T, incoming: T) => boolean,
+  compare: (a: T, b: T) => number,
+): readonly T[] {
+  if (incoming.length === 0) {
+    return stored;
+  }
+  const byKey = new Map(stored.map((row) => [keyOf(row), row]));
+  let changed = false;
+  for (const row of incoming) {
+    const held = byKey.get(keyOf(row));
+    if (held === undefined || replaces(held, row)) {
+      byKey.set(keyOf(row), row);
+      changed = true;
+    }
+  }
+  return changed ? [...byKey.values()].sort(compare) : stored;
+}
+
+const newer = (stored: { last_event_id: number }, row: { last_event_id: number }): boolean =>
+  row.last_event_id > stored.last_event_id;
+
+/**
+ * The list reads cut long briefs; `get_plan_version` has them whole. The whole version replaces
+ * the cut one at the same `last_event_id`, and a cut copy never replaces a whole one.
+ */
+const planReplaces = (stored: PlanVersionView, row: PlanVersionView): boolean =>
+  newer(stored, row) ||
+  (row.last_event_id === stored.last_event_id &&
+    stored.subtasks.some((subtask) => subtask.brief_truncated) &&
+    !row.subtasks.some((subtask) => subtask.brief_truncated));
+
+const byNumber = (a: number, b: number): number => a - b;
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Folds leader-mode rows into an entry, newer `last_event_id` wins; the same entry when nothing changed. */
+export function mergeLeaderRows(entry: DetailEntry, rows: Partial<LeaderRows>): DetailEntry {
+  const subtasks = mergeRows(entry.subtasks, rows.subtasks ?? [], (r) => r.id, newer, (a, b) => byNumber(a.position, b.position));
+  const plans = mergeRows(entry.plans, rows.plans ?? [], (r) => r.version, planReplaces, (a, b) => byNumber(a.version, b.version));
+  const questions = mergeRows(
+    entry.questions,
+    rows.questions ?? [],
+    (r) => r.id,
+    newer,
+    (a, b) => byNumber(a.created_at, b.created_at) || byText(a.id, b.id),
+  );
+  const checks = mergeRows(
+    entry.checks,
+    rows.checks ?? [],
+    (r) => r.id,
+    newer,
+    (a, b) => byNumber(a.requested_at, b.requested_at) || byText(a.id, b.id),
+  );
+  const summaries = mergeRows(entry.summaries, rows.summaries ?? [], (r) => r.id, newer, (a, b) => byNumber(a.round, b.round));
+  const leaderMessages = mergeRows(
+    entry.leaderMessages,
+    rows.leader_messages ?? [],
+    (r) => r.id,
+    newer,
+    (a, b) => byNumber(a.seq, b.seq),
+  );
+  if (
+    subtasks === entry.subtasks &&
+    plans === entry.plans &&
+    questions === entry.questions &&
+    checks === entry.checks &&
+    summaries === entry.summaries &&
+    leaderMessages === entry.leaderMessages
+  ) {
+    return entry;
+  }
+  return { ...entry, subtasks, plans, questions, checks, summaries, leaderMessages };
+}
+
+/** Folds a single plan, question, message... into the entry of its orchestration (an action's result). */
+export function mergeLeaderRow(state: AppState, id: OrchestrationId, rows: Partial<LeaderRows>): AppState {
+  const entry = state.details.get(id);
+  if (entry === undefined) {
+    return state;
+  }
+  const merged = mergeLeaderRows(entry, rows);
+  return merged === entry ? state : { ...state, details: new Map(state.details).set(id, merged) };
+}
+
+/**
+ * Routes the detail rows of a batch to the entries they belong to. Rows are sent only for the
+ * orchestration in the subscription's scope, which is the one in focus: subtask rows carry no
+ * orchestration id, so they go to the focused entry. Rows for an orchestration whose snapshot
+ * was not read yet are dropped; the snapshot has them.
+ */
+function applyLeaderRows(state: AppState, batch: LogBatch): AppState["details"] {
+  const focused = state.view.kind === "orchestration" ? state.view.id : null;
+  const perOrchestration = new Map<OrchestrationId, Partial<Record<keyof LeaderRows, unknown[]>>>();
+  const route = (id: OrchestrationId | null, key: keyof LeaderRows, row: unknown): void => {
+    if (id === null || !state.details.has(id)) {
+      return;
+    }
+    const rows = perOrchestration.get(id) ?? {};
+    (rows[key] ??= []).push(row);
+    perOrchestration.set(id, rows);
+  };
+  batch.subtasks.forEach((row) => {
+    route(focused, "subtasks", row);
+  });
+  batch.plans.forEach((row) => {
+    route(row.orchestration_id, "plans", row);
+  });
+  batch.questions.forEach((row) => {
+    route(row.orchestration_id, "questions", row);
+  });
+  batch.checks.forEach((row) => {
+    route(row.orchestration_id, "checks", row);
+  });
+  batch.summaries.forEach((row) => {
+    route(row.orchestration_id, "summaries", row);
+  });
+  batch.leader_messages.forEach((row) => {
+    route(row.orchestration_id, "leader_messages", row);
+  });
+
+  let details: Map<OrchestrationId, DetailEntry> | null = null;
+  for (const [id, rows] of perOrchestration) {
+    const entry = state.details.get(id);
+    if (entry === undefined) {
+      continue;
+    }
+    const merged = mergeLeaderRows(entry, rows as Partial<LeaderRows>);
+    if (merged !== entry) {
+      details ??= new Map(state.details);
+      details.set(id, merged);
+    }
+  }
+  return details ?? state.details;
+}
+
 export interface BatchResult {
   state: AppState;
   /** Workers whose log has a hole: fetch it again from `lastSeq`. */
@@ -184,12 +384,15 @@ export function applyBatch(state: AppState, batch: LogBatch): BatchResult {
     logs = grown;
   }
 
+  const details = applyLeaderRows(state, batch);
+
   const cursor = Math.max(state.cursor, batch.cursor);
-  const changed = orchestrations !== state.orchestrations || workers !== state.workers;
+  const changed =
+    orchestrations !== state.orchestrations || workers !== state.workers || details !== state.details;
   if (!changed && logs === state.logs && cursor === state.cursor) {
     return { state, refetch: [...refetch] };
   }
-  return { state: { ...state, cursor, orchestrations, workers, logs }, refetch: [...refetch] };
+  return { state: { ...state, cursor, orchestrations, workers, logs, details }, refetch: [...refetch] };
 }
 
 /** Folds a stream message: a batch, or the end of a catch-up phase. */
@@ -229,10 +432,12 @@ export function patchLog(state: AppState, workerId: WorkerId, patch: Partial<Log
   return { ...state, logs: new Map(state.logs).set(workerId, { ...log, ...patch }) };
 }
 
-/** Stores a detail snapshot. Rows are merged newer-wins; the cursor is deliberately not taken. */
+/** Stores a detail snapshot. Rows are merged newer-wins (leader rows too); the cursor is deliberately not taken. */
 export function applyDetail(state: AppState, detail: OrchestrationDetail): AppState {
+  const stored = state.details.get(detail.summary.id) ?? emptyDetail("ready");
   const details = new Map(state.details);
   details.set(detail.summary.id, {
+    ...mergeLeaderRows(stored, detail),
     status: "ready",
     tasks: detail.tasks,
     workerIds: detail.workers.map((worker) => worker.id),
@@ -270,4 +475,10 @@ export function patchRaw(state: AppState, workerId: WorkerId, patch: Partial<Raw
     return state;
   }
   return { ...state, rawLines: new Map(state.rawLines).set(workerId, { ...raw, ...patch }) };
+}
+
+/** Stores the outcome of a `get_merge_status` for the summary area. */
+export function patchMerge(state: AppState, id: OrchestrationId, patch: Partial<MergeState>): AppState {
+  const held = state.mergeStatus.get(id) ?? emptyMergeState;
+  return { ...state, mergeStatus: new Map(state.mergeStatus).set(id, { ...held, ...patch }) };
 }

@@ -1,35 +1,51 @@
 // The one external store of the UI (spec 9.3): snapshots plus the subscription stream, read
 // through useSyncExternalStore. It talks to the core only through the injected Transport.
 
+import type { AnswerQuestionParams } from "../bindings/AnswerQuestionParams";
+import type { ApprovePlanParams } from "../bindings/ApprovePlanParams";
+import type { ApproveResultParams } from "../bindings/ApproveResultParams";
 import type { EntryScope } from "../bindings/EntryScope";
+import type { LeaderMessageView } from "../bindings/LeaderMessageView";
+import type { MergeOutcome } from "../bindings/MergeOutcome";
+import type { NewLeaderOrchestration } from "../bindings/NewLeaderOrchestration";
 import type { NewOrchestration } from "../bindings/NewOrchestration";
 import type { OrchestrationDetail } from "../bindings/OrchestrationDetail";
 import type { OrchestrationId } from "../bindings/OrchestrationId";
 import type { LogEntryView } from "../bindings/LogEntryView";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
+import type { PlanVersionView } from "../bindings/PlanVersionView";
+import type { QuestionView } from "../bindings/QuestionView";
 import type { RawLineView } from "../bindings/RawLineView";
+import type { RejectPlanParams } from "../bindings/RejectPlanParams";
 import type { RepoPreflight } from "../bindings/RepoPreflight";
+import type { RequestChangesParams } from "../bindings/RequestChangesParams";
+import type { SendLeaderMessageParams } from "../bindings/SendLeaderMessageParams";
 import type { StreamMessage } from "../bindings/StreamMessage";
 import type { WorkerId } from "../bindings/WorkerId";
 import type { WorkerView } from "../bindings/WorkerView";
-import { boardColumnsEqual, groupByColumn, type BoardColumns } from "./board";
+import { boardColumnsEqual, groupByColumn, subtaskCard, type BoardColumns, type SubtaskCard } from "./board";
 import { createClock, type Clock } from "./clock";
 import {
   applyDetail,
   applyLogPage,
   applyMessage,
   applyRawPage,
+  emptyDetail,
   emptyLog,
   emptyRawLines,
   initialState,
+  mergeLeaderRow,
   patchLog,
+  patchMerge,
   patchRaw,
   upsertSummaries,
   upsertWorkers,
   type AppState,
   type View,
 } from "./appState";
-import { toApiCallError, type Transport } from "./transport";
+import { layoutGraph, type GraphLayout, type LayoutNode } from "./graphLayout";
+import { needsKeys, type NeedsYouItem } from "./needsYou";
+import { toApiCallError, type Method, type RequestOf, type ResultOf, type Transport } from "./transport";
 
 export { applyBatch } from "./appState";
 
@@ -61,6 +77,28 @@ export interface AppStore {
   readonly clock: Clock;
   preflightRepository(path: string): Promise<RepoPreflight>;
   pickDirectory(): Promise<string | null>;
+
+  // Leader orchestrations (spec 7). Each rejects with an `ApiCallError`; the detail results are
+  // merged into the state before they return.
+  createLeaderOrchestration(input: NewLeaderOrchestration): Promise<OrchestrationDetail>;
+  /** One plan version with its briefs whole (the lists cut them); kept in the state. */
+  getPlanVersion(orchestrationId: OrchestrationId, version: number): Promise<PlanVersionView>;
+  approvePlan(params: ApprovePlanParams): Promise<OrchestrationDetail>;
+  rejectPlan(params: RejectPlanParams): Promise<OrchestrationDetail>;
+  answerQuestion(params: AnswerQuestionParams): Promise<QuestionView>;
+  sendLeaderMessage(params: SendLeaderMessageParams): Promise<LeaderMessageView>;
+  approveResult(params: ApproveResultParams): Promise<OrchestrationDetail>;
+  requestChanges(params: RequestChangesParams): Promise<OrchestrationDetail>;
+  /** A blocker is a normal result (`blocker`, `conflicts`), not an error. */
+  mergeIntoBase(id: OrchestrationId): Promise<MergeOutcome>;
+  restartLeader(id: OrchestrationId): Promise<OrchestrationDetail>;
+  cancelOrchestration(id: OrchestrationId): Promise<OrchestrationDetail>;
+  /**
+   * Asks whether the orchestration branch can be merged (the summary area calls it when it
+   * opens). The answer or the error lands in `state.mergeStatus`; from then on the store asks
+   * again after each change of the orchestration.
+   */
+  loadMergeStatus(id: OrchestrationId): void;
 }
 
 export interface StoreOptions {
@@ -106,6 +144,8 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
   const logAgain = new Set<WorkerId>();
   const loadingRaw = new Set<WorkerId>();
   const rawAgain = new Set<WorkerId>();
+  const loadingMerge = new Set<OrchestrationId>();
+  const mergeAgain = new Set<OrchestrationId>();
 
   function set(next: AppState): void {
     if (next === state) {
@@ -153,6 +193,17 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
       }
     });
     refreshRawLines(before);
+    refreshMergeStatus(before);
+  }
+
+  /** After each change of an orchestration whose summary area asked for it, ask again. */
+  function refreshMergeStatus(before: AppState): void {
+    for (const id of state.mergeStatus.keys()) {
+      const was = before.orchestrations.get(id)?.last_event_id;
+      if (was !== undefined && state.orchestrations.get(id)?.last_event_id !== was) {
+        void loadMergeStatus(id);
+      }
+    }
   }
 
   /** Raw lines are not streamed: when the open worker grew or changed, ask for what is new. */
@@ -343,18 +394,67 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     }
   }
 
+  // --- Merge status --------------------------------------------------------------------------
+
+  /** One request at a time per orchestration; a call during a request asks once more afterwards. */
+  async function loadMergeStatus(id: OrchestrationId): Promise<void> {
+    if (loadingMerge.has(id)) {
+      mergeAgain.add(id);
+      return;
+    }
+    loadingMerge.add(id);
+    const run = epoch;
+    set(patchMerge(state, id, { loading: true }));
+    try {
+      do {
+        mergeAgain.delete(id);
+        try {
+          const status = await transport.call({ method: "get_merge_status", params: { orchestration_id: id } });
+          if (run !== epoch || !state.mergeStatus.has(id)) {
+            return;
+          }
+          set(patchMerge(state, id, { status, error: null }));
+        } catch (raw) {
+          if (run !== epoch || !state.mergeStatus.has(id)) {
+            return;
+          }
+          set(patchMerge(state, id, { error: toApiCallError(raw).error }));
+        }
+      } while (mergeAgain.has(id));
+    } finally {
+      loadingMerge.delete(id);
+      mergeAgain.delete(id);
+      if (state.mergeStatus.has(id)) {
+        set(patchMerge(state, id, { loading: false }));
+      }
+    }
+  }
+
+  /** A call whose failure is always an `ApiCallError`. */
+  async function request<M extends Method>(req: RequestOf<M>): Promise<ResultOf<M>> {
+    try {
+      return await transport.call(req);
+    } catch (raw) {
+      throw toApiCallError(raw);
+    }
+  }
+
+  /** Merges a detail result and refreshes the merge status when the summary area is open. */
+  function takeDetail(detail: OrchestrationDetail): OrchestrationDetail {
+    set(applyDetail(state, detail));
+    if (state.mergeStatus.has(detail.summary.id)) {
+      void loadMergeStatus(detail.summary.id);
+    }
+    return detail;
+  }
+
   // --- Views ---------------------------------------------------------------------------------
 
   async function focusOrchestration(id: OrchestrationId): Promise<void> {
     const run = epoch;
-    const stored = state.details.get(id);
+    const stored = state.details.get(id) ?? emptyDetail("loading");
     const details = new Map(state.details);
-    details.set(id, {
-      status: "loading",
-      tasks: stored?.tasks ?? [],
-      workerIds: stored?.workerIds ?? [],
-      error: null,
-    });
+    details.set(id, { ...stored, status: "loading", error: null });
     set({ ...state, details });
     try {
       const detail = await transport.call({ method: "get_orchestration", params: { id } });
@@ -368,12 +468,7 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
       }
       const { error } = toApiCallError(raw);
       const failed = new Map(state.details);
-      failed.set(id, {
-        status: error.code === "not_found" ? "not_found" : "error",
-        tasks: [],
-        workerIds: [],
-        error,
-      });
+      failed.set(id, emptyDetail(error.code === "not_found" ? "not_found" : "error", error));
       set({ ...state, details: failed });
       return;
     }
@@ -392,6 +487,7 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
       logs: changedFocus ? new Map() : state.logs,
       // Raw lines are heavy and asked for on demand: only the open worker keeps them.
       rawLines: changedFocus || changedWorker ? new Map() : state.rawLines,
+      mergeStatus: changedFocus ? new Map() : state.mergeStatus,
     });
     if (view.kind === "orchestration") {
       if (changedFocus) {
@@ -427,6 +523,8 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     logAgain.clear();
     loadingRaw.clear();
     rawAgain.clear();
+    loadingMerge.clear();
+    mergeAgain.clear();
     const previous = unsubscribe;
     unsubscribe = null;
     void previous?.();
@@ -483,6 +581,58 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     },
     preflightRepository: (path) => transport.call({ method: "preflight_repository", params: { path } }),
     pickDirectory: () => transport.pickDirectory(),
+    async createLeaderOrchestration(input) {
+      return takeDetail(await request({ method: "create_leader_orchestration", params: input }));
+    },
+    async getPlanVersion(orchestrationId, version) {
+      const plan = await request({
+        method: "get_plan_version",
+        params: { orchestration_id: orchestrationId, version },
+      });
+      set(mergeLeaderRow(state, orchestrationId, { plans: [plan] }));
+      return plan;
+    },
+    async approvePlan(params) {
+      return takeDetail(await request({ method: "approve_plan", params }));
+    },
+    async rejectPlan(params) {
+      return takeDetail(await request({ method: "reject_plan", params }));
+    },
+    async answerQuestion(params) {
+      const answered = await request({ method: "answer_question", params });
+      set(mergeLeaderRow(state, answered.orchestration_id, { questions: [answered] }));
+      return answered;
+    },
+    async sendLeaderMessage(params) {
+      const message = await request({ method: "send_leader_message", params });
+      set(mergeLeaderRow(state, message.orchestration_id, { leader_messages: [message] }));
+      return message;
+    },
+    async approveResult(params) {
+      return takeDetail(await request({ method: "approve_result", params }));
+    },
+    async requestChanges(params) {
+      return takeDetail(await request({ method: "request_changes", params }));
+    },
+    async mergeIntoBase(id) {
+      const outcome = await request({ method: "merge_into_base", params: { orchestration_id: id } });
+      if (state.mergeStatus.has(id)) {
+        void loadMergeStatus(id);
+      }
+      return outcome;
+    },
+    async restartLeader(id) {
+      return takeDetail(await request({ method: "restart_leader", params: { orchestration_id: id } }));
+    },
+    async cancelOrchestration(id) {
+      return takeDetail(await request({ method: "cancel_orchestration", params: { orchestration_id: id } }));
+    },
+    loadMergeStatus(id) {
+      if (!state.mergeStatus.has(id)) {
+        set(patchMerge(state, id, {}));
+      }
+      void loadMergeStatus(id);
+    },
   };
 }
 
@@ -505,4 +655,137 @@ export function selectWorkersOf(state: AppState, id: OrchestrationId): WorkerVie
   return [...state.workers.values()]
     .filter((worker) => worker.orchestration_id === id)
     .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+}
+
+// --- Leader selectors -------------------------------------------------------------------------
+
+const NO_ITEMS: never[] = [];
+
+/** The subtasks of the current plan (removed ones left out), in plan order. */
+function currentSubtasks(state: AppState, id: OrchestrationId) {
+  return (state.details.get(id)?.subtasks ?? NO_ITEMS).filter((subtask) => subtask.status !== "removed");
+}
+
+/** One card per subtask of the current plan, with its latest worker, in plan order. */
+export function selectSubtaskCards(state: AppState, id: OrchestrationId): SubtaskCard[] {
+  return currentSubtasks(state, id).map((subtask) =>
+    subtaskCard(
+      subtask,
+      subtask.latest_worker_id === null ? null : (state.workers.get(subtask.latest_worker_id) ?? null),
+    ),
+  );
+}
+
+/** The plan version waiting for approval (the newest one), `null` when none. */
+export function selectPendingPlan(state: AppState, id: OrchestrationId): PlanVersionView | null {
+  return state.details.get(id)?.plans.filter((plan) => plan.status === "pending").at(-1) ?? null;
+}
+
+/**
+ * What waits for the user, in the order of the design review: leader stopped or interrupted,
+ * plan or replan, questions oldest first, the final summary. Taken from `needs_user`, with the
+ * rows the store holds (`null` while one is not here yet).
+ */
+export function selectNeedsYou(state: AppState, id: OrchestrationId): NeedsYouItem[] {
+  const needs = state.orchestrations.get(id)?.needs_user;
+  if (needs === undefined) {
+    return [];
+  }
+  const entry = state.details.get(id);
+  return needsKeys(needs).map((item): NeedsYouItem => {
+    switch (item.kind) {
+      case "leader":
+        return item;
+      case "plan": {
+        const plan = entry?.plans.find((candidate) => candidate.version === item.version) ?? null;
+        return { ...item, plan, replan: plan === null ? (entry?.plans.some((p) => p.status === "approved") ?? false) : plan.based_on !== null };
+      }
+      case "question":
+        return { ...item, question: entry?.questions.find((candidate) => candidate.ref === item.ref) ?? null };
+      case "summary":
+        return { ...item, summary: entry?.summaries.find((candidate) => candidate.id === item.summaryId) ?? null };
+    }
+  });
+}
+
+/** Same items by key and row identity: lets a selector keep its previous result. */
+export function needsYouEqual(a: readonly NeedsYouItem[], b: readonly NeedsYouItem[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((item, index) => {
+      const other = b[index];
+      if (other === undefined || item.key !== other.key) {
+        return false;
+      }
+      switch (item.kind) {
+        case "plan":
+          return other.kind === "plan" && item.plan === other.plan && item.replan === other.replan;
+        case "question":
+          return other.kind === "question" && item.question === other.question;
+        case "summary":
+          return other.kind === "summary" && item.summary === other.summary;
+        case "leader":
+          return true;
+      }
+    })
+  );
+}
+
+export interface GraphNodeModel {
+  box: LayoutNode;
+  ref: string;
+  title: string;
+  /** `null` for a node drawn from a pending plan (nothing runs yet). */
+  card: SubtaskCard | null;
+}
+
+export interface GraphModel {
+  /**
+   * `plan`: the current plan's subtasks; `pending`: no plan approved yet, the pending plan's
+   * structure to be drawn greyed; `empty`: nothing to draw.
+   */
+  source: "plan" | "pending" | "empty";
+  layout: GraphLayout;
+  /** The leader's row, when held. */
+  leader: WorkerView | null;
+  /** In keyboard order (by column, then by row). */
+  nodes: GraphNodeModel[];
+}
+
+export function selectGraph(state: AppState, id: OrchestrationId): GraphModel {
+  const leader = [...state.workers.values()].find((w) => w.orchestration_id === id && w.role === "leader") ?? null;
+  const cards = selectSubtaskCards(state, id);
+  const pending = cards.length === 0 ? selectPendingPlan(state, id) : null;
+  const source = cards.length > 0 ? "plan" : pending !== null ? "pending" : "empty";
+  const inputs =
+    source === "plan"
+      ? cards.map((card) => ({ ref: card.subtask.ref, dependsOn: card.subtask.depends_on.map((link) => link.ref) }))
+      : (pending?.subtasks ?? []).map((subtask) => ({ ref: subtask.ref, dependsOn: subtask.depends_on }));
+  const layout = layoutGraph(inputs);
+  const cardOf = new Map(cards.map((card) => [card.subtask.ref, card]));
+  const titleOf = new Map((pending?.subtasks ?? []).map((subtask) => [subtask.ref, subtask.title]));
+  const nodes = layout.nodes.map((box) => {
+    const card = cardOf.get(box.ref) ?? null;
+    return { box, ref: box.ref, title: card?.subtask.title ?? titleOf.get(box.ref) ?? box.ref, card };
+  });
+  return { source, layout, leader, nodes };
+}
+
+export function graphEqual(a: GraphModel, b: GraphModel): boolean {
+  return (
+    a.source === b.source &&
+    a.layout === b.layout &&
+    a.leader === b.leader &&
+    a.nodes.length === b.nodes.length &&
+    a.nodes.every((node, index) => {
+      const other = b.nodes[index];
+      return (
+        other !== undefined &&
+        node.box === other.box &&
+        node.title === other.title &&
+        node.card?.subtask === other.card?.subtask &&
+        node.card?.worker === other.card?.worker
+      );
+    })
+  );
 }

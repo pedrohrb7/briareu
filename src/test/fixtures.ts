@@ -1,9 +1,16 @@
 // Builders for the generated API types, shared by the tests of the store and of the screens.
 
+import type { CheckView } from "../bindings/CheckView";
+import type { LeaderMessageView } from "../bindings/LeaderMessageView";
 import type { LogBatch } from "../bindings/LogBatch";
 import type { LogEntryView } from "../bindings/LogEntryView";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
+import type { PlanSubtaskView } from "../bindings/PlanSubtaskView";
+import type { PlanVersionView } from "../bindings/PlanVersionView";
+import type { QuestionView } from "../bindings/QuestionView";
 import type { RawLineView } from "../bindings/RawLineView";
+import type { ReviewSummaryView } from "../bindings/ReviewSummaryView";
+import type { SubtaskView } from "../bindings/SubtaskView";
 import type { Totals } from "../bindings/Totals";
 import type { WorkerView } from "../bindings/WorkerView";
 
@@ -147,4 +154,168 @@ export function rawLine(workerId: string, lineSeq: number, overrides: Partial<Ra
     truncated: false,
     ...overrides,
   };
+}
+
+// --- Leader mode ------------------------------------------------------------------------------
+
+/** A subtask of a leader orchestration; `ref` is `s1`, `s2`, ... and `dependsOn` lists refs. */
+export function subtask(
+  ref: string,
+  overrides: Partial<SubtaskView> & { dependsOn?: readonly string[] } = {},
+): SubtaskView {
+  const { dependsOn = [], ...rest } = overrides;
+  const position = Number(ref.slice(1)) - 1;
+  return {
+    id: `task-${ref}`,
+    ref,
+    position,
+    title: `Title of ${ref}`,
+    slug: `title-of-${ref}`,
+    brief: `Brief of ${ref}`,
+    brief_truncated: false,
+    provider: "claude_code",
+    model: null,
+    depends_on: dependsOn.map((dep) => ({ id: `task-${dep}`, ref: dep })),
+    status: "ready",
+    blocked_by: [],
+    held_by_version: null,
+    latest_worker_id: null,
+    attempts: 0,
+    accepted: null,
+    conflict: null,
+    last_event_id: 1,
+    ...rest,
+  };
+}
+
+export function planSubtask(ref: string, overrides: Partial<PlanSubtaskView> = {}): PlanSubtaskView {
+  return {
+    ref,
+    title: `Title of ${ref}`,
+    brief: `Brief of ${ref}`,
+    brief_truncated: false,
+    provider: "claude_code",
+    model: null,
+    depends_on: [],
+    rerun: false,
+    ...overrides,
+  };
+}
+
+export function planVersion(
+  orchestrationId: string,
+  version: number,
+  subtasks: PlanSubtaskView[],
+  overrides: Partial<PlanVersionView> = {},
+): PlanVersionView {
+  return {
+    orchestration_id: orchestrationId,
+    version,
+    author: "leader",
+    based_on: version === 1 ? null : version - 1,
+    edits_version: null,
+    rationale: `rationale of v${String(version)}`,
+    status: "pending",
+    feedback: null,
+    created_at: 1_000 + version,
+    decided_at: null,
+    subtasks,
+    diff: null,
+    last_event_id: version,
+    ...overrides,
+  };
+}
+
+export function question(
+  orchestrationId: string,
+  ref: string,
+  overrides: Partial<QuestionView> = {},
+): QuestionView {
+  return {
+    id: `question-${ref}`,
+    orchestration_id: orchestrationId,
+    ref,
+    asked_by: { worker_id: "leader-w", role: "leader", subtask_ref: null, subtask_title: null },
+    addressed_to: "user",
+    forwards_question_id: null,
+    question: `question ${ref}`,
+    context: null,
+    suggestion: null,
+    state: "open",
+    answer: null,
+    answered_by: null,
+    close_reason: null,
+    created_at: 1_000 + Number(ref.slice(1)),
+    answered_at: null,
+    last_event_id: 1,
+    ...overrides,
+  };
+}
+
+export function check(orchestrationId: string, ref: string, overrides: Partial<CheckView> = {}): CheckView {
+  return {
+    id: `check-${ref}`,
+    orchestration_id: orchestrationId,
+    ref,
+    commands: ["npm test"],
+    state: "running",
+    results: [],
+    requested_at: 1_000 + Number(ref.slice(1)),
+    ended_at: null,
+    last_event_id: 1,
+    ...overrides,
+  };
+}
+
+export function reviewSummary(
+  orchestrationId: string,
+  id: string,
+  round = 1,
+  overrides: Partial<ReviewSummaryView> = {},
+): ReviewSummaryView {
+  return {
+    id,
+    orchestration_id: orchestrationId,
+    round,
+    plan_version: 1,
+    body: { subtasks: [], checks: [], known_issues: "", recommendation: "Merge it." },
+    changed_files: [],
+    branch_commit: "abcdef0",
+    state: "pending",
+    feedback: null,
+    created_at: 2_000 + round,
+    decided_at: null,
+    last_event_id: 1,
+    ...overrides,
+  };
+}
+
+export function leaderMessage(
+  orchestrationId: string,
+  seq: number,
+  overrides: Partial<LeaderMessageView> = {},
+): LeaderMessageView {
+  return {
+    id: `message-${String(seq)}`,
+    orchestration_id: orchestrationId,
+    seq,
+    text: `message ${String(seq)}`,
+    created_at: 3_000 + seq,
+    delivered_at: null,
+    settled_at: null,
+    last_event_id: 1,
+    ...overrides,
+  };
+}
+
+/** The leader's worker row. */
+export function leaderWorker(id: string, orchestrationId: string, overrides: Partial<WorkerView> = {}): WorkerView {
+  return worker(id, orchestrationId, {
+    role: "leader",
+    task_id: null,
+    position: null,
+    title: "Leader",
+    state: "idle",
+    ...overrides,
+  });
 }

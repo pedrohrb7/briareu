@@ -1,6 +1,7 @@
 // The board's grouping rules (direction 2: four lanes, the empty ones hidden). Pure, and free of copy: the column titles are
 // the component's.
 
+import type { SubtaskView } from "../bindings/SubtaskView";
 import type { WorkerState } from "../bindings/WorkerState";
 import type { WorkerView } from "../bindings/WorkerView";
 
@@ -71,4 +72,111 @@ export function boardColumnsEqual(a: BoardColumns, b: BoardColumns): boolean {
     const right = b[column];
     return left.length === right.length && left.every((worker, index) => Object.is(worker, right[index]));
   });
+}
+
+// --- Leader mode: one card per subtask of the current plan -----------------------------------
+
+/** What a subtask card shows as its state: the subtask's status refined by its latest worker. */
+export type CardState =
+  | "blocked"
+  | "ready"
+  | "queued"
+  | "starting"
+  | "running"
+  | "waiting"
+  | "succeeded"
+  | "accepted"
+  | "conflict"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
+
+export interface SubtaskCard {
+  subtask: SubtaskView;
+  /** The latest attempt; `null` before the first one (or while its row is not held). */
+  worker: WorkerView | null;
+  state: CardState;
+  column: BoardColumn;
+}
+
+/**
+ * Planned/ready/queued are Queued (a planned one is `blocked`, with `blocked_by`); starting,
+ * running and waiting are Running; succeeded and accepted are Done (accepted carries a badge);
+ * failed, conflict, cancelled and interrupted are Problems, as in direction 2's four lanes.
+ */
+export function cardStateOf(subtask: SubtaskView, worker: WorkerView | null): CardState {
+  switch (subtask.status) {
+    case "planned":
+      return "blocked";
+    case "ready":
+      return "ready";
+    case "active":
+      switch (worker?.state) {
+        case "starting":
+        case "running":
+        case "waiting":
+          return worker.state;
+        case "idle":
+          return "running";
+        default:
+          return "queued";
+      }
+    case "succeeded":
+    case "accepted":
+    case "conflict":
+    case "failed":
+    case "cancelled":
+    case "interrupted":
+      return subtask.status;
+    case "removed":
+      return "cancelled";
+  }
+}
+
+export function columnOfCard(state: CardState): BoardColumn {
+  switch (state) {
+    case "blocked":
+    case "ready":
+    case "queued":
+      return "queued";
+    case "starting":
+    case "running":
+    case "waiting":
+      return "running";
+    case "succeeded":
+    case "accepted":
+      return "done";
+    case "conflict":
+    case "failed":
+    case "cancelled":
+    case "interrupted":
+      return "problems";
+  }
+}
+
+export function subtaskCard(subtask: SubtaskView, worker: WorkerView | null): SubtaskCard {
+  const state = cardStateOf(subtask, worker);
+  return { subtask, worker, state, column: columnOfCard(state) };
+}
+
+export type SubtaskColumns = Record<BoardColumn, SubtaskCard[]>;
+
+/** Keeps the order of `cards` (plan order) inside each lane. */
+export function groupCards(cards: readonly SubtaskCard[]): SubtaskColumns {
+  const columns: SubtaskColumns = { queued: [], running: [], done: [], problems: [] };
+  for (const card of cards) {
+    columns[card.column].push(card);
+  }
+  return columns;
+}
+
+/** Same cards by their rows' identity: lets a selector keep its previous result. */
+export function cardsEqual(a: readonly SubtaskCard[], b: readonly SubtaskCard[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((card, index) => {
+      const other = b[index];
+      return other !== undefined && card.subtask === other.subtask && card.worker === other.worker;
+    })
+  );
 }

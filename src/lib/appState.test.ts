@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { batch, entry, rawLine, summary, worker, emptyLeaderDetail } from "../test/fixtures";
+import {
+  batch,
+  check,
+  emptyLeaderDetail,
+  entry,
+  leaderMessage,
+  planSubtask,
+  planVersion,
+  question,
+  rawLine,
+  reviewSummary,
+  subtask,
+  summary,
+  worker,
+} from "../test/fixtures";
 import {
   applyBatch,
   applyDetail,
@@ -11,6 +25,7 @@ import {
   emptyRawLines,
   patchRaw,
   initialState,
+  mergeLeaderRow,
   type AppState,
 } from "./appState";
 
@@ -145,5 +160,90 @@ describe("raw lines", () => {
   it("ignores a page for a worker whose raw lines are not open", () => {
     expect(applyRawPage(initialState, "w9", { lines: [rawLine("w9", 1)], more: false })).toBe(initialState);
     expect(patchRaw(initialState, "w9", { loading: true })).toBe(initialState);
+  });
+});
+
+describe("leader rows", () => {
+  const readyState = (rows: Partial<Parameters<typeof applyDetail>[1]> = {}) =>
+    applyDetail(
+      { ...initialState, view: { kind: "orchestration", id: "o1" } },
+      {
+        cursor: 5,
+        summary: summary("o1", { mode: "leader", last_event_id: 5 }),
+        tasks: [],
+        ...emptyLeaderDetail,
+        workers: [],
+        ...rows,
+      },
+    );
+
+  it("keeps snapshot rows in order and merges a newer row over a stored one only", () => {
+    let state = readyState({
+      subtasks: [subtask("s2", { last_event_id: 4 }), subtask("s1", { last_event_id: 3 })],
+      plans: [planVersion("o1", 2, [planSubtask("s1")]), planVersion("o1", 1, [planSubtask("s1")])],
+    });
+    const entry = state.details.get("o1");
+    expect(entry?.subtasks.map((s) => s.ref)).toEqual(["s1", "s2"]);
+    expect(entry?.plans.map((p) => p.version)).toEqual([1, 2]);
+
+    state = applyBatch(
+      state,
+      batch({
+        cursor: 6,
+        subtasks: [subtask("s1", { last_event_id: 6, status: "accepted" }), subtask("s2", { last_event_id: 1, status: "failed" })],
+      }),
+    ).state;
+    const rows = state.details.get("o1")?.subtasks;
+    expect(rows?.map((s) => s.status)).toEqual(["accepted", "ready"]);
+  });
+
+  it("gives the same result when a snapshot arrives before or after the stream row", () => {
+    const fresh = subtask("s1", { last_event_id: 9, status: "accepted" });
+    const old = subtask("s1", { last_event_id: 3 });
+    const streamFirst = applyDetail(
+      applyBatch(readyState({ subtasks: [] }), batch({ subtasks: [fresh] })).state,
+      { cursor: 3, summary: summary("o1", { last_event_id: 3 }), tasks: [], ...emptyLeaderDetail, workers: [], subtasks: [old] },
+    );
+    const snapshotFirst = applyBatch(readyState({ subtasks: [old] }), batch({ subtasks: [fresh] })).state;
+    expect(streamFirst.details.get("o1")?.subtasks).toEqual(snapshotFirst.details.get("o1")?.subtasks);
+    expect(streamFirst.details.get("o1")?.subtasks[0]?.status).toBe("accepted");
+  });
+
+  it("routes plans, questions, checks, summaries and messages by orchestration and drops unknown ones", () => {
+    const state = applyBatch(
+      readyState(),
+      batch({
+        plans: [planVersion("o1", 1, []), planVersion("other", 1, [])],
+        questions: [question("o1", "q2"), question("o1", "q1")],
+        checks: [check("o1", "c1")],
+        summaries: [reviewSummary("o1", "sum2", 2), reviewSummary("o1", "sum1", 1)],
+        leader_messages: [leaderMessage("o1", 2), leaderMessage("o1", 1)],
+      }),
+    ).state;
+    const entry = state.details.get("o1");
+    expect(entry?.plans).toHaveLength(1);
+    expect(entry?.questions.map((q) => q.ref)).toEqual(["q1", "q2"]);
+    expect(entry?.checks).toHaveLength(1);
+    expect(entry?.summaries.map((s) => s.round)).toEqual([1, 2]);
+    expect(entry?.leaderMessages.map((m) => m.seq)).toEqual([1, 2]);
+    expect(state.details.has("other")).toBe(false);
+  });
+
+  it("drops subtask rows when no orchestration is in focus and keeps state identity when nothing changed", () => {
+    const state = readyState({ subtasks: [subtask("s1", { last_event_id: 4 })] });
+    const home = { ...state, view: { kind: "home" } as const };
+    expect(applyBatch(home, batch({ subtasks: [subtask("s1", { last_event_id: 9 })] })).state).toBe(home);
+    const same = applyBatch(state, batch({ subtasks: [subtask("s1", { last_event_id: 4 })] })).state;
+    expect(same).toBe(state);
+  });
+
+  it("replaces a plan cut by the list with the whole one at the same event id, never the reverse", () => {
+    const cut = planVersion("o1", 1, [planSubtask("s1", { brief: "cut", brief_truncated: true })], { last_event_id: 5 });
+    const whole = planVersion("o1", 1, [planSubtask("s1", { brief: "whole" })], { last_event_id: 5 });
+    let state = readyState({ plans: [cut] });
+    state = mergeLeaderRow(state, "o1", { plans: [whole] });
+    expect(state.details.get("o1")?.plans[0]?.subtasks[0]?.brief).toBe("whole");
+    state = applyBatch(state, batch({ plans: [cut] })).state;
+    expect(state.details.get("o1")?.plans[0]?.subtasks[0]?.brief).toBe("whole");
   });
 });
