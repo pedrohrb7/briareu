@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings: Integrations - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+<style>
+  .subhd { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px; }
+  .frow { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+</style>
+</head>
+<body data-title="Settings: Integrations">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="settings" data-workers="3"></aside>
+  <main class="main" style="flex-direction: row;">
+    <nav class="subnav" aria-label="Settings">
+      <h1 class="title">Settings</h1>
+      <a class="nav-item" href="settings.html">General</a>
+      <a class="nav-item" href="settings-profile.html">Profile</a>
+      <a class="nav-item" href="settings-agents.html">Defaults</a>
+      <a class="nav-item sel" href="integrations.html" aria-current="page">Integrations</a>
+      <a class="nav-item" href="settings-storage.html">Storage</a>
+    </nav>
+    <div class="pane">
+      <div class="pane-in" style="gap: 20px;">
+        <section class="pane-sec" aria-labelledby="i-cli">
+          <h2 class="label" id="i-cli">Agent CLIs <span class="subhd t3">Each one signs in with its own subscription. Orquestra stores no credentials.</span></h2>
+          <div class="group">
+            <div class="srow" style="align-items: flex-start;">
+              <span class="dot ok" style="margin-top: 6px;"></span>
+              <div class="grow col" style="gap: 2px;"><span class="sname">Claude Code</span><span class="sdesc"><span class="mono">2.1.319</span> &middot; <span class="mono">/home/user/.local/bin/claude</span></span><div class="row" style="gap: 10px; margin-top: 6px; font-size: 12px;"><span class="t3">5-hour window</span><div class="share" role="img" aria-label="10% of the 5-hour window used" style="width: 140px;"><i style="width: 10%;"></i></div><span class="t2 num">10% used</span></div></div>
+              <span class="st ok" style="width: 64px; height: 20px; margin-top: 3px;">Signed in</span>
+              <button class="btn sm" type="button" aria-label="Check Claude Code again">Check again</button>
+            </div>
+            <div class="srow">
+              <span class="dot idle"></span>
+              <div class="grow col" style="gap: 2px;"><span class="sname t2">Codex <span class="tag">Phase 2b</span></span><span class="sdesc">Run <span class="mono">npm install -g @openai/codex</span>, then <span class="mono">codex login</span>.</span></div>
+              <button class="ib" type="button" aria-label="Copy the Codex install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button>
+              <button class="btn sm" type="button" aria-label="Check Codex again">Check again</button>
+            </div>
+            <div class="srow">
+              <span class="dot idle"></span>
+              <div class="grow col" style="gap: 2px;"><span class="sname t2">Gemini CLI <span class="tag">Phase 2b</span></span><span class="sdesc">Run <span class="mono">npm install -g @google/gemini-cli</span>, then <span class="mono">gemini</span>.</span></div>
+              <button class="ib" type="button" aria-label="Copy the Gemini CLI install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button>
+              <button class="btn sm" type="button" aria-label="Check Gemini CLI again">Check again</button>
+            </div>
+          </div>
+          <p class="hint" style="padding: 0 2px;">Workers run isolated: your global Claude Code hooks, plugins and MCP servers are not used by them. Defaults for new orchestrations are in <a class="link" href="settings-agents.html">Defaults</a>.</p>
+        </section>
+
+        <section class="pane-sec" aria-labelledby="i-loc">
+          <h2 class="label" id="i-loc">Local models <span class="tag">Proposal</span> <span class="tag">Phase 2b</span></h2>
+          <div class="group">
+            <div class="srow">
+              <span class="dot idle"></span>
+              <div class="grow col"><span class="sname t2">Local model server</span><span class="sdesc">Nothing found on <span class="mono">localhost:11434</span>. Optional, for offline work.</span></div>
+              <button class="btn sm" type="button">Use another address</button>
+              <button class="btn sm" type="button" aria-label="Check for a local model server again">Check again</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="pane-sec" aria-labelledby="i-mcp">
+          <h2 class="label" id="i-mcp">Knowledge sources over MCP <span class="tag">Proposal</span> <span class="tag">Later</span></h2>
+          <div class="group">
+            <div class="srow">
+              <div class="grow col"><span class="sname t2">No sources</span><span class="sdesc">Optional and read-only. The leader reads only the tools you allow by name.</span></div>
+              <button class="btn sm" type="button" aria-expanded="true" aria-controls="i-form">Add a source</button>
+            </div>
+            <div class="col" id="i-form" style="gap: 12px; padding: 4px 16px 16px; border-top: 1px solid var(--line); padding-top: 14px;">
+              <div class="frow">
+                <div class="field"><label for="m-name">Name</label><input id="m-name" class="input mono" value="notes" style="font-size: 12px;"></div>
+                <div class="field"><label for="m-url">URL or command</label><input id="m-url" class="input mono" value="https://notes.example.internal/mcp" style="font-size: 12px;"></div>
+              </div>
+              <div class="frow">
+                <div class="field"><label for="m-tok">Token from environment variable</label><input id="m-tok" class="input mono" value="NOTES_MCP_TOKEN" style="font-size: 12px;"></div>
+                <div class="field"><label for="m-tools">Tools allowed, by name</label><input id="m-tools" class="input mono" value="search, get_note" style="font-size: 12px;"></div>
+              </div>
+              <div class="frow" style="align-items: end;">
+                <div class="field"><span class="flabel" id="m-role-l">Who may use it</span><div class="seg" role="group" aria-labelledby="m-role-l" style="align-self: flex-start; background: var(--bg);"><button type="button" aria-pressed="true">Leader</button><button type="button" aria-pressed="false">Leader and workers</button></div></div>
+                <div class="row" style="justify-content: flex-end;"><button class="btn ghost sm" type="button">Cancel</button><button class="btn primary sm" type="button">Add source</button></div>
+              </div>
+              <p class="hint">The token is read when Orquestra connects and kept in memory only. Never stored.</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

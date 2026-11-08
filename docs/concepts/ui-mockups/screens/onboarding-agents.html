@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect your agents - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Connect your agents">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <main class="main">
+    <div class="wiz">
+      <section class="wiz-in" aria-labelledby="oa-h">
+        <ol class="steps" aria-label="Setup steps"><li class="step done"><span class="n"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg></span>Create your profile</li><li class="link-line" aria-hidden="true"></li><li class="step cur" aria-current="step"><span class="n">2</span>Connect your agents</li><li class="link-line" aria-hidden="true"></li><li class="step"><span class="n">3</span>Start</li></ol>
+        <div class="col" style="gap: 6px;">
+          <h1 id="oa-h" class="wiz-h">Connect your agents</h1>
+          <p class="t2">Orquestra looked for what you already have. It never stores your credentials: each agent CLI signs in with its own subscription.</p>
+        </div>
+        <div class="group" role="list" aria-label="Detected tools">
+          <div class="srow" role="listitem"><span class="dot ok"></span><div class="grow col"><span class="sname">git</span><span class="sdesc mono">2.47.0</span></div><span class="st ok">Found</span></div>
+          <div class="srow" role="listitem"><span class="dot ok"></span><div class="grow col"><span class="sname">Claude Code</span><span class="sdesc"><span class="mono">2.1.319</span> &middot; signed in</span></div>
+            <div class="col" style="gap: 6px; width: 168px;"><span class="row" style="justify-content: space-between; font-size: 12px;"><span class="t3">5-hour window</span><span class="t2 num">10% used</span></span><div class="share" role="img" aria-label="10% of the 5-hour window used"><i style="width: 10%;"></i></div></div>
+          </div>
+          <div class="srow" role="listitem" style="align-items: flex-start;"><span class="dot idle" style="margin-top: 7px;"></span><div class="grow col" style="gap: 6px;"><span class="sname t2">Codex <span class="tag">Phase 2b</span></span><span class="sdesc">Not installed. To install it, run:</span><div class="cmd-line"><span>npm install -g @openai/codex</span><button class="ib" type="button" aria-label="Copy the Codex install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button></div></div></div>
+          <div class="srow" role="listitem" style="align-items: flex-start;"><span class="dot idle" style="margin-top: 7px;"></span><div class="grow col" style="gap: 6px;"><span class="sname t2">Gemini CLI <span class="tag">Phase 2b</span></span><span class="sdesc">Not installed. To install it, run:</span><div class="cmd-line"><span>npm install -g @google/gemini-cli</span><button class="ib" type="button" aria-label="Copy the Gemini CLI install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button></div></div></div>
+          <div class="srow" role="listitem"><span class="dot idle"></span><div class="grow col"><span class="sname t2">Local model server <span class="tag">Phase 2b</span></span><span class="sdesc">Nothing found on localhost. Optional, for offline work.</span></div><span class="st">Not found</span></div>
+        </div>
+        <p class="hint">Workers run isolated: your global Claude Code hooks, plugins and MCP servers are not used by them.</p>
+        <div class="wiz-actions"><a class="btn primary" href="home-empty.html">Continue</a><button class="btn" type="button" style="height: 34px;">Detect again</button><span class="grow"></span><a class="btn ghost" href="home-empty.html">Skip</a></div>
+      </section>
+    </div>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

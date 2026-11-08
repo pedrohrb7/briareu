@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings: Profile - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Settings: Profile">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="settings" data-workers="2"></aside>
+  <main class="main" style="flex-direction: row;">
+    <nav class="subnav" aria-label="Settings">
+      <h1 class="title">Settings</h1>
+      <a class="nav-item" href="settings.html">General</a>
+      <a class="nav-item sel" href="settings-profile.html" aria-current="page">Profile</a>
+      <a class="nav-item" href="settings-agents.html">Defaults</a>
+      <a class="nav-item" href="integrations.html">Integrations</a>
+      <a class="nav-item" href="settings-storage.html">Storage</a>
+    </nav>
+    <div class="pane">
+      <div class="pane-in">
+        <section class="pane-sec" aria-labelledby="p-cur">
+          <h2 class="label" id="p-cur">Current profile <span class="tag">Proposal</span></h2>
+          <div class="group">
+            <div class="srow">
+              <span class="av lg" aria-hidden="true">P</span>
+              <div class="grow col"><label class="sname" for="p-name">Name</label><span class="sdesc">Shown in the sidebar and in the profile picker.</span></div>
+              <div class="sctl"><input id="p-name" class="input filled" value="Personal" style="width: 200px;"></div>
+            </div>
+            <div class="srow">
+              <div class="grow col"><span class="sname" id="p-col-l">Avatar color</span></div>
+              <div class="sctl" role="group" aria-labelledby="p-col-l" style="gap: 12px;">
+                <button class="av sw" type="button" aria-pressed="true" aria-label="Indigo">&nbsp;</button>
+                <button class="av sw green" type="button" aria-pressed="false" aria-label="Green">&nbsp;</button>
+                <button class="av sw amber" type="button" aria-pressed="false" aria-label="Amber">&nbsp;</button>
+                <button class="av sw blue" type="button" aria-pressed="false" aria-label="Blue">&nbsp;</button>
+                <button class="av sw rose" type="button" aria-pressed="false" aria-label="Rose">&nbsp;</button>
+              </div>
+            </div>
+            <div class="srow">
+              <div class="grow col"><span class="sname">Data location</span><span class="sdesc mono">/home/user/.local/share/orquestra/profiles/personal</span></div>
+              <button class="btn sm" type="button">Open folder</button>
+            </div>
+            <div class="srow">
+              <div class="grow col"><span class="sname">Agent CLI configuration</span><span class="sdesc">This computer's setup. Agent CLIs keep their usual sign-in.</span></div>
+              <button class="btn sm" type="button">Change</button>
+            </div>
+          </div>
+          <p class="hint" style="padding: 0 2px;">No password. A profile separates your work but is not a lock: your operating system user is the real boundary.</p>
+        </section>
+
+        <section class="pane-sec" aria-labelledby="p-all">
+          <h2 class="label" id="p-all">Profiles</h2>
+          <div class="group">
+            <div class="srow">
+              <div class="grow col"><span class="sname">Switch profile</span><span class="sdesc">Work and Client Acme. Running workers keep running while you are away.</span></div>
+              <a class="btn sm" href="profiles.html">Switch</a>
+            </div>
+            <div class="srow">
+              <div class="grow col"><span class="sname">Add a profile</span></div>
+              <a class="btn sm" href="profile-new.html">Add profile</a>
+            </div>
+          </div>
+        </section>
+
+        <section class="pane-sec" aria-labelledby="p-rm">
+          <h2 class="label" id="p-rm">Remove this profile</h2>
+          <div class="group">
+            <div class="srow" style="align-items: flex-start;">
+              <div class="grow col" style="gap: 6px;">
+                <span class="sname">Deletes, for this profile only</span>
+                <ul class="col" style="gap: 2px; color: var(--text-2); font-size: 12px; list-style: disc; padding-left: 16px;">
+                  <li>Its orchestrations and their history.</li>
+                  <li>Its settings and integrations.</li>
+                  <li>The worktrees it kept, and any separate agent CLI folders.</li>
+                </ul>
+                <span class="sdesc">Your repositories, merged commits and the computer's agent CLI setup are not touched.</span>
+              </div>
+              <div class="col" style="gap: 6px; align-items: flex-end;">
+                <button class="btn danger" type="button" disabled>Remove profile</button>
+                <span class="st warn"><span class="dot warn"></span>2 workers running</span>
+              </div>
+            </div>
+          </div>
+          <p class="hint" style="padding: 0 2px;">Stop the running workers first. This cannot be undone.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

@@ -279,3 +279,49 @@ a.idx-row:hover { background: var(--surface); }
 .act.hl .time { padding-top: 15px; }
 .ev > * { min-width: 0; }
 .group .input.filled, .group .seg { background: var(--bg); }
+
+/* ---------------------------------------------------------------------------
+   Local profiles and first run (proposal). Avatar colors are the user's choice,
+   so they sit outside the one-accent rule; each pair keeps text at 4.5:1 or better.
+   --------------------------------------------------------------------------- */
+.q { --av-indigo: #a09bff; --av-green: #4ade80; --av-amber: #fbbf24; --av-blue: #60a5fa; --av-rose: #f472b6; --on-av: #0d0e10; }
+.q.light { --av-indigo: #4f46e5; --av-green: #166534; --av-amber: #854d0e; --av-blue: #0b61b8; --av-rose: #be185d; --on-av: #ffffff; }
+.av { width: 28px; height: 28px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--av-indigo); color: var(--on-av); font-size: 12px; line-height: 1; font-weight: 600; }
+.av.green { background: var(--av-green); } .av.amber { background: var(--av-amber); }
+.av.blue { background: var(--av-blue); } .av.rose { background: var(--av-rose); }
+.av.sm { width: 20px; height: 20px; font-size: 11px; }
+.av.lg { width: 56px; height: 56px; font-size: 22px; }
+button.sw { border: 0; padding: 0; cursor: pointer; }
+button.sw[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+.side-profile { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; color: var(--text-2); }
+.side-profile:hover { background: var(--surface-2); color: var(--text); }
+.side-profile svg { width: 14px; height: 14px; flex: none; color: var(--text-3); }
+
+.steps { display: flex; align-items: center; gap: 12px; }
+.step { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-weight: 500; white-space: nowrap; }
+.step .n { width: 20px; height: 20px; border-radius: 50%; background: var(--surface-2); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.step .n svg { width: 12px; height: 12px; }
+.step.cur { color: var(--text); }
+.step.cur .n { background: var(--accent); color: var(--on-accent); }
+.step.done { color: var(--text-2); }
+.step.done .n { background: var(--surface-3); color: var(--st-ok); }
+.steps .link-line { width: 28px; height: 1px; background: var(--surface-3); flex: none; }
+
+.wiz { flex: 1; min-height: 0; display: flex; justify-content: center; padding: 56px 24px 0; }
+.wiz-in { width: 560px; display: flex; flex-direction: column; gap: 28px; }
+.wiz-actions { display: flex; align-items: center; gap: 8px; }
+.wiz-actions .btn { height: 34px; padding: 0 16px; }
+.wiz-h { font-size: 22px; line-height: 30px; font-weight: 600; letter-spacing: -0.01em; }
+.opt { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--surface); border: 1px solid transparent;
+  width: 100%; text-align: left; color: inherit; cursor: pointer; }
+.opt[aria-checked="true"] { border-color: var(--accent); }
+.opt .radio { width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; border: 1.5px solid var(--text-3); flex: none; }
+.opt[aria-checked="true"] .radio { border: 4px solid var(--accent); }
+.ptile { width: 280px; display: flex; flex-direction: column; gap: 16px; padding: 20px; border-radius: 12px; background: var(--surface); }
+a.ptile:hover { background: var(--surface-2); }
+.ptile .path { overflow-wrap: anywhere; }
+.ptile .name { font-size: 15px; line-height: 22px; font-weight: 600; }
+.cmd-line { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border-radius: 6px; background: var(--bg); font-family: var(--mono); font-size: 12px; color: var(--text-2); }
+.cmd-line > span { flex: 1; min-width: 0; }

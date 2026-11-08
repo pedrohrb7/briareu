@@ -36,7 +36,8 @@
     plus: svg('<path d="M8 3.5v9M3.5 8h9"/>'),
     home: svg('<path d="M2.5 7.3L8 2.7l5.5 4.6V12.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M6.5 13.5V9.5h3v4"/>'),
     usage: svg('<path d="M3.5 13V8.5M8 13V3M12.5 13V6"/>'),
-    settings: svg('<path d="M2.5 5h5.5M11.5 5h2M2.5 11h2M8 11h5.5"/><circle cx="9.75" cy="5" r="1.75"/><circle cx="6.25" cy="11" r="1.75"/>')
+    settings: svg('<path d="M2.5 5h5.5M11.5 5h2M2.5 11h2M8 11h5.5"/><circle cx="9.75" cy="5" r="1.75"/><circle cx="6.25" cy="11" r="1.75"/>'),
+    swap: svg('<path d="M5 6.5L8 3.5l3 3M5 9.5l3 3 3-3"/>')
   };
 
   function renderSidebar(el) {
@@ -74,6 +75,7 @@
     if (workers > 0) {
       h += '<p class="row t3 side-workers"><span class="dot run"></span>' + workers + (workers === 1 ? " worker running" : " workers running") + "</p>";
     }
+    h += '<a class="side-profile" href="profiles.html" aria-label="Switch profile. Current profile: Personal"><span class="av sm" aria-hidden="true">P</span><span class="grow ell">Personal</span>' + ICON.swap + "</a>";
     el.innerHTML = h;
     el.setAttribute("aria-label", "Orquestra");
   }

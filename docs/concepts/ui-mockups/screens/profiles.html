@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Choose a profile - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Choose a profile">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <main class="main" style="align-items: center; justify-content: center; padding-bottom: 48px;">
+    <section class="col" style="gap: 32px; align-items: center;" aria-labelledby="pf-h">
+      <div class="col" style="gap: 8px; align-items: center; text-align: center;">
+        <span class="row" style="gap: 10px;"><span class="mark" aria-hidden="true" style="width: 28px; height: 28px; border-radius: 8px; font-size: 15px;">O</span><span style="font-weight: 600; font-size: 15px;">Orquestra</span></span>
+        <h1 id="pf-h" class="wiz-h" style="margin-top: 16px;">Choose a profile <span class="tag" style="vertical-align: 3px;">Proposal</span></h1>
+        <p class="t2">Each profile has its own orchestrations, settings and integrations.</p>
+      </div>
+      <ul class="row" style="gap: 16px; align-items: stretch;" aria-label="Profiles">
+        <li style="display: flex;"><a class="ptile" href="home.html">
+          <span class="av lg" aria-hidden="true">P</span>
+          <span class="col" style="gap: 2px;"><span class="name">Personal</span><span class="mono t3 path">/home/user/.local/share/orquestra/profiles/personal</span></span>
+          <span class="col" style="gap: 6px; margin-top: auto;">
+            <span class="t2" style="font-size: 12px;">Last used today, 14:20</span>
+            <span class="st run"><span class="dot run"></span>2 workers running</span>
+          </span>
+        </a></li>
+        <li style="display: flex;"><a class="ptile" href="home.html">
+          <span class="av lg green" aria-hidden="true">W</span>
+          <span class="col" style="gap: 2px;"><span class="name">Work</span><span class="mono t3 path">/home/user/.local/share/orquestra/profiles/work</span></span>
+          <span class="col" style="gap: 6px; margin-top: auto;">
+            <span class="t2" style="font-size: 12px;">Last used 3 days ago</span>
+            <span class="st">Own agent configuration</span>
+          </span>
+        </a></li>
+        <li style="display: flex;"><a class="ptile" href="home.html">
+          <span class="av lg amber" aria-hidden="true">C</span>
+          <span class="col" style="gap: 2px;"><span class="name">Client Acme</span><span class="mono t3 path">/mnt/work/orquestra/acme</span></span>
+          <span class="col" style="gap: 6px; margin-top: auto;">
+            <span class="t2" style="font-size: 12px;">Last used 2 weeks ago</span>
+            <span class="st">Own agent configuration</span>
+          </span>
+        </a></li>
+      </ul>
+      <div class="col" style="gap: 12px; align-items: center;">
+        <a class="btn" href="profile-new.html" style="height: 34px; padding: 0 16px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>Add profile</a>
+        <p class="hint">No password: a profile separates your work, it does not lock it.</p>
+      </div>
+    </section>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Settings: Agents - Orquestra prototype</title>
+<title>Settings: Defaults - Orquestra prototype</title>
 <link rel="stylesheet" href="../assets/app.css">
 <link rel="stylesheet" href="../assets/proto.css">
 </head>
-<body data-title="Settings: Agents">
+<body data-title="Settings: Defaults">
 <div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
 <div class="q">
   <aside class="side" data-sidebar data-selected="settings" data-workers="3" ></aside>
@@ -15,33 +15,19 @@
     <nav class="subnav" aria-label="Settings">
       <h1 class="title">Settings</h1>
       <a class="nav-item" href="settings.html">General</a>
-      <a class="nav-item sel" href="settings-agents.html" aria-current="page">Agents</a>
+      <a class="nav-item" href="settings-profile.html">Profile</a>
+      <a class="nav-item sel" href="settings-agents.html" aria-current="page">Defaults</a>
+      <a class="nav-item" href="integrations.html">Integrations</a>
       <a class="nav-item" href="settings-storage.html">Storage</a>
     </nav>
     <div class="pane">
       <div class="pane-in">
-        <section class="pane-sec" aria-labelledby="a-cli">
-          <h2 class="label" id="a-cli">Agent CLIs <span class="grow"></span><button class="btn sm" type="button" style="text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--text);">Detect again</button></h2>
-          <div class="group">
-            <div class="srow">
-              <span class="dot ok"></span>
-              <div class="grow col"><span class="sname">Claude Code</span><span class="sdesc mono">2.1.319 &middot; /home/user/.local/bin/claude</span></div>
-              <span class="st ok">Found</span>
-            </div>
-            <div class="srow">
-              <span class="dot idle"></span>
-              <div class="grow col"><span class="sname t2">Codex</span><span class="sdesc">Comes in phase 2b.</span></div>
-              <span class="st">Not installed</span>
-            </div>
-          </div>
-        </section>
-
         <section class="pane-sec" aria-labelledby="a-def">
           <h2 class="label" id="a-def">Defaults for new orchestrations <span class="tag">Proposal</span></h2>
           <div class="group">
             <div class="srow">
               <label class="grow sname" for="d-leader">Leader</label>
-              <div class="sctl"><select id="d-leader" class="input filled" style="width: 200px;"><option>Claude Code</option><option disabled>Codex (not installed)</option></select></div>
+              <div class="sctl"><select id="d-leader" class="input filled" style="width: 200px;"><option>Claude Code</option><option disabled>Codex (not installed, phase 2b)</option></select></div>
             </div>
             <div class="srow">
               <label class="grow sname" for="d-lm">Leader model</label>
@@ -60,7 +46,7 @@
               <div class="sctl" style="flex-wrap: wrap; justify-content: flex-end;"><span class="chip mono">npm test</span><span class="chip mono">npm run lint</span><button class="link" type="button" style="font-size: 12px;">+ Add</button></div>
             </div>
           </div>
-          <p class="hint" style="padding: 0 2px;">Today the form remembers the previous orchestration.</p>
+          <p class="hint" style="padding: 0 2px;">Today the form remembers the previous orchestration. Detected CLIs, sign-in and usage are in <a class="link" href="integrations.html">Integrations</a>.</p>
         </section>
       </div>
     </div>

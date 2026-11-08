@@ -34,16 +34,32 @@ Above every frame, `assets/proto.js` renders: a Screens link back to the index, 
 
 The sidebar is rendered by `proto.js` into `<aside class="side" data-sidebar>`. Per-page attributes:
 
-- `data-selected`: `home`, `leader`, `manual`, `new`, `usage` or `settings`.
+- `data-selected`: `home`, `leader`, `manual`, `new`, `usage` or `settings`. The profile row at the bottom is always "Personal" in this story.
 - `data-leader-dot` (dot kind), `data-leader-count` (text on the right) and `data-leader-href`: the state of the leader orchestration row, which links to the screen that matches the page (`plan.html`, `running.html`, `replan.html`, `summary.html`, `completed.html`).
 - `data-workers`: the number in the "workers running" line. It counts the manual orchestration's 2 plus the leader orchestration's running workers. `0` hides it.
 - `data-empty`: the first-run sidebar with no orchestrations.
 
 `states.html` and `dialogs.html` are sheets, not app screens: they have no sidebar.
 
+## Screens by group
+
+| Group | Screens |
+|---|---|
+| Leader flow | `new`, `plan`, `running`, `board`, `activity`, `replan`, `summary`, `completed` |
+| Manual flow | `new-manual`, `manual` |
+| First run and profiles | `welcome` -> `profile-new` -> `onboarding-agents` -> `home-empty` -> `new`; `profiles` (startup picker, only with more than one profile); `settings-profile` |
+| App | `home`, `home-empty`, `usage`, `settings`, `settings-agents` (Defaults), `integrations`, `settings-storage` |
+| Sheets | `states`, `dialogs` |
+
+The sidebar ends with a profile switcher (avatar and name, links to `profiles.html`). It always shows "Personal" in this story.
+
 ## Proposals
 
-Marked "Proposal" in the index and on the screen. They are not planned yet: Home, Home first run, Usage, and the Settings screens (the manual theme choice, the defaults on Agents, the worktree cleanup on Storage). Language, notifications and About are decided.
+Marked "Proposal" in the index and on the screen. They are not planned yet: Home, Home first run, Usage, and the Settings screens (the manual theme choice, the defaults, the worktree cleanup on Storage). Language, notifications and About are decided.
+
+The first-run and profile screens are proposals for local profiles (`PRD.md` O31, planned after phase 2a): there is no account, no server and no password, because a profile is not a security boundary. `integrations` follows `PRD.md` O30 (phase 2b): Orquestra detects each agent CLI and shows its sign-in and usage but never stores credentials. Codex, the Gemini CLI, local models and MCP knowledge sources (`docs/concepts/context-providers.md`) carry their phase on the screen.
+
+**Settings split.** Integrations is what Orquestra connects to (agent CLIs, local models, knowledge sources). Defaults (`settings-agents.html`, the file name is kept) is what a new orchestration starts with: leader, models, parallel limit, commands. The detection list lives only in Integrations, and Defaults links to it.
 
 ## Rules for editing
 
