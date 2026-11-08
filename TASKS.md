@@ -2,7 +2,7 @@
 
 ## In progress
 
-- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done: steps 1-11. Running: step 12 (API). Then 13-15, the new step 15b (visual refresh to direction 2, adopted 2026-11-08), and 16-22.
+- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done: steps 1-12. Running: step 13 (CLI). Then 13-15, the new step 15b (visual refresh to direction 2, adopted 2026-11-08), and 16-22.
 
 ## Up next
 
@@ -11,6 +11,8 @@
 
 ## Backlog
 
+- [ ] Gemini CLI adapter (phase 2b, decided 2026-11-08): verify its headless JSON output, record fixtures, map its events; split into a multi-provider plan if many providers make phase 2b too big.
+- [ ] Local profiles (PRD O31): profile picker and creation, per-profile data directory and agent CLI configuration directories (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`); plan it after phase 2a.
 - [ ] Codex adapter (phase 2b): install the Codex CLI, record fixtures, map `thread.*` / `turn.*` / `item.*` events, price tokens (Codex reports no USD cost).
 - [ ] Research agent CLIs that run on local models with a headless JSON stream (Codex `--oss`, OpenCode, aider, Goose, Claude Code with a local base URL) before the phase 2b plan (`OPEN_QUESTIONS.md`, offline orchestration).
 - [ ] Leader MCP server with `rmcp` (phase 2a, part of its spec).
