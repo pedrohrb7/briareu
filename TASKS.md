@@ -2,7 +2,7 @@
 
 ## In progress
 
-- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Next: step 1, contract checks and fixtures.
+- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done: steps 1-11. Running: step 12 (API). Then 13-15, the new step 15b (visual refresh to direction 2, adopted 2026-11-08), and 16-22.
 
 ## Up next
 

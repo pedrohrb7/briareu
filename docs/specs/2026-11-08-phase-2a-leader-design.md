@@ -949,3 +949,13 @@ The phase 2a screens were mocked up with the app's tokens (eight screens: new or
 - Cleanup starts after the leader process has ended; the conductor stays alive until cleanup is done. Known gaps handed to step 12: a leader that ignores the closed stdin would block cleanup, and a crash during cleanup leaves `cleanup` NULL with nothing resuming it.
 - Suggested answers (design review addendum): `ask_user` takes an optional `suggestion`, stored by migration `0003_question_suggestion.sql`, included in `get_status`, and the leader brief asks for one when there is a reasonable default (only the two brief snapshots changed).
 - Tests: 688 in the three crates (core unit 548); 103 conductor tests stable over 8 runs.
+
+## Addendum 2026-11-08: visual direction 2 adopted
+
+After the first mockups, the user asked for a cleaner, lighter interface (Alethe was named as inspiration for its principles; no code or look is copied, `CONSTRAINTS.md`). A second direction was mocked up for all eight phase 2a screens and adopted on 2026-11-08:
+
+- **Principles:** no app header strip (the brand sits at the top of the sidebar); surfaces separated by tone, not borders; state shown as a dot plus words, no filled badges; metadata in one quiet monospace line (base, orchestration branch, plan version); totals as small text; almost no helper sentences; thin line icons for secondary actions; one accent for the primary action, selection and things that need the user.
+- **Theme:** both themes, following the system setting (no manual toggle); dark is the reference when designing.
+- **Layout:** Needs you as an inbox under the title (expanded for the first item, one line per item when several or when the inspector is open); views Graph, Board and Activity (Activity holds the leader's events and the orchestration's decisions); the board shows only non-empty lanes (Queued, Running, Done, plus Problems for failed and stopped); the worker panel becomes an inspector on the right; plan, replan and summary are focused views in the main area with a sticky action footer; a message composer at the bottom of the running view.
+- **New step 15b (before step 16): visual refresh.** Rewrite `DESIGN_SYSTEM.md` and `src/styles/tokens.css` for direction 2 (keeping `npm run check:tokens` and WCAG AA in both themes) and restyle the phase 1 screens (shell, sidebar, new orchestration form, board, worker panel) to it, checked in the real WebView in both themes. Steps 16 to 21 then build the leader screens in direction 2.
+- The mockups (static HTML) are the visual reference for steps 15b to 21.
