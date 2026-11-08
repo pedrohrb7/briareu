@@ -122,7 +122,24 @@
   - MIT.
   - Apache-2.0 (explicit patent grant).
 
+### How do external tools consume finished orchestrations?
+
+- **Status:** open, decide before the phase that builds context providers
+- **Owner:** Pedro
+- **Context:** the other direction: users who want results (summaries, replans, failures, cost and acceptance per model) in their own systems. Orquestra must not push anything to any service. Explainer: `docs/concepts/context-providers.md`, "Results for external tools".
+- **Options:**
+  - Read through the public API only: `orquestra list`, `show` and `log` with `--json` today, the core service's event stream from phase 2.5.
+  - A post-completion hook: a user-configured command run with the orchestration's summary as JSON on stdin.
+- **Leaning:** the public API only, since its JSON is the API's own types (the generated bindings are the contract); a hook only if polling proves awkward.
+
 ## Resolved
+
+### How do agents use the user's own knowledge sources (context providers)?
+
+- **Decision:** a gateway. Orquestra connects to each user-configured provider as an MCP client and offers the allowed tools on its own MCP server, per role, prefixed with the provider's name. Agents only ever see Orquestra's server. Agnostic both ways: Orquestra knows nothing about what a provider is or contains, and it authenticates to a provider like any MCP client, with the credential from its configuration, without depending on how the provider authorizes it. Still open for the phase plan: where the configuration lives, the default roles, limits and the per-provider timeout.
+- **Date:** 2026-11-08
+- **Rationale:** the provider's token never reaches an agent process; the allowlist is enforced at `tools/list`, so agents never see tools they cannot call; every call is an orchestrator log entry; it works for every adapter that can reach Orquestra's server; nothing in phase 2a changes (`McpAttachment` stays single). Rejected: direct attachment (the token lands in each agent's config file, disallowed tools still appear and are denied, each adapter needs a list of attachments and its own permission syntax) and no integration (the user copies knowledge into goals by hand).
+- **Promoted to:** `docs/concepts/context-providers.md`.
 
 ### How does the leader's MCP server reach the running app?
 
