@@ -2,20 +2,36 @@
 
 use std::collections::HashMap;
 
-use orquestra_core::api::{OrchestrationDetail, TaskId, TaskView, WorkerView};
+use orquestra_core::api::{OrchestrationDetail, OrchestrationMode, TaskId, WorkerRole, WorkerView};
 
 use crate::format;
+use crate::leader::Model;
 
-fn tasks_by_id(detail: &OrchestrationDetail) -> HashMap<TaskId, &TaskView> {
-    detail.tasks.iter().map(|task| (task.id, task)).collect()
+/// The slug of every task (manual orchestrations) and subtask (leader orchestrations).
+fn tasks_by_id(detail: &OrchestrationDetail) -> HashMap<TaskId, &str> {
+    detail
+        .tasks
+        .iter()
+        .map(|task| (task.id, task.slug.as_str()))
+        .chain(
+            detail
+                .subtasks
+                .iter()
+                .map(|subtask| (subtask.id, subtask.slug.as_str())),
+        )
+        .collect()
 }
 
-fn slug<'a>(tasks: &'a HashMap<TaskId, &TaskView>, worker: &WorkerView) -> &'a str {
+fn slug<'a>(tasks: &HashMap<TaskId, &'a str>, worker: &WorkerView) -> &'a str {
+    if worker.role == WorkerRole::Leader {
+        return "leader";
+    }
     worker
         .task_id
         .as_ref()
         .and_then(|id| tasks.get(id))
-        .map_or("?", |task| task.slug.as_str())
+        .copied()
+        .unwrap_or("?")
 }
 
 /// The table at the end of `run`: one row per worker, then the totals and the worktree root.
@@ -140,6 +156,11 @@ pub fn show(detail: &OrchestrationDetail) -> Vec<String> {
         format::total_cost(totals)
     ));
 
+    if summary.mode == OrchestrationMode::Leader {
+        lines.push(String::new());
+        lines.extend(Model::from_detail(detail).show_sections());
+    }
+
     for worker in &detail.workers {
         lines.push(String::new());
         lines.extend(worker_block(&tasks, worker));
@@ -147,7 +168,7 @@ pub fn show(detail: &OrchestrationDetail) -> Vec<String> {
     lines
 }
 
-fn worker_block(tasks: &HashMap<TaskId, &TaskView>, worker: &WorkerView) -> Vec<String> {
+fn worker_block(tasks: &HashMap<TaskId, &str>, worker: &WorkerView) -> Vec<String> {
     let mut lines = vec![format!(
         "Worker {} - {} ({})",
         slug(tasks, worker),

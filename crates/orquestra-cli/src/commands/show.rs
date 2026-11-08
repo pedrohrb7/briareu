@@ -32,7 +32,7 @@ async fn fetch(
 }
 
 /// A full id, or the 8-character short id `list` prints (found through `list_orchestrations`).
-async fn resolve(core: &Orquestra, text: &str) -> Result<OrchestrationId, CliError> {
+pub(super) async fn resolve(core: &Orquestra, text: &str) -> Result<OrchestrationId, CliError> {
     let text = text.trim();
     if let Ok(id) = text.parse::<OrchestrationId>() {
         return Ok(id);

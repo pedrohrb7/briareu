@@ -968,3 +968,21 @@ After the first mockups, the user asked for a cleaner, lighter interface (Alethe
 - Fixes from step 11: a conductor timer stops a leader that ignores its closed stdin after `kill_grace` (it ends `cancelled`); at open, `Start::Cleanup` resumes cleanup for completed orchestrations whose `cleanup` is NULL. Also fixed: `user_command` retried a command left in the mailbox of a conductor that had ended, which made a `cancel_orchestration` test flaky.
 - `eslint.config.js` lints `docs/**/*.js` (the UI prototype) with browser globals.
 - Tests: 755 in the three crates (core unit 600), desktop 18, frontend 272; api and conductor tests stable over repeated runs.
+
+## Addendum 2026-11-08: implementation of step 13 (headless CLI)
+
+- `crates/orquestra-cli/src/leader/{mod,model,render,input}.rs` (the loop shared by `lead` and `resume`, the subscription folded into one-line events with Needs-you items printed in full, the texts for plans, questions, summaries and checks, command parsing), `commands/{lead,resume}.rs`, leader sections in `show`, orchestrator entries rendered in words in `log`, `CliError::Cancelled` (exit 1). Seven end-to-end tests in `tests/lead.rs` with the real binary and scripted fake agents, stable over 13 full runs and 3 concurrent runs.
+- Deviations: no literal prompt string (it would interleave with live lines), only a hint line at start; extra commands `help`, `status` and `resume` (an alias of `restart`). In `--json` mode the first stdout line is `{"response": ...}` with the created or opened `OrchestrationDetail` (the client needs the id and cannot call `list` while the data directory is locked); an `ApiError` is printed as `{"response": <ApiError>}` and recognized by its `code`. The loop ends with exit 1 when cancelled; after completion once merged or when stdin closes (`merge` stays available until then); with exit 0 and an `orquestra resume` hint on stderr when stdin closes or `quit` is typed while something waits for the user.
+- Example of the human output:
+
+```
+Orchestration 641f2a3d: Build the thing...
+stage: planning
+plan v1 proposed by the leader (1 subtasks)
+stage: awaiting approval
+
+Needs you: plan v1 by the leader (pending) waits for your decision
+  Subtasks:
+    s1  Add model [claude_code]
+  Commands: approve, reject <feedback>.
+```

@@ -51,6 +51,9 @@ pub enum CliError {
     /// At least one worker did not succeed. The summary already said which.
     #[error("not every worker succeeded")]
     WorkersFailed,
+    /// A leader orchestration was cancelled. The stage line already said so.
+    #[error("the orchestration was cancelled")]
+    Cancelled,
 }
 
 impl CliError {
@@ -83,14 +86,14 @@ impl CliError {
             Self::DataDirInUse { .. } => EXIT_DATA_DIR_IN_USE,
             Self::Open { .. } | Self::Output(_) | Self::Internal(_) => EXIT_INTERNAL,
             Self::Interrupted => EXIT_INTERRUPTED,
-            Self::WorkersFailed => EXIT_WORKERS_FAILED,
+            Self::WorkersFailed | Self::Cancelled => EXIT_WORKERS_FAILED,
         }
     }
 
     /// Prints the error on stderr. Failures the command already reported print nothing.
     pub fn report(&self) {
         match self {
-            Self::Interrupted | Self::WorkersFailed => {}
+            Self::Interrupted | Self::WorkersFailed | Self::Cancelled => {}
             Self::Api(error) => report_api(error),
             other => eprintln!("orquestra: {}", terminal_safe(&other.to_string())),
         }
@@ -165,6 +168,7 @@ mod tests {
         assert_eq!(CliError::Input("x".into()).exit_code(), 2);
         assert_eq!(CliError::Interrupted.exit_code(), 130);
         assert_eq!(CliError::WorkersFailed.exit_code(), 1);
+        assert_eq!(CliError::Cancelled.exit_code(), 1);
         let lock = OpenError::AlreadyRunning {
             lock_path: "/d/orquestra.lock".into(),
         };

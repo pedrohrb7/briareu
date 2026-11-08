@@ -1,6 +1,6 @@
 //! One log entry as text, in full: the CLI never prints a cut value.
 
-use orquestra_core::api::{EntryBody, LogEntryView, RunnerRecord};
+use orquestra_core::api::{EntryBody, LogEntryView, OrchestratorRecord, RunnerRecord};
 use orquestra_core::event::{AgentEvent, FileChange, RunResult};
 
 use crate::format;
@@ -35,16 +35,9 @@ fn describe(body: &EntryBody) -> (String, String, String) {
             let (kind, summary, text) = runner(record);
             (format!("runner/{kind}"), summary, text)
         }
-        // Rendered as plain JSON until the CLI shows leader orchestrations (phase 2a, step 12).
         EntryBody::Orchestrator { record } => {
-            let value = serde_json::to_value(record).unwrap_or_default();
-            let kind = value
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("record")
-                .to_owned();
-            let text = serde_json::to_string_pretty(&value).unwrap_or_default();
-            (format!("orchestrator/{kind}"), String::new(), text)
+            let (kind, summary, text) = orchestrator(record);
+            (format!("orchestrator/{kind}"), summary, text)
         }
     }
 }
@@ -57,6 +50,207 @@ fn inline_or_body(summary: String, text: &str) -> (String, String) {
         (text.to_owned(), String::new())
     } else {
         (format!("{summary} {text}"), String::new())
+    }
+}
+
+/// What the orchestrator recorded: plan versions, notices given to the leader, questions,
+/// acceptances, checks, the review and the clean-up, in words.
+fn orchestrator(record: &OrchestratorRecord) -> (&'static str, String, String) {
+    use OrchestratorRecord as R;
+    let ids = |ids: &[orquestra_core::api::InboxId]| {
+        ids.iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match record {
+        R::StageChanged { phase } => ("stage_changed", format!("phase {phase}"), String::new()),
+        R::LeaderInput {
+            notice_kind, text, ..
+        } => (
+            "leader_input",
+            format!("notice {notice_kind}"),
+            text.clone(),
+        ),
+        R::PlanProposed { version, replan } => (
+            "plan_proposed",
+            format!("v{version}{}", if *replan { " (replan)" } else { "" }),
+            String::new(),
+        ),
+        R::PlanRefused { errors } => (
+            "plan_refused",
+            format!("{} error(s)", errors.len()),
+            errors
+                .iter()
+                .map(|e| format!("{}: {}", e.field, e.message))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        R::PlanEdited {
+            version,
+            from_version,
+        } => (
+            "plan_edited",
+            format!("v{version} from v{from_version}"),
+            String::new(),
+        ),
+        R::PlanApproved { version, feedback } => {
+            feedback_record("plan_approved", format!("v{version}"), feedback.as_deref())
+        }
+        R::PlanRejected { version, feedback } => {
+            feedback_record("plan_rejected", format!("v{version}"), feedback.as_deref())
+        }
+        R::QuestionAsked {
+            reference,
+            addressed_to,
+            forwards,
+            ..
+        } => (
+            "question_asked",
+            format!(
+                "{reference} to {addressed_to}{}",
+                if forwards.is_some() {
+                    " (forwarded)"
+                } else {
+                    ""
+                }
+            ),
+            String::new(),
+        ),
+        R::QuestionAnswered { by, question_id } => (
+            "question_answered",
+            format!("{question_id} by {by}"),
+            String::new(),
+        ),
+        R::QuestionClosed {
+            question_id,
+            reason,
+        } => (
+            "question_closed",
+            format!("{question_id}: {reason}"),
+            String::new(),
+        ),
+        R::InboxSettled { inbox_ids } => ("inbox_settled", ids(inbox_ids), String::new()),
+        R::MessageReceived { text, .. } => {
+            let (summary, body) = inline_or_body(String::new(), text);
+            ("message_received", summary, body)
+        }
+        R::ResultAccepted { commit } => (
+            "result_accepted",
+            commit.as_deref().map_or_else(
+                || "no changes to merge".to_owned(),
+                |c| format!("merged as {c}"),
+            ),
+            String::new(),
+        ),
+        R::MergeConflict { files } => ("merge_conflict", files.join(", "), String::new()),
+        R::LeftoverCommitted { commit } => ("leftover_committed", commit.clone(), String::new()),
+        R::CheckRequested { commands, .. } => {
+            ("check_requested", commands.join("; "), String::new())
+        }
+        R::CheckRefused { commands, reasons } => {
+            ("check_refused", commands.join("; "), reasons.join("\n"))
+        }
+        R::CheckInterrupted { check_id } => {
+            ("check_interrupted", check_id.to_string(), String::new())
+        }
+        R::CheckCancelled { check_id } => ("check_cancelled", check_id.to_string(), String::new()),
+        R::CheckCommandFinished {
+            index,
+            command,
+            exit_code,
+            signal,
+            duration_ms,
+            timed_out,
+            output,
+            output_truncated,
+            ..
+        } => {
+            let end = match (timed_out, exit_code, signal) {
+                (true, _, _) => "timed out".to_owned(),
+                (_, Some(code), _) => format!("exit {code}"),
+                (_, None, Some(signal)) => format!("signal {signal}"),
+                _ => "no exit status".to_owned(),
+            };
+            let cut = if *output_truncated {
+                ", output cut"
+            } else {
+                ""
+            };
+            (
+                "check_command_finished",
+                format!(
+                    "#{index} $ {command} - {end}, {}{cut}",
+                    format::duration(*duration_ms)
+                ),
+                output.clone(),
+            )
+        }
+        R::SummarySubmitted { summary_id } => {
+            ("summary_submitted", summary_id.to_string(), String::new())
+        }
+        R::ReviewDecided {
+            approved, feedback, ..
+        } => feedback_record(
+            "review_decided",
+            if *approved {
+                "approved"
+            } else {
+                "changes requested"
+            }
+            .to_owned(),
+            feedback.as_deref(),
+        ),
+        R::ToolRefused { tool, message } => {
+            let (summary, body) = inline_or_body(format!("{tool}:"), message);
+            ("tool_refused", summary, body)
+        }
+        R::CleanupFinished { report } => (
+            "cleanup_finished",
+            String::new(),
+            serde_json::to_string_pretty(report).unwrap_or_default(),
+        ),
+        R::MergeIntoBase { branch, outcome } => (
+            "merge_into_base",
+            format!("{branch}: {outcome}"),
+            String::new(),
+        ),
+        R::WorkerQueued {
+            reference,
+            attempt,
+            base_commit,
+        } => (
+            "worker_queued",
+            format!("{reference} attempt {attempt} from {base_commit}"),
+            String::new(),
+        ),
+        R::WorkerCancelRequested { by, message } => {
+            let (summary, body) =
+                inline_or_body(format!("by {by}:"), message.as_deref().unwrap_or(""));
+            ("worker_cancel_requested", summary, body)
+        }
+        R::LeaderNotified { notice_kind, .. } => {
+            ("leader_notified", notice_kind.clone(), String::new())
+        }
+        R::DispatchHalted { reason, message } => {
+            let (summary, body) = inline_or_body(format!("{reason}:"), message);
+            ("dispatch_halted", summary, body)
+        }
+    }
+}
+
+/// A record with a short label and optional free feedback text.
+fn feedback_record(
+    kind: &'static str,
+    summary: String,
+    feedback: Option<&str>,
+) -> (&'static str, String, String) {
+    match feedback {
+        Some(text) => {
+            let (summary, body) = inline_or_body(format!("{summary}:"), text);
+            (kind, summary, body)
+        }
+        None => (kind, summary, String::new()),
     }
 }
 

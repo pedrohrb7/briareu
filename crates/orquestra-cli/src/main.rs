@@ -8,6 +8,7 @@ mod data_dir;
 mod entry;
 mod error;
 mod format;
+mod leader;
 mod progress;
 mod render;
 mod session;
@@ -18,11 +19,13 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
+use commands::lead::LeadArgs;
 use commands::replay::ProviderArg;
 use commands::run::RunArgs;
 use error::{CliError, EXIT_INTERNAL};
 
-/// Exit codes: 0 every worker succeeded; 1 a worker did not succeed; 2 invalid input, repository
+/// Exit codes: 0 every worker succeeded (or a leader orchestration ended well); 1 a worker did not
+/// succeed, or a leader orchestration was cancelled; 2 invalid input, repository
 /// error, unconfirmed dirty working tree or unknown id; 3 the data directory is in use by another
 /// Orquestra process; 4 the data directory cannot be opened or the core failed; 130 interrupted.
 #[derive(Parser)]
@@ -59,6 +62,38 @@ enum Command {
         #[arg(long)]
         yes: bool,
         /// Print one stream message as JSON per line on stdout, and nothing else.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        data: DataDirArg,
+        /// The agent program to launch instead of `claude`.
+        #[arg(long, value_name = "PROGRAM")]
+        claude_program: Option<String>,
+    },
+    /// Create a leader orchestration from a JSON file and follow it: the leader plans, you
+    /// approve, answer and review from a prompt (or, with --json, from a script). Ctrl-C stops
+    /// the leader and the workers (they end interrupted) and exits with 130; `resume` continues.
+    Lead {
+        /// The leader orchestration as JSON (goal, repo_path, leader, ...).
+        file: PathBuf,
+        /// Start even when the repository has uncommitted changes.
+        #[arg(long)]
+        yes: bool,
+        /// Print one stream message as JSON per line on stdout; each stdin line is an
+        /// ApiRequest, answered as {"response": ...}.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        data: DataDirArg,
+        /// The agent program to launch instead of `claude`.
+        #[arg(long, value_name = "PROGRAM")]
+        claude_program: Option<String>,
+    },
+    /// Open an existing leader orchestration in the same loop as `lead`. After an interruption
+    /// or a stopped leader, the `restart` command starts the leader again.
+    Resume {
+        /// The orchestration id, or the 8-character short id `list` prints.
+        id: String,
         #[arg(long)]
         json: bool,
         #[command(flatten)]
@@ -141,6 +176,32 @@ async fn execute(command: Command) -> Result<(), CliError> {
                 claude_program,
             })
             .await
+        }
+        Command::Lead {
+            file,
+            yes,
+            json,
+            data,
+            claude_program,
+        } => {
+            let data_dir = data_dir::resolve(data.data_dir)?;
+            commands::lead::execute(LeadArgs {
+                file,
+                yes,
+                json,
+                data_dir,
+                claude_program,
+            })
+            .await
+        }
+        Command::Resume {
+            id,
+            json,
+            data,
+            claude_program,
+        } => {
+            let data_dir = data_dir::resolve(data.data_dir)?;
+            commands::resume::execute(&data_dir, &id, json, claude_program.as_deref()).await
         }
         Command::List { json, data } => {
             commands::list::execute(&data_dir::resolve(data.data_dir)?, json).await

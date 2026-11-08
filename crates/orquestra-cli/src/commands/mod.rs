@@ -1,8 +1,10 @@
 //! One module per command. Each command talks to the core only through `orquestra_core::api`.
 
+pub mod lead;
 pub mod list;
 pub mod log;
 pub mod replay;
+pub mod resume;
 pub mod run;
 pub mod show;
 
@@ -12,7 +14,7 @@ use serde::Serialize;
 
 /// Prints human-readable lines on stdout, with control characters escaped (see
 /// [`crate::format::terminal_safe`]); every human output of the commands goes through here.
-fn print_lines(lines: &[String]) -> io::Result<()> {
+pub(crate) fn print_lines(lines: &[String]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     for line in lines {
         writeln!(out, "{}", crate::format::terminal_safe(line))?;
@@ -21,7 +23,7 @@ fn print_lines(lines: &[String]) -> io::Result<()> {
 }
 
 /// Prints one value as one line of JSON on stdout.
-fn print_json<T: Serialize>(value: &T) -> io::Result<()> {
+pub(crate) fn print_json<T: Serialize>(value: &T) -> io::Result<()> {
     let mut out = io::stdout().lock();
     serde_json::to_writer(&mut out, value)?;
     writeln!(out)
