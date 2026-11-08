@@ -40,6 +40,11 @@ pub(crate) enum RunnerRecord {
     ChangedFilesError { message: String },
     /// Restart recovery killed a leftover process group.
     OrphanTerminated { pid: u32 },
+    /// Restart recovery found a process with the worker's recorded pid that it could not tie to
+    /// the worker (another working directory, no permission to look, or an OS where the check
+    /// is not possible), so it left it alone. The row gets the `may_still_be_running` hint
+    /// together with this entry.
+    OrphanUnverified { pid: u32 },
     /// A runner task failed unexpectedly.
     InternalError { message: String },
 }
@@ -57,6 +62,7 @@ impl RunnerRecord {
             Self::ChangedFiles { .. } => "changed_files",
             Self::ChangedFilesError { .. } => "changed_files_error",
             Self::OrphanTerminated { .. } => "orphan_terminated",
+            Self::OrphanUnverified { .. } => "orphan_unverified",
             Self::InternalError { .. } => "internal_error",
         }
     }
@@ -211,6 +217,7 @@ mod tests {
                 message: "m".into(),
             },
             RunnerRecord::OrphanTerminated { pid: 2 },
+            RunnerRecord::OrphanUnverified { pid: 3 },
             RunnerRecord::InternalError {
                 message: "m".into(),
             },

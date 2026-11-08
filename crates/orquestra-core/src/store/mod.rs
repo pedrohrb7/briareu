@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::backup::Backup;
 use rusqlite::{Connection, OpenFlags};
@@ -145,18 +145,7 @@ impl Store {
             .write(true)
             .open(&lock_path)
             .map_err(io_error("opening the lock file"))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => {
-                return Err(OpenError::AlreadyRunning { lock_path });
-            }
-            Err(fs::TryLockError::Error(source)) => {
-                return Err(OpenError::Io {
-                    context: "locking the data directory",
-                    source,
-                });
-            }
-        }
+        acquire_lock(&lock, lock_path)?;
 
         let db_path = data_dir.join(DB_FILE);
         let conn = prepare_database(&db_path, migrations)?;
@@ -227,6 +216,37 @@ impl Drop for Store {
             && writer.join().is_err()
         {
             tracing::error!("the writer thread panicked");
+        }
+    }
+}
+
+/// How long [`acquire_lock`] keeps trying before it reports `AlreadyRunning`.
+const LOCK_PATIENCE: Duration = Duration::from_millis(250);
+
+/// Takes the exclusive lock, trying again for a short while when somebody holds it.
+///
+/// A lock is released when the last descriptor of its open file is closed, and a process that
+/// spawns children (the orchestrator spawns agents and git all the time, from many threads)
+/// leaves a duplicate of every open descriptor in each child between `fork` and `exec`. A store
+/// that was just dropped in this process can therefore keep its lock for a few milliseconds.
+/// Waiting briefly turns that into a success; a real second instance still fails.
+fn acquire_lock(lock: &File, lock_path: PathBuf) -> Result<(), OpenError> {
+    let deadline = Instant::now() + LOCK_PATIENCE;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(OpenError::AlreadyRunning { lock_path });
+            }
+            Err(fs::TryLockError::Error(source)) => {
+                return Err(OpenError::Io {
+                    context: "locking the data directory",
+                    source,
+                });
+            }
         }
     }
 }

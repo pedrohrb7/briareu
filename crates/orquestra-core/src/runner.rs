@@ -114,6 +114,11 @@ pub(crate) struct WorkerContext {
     /// config locks). The orchestrator owns the registry of these.
     pub(crate) repo_lock: Arc<tokio::sync::Mutex<()>>,
     pub(crate) timing: Timing,
+    /// Fired once the `queued -> starting` transition was answered by the writer (committed or
+    /// refused), or dropped when the run ends first. The orchestrator waits for it before it
+    /// starts the next worker, so `starting` entries are committed in written order even when
+    /// several workers run at once (rule 8).
+    pub(crate) started: Option<oneshot::Sender<()>>,
 }
 
 /// The stop request of one worker: a cancellation token plus the reason, set once.
@@ -159,6 +164,16 @@ pub(crate) struct WorkerOutcome {
 }
 
 impl WorkerOutcome {
+    /// The run was refused before it began because the row had already left `queued`; `state`
+    /// is where the row actually is.
+    fn not_started(state: WorkerState) -> Self {
+        Self {
+            state,
+            reason: None,
+            message: Some("the worker was no longer queued, so it was not started".to_owned()),
+        }
+    }
+
     fn failed(reason: WorkerFailureReason, message: impl Into<String>) -> Self {
         Self {
             state: WorkerState::Failed,
@@ -357,6 +372,7 @@ struct Run {
     link: StoreLink,
     stop: StopSignal,
     live: Arc<Mutex<LiveState>>,
+    started: Option<oneshot::Sender<()>>,
 }
 
 impl Run {
@@ -380,13 +396,30 @@ impl Run {
             },
             stop,
             live: Arc::new(Mutex::new(live)),
+            started: ctx.started,
         }
     }
 
-    async fn execute(self) -> Result<WorkerOutcome, StoreError> {
-        self.link
+    async fn execute(mut self) -> Result<WorkerOutcome, StoreError> {
+        let starting = self
+            .link
             .transition(WorkerState::Starting, None, None, WorkerPatch::default())
-            .await?;
+            .await;
+        if let Some(started) = self.started.take() {
+            // The orchestrator may have stopped waiting; that is fine.
+            let _ = started.send(());
+        }
+        match starting {
+            Ok(()) => {}
+            // The writer arbitrates between `queued -> starting` and a competing change of
+            // the same row (a cancel, a shutdown). When the other one won, this run never
+            // started: nothing was created or spawned and nothing is left to record.
+            Err(StoreError::Rejected(WriteError::InvalidTransition(refused))) => {
+                tracing::debug!(%refused, "the worker was no longer queued; not starting it");
+                return Ok(WorkerOutcome::not_started(refused.from));
+            }
+            Err(error) => return Err(error),
+        }
 
         if let Some(early) = self.prepare_launch().await {
             return self.fail_early(early).await;

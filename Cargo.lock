@@ -2300,6 +2300,7 @@ dependencies = [
 name = "orquestra-core"
 version = "0.1.0"
 dependencies = [
+ "nix",
  "process-wrap",
  "rusqlite",
  "rusqlite_migration",

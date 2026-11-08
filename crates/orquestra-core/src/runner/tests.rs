@@ -148,6 +148,7 @@ impl Fixture {
             store: self.store.sender(),
             repo_lock: Arc::new(tokio::sync::Mutex::new(())),
             timing,
+            started: None,
         }
     }
 
@@ -1052,6 +1053,67 @@ async fn a_stop_before_the_process_exists_spawns_nothing() {
     assert!(fx.entries().iter().all(|entry| !is_spawned(entry)));
     assert!(!fx.worktree.exists());
     assert!(fx.row().cancel_requested_at.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_started_signal_fires_once_the_starting_transition_is_committed() {
+    let fx = Fixture::new().await;
+    let mut context = fx.fake_context(&fixture_scenario("bash_tool.jsonl"), fast());
+    let (started, wait) = oneshot::channel();
+    context.started = Some(started);
+    let run = tokio::spawn(run_worker(context, StopSignal::new()));
+
+    tokio::time::timeout(WAIT, wait)
+        .await
+        .expect("the signal fires")
+        .expect("it is sent, not dropped");
+
+    assert_ne!(
+        fx.row().state,
+        WorkerState::Queued,
+        "committed before the signal"
+    );
+    let outcome = tokio::time::timeout(WAIT, run)
+        .await
+        .expect("ends")
+        .expect("no panic");
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+}
+
+/// The writer decides between `queued -> starting` and a competing change of the same row.
+/// When the other change won, the runner must back off without creating or spawning anything,
+/// and without reporting an internal failure.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_starting_transition_backs_off_without_spawning_anything() {
+    let fx = Fixture::new().await;
+    fx.store
+        .sender()
+        .send(WriteMsg::Transition {
+            worker_id: fx.worker,
+            to: WorkerState::Cancelled,
+            reason: None,
+            message: None,
+            patch: WorkerPatch::default(),
+            ack: None,
+        })
+        .await
+        .expect("writer is running");
+    let (ack, answer) = oneshot::channel();
+    fx.store
+        .sender()
+        .send(WriteMsg::Flush { ack })
+        .await
+        .expect("writer is running");
+    answer.await.expect("answer").expect("flushed");
+
+    let outcome = fx.run(fixture_scenario("bash_tool.jsonl")).await;
+
+    assert_eq!(outcome.state, WorkerState::Cancelled, "the row's own state");
+    assert_eq!(outcome.reason, None, "not reported as an internal failure");
+    assert_eq!(fx.states(), [WorkerState::Queued, WorkerState::Cancelled]);
+    assert!(fx.entries().iter().all(|entry| !is_spawned(entry)));
+    assert!(!fx.worktree.exists());
+    assert_eq!(fx.row().state, WorkerState::Cancelled);
 }
 
 #[test]
