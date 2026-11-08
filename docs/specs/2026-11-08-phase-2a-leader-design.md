@@ -854,6 +854,7 @@ Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
 ## Addendum 2026-11-08: implementation of step 1 (contract checks and fixtures)
 
 - Recorded with a stdlib probe MCP server named `orquestra` (tools `get_status`, `propose_plan`, `ask_leader`, offered to every caller): `leader_multi_turn.jsonl`, `leader_resumed_stream.jsonl`, `worker_ask_progress.jsonl`, sanitized like the phase 1 fixtures (paths to `/work/repo`, home to `/home/user`, `rate_limit_info` reset). Findings in `docs/concepts/agent-cli-contracts.md`.
+- Open question 7 settled: a blocked `ask_leader`-style call with progress every 15 s was answered after 65 minutes with no configuration, so no re-poll fallback is built; it can be added if a later Claude Code version introduces a cap.
 - Checked: Claude Code 2.1.319 negotiates MCP protocol `2025-11-25` (inside the range `rmcp` 3.9.0 supports) and sends `Host: 127.0.0.1:<port>`, so the `rmcp` Host allowlist must accept the loopback host with a port (step 8); the leader launch lists only `Glob`, `Grep`, `Read` and the MCP tools; `modelUsage` and `total_cost_usd` are cumulative across turns in one process and across `--resume`; `--resume` combined with `--input-format=stream-json` works.
 
 ## Addendum 2026-11-08: implementation of step 2 (adapter)

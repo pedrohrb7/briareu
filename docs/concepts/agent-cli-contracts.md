@@ -81,6 +81,7 @@ Phase 2a step 1 (same day, same version), recorded as fixtures:
 - **Totals in one multi-turn process.** `modelUsage` is cumulative across turns, like `total_cost_usd` (output tokens 801 after the first turn, 851 after the second), while `result.usage` covers the turn only (50).
 - **`--resume` with `--input-format=stream-json` works.** The resumed process kept the session id and the context, and its totals continue the session's (`total_cost_usd` 0.00166 before, 0.00200 after; `modelUsage` output tokens 851 before, 1098 after).
 - **`tool_progress` lines** carry `type`, `tool_use_id` (`<id>-heartbeat-<n>`), `parent_tool_use_id`, `tool_name`, `elapsed_time_seconds`, `heartbeat`, `session_id` and `uuid`, every 30 s of a blocked MCP call (two lines for a 70 s wait with progress every 15 s).
+- **No absolute cap found up to 65 minutes.** A worker blocked in an MCP call that sent `notifications/progress` every 15 s got its answer after 3 900 s (259 notifications, 129 `tool_progress` lines) and finished normally, with no configuration.
 
 ## Codex
 
