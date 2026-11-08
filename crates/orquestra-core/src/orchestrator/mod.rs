@@ -33,6 +33,7 @@
 //! and lets the store close once the dispatchers finished settling their workers.
 
 mod dispatch;
+mod leader;
 mod recovery;
 mod registry;
 #[cfg(test)]

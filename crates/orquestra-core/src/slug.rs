@@ -50,9 +50,21 @@ fn cut(slug: &str, max: usize) -> String {
 /// A suffixed form never takes the natural slug of any other title: for "Fix", "Fix", "Fix 2" the
 /// result is `fix`, `fix-3`, `fix-2`.
 pub(crate) fn unique_slugs<S: AsRef<str>>(titles: &[S]) -> Vec<String> {
+    unique_slugs_with_taken(titles, &[] as &[&str])
+}
+
+/// Like [`unique_slugs`], for titles added to an orchestration that already has subtasks (a
+/// replan): none of the results equals a slug in `taken`, which lists every slug the
+/// orchestration ever used, removed subtasks included, because slugs are fixed at creation and
+/// never reused (spec 5.3).
+pub(crate) fn unique_slugs_with_taken<S: AsRef<str>, T: AsRef<str>>(
+    titles: &[S],
+    taken: &[T],
+) -> Vec<String> {
     let bases: Vec<String> = titles.iter().map(|t| slugify(t.as_ref())).collect();
-    let mut taken: HashSet<String> = bases.iter().cloned().collect();
-    let mut emitted: HashSet<String> = HashSet::new();
+    let mut emitted: HashSet<String> = taken.iter().map(|t| t.as_ref().to_owned()).collect();
+    let mut reserved: HashSet<String> = emitted.clone();
+    reserved.extend(bases.iter().cloned());
     let mut slugs = Vec::with_capacity(bases.len());
     for base in bases {
         if emitted.insert(base.clone()) {
@@ -65,16 +77,100 @@ pub(crate) fn unique_slugs<S: AsRef<str>>(titles: &[S]) -> Vec<String> {
             let room = MAX_SLUG_LEN.saturating_sub(suffix.len());
             // The base is non-empty, so `cut` never returns the "task" fallback here.
             let candidate = format!("{}{suffix}", cut(&base, room));
-            if !taken.contains(&candidate) && !emitted.contains(&candidate) {
+            if !reserved.contains(&candidate) && !emitted.contains(&candidate) {
                 break candidate;
             }
             n += 1;
         };
         emitted.insert(slug.clone());
-        taken.insert(slug.clone());
+        reserved.insert(slug.clone());
         slugs.push(slug);
     }
     slugs
+}
+
+/// The longest goal slug in an orchestration branch name.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "phase 2a step 4: used by orchestration_branch")
+)]
+const MAX_GOAL_SLUG_LEN: usize = 40;
+
+/// The orchestration branch: `orquestra/<goal slug, at most 40>-<short id>` (rule 14).
+///
+/// The leaf ends in `-` and the 8 hex digits of the short id, so it is never itself a short id,
+/// which is the directory name of every worker branch (`orquestra/<short id>/...`): the two can
+/// never conflict as git refs, and no ref lives below the orchestration branch.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "phase 2a step 4: the conductor (steps 9 and 10) is the first caller"
+    )
+)]
+pub(crate) fn orchestration_branch(goal: &str, orchestration: &OrchestrationId) -> String {
+    let goal_slug = cut(&slugify(goal), MAX_GOAL_SLUG_LEN);
+    format!("orquestra/{goal_slug}-{}", orchestration.short())
+}
+
+/// The orchestration branch's worktree: `<data>/worktrees/<short id>/_orchestration`. `_` is
+/// not a slug character, so no worker worktree can take the name.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "phase 2a step 4: the conductor (steps 9 and 10) is the first caller"
+    )
+)]
+pub(crate) fn orchestration_worktree(data_dir: &Path, orchestration: &OrchestrationId) -> PathBuf {
+    data_dir
+        .join("worktrees")
+        .join(orchestration.short())
+        .join("_orchestration")
+}
+
+/// The name of the `attempt`-th run of a subtask: the plain `name` for the first, `<name>.<n>`
+/// after. Slugs only contain `[a-z0-9-]`, so a suffixed name is never another slug.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "phase 2a step 4: used by the attempt helpers")
+)]
+fn attempt_name(slug: &str, attempt: u32) -> String {
+    if attempt <= 1 {
+        slug.to_owned()
+    } else {
+        format!("{slug}.{attempt}")
+    }
+}
+
+/// The branch of one attempt of a subtask: `orquestra/<short id>/<slug>` for attempt 1 (the
+/// phase 1 scheme), `orquestra/<short id>/<slug>.<n>` after.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "phase 2a step 4: the conductor (steps 9 and 10) is the first caller"
+    )
+)]
+pub(crate) fn attempt_branch(orchestration: &OrchestrationId, slug: &str, attempt: u32) -> String {
+    branch_name(orchestration, &attempt_name(slug, attempt))
+}
+
+/// The worktree of one attempt of a subtask, named like [`attempt_branch`].
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "phase 2a step 4: the conductor (steps 9 and 10) is the first caller"
+    )
+)]
+pub(crate) fn attempt_worktree(
+    data_dir: &Path,
+    orchestration: &OrchestrationId,
+    slug: &str,
+    attempt: u32,
+) -> PathBuf {
+    worktree_path(data_dir, orchestration, &attempt_name(slug, attempt))
 }
 
 /// The branch of one worker: `orquestra/<short id>/<slug>` (rule 6).
@@ -202,5 +298,181 @@ mod tests {
             worktree_path(Path::new("/data"), &id, "fix"),
             PathBuf::from(format!("/data/worktrees/{short}/fix"))
         );
+    }
+    #[test]
+    fn taken_slugs_are_never_reused() {
+        assert_eq!(
+            unique_slugs_with_taken(&["Fix", "Other"], &["fix", "other-2"]),
+            ["fix-2", "other"]
+        );
+        // The suffixed form skips taken slugs and the natural slug of a later title.
+        assert_eq!(
+            unique_slugs_with_taken(&["Fix", "Fix", "Fix 3"], &["fix", "fix-2"]),
+            ["fix-4", "fix-5", "fix-3"]
+        );
+        assert_eq!(
+            unique_slugs_with_taken(&["A", "A"], &[] as &[&str]),
+            ["a", "a-2"]
+        );
+    }
+
+    #[test]
+    fn taken_slugs_keep_the_48_character_limit() {
+        let long = "a".repeat(60);
+        let taken = ["a".repeat(48)];
+        let slugs = unique_slugs_with_taken(&[&long], &taken);
+        assert_eq!(slugs, [format!("{}-2", "a".repeat(46))]);
+    }
+
+    #[test]
+    fn orchestration_names() {
+        let id = OrchestrationId::new();
+        let short = id.short();
+        assert_eq!(
+            orchestration_branch("Add login & signup!", &id),
+            format!("orquestra/add-login-signup-{short}")
+        );
+        assert_eq!(
+            orchestration_branch("", &id),
+            format!("orquestra/task-{short}")
+        );
+        let long = orchestration_branch(&"word ".repeat(30), &id);
+        let leaf = long.strip_prefix("orquestra/").expect("prefix");
+        let goal_part = leaf.strip_suffix(&format!("-{short}")).expect("short id");
+        assert!(goal_part.len() <= 40, "{goal_part}");
+        assert!(!goal_part.ends_with('-') && !goal_part.contains("--"));
+        assert_eq!(
+            orchestration_worktree(Path::new("/data"), &id),
+            PathBuf::from(format!("/data/worktrees/{short}/_orchestration"))
+        );
+    }
+
+    #[test]
+    fn attempt_names() {
+        let id = OrchestrationId::new();
+        let short = id.short();
+        assert_eq!(attempt_branch(&id, "fix", 1), branch_name(&id, "fix"));
+        assert_eq!(
+            attempt_branch(&id, "fix", 2),
+            format!("orquestra/{short}/fix.2")
+        );
+        assert_eq!(
+            attempt_branch(&id, "fix", 11),
+            format!("orquestra/{short}/fix.11")
+        );
+        assert_eq!(
+            attempt_worktree(Path::new("/data"), &id, "fix", 1),
+            worktree_path(Path::new("/data"), &id, "fix")
+        );
+        assert_eq!(
+            attempt_worktree(Path::new("/data"), &id, "fix", 3),
+            PathBuf::from(format!("/data/worktrees/{short}/fix.3"))
+        );
+    }
+
+    /// A tiny deterministic generator (xorshift64*), so the property test needs no dependency
+    /// and fails the same way every time.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.next() % n as u64).expect("fits")
+        }
+    }
+
+    fn random_goal(rng: &mut Rng) -> String {
+        const PIECES: [&str; 14] = [
+            "fix",
+            "Add",
+            "login",
+            "-",
+            " ",
+            "/",
+            ".",
+            "..",
+            "日本",
+            "é",
+            "deadbeef",
+            "0",
+            "_",
+            "orquestra",
+        ];
+        let count = rng.below(12);
+        (0..count)
+            .map(|_| PIECES[rng.below(PIECES.len())])
+            .collect()
+    }
+
+    fn short_ids() -> Vec<String> {
+        // Real ones plus awkward ones: all digits, all letters, a repeated digit.
+        let mut ids: Vec<String> = (0..20).map(|_| OrchestrationId::new().short()).collect();
+        ids.extend(["00000000", "ffffffff", "12345678", "deadbeef"].map(str::to_owned));
+        ids
+    }
+
+    /// Property: whatever the goal, the orchestration branch is a valid ref that no worker
+    /// branch of any orchestration (attempts included) can conflict with, as a name or as a
+    /// directory prefix.
+    #[test]
+    fn orchestration_branch_never_collides_with_worker_branches() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let worker_slugs = ["fix", "task", "a", "deadbeef", "x-1", &"z".repeat(48)];
+        let mut checked = 0;
+        for _ in 0..200 {
+            let goal = random_goal(&mut rng);
+            for short in short_ids() {
+                let orchestration = OrchestrationId::new();
+                // The branch under test uses a real id; the "other" orchestrations use `short`.
+                let branch = orchestration_branch(&goal, &orchestration);
+                let leaf = branch.strip_prefix("orquestra/").expect("prefix");
+                assert!(!leaf.contains('/'), "{branch}");
+                assert!(
+                    leaf.len() > 8 && leaf.ends_with(&orchestration.short()),
+                    "{branch}"
+                );
+                assert_ne!(leaf, short, "{branch} equals the directory of {short}");
+                // No worker branch has the orchestration branch as a ref prefix.
+                for slug in worker_slugs {
+                    for attempt in 1..=3 {
+                        let worker =
+                            format!("orquestra/{short}/{}", super::attempt_name(slug, attempt));
+                        assert!(
+                            !worker.starts_with(&format!("{branch}/")) && worker != branch,
+                            "{worker} conflicts with {branch}"
+                        );
+                        assert!(!branch.starts_with(&format!("{worker}/")));
+                    }
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked >= 4000);
+    }
+
+    #[test]
+    fn generated_names_are_valid_git_refs() {
+        let mut rng = Rng(42);
+        let id = OrchestrationId::new();
+        let mut names = Vec::new();
+        for _ in 0..60 {
+            names.push(orchestration_branch(&random_goal(&mut rng), &id));
+        }
+        names.push(attempt_branch(&id, "fix", 1));
+        names.push(attempt_branch(&id, "lock", 2));
+        names.push(attempt_branch(&id, &"z".repeat(48), 10));
+        for name in names {
+            let status = std::process::Command::new("git")
+                .args(["check-ref-format", "--branch", &name])
+                .output()
+                .expect("git runs");
+            assert!(status.status.success(), "{name} is not a valid branch name");
+        }
     }
 }

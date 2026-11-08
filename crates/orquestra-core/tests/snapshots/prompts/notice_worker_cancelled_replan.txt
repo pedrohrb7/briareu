@@ -1,0 +1,2 @@
+[orquestra worker_cancelled #7]
+The worker for s2 "Add UI" (attempt 1) was cancelled because an approved replan removed or changed its subtask.
