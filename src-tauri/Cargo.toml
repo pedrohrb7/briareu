@@ -12,8 +12,20 @@ name = "orquestra_desktop"
 tauri-build.workspace = true
 
 [dependencies]
+orquestra-core.workspace = true
+serde.workspace = true
 tauri.workspace = true
+tauri-plugin-dialog.workspace = true
 thiserror.workspace = true
+# sync: the RwLock around the core and the oneshot channels of the dialogs.
+tokio.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

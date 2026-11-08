@@ -38,6 +38,9 @@ signal-hook = "0.4.6"
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tauri = { version = "2.12.5", features = [] }
 tauri-build = { version = "2.7.4", features = [] }
+# The shell shows its dialogs (open failure, quit confirmation, folder picker) from Rust; gtk3 is
+# the default Linux backend.
+tauri-plugin-dialog = "2.8.4"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 # sync: channels; process: git.rs and the runner spawn processes; rt: tasks; time: timeouts;
@@ -47,6 +50,9 @@ tokio-util = { version = "0.7.20", default-features = false }
 # Process groups (Unix) and job objects (Windows) around the worker process, killed on drop.
 process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
 tracing = "0.1.44"
+# The desktop log file: daily rotation, the 7 newest files kept (spec 11).
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "env-filter"] }
 # Generates the TypeScript for every type that crosses the Tauri bridge (see .cargo/config.toml).
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
 uuid = { version = "1.29.1", features = ["v4", "serde"] }

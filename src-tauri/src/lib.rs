@@ -1,7 +1,24 @@
 //! Orquestra desktop shell. Keeps only window setup, Tauri commands and the event bridge; the
 //! orchestration logic lives in `orquestra-core`.
 
+mod commands;
+mod data_dir;
+mod desktop;
+mod logging;
+mod messages;
+mod subscriptions;
+
 use std::ffi::OsString;
+
+use orquestra_core::api::{CoreConfig, Orquestra};
+use tauri::{App, AppHandle, Manager, RunEvent, Window, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tokio::sync::oneshot;
+
+use self::desktop::Desktop;
+
+/// Exit code when the core could not be opened.
+const EXIT_OPEN_FAILED: i32 = 1;
 
 /// Why the desktop app could not start.
 #[derive(Debug, thiserror::Error)]
@@ -15,13 +32,174 @@ pub enum StartError {
     Tauri(#[from] tauri::Error),
 }
 
-/// Starts the desktop app and blocks until it quits.
-pub fn run() -> Result<(), StartError> {
+/// Starts the desktop app and blocks until it quits. Returns the process exit code: 0 after a
+/// normal quit, non-zero when the core could not be opened.
+pub fn run() -> Result<i32, StartError> {
     if !display_available(|name| std::env::var_os(name)) {
         return Err(StartError::NoDisplay);
     }
-    tauri::Builder::default().run(tauri::generate_context!())?;
-    Ok(())
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::api_call,
+            commands::api_subscribe,
+            commands::api_unsubscribe,
+            commands::pick_directory,
+        ])
+        .setup(|app| {
+            setup(app);
+            Ok(())
+        })
+        .on_window_event(window_event)
+        .build(tauri::generate_context!())?;
+    Ok(app.run_return(run_event))
+}
+
+/// Keeps the log writer alive for the whole run.
+struct LogGuard(#[allow(dead_code)] tracing_appender::non_blocking::WorkerGuard);
+
+/// Opens the core. Failure is not an error of the setup hook (Tauri would print it and leave
+/// no window explanation): the user gets a dialog, then the app exits non-zero.
+fn setup(app: &mut App) {
+    let data_dir = match data_dir::resolve(std::env::var_os(data_dir::ENV_VAR), || {
+        app.path().app_local_data_dir()
+    }) {
+        Ok(dir) => dir,
+        Err(error) => {
+            app.manage(Desktop::new(None));
+            fail_startup(
+                app.handle(),
+                &format!("Orquestra cannot find a place to keep its data.\n\n{error}"),
+            );
+            return;
+        }
+    };
+
+    let filter = std::env::var(logging::ENV_VAR).ok();
+    match logging::init(&data_dir, filter.as_deref()) {
+        Ok(guard) => {
+            app.manage(LogGuard(guard));
+        }
+        Err(error) => eprintln!("orquestra: logging is off: {error}"),
+    }
+    tracing::info!(data_dir = %data_dir.display(), "starting");
+
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    match tauri::async_runtime::block_on(Orquestra::open(CoreConfig::new(&data_dir), runtime)) {
+        Ok(core) => {
+            app.manage(Desktop::new(Some(core)));
+        }
+        Err(error) => {
+            tracing::error!(%error, "cannot open the core");
+            app.manage(Desktop::new(None));
+            let hint = format!("Details: {}", data_dir.join("logs").display());
+            fail_startup(
+                app.handle(),
+                &messages::open_failed(&data_dir, &error, &hint),
+            );
+        }
+    }
+}
+
+/// Shows `message` in a native dialog without blocking the event loop, then exits non-zero.
+/// The window is hidden meanwhile: it has nothing to show without a core.
+fn fail_startup(app: &AppHandle, message: &str) {
+    for window in app.webview_windows().values() {
+        let _ = window.hide();
+    }
+    let handle = app.clone();
+    app.dialog()
+        .message(message)
+        .title(messages::OPEN_FAILED_TITLE)
+        .kind(MessageDialogKind::Error)
+        .show(move |_| handle.exit(EXIT_OPEN_FAILED));
+}
+
+fn window_event(window: &Window, event: &WindowEvent) {
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            // Whether workers run is a database read: decided off the main thread, so the
+            // close is always held back first.
+            api.prevent_close();
+            confirm_then_quit(window.app_handle().clone());
+        }
+        WindowEvent::Destroyed => {
+            if let Some(desktop) = window.try_state::<Desktop>() {
+                desktop.subscriptions.stop_window(window.label());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn run_event(app: &AppHandle, event: RunEvent) {
+    match event {
+        // A quit the user asked for outside the window (for example Cmd+Q) takes the same
+        // confirmation. `app.exit` carries a code and is never held back.
+        RunEvent::ExitRequested {
+            api, code: None, ..
+        } => {
+            api.prevent_exit();
+            confirm_then_quit(app.clone());
+        }
+        // The last chance: stops workers (they end `interrupted`) and releases the data
+        // directory. A no-op when the quit flow already did it.
+        RunEvent::Exit => {
+            if let Some(desktop) = app.try_state::<Desktop>() {
+                tauri::async_runtime::block_on(desktop.shutdown());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Quits after confirmation when workers are active, at once when none are. Never blocks the
+/// calling (main) thread.
+fn confirm_then_quit(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let Some(desktop) = app.try_state::<Desktop>() else {
+            app.exit(0);
+            return;
+        };
+        if !desktop.begin_asking() {
+            return;
+        }
+        let quit = quit_allowed(&app, &desktop).await;
+        desktop.end_asking();
+        if quit {
+            desktop.shutdown().await;
+            app.exit(0);
+        }
+    });
+}
+
+/// Whether the user may quit: no active worker, or they confirmed stopping them.
+async fn quit_allowed(app: &AppHandle, desktop: &Desktop) -> bool {
+    let prompt = match desktop.active_workers().await {
+        Ok(0) => return true,
+        Ok(active) => messages::quit_prompt(active),
+        // No core means nothing to stop.
+        Err(error) if error.code == orquestra_core::api::ApiErrorCode::ShuttingDown => {
+            return true;
+        }
+        Err(error) => {
+            tracing::warn!(%error, "cannot count the running workers");
+            messages::QUIT_PROMPT_UNKNOWN.to_owned()
+        }
+    };
+    let (tx, rx) = oneshot::channel();
+    app.dialog()
+        .message(prompt)
+        .title(messages::QUIT_TITLE)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            messages::QUIT_CONFIRM.to_owned(),
+            messages::QUIT_CANCEL.to_owned(),
+        ))
+        .show(move |confirmed| {
+            let _ = tx.send(confirmed);
+        });
+    rx.await.unwrap_or(false)
 }
 
 /// On Linux, GTK needs an X11 or Wayland display and panics deep inside the window library

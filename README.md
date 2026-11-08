@@ -128,4 +128,4 @@ Conventions for contributors and agents: `CLAUDE.md`.
 
 ## Environment variables
 
-`ORQUESTRA_DATA_DIR` (optional) selects the data directory of the CLI (and of the desktop app, once it reads it). `TAURI_DEV_HOST` is read by `vite.config.ts` only when developing against a device on the network.
+`ORQUESTRA_DATA_DIR` (optional) selects the data directory of the CLI and of the desktop app. `ORQUESTRA_LOG` (optional) is a `RUST_LOG`-style log filter for both; the desktop app writes `<data dir>/logs/orquestra.<date>.log` (daily rotation, 7 files kept). `TAURI_DEV_HOST` is read by `vite.config.ts` only when developing against a device on the network.
