@@ -24,6 +24,8 @@ Phase 1 of `PRD.md` (requirements O1-O5 and O16). It deliberately has no leader:
 - The repository's hooks run when a worktree is created; a failing hook fails the worker with the hook's output.
 - Submodules are not initialized in worktrees (known limitation).
 
+**Addendum 2026-11-08 (visual direction 2):** rule 12 is relaxed by the approved UI prototype (`docs/concepts/ui-mockups/`): a card shows the subtask title and ref, model, elapsed time, cost and the state in words or the last step; provider, tokens and the other fields move to the worker inspector. The board shows only non-empty lanes (Queued, Running, Done, Problems) instead of five fixed columns.
+
 ## Scope
 
 **In scope:**

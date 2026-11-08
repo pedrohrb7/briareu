@@ -1009,3 +1009,10 @@ Needs you: plan v1 by the leader (pending) waits for your decision
 - **Board lanes:** Queued, Running (starting, running, waiting), Done (succeeded) and Problems (failed, cancelled, interrupted), shown only when non-empty; this replaces phase 1's five fixed columns.
 - Differences from the prototype, kept on purpose: field borders use `--color-border-strong` (3:1 for controls); sidebar rows carry a second line with state words and counts; cards keep provider, tokens and last step (rule 12); the inspector docks from 1200 px and overlays below; lanes are 220 px and scroll sideways; queued cards are not dimmed (contrast).
 - Checked in the real WebKitGTK app under Xvfb in both themes at 1440x900 and 960x600, with orchestrations seeded through the CLI and the fake agent. Tests: frontend 284.
+
+## Addendum 2026-11-08: the prototype is binding
+
+After opening the app, the user decided that the screens follow the approved prototype (`docs/concepts/ui-mockups/`) exactly, and that any deviation needs the user's approval before it is committed. Consequences:
+
+- Steps 16 to 21 build the leader screens as the prototype draws them, pixel for pixel, in both themes; real-app screenshots are compared with the prototype's before each commit.
+- The deviations of step 15b go back to the prototype in the steps that touch those screens: one-line sidebar rows (dot, goal, count), cards with only what the prototype shows (title, ref, model, elapsed time, cost, state words or last step; provider, tokens and the rest move to the inspector), fields drawn as in the prototype (filled surface; their labels identify them), lanes and the inspector sized as in the prototype, a dimmed blocked card as in the prototype, and the home view as drawn. This relaxes rule 12 of the phase 1 plan (card fields) in favor of the prototype; the phase 1 plan records it.
