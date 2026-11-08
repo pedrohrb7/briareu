@@ -13,6 +13,34 @@
 //! and kills the group. The reason decides the final state (see
 //! [`classify_exit`](crate::state::classify_exit)).
 //!
+//! # Leader sessions
+//!
+//! A leader run (`LaunchRequest::role == Leader`, a [`LeaderLink`] in the context) is the same
+//! run with four differences (spec 5.4):
+//!
+//! - stdin stays open: the writer task writes the brief line, then encodes and forwards the
+//!   texts of the [`LeaderLink::input`] channel. Dropping the channel's sender closes stdin;
+//!   a clean exit after that is `succeeded`, any other exit without it `failed(session_ended)`;
+//! - the runner owns the leader's transitions: `starting -> running` after the spawn, `running
+//!   -> idle` after each `result` line and `idle -> running` when it writes a line, and tells
+//!   the conductor with [`LeaderSignal`]s. A line written mid-turn is folded into the turn
+//!   (verified), so it changes nothing; the state follows the `result` lines, which is as
+//!   exact as the stream is;
+//! - a `result` with `is_error` ends the leader: stdin is closed, then the process is stopped
+//!   like any other and the leader is `failed(result_error)`;
+//! - the row starts `starting` (the conductor inserts it), the worktree is the orchestration's
+//!   and exists already, and there is no changed-files step.
+//!
+//! A worker of a leader orchestration is a plain worker run plus rule 17: with
+//! [`WorkerContext::leftover_commit`] its uncommitted files are committed before the changed
+//! files are computed against its own `base_commit`.
+//!
+//! # MCP configuration files
+//!
+//! When the request carries an MCP attachment, the runner writes the adapter's config file at
+//! `config_path` (mode 0600, in a directory of mode 0700) before spawning and deletes it when
+//! the run ends, whatever the way. [`sweep_mcp_configs`] removes what a crash left behind.
+//!
 //! # Process groups
 //!
 //! The agent is the leader of a new process group (`process-wrap`'s `ProcessGroup::leader`), so
@@ -30,10 +58,14 @@
 //! the tests (spec open question 5).
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
+
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 #[cfg(windows)]
 use process_wrap::tokio::JobObject;
@@ -47,17 +79,19 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
-use crate::adapter::{AgentAdapter, LaunchRequest, LaunchSpec, StreamParser};
+use crate::adapter::{AgentAdapter, AgentRole, LaunchRequest, LaunchSpec, StreamParser};
+use crate::event::{AgentEvent, RunResult};
 use crate::git::{Git, GitError};
 use crate::id::{OrchestrationId, WorkerId};
-use crate::live::LiveState;
-use crate::log::RunnerRecord;
+use crate::live::{LiveState, SessionTotals};
+use crate::log::{EntryBody, OrchestratorRecord, RunnerRecord};
 use crate::state::{
-    ExitInfo, StateReason, StopReason, WorkerFailureReason, WorkerState, classify_exit,
-    failure_hints,
+    ExitClassification, ExitInfo, LeaderExit, StateReason, StopReason, WorkerFailureReason,
+    WorkerState, classify_exit, classify_leader_exit, failure_hints,
 };
 use crate::store::rows::WorkerPatch;
 use crate::store::unix_millis;
+use crate::store::writer::apply::{ChangeSet, NewEntry, RowChange};
 use crate::store::writer::{Ack, LineOutcome, WriteError, WriteMsg};
 
 #[cfg(test)]
@@ -66,6 +100,9 @@ mod tests;
 /// The `SIGTERM` signal number, the same on every Unix.
 #[cfg(unix)]
 const SIGTERM: i32 = 15;
+
+/// The message of the commit rule 17 makes.
+const LEFTOVER_COMMIT_MESSAGE: &str = "Orquestra: commit the files the agent left uncommitted";
 
 /// Read buffer of the worker pipes.
 const PIPE_BUFFER_BYTES: usize = 64 * 1024;
@@ -104,7 +141,10 @@ pub(crate) struct WorkerContext {
     pub(crate) orchestration_id: OrchestrationId,
     /// The user's repository (the root of its working tree).
     pub(crate) repo_root: PathBuf,
-    /// The commit the worktree branches from; fixed for the whole orchestration.
+    /// The commit the worker's worktree branches from, which is also what its changed files
+    /// are computed against. In a manual orchestration that is the orchestration's base commit;
+    /// in a leader orchestration it is the tip the worker started from, so it differs per
+    /// worker. Unused by a leader run (its worktree exists, nothing is diffed).
     pub(crate) base_commit: String,
     pub(crate) branch: String,
     pub(crate) worktree: PathBuf,
@@ -119,6 +159,37 @@ pub(crate) struct WorkerContext {
     /// starts the next worker, so `starting` entries are committed in written order even when
     /// several workers run at once (rule 8).
     pub(crate) started: Option<oneshot::Sender<()>>,
+    /// Present for the leader's own run (`request.role == Leader`), absent for every worker.
+    pub(crate) leader: Option<LeaderLink>,
+    /// Rule 17, for the workers of a leader orchestration: commit what the worker left
+    /// uncommitted once it succeeded, before the changed files are computed.
+    pub(crate) leftover_commit: bool,
+}
+
+/// What the conductor holds of a running leader process (spec 5.4).
+pub(crate) struct LeaderLink {
+    /// The texts to tell the leader, in order. The runner encodes each one with the adapter and
+    /// writes it as a line. Dropping every sender closes the leader's stdin (the result was
+    /// approved, rule 35).
+    pub(crate) input: mpsc::Receiver<String>,
+    /// Where the runner reports the leader's turns. Unbounded: the signals are few, and the
+    /// runner must never wait for the conductor.
+    pub(crate) signals: mpsc::UnboundedSender<LeaderSignal>,
+    /// The totals the row already holds when the run resumes an earlier session, so the live
+    /// estimate of its first turn is added to them instead of replacing them.
+    pub(crate) prior: Option<SessionTotals>,
+}
+
+/// What the runner tells the conductor about the leader process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeaderSignal {
+    /// The process was spawned and the row is `running` (the first turn has begun).
+    Running,
+    /// A line from [`LeaderLink::input`] was written to the process.
+    InputWritten,
+    /// A `result` line ended a turn. With `is_error` the run is being stopped as
+    /// `failed(result_error)`; otherwise the row is `idle` by the time this arrives.
+    TurnEnded { is_error: bool },
 }
 
 /// The stop request of one worker: a cancellation token plus the reason, set once.
@@ -230,6 +301,15 @@ impl StoreLink {
         })
         .await
         .map(drop)
+    }
+
+    /// A change set the runner waits for.
+    async fn apply(&self, mut set: ChangeSet) -> Result<(), StoreError> {
+        let (ack, answer) = oneshot::channel();
+        set.ack = Some(ack);
+        self.send(WriteMsg::Apply(set)).await?;
+        answer.await.map_err(|_| StoreError::Gone)??;
+        Ok(())
     }
 
     async fn record(&self, record: RunnerRecord, patch: WorkerPatch) -> Result<(), StoreError> {
@@ -362,6 +442,7 @@ pub(crate) async fn run_worker(ctx: WorkerContext, stop: StopSignal) -> WorkerOu
 struct Run {
     adapter: Arc<dyn AgentAdapter>,
     request: LaunchRequest,
+    orchestration_id: OrchestrationId,
     repo_root: PathBuf,
     base_commit: String,
     branch: String,
@@ -373,16 +454,26 @@ struct Run {
     stop: StopSignal,
     live: Arc<Mutex<LiveState>>,
     started: Option<oneshot::Sender<()>>,
+    /// The leader's channels; `None` for a worker (a link given to a worker run is dropped).
+    leader: Option<LeaderLink>,
+    leftover_commit: bool,
 }
 
 impl Run {
     fn new(ctx: WorkerContext, stop: StopSignal) -> Self {
         let mut request = ctx.request;
         request.working_dir.clone_from(&ctx.worktree);
-        let live = LiveState::new(request.model.clone());
+        let is_leader = request.role == AgentRole::Leader;
+        let prior = ctx.leader.as_ref().and_then(|leader| leader.prior);
+        let live = if is_leader {
+            LiveState::session(request.model.clone(), prior)
+        } else {
+            LiveState::new(request.model.clone())
+        };
         Self {
             adapter: ctx.adapter,
             request,
+            orchestration_id: ctx.orchestration_id,
             repo_root: ctx.repo_root,
             base_commit: ctx.base_commit,
             branch: ctx.branch,
@@ -397,14 +488,24 @@ impl Run {
             stop,
             live: Arc::new(Mutex::new(live)),
             started: ctx.started,
+            leader: ctx.leader.filter(|_| is_leader),
+            leftover_commit: ctx.leftover_commit && !is_leader,
         }
     }
 
+    fn is_leader(&self) -> bool {
+        self.request.role == AgentRole::Leader
+    }
+
     async fn execute(mut self) -> Result<WorkerOutcome, StoreError> {
-        let starting = self
-            .link
-            .transition(WorkerState::Starting, None, None, WorkerPatch::default())
-            .await;
+        // The conductor inserts a leader row as `starting` (and moves a restarted one there).
+        let starting = if self.is_leader() {
+            Ok(())
+        } else {
+            self.link
+                .transition(WorkerState::Starting, None, None, WorkerPatch::default())
+                .await
+        };
         if let Some(started) = self.started.take() {
             // The orchestrator may have stopped waiting; that is fine.
             let _ = started.send(());
@@ -421,6 +522,13 @@ impl Run {
             Err(error) => return Err(error),
         }
 
+        if self.is_leader() && self.leader.is_none() {
+            let early = Early::new(
+                WorkerFailureReason::SpawnFailed,
+                "a leader run needs its input channel",
+            );
+            return self.fail_early(early).await;
+        }
         if let Some(early) = self.prepare_launch().await {
             return self.fail_early(early).await;
         }
@@ -431,12 +539,20 @@ impl Run {
                 return self.fail_early(early).await;
             }
         };
-        if let Some(early) = self.create_worktree().await {
+        // The leader works in the orchestration worktree, which the conductor created.
+        if !self.is_leader()
+            && let Some(early) = self.create_worktree().await
+        {
             return self.fail_early(early).await;
         }
         if let Some(outcome) = self.stopped_before_spawn().await? {
             return Ok(outcome);
         }
+        // Removed when this function returns, however it does.
+        let _config = match self.write_mcp_config().await {
+            Ok(config) => config,
+            Err(early) => return self.fail_early(early).await,
+        };
 
         let mut guard = match spawn(&spec) {
             Ok(child) => ProcessGuard { child, armed: true },
@@ -583,9 +699,35 @@ impl Run {
         Ok(WorkerOutcome::failed(early.reason, early.message))
     }
 
+    /// Writes the MCP configuration file the request names (mode 0600 in a 0700 directory), or
+    /// nothing when the request has no MCP attachment. The returned guard deletes the file.
+    async fn write_mcp_config(&self) -> Result<Option<McpConfigFile>, Early> {
+        let Some(mcp) = &self.request.mcp else {
+            return Ok(None);
+        };
+        let Some(contents) = self.adapter.mcp_config_file(mcp) else {
+            return Err(Early::new(
+                WorkerFailureReason::SpawnFailed,
+                "the adapter cannot attach an MCP server",
+            ));
+        };
+        McpConfigFile::write(&mcp.config_path, &contents)
+            .await
+            .map(Some)
+            .map_err(|error| {
+                Early::new(
+                    WorkerFailureReason::SpawnFailed,
+                    format!(
+                        "cannot write the MCP configuration {}: {error}",
+                        mcp.config_path.display()
+                    ),
+                )
+            })
+    }
+
     /// Steps 5 to 10: the process is running.
     async fn supervise(
-        &self,
+        &mut self,
         child: &mut Box<dyn ChildWrapper>,
         spec: LaunchSpec,
     ) -> Result<WorkerOutcome, StoreError> {
@@ -614,14 +756,44 @@ impl Run {
             )
             .await?;
 
+        // The leader's channels become the state its stdin and stdout tasks share.
+        let error_stop = CancellationToken::new();
+        let input_close = CancellationToken::new();
+        let (turns, input) = match self.leader.take() {
+            Some(link) => {
+                let turns = Arc::new(Turns {
+                    gate: tokio::sync::Mutex::new(TurnGate { idle: false }),
+                    stdin_closed: AtomicBool::new(false),
+                    link: self.link.clone(),
+                    live: Arc::clone(&self.live),
+                    signals: link.signals,
+                    error: OnceLock::new(),
+                    error_stop: error_stop.clone(),
+                });
+                turns.signal(LeaderSignal::Running);
+                (Some(turns), Some(link.input))
+            }
+            None => (None, None),
+        };
+
         // Step 6 and 7: the brief goes in from its own task so a large brief can never deadlock
         // against a full stdout pipe.
         let stdin = child.stdin().take();
         let stdout = child.stdout().take();
         let stderr = child.stderr().take();
-        let mut stdin_task = stdin.map(|stdin| match spec.stdin {
-            Some(brief) => Task::spawn(write_brief(stdin, brief)),
-            None => Task(None),
+        let mut stdin_task = stdin.map(|stdin| match (spec.stdin, turns.clone(), input) {
+            (first, Some(turns), Some(input)) if spec.keep_stdin_open => {
+                Task::spawn(forward_input(
+                    stdin,
+                    first,
+                    input,
+                    Arc::clone(&self.adapter),
+                    turns,
+                    input_close.clone(),
+                ))
+            }
+            (Some(brief), ..) => Task::spawn(write_brief(stdin, brief)),
+            (None, ..) => Task(None),
         });
         let max = self.timing.max_line_bytes;
         let mut pipes = Pipes {
@@ -631,6 +803,7 @@ impl Run {
                     self.link.clone(),
                     self.adapter.parser(),
                     Arc::clone(&self.live),
+                    turns.clone(),
                     max,
                 ))
             }),
@@ -641,10 +814,26 @@ impl Run {
             biased;
             status = child.wait() => Waited::Exited(status),
             () = self.stop.stopped() => Waited::Stop,
+            () = error_stop.cancelled() => Waited::ResultError,
         };
+        let mut idle_at_stop = false;
         let (status, stop_reason) = match waited {
             Waited::Exited(status) => (status, None),
-            Waited::Stop => (self.stop_process(child).await?, self.stop.reason()),
+            Waited::Stop => {
+                if let Some(turns) = &turns {
+                    idle_at_stop = turns.gate.lock().await.idle;
+                }
+                (self.stop_process(child, true).await?, self.stop.reason())
+            }
+            Waited::ResultError => {
+                // Stdin first, so the agent gets the chance to leave by itself, then the
+                // phase 1 stop without a cancel record: nobody asked for a cancel.
+                input_close.cancel();
+                if let Some(task) = stdin_task.as_mut() {
+                    task.join().await;
+                }
+                (self.stop_process(child, false).await?, None)
+            }
         };
 
         // Step 8: let the pipes finish, then kill whatever the agent left behind.
@@ -672,15 +861,36 @@ impl Run {
             )
             .await?;
 
-        // Step 9
-        self.record_changed_files().await?;
-
-        // Step 10
-        let (class, final_patch) = {
+        // How it ended is known now, before anything is committed: rule 17 depends on it.
+        let (mut class, final_patch) = {
             let live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
-            let class = classify_exit(stop_reason, exit, live.completed(), live.session_usable());
+            let usable = live.session_usable();
+            let class = match &turns {
+                Some(turns) => classify_leader(
+                    turns,
+                    stop_reason,
+                    exit,
+                    live.completed(),
+                    usable,
+                    idle_at_stop,
+                ),
+                None => classify_exit(stop_reason, exit, live.completed(), usable),
+            };
             (class, live.final_patch())
         };
+
+        // Step 9 (a leader has no changes of its own: its worktree is the orchestration's).
+        if turns.is_none() {
+            if self.leftover_commit
+                && class.state == WorkerState::Succeeded
+                && let Some(failed) = self.commit_leftovers().await?
+            {
+                class = failed;
+            }
+            self.record_changed_files().await?;
+        }
+
+        // Step 10
         let patch = WorkerPatch {
             ended_at: Some(unix_millis()),
             exit_code: exit.code,
@@ -708,19 +918,25 @@ impl Run {
     }
 
     /// Step 7, stop branch: polite signal, grace period, forced kill. Returns the exit status.
+    ///
+    /// `requested` says someone asked for the stop (it is then recorded); the runner's own stop
+    /// after a leader's error result is not a request.
     async fn stop_process(
         &self,
         child: &mut Box<dyn ChildWrapper>,
+        requested: bool,
     ) -> Result<io::Result<ExitStatus>, StoreError> {
-        self.link
-            .record(
-                RunnerRecord::CancelRequested,
-                WorkerPatch {
-                    cancel_requested_at: Some(unix_millis()),
-                    ..WorkerPatch::default()
-                },
-            )
-            .await?;
+        if requested {
+            self.link
+                .record(
+                    RunnerRecord::CancelRequested,
+                    WorkerPatch {
+                        cancel_requested_at: Some(unix_millis()),
+                        ..WorkerPatch::default()
+                    },
+                )
+                .await?;
+        }
         #[cfg(unix)]
         if let Err(error) = child.signal(SIGTERM) {
             tracing::debug!(%error, "SIGTERM to the process group failed (already gone?)");
@@ -753,6 +969,58 @@ impl Run {
             tracing::warn!("a process outside the process group still holds the worker pipes");
         }
         pipes.abort();
+    }
+
+    /// Rule 17: commits what the succeeded worker left uncommitted, records it, and returns the
+    /// classification that replaces `succeeded` when git refused (`failed(commit_failed)`).
+    async fn commit_leftovers(&self) -> Result<Option<ExitClassification>, StoreError> {
+        let failed = |message: String| {
+            Ok(Some(ExitClassification {
+                state: WorkerState::Failed,
+                reason: Some(StateReason::Failure(WorkerFailureReason::CommitFailed)),
+                message: Some(message),
+                hints: Vec::new(),
+            }))
+        };
+        let committed = {
+            let _guard = self.repo_lock.lock().await;
+            let commit = self
+                .git
+                .commit_leftovers(&self.worktree, LEFTOVER_COMMIT_MESSAGE);
+            match tokio::time::timeout(self.timing.git_timeout, commit).await {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(_) => Err(format!(
+                    "git did not finish within {} s",
+                    self.timing.git_timeout.as_secs()
+                )),
+            }
+        };
+        let commit = match committed {
+            Ok(Some(commit)) => commit,
+            Ok(None) => return Ok(None),
+            Err(message) => return failed(message),
+        };
+        let set = ChangeSet {
+            orchestration_id: self.orchestration_id,
+            entries: vec![NewEntry {
+                worker_id: self.link.worker_id,
+                body: EntryBody::Orchestrator {
+                    record: OrchestratorRecord::LeftoverCommitted {
+                        commit: commit.clone(),
+                    },
+                },
+            }],
+            changes: vec![RowChange::PatchWorker(
+                self.link.worker_id,
+                WorkerPatch {
+                    leftover_commit: Some(commit),
+                    ..WorkerPatch::default()
+                },
+            )],
+            ack: None,
+        };
+        self.link.apply(set).await?;
+        Ok(None)
     }
 
     /// Step 9: what changed in the worktree, from git, not from the stream.
@@ -816,6 +1084,8 @@ impl Run {
 enum Waited {
     Exited(io::Result<ExitStatus>),
     Stop,
+    /// A leader's `result` line reported an error.
+    ResultError,
 }
 
 /// Step 4: the process, in its own process group (Unix) or job object (Windows), killed when
@@ -854,6 +1124,254 @@ fn exit_info(status: ExitStatus) -> ExitInfo {
         code: status.code(),
         signal,
     }
+}
+
+/// Whether the leader is between turns, behind the lock that orders its transitions.
+struct TurnGate {
+    idle: bool,
+}
+
+/// What the stdin and stdout tasks of a leader run share (spec 5.4).
+struct Turns {
+    /// Held across a transition so the decision and the write to the store stay in one order.
+    gate: tokio::sync::Mutex<TurnGate>,
+    /// Orquestra closed stdin (the input channel was dropped) before the process ended.
+    stdin_closed: AtomicBool,
+    link: StoreLink,
+    live: Arc<Mutex<LiveState>>,
+    signals: mpsc::UnboundedSender<LeaderSignal>,
+    /// The text of the first `result` with `is_error`, set before `error_stop` fires.
+    error: OnceLock<Option<String>>,
+    error_stop: CancellationToken,
+}
+
+impl Turns {
+    fn signal(&self, signal: LeaderSignal) {
+        // The conductor may have dropped its end (it is shutting down); the run goes on.
+        let _ = self.signals.send(signal);
+    }
+
+    /// A `result` line was stored: the turn is over.
+    async fn turn_ended(&self, result: &RunResult) -> Result<(), StoreError> {
+        if result.is_error {
+            self.signal(LeaderSignal::TurnEnded { is_error: true });
+            // The run is about to stop as failed; no `idle` in between.
+            let _ = self.error.set(result.text.clone());
+            self.error_stop.cancel();
+            return Ok(());
+        }
+        let mut gate = self.gate.lock().await;
+        if !gate.idle {
+            match self
+                .link
+                .transition(WorkerState::Idle, None, None, WorkerPatch::default())
+                .await
+            {
+                Ok(()) => {}
+                // Someone else settled the row (a cancel, a shutdown); the stop is on its way.
+                Err(StoreError::Rejected(error)) => {
+                    tracing::warn!(%error, "the leader could not become idle");
+                }
+                Err(error) => return Err(error),
+            }
+            gate.idle = true;
+        }
+        drop(gate);
+        self.signal(LeaderSignal::TurnEnded { is_error: false });
+        Ok(())
+    }
+
+    /// A line is about to be written: an idle leader starts a turn.
+    async fn before_write(&self) -> Result<(), StoreError> {
+        let mut gate = self.gate.lock().await;
+        if gate.idle {
+            let patch = self
+                .live
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .begin_turn();
+            match self
+                .link
+                .transition(WorkerState::Running, None, None, patch)
+                .await
+            {
+                Ok(()) => {}
+                Err(StoreError::Rejected(error)) => {
+                    tracing::warn!(%error, "the leader could not become running");
+                }
+                Err(error) => return Err(error),
+            }
+            gate.idle = false;
+        }
+        Ok(())
+    }
+}
+
+/// How a leader's run ended, from what the runner saw (spec 5.4, 5.6): a `result` with
+/// `is_error` is `failed(result_error)` whatever the exit looked like (the runner stopped the
+/// process itself); everything else is [`classify_leader_exit`].
+fn classify_leader(
+    turns: &Turns,
+    stop: Option<StopReason>,
+    exit: ExitInfo,
+    result: Option<&RunResult>,
+    session_usable: bool,
+    idle_at_stop: bool,
+) -> ExitClassification {
+    if stop.is_none()
+        && let Some(text) = turns.error.get()
+    {
+        let reason = WorkerFailureReason::ResultError;
+        return ExitClassification {
+            state: WorkerState::Failed,
+            reason: Some(StateReason::Failure(reason)),
+            message: Some(
+                text.clone()
+                    .filter(|text| !text.trim().is_empty())
+                    .unwrap_or_else(|| "the agent reported an error".to_owned()),
+            ),
+            hints: failure_hints(reason, session_usable),
+        };
+    }
+    let leader = LeaderExit {
+        stdin_closed: turns.stdin_closed.load(Ordering::SeqCst),
+        idle: idle_at_stop,
+    };
+    classify_leader_exit(stop, exit, result, session_usable, leader)
+}
+
+/// The leader's stdin: the brief line, then the encoded texts of the input channel, until the
+/// channel closes (stdin closes with it) or the runner asks to stop writing.
+async fn forward_input(
+    mut stdin: ChildStdin,
+    first: Option<String>,
+    mut input: mpsc::Receiver<String>,
+    adapter: Arc<dyn AgentAdapter>,
+    turns: Arc<Turns>,
+    close: CancellationToken,
+) {
+    if let Some(first) = first
+        && !write_all(&mut stdin, first.as_bytes()).await
+    {
+        return;
+    }
+    loop {
+        let text = tokio::select! {
+            biased;
+            () = close.cancelled() => None,
+            text = input.recv() => text,
+        };
+        let Some(text) = text else {
+            break;
+        };
+        let Some(mut line) = adapter.encode_input(&text) else {
+            tracing::warn!("the adapter has no multi-turn input; a line was dropped");
+            continue;
+        };
+        line.push('\n');
+        if turns.before_write().await.is_err() || !write_all(&mut stdin, line.as_bytes()).await {
+            return;
+        }
+        turns.signal(LeaderSignal::InputWritten);
+    }
+    turns.stdin_closed.store(true, Ordering::SeqCst);
+    // Dropping the handle after the shutdown closes the pipe.
+    let _ = stdin.shutdown().await;
+}
+
+/// Writes all bytes; a broken pipe means the CLI exited, which its exit code explains.
+async fn write_all(stdin: &mut ChildStdin, bytes: &[u8]) -> bool {
+    match stdin.write_all(bytes).await {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+            tracing::debug!("the agent closed stdin");
+            false
+        }
+        Err(error) => {
+            tracing::warn!(%error, "writing to the agent failed");
+            false
+        }
+    }
+}
+
+/// The MCP configuration file of a run, deleted when dropped.
+struct McpConfigFile {
+    path: PathBuf,
+}
+
+impl McpConfigFile {
+    /// Writes `contents` at `path`, in a directory only the user can enter, readable by the user
+    /// alone. A file left by an earlier run is replaced, never reused.
+    async fn write(path: &Path, contents: &str) -> io::Result<Self> {
+        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            let mut builder = tokio::fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            builder.mode(0o700);
+            builder.create(dir).await?;
+            #[cfg(unix)]
+            tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).await?;
+        }
+        match tokio::fs::remove_file(path).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        // From here on the guard owns the file, so a failed write leaves nothing behind either.
+        let file = Self {
+            path: path.to_owned(),
+        };
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut handle = options.open(path).await?;
+        handle.write_all(contents.as_bytes()).await?;
+        handle.flush().await?;
+        Ok(file)
+    }
+}
+
+impl Drop for McpConfigFile {
+    fn drop(&mut self) {
+        match std::fs::remove_file(&self.path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                tracing::warn!(%error, path = %self.path.display(), "cannot delete the MCP configuration");
+            }
+        }
+    }
+}
+
+/// Deletes the MCP configuration files (`*.mcp.json`) a crash left in `run_dir`, which the
+/// application does at startup. A missing directory is fine. Returns how many were removed.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "phase 2a step 6: the conductor's startup (step 9) is the first to sweep"
+    )
+)]
+pub(crate) async fn sweep_mcp_configs(run_dir: &Path) -> io::Result<usize> {
+    let mut entries = match tokio::fs::read_dir(run_dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name();
+        if !name.to_string_lossy().ends_with(".mcp.json") {
+            continue;
+        }
+        match tokio::fs::remove_file(entry.path()).await {
+            Ok(()) => removed += 1,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(removed)
 }
 
 /// Step 6: writes the brief and closes stdin. A broken pipe means the CLI exited early; its
@@ -952,11 +1470,14 @@ fn interpret_line(
 
 /// Reads stdout to end of file: every line is stored raw, then as events or a parse error.
 /// Parsing happens here, not in the writer, so a slow parser cannot stall other workers.
+///
+/// A leader's `result` line also ends its turn, once the line is stored (`turns`).
 async fn read_stdout<R: AsyncRead + Unpin>(
     pipe: R,
     link: StoreLink,
     mut parser: Box<dyn StreamParser>,
     live: Arc<Mutex<LiveState>>,
+    turns: Option<Arc<Turns>>,
     max: usize,
 ) {
     let mut reader = BufReader::with_capacity(PIPE_BUFFER_BYTES, pipe);
@@ -972,6 +1493,7 @@ async fn read_stdout<R: AsyncRead + Unpin>(
         };
         let received_at = unix_millis();
         let (outcome, patch) = interpret_line(&buf, line.truncated, max, parser.as_mut(), &live);
+        let ended_turn = turns.as_ref().and_then(|_| completed_result(&outcome));
         let msg = WriteMsg::Line {
             worker_id: link.worker_id,
             received_at,
@@ -984,6 +1506,23 @@ async fn read_stdout<R: AsyncRead + Unpin>(
             tracing::warn!("the store is gone; no longer reading the agent's stdout");
             return;
         }
+        if let (Some(turns), Some(result)) = (&turns, ended_turn)
+            && turns.turn_ended(&result).await.is_err()
+        {
+            tracing::warn!("the store is gone; no longer reading the agent's stdout");
+            return;
+        }
+    }
+}
+
+/// The `result` a stdout line carried, if any.
+fn completed_result(outcome: &LineOutcome) -> Option<RunResult> {
+    match outcome {
+        LineOutcome::Events(events) => events.iter().find_map(|event| match event {
+            AgentEvent::Completed(result) => Some(result.clone()),
+            _ => None,
+        }),
+        LineOutcome::ParseError(_) => None,
     }
 }
 

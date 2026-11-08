@@ -12,13 +12,13 @@ use tokio::io::BufReader;
 use tokio::sync::{broadcast, oneshot};
 
 use super::*;
-use crate::adapter::AgentAdapter;
 use crate::adapter::claude_code::ClaudeCodeAdapter;
+use crate::adapter::{AgentAdapter, McpAttachment};
 use crate::event::AgentEvent;
 use crate::log::{ChangedFile, ChangedFileStatus, EntryBody, LogEntry, WorkerHint};
 use crate::state::InterruptReason;
 use crate::store::rows::{
-    OrchestrationInsert, PermissionMode, RawLine, TaskRow, WorkerInsert, WorkerRow,
+    LeaderSetup, OrchestrationInsert, PermissionMode, RawLine, TaskRow, WorkerInsert, WorkerRow,
 };
 use crate::store::{CommittedBatch, Store, StoreConfig, read};
 use crate::support::fake_agent::{claude_fixture, fake_agent};
@@ -155,6 +155,8 @@ impl Fixture {
             repo_lock: Arc::new(tokio::sync::Mutex::new(())),
             timing,
             started: None,
+            leader: None,
+            leftover_commit: false,
         }
     }
 
@@ -1583,4 +1585,1005 @@ async fn a_cut_line_without_a_final_newline_is_flagged_too() {
     let got = read_all(b"abcdefgh", 3, 4).await;
 
     assert_eq!(got, [(b"abcd".to_vec(), true)]);
+}
+
+// ---- leader sessions -------------------------------------------------------------------------
+
+impl Fixture {
+    /// A leader orchestration: its row is `starting` and its worktree exists, like the
+    /// conductor leaves them before it starts the leader's runner.
+    async fn new_leader() -> Self {
+        let data = tempfile::tempdir().expect("data dir");
+        let store = Store::open(
+            data.path(),
+            StoreConfig {
+                batch_window: Duration::from_millis(2),
+                ..StoreConfig::default()
+            },
+        )
+        .expect("store opens");
+        let repo = temp_repo();
+        let base = repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        let orchestration = OrchestrationId::new();
+        let short_id = orchestration.short();
+        let worker = WorkerId::new();
+        let branch = format!("orquestra/{short_id}");
+        let worktree = data
+            .path()
+            .join("worktrees")
+            .join(&short_id)
+            .join("_orchestration");
+        repo.git(&[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            &branch,
+            &worktree.display().to_string(),
+            &base,
+        ]);
+
+        let insert = OrchestrationInsert {
+            id: orchestration,
+            short_id,
+            goal: "goal".into(),
+            repo_path: repo.path().display().to_string(),
+            base_commit: base.clone(),
+            base_ref: Some("main".into()),
+            dirty_at_start: false,
+            provider: "claude_code".into(),
+            model: None,
+            concurrency: 2,
+            permission_mode: PermissionMode::AcceptEdits,
+            allowed_commands: Vec::new(),
+            created_at: 1,
+            leader: Some(LeaderSetup {
+                leader_provider: "claude_code".into(),
+                leader_model: None,
+                orchestration_branch: branch.clone(),
+                orchestration_worktree: worktree.display().to_string(),
+                orchestration_tip: base.clone(),
+            }),
+        };
+        let leader = WorkerInsert {
+            id: worker,
+            orchestration_id: orchestration,
+            task_id: None,
+            role: crate::state::WorkerRole::Leader,
+            provider: "claude_code".into(),
+            model: None,
+            branch: branch.clone(),
+            worktree_path: worktree.display().to_string(),
+            created_at: 1,
+            attempt: 1,
+            base_commit: Some(base.clone()),
+        };
+        let (ack, answer) = oneshot::channel();
+        store
+            .sender()
+            .send(WriteMsg::Apply(ChangeSet {
+                orchestration_id: orchestration,
+                entries: vec![NewEntry {
+                    worker_id: worker,
+                    body: EntryBody::Orchestrator {
+                        record: OrchestratorRecord::StageChanged {
+                            phase: "planning".into(),
+                        },
+                    },
+                }],
+                changes: vec![
+                    RowChange::InsertOrchestration(insert),
+                    RowChange::InsertWorker(leader),
+                ],
+                ack: Some(ack),
+            }))
+            .await
+            .expect("writer is running");
+        answer.await.expect("answer").expect("leader created");
+
+        Self {
+            data,
+            store,
+            repo,
+            orchestration,
+            worker,
+            worktree,
+            branch,
+            base,
+        }
+    }
+
+    fn mcp_path(&self) -> PathBuf {
+        self.data.path().join("run").join("leader-1.mcp.json")
+    }
+
+    fn mcp(&self) -> McpAttachment {
+        McpAttachment {
+            server_name: "orquestra".into(),
+            url: "http://127.0.0.1:9/mcp".into(),
+            bearer_token: "secret-token".into(),
+            config_path: self.mcp_path(),
+        }
+    }
+
+    /// The request of a leader run: the scenario rides in the brief like Orquestra's prompts
+    /// carry it.
+    fn leader_request(&self, scenario: &Value) -> LaunchRequest {
+        let brief = format!("Goal: do the thing.\n\n```fake-agent-scenario\n{scenario}\n```\n");
+        let mut request = LaunchRequest::new(brief, &self.worktree);
+        request.role = AgentRole::Leader;
+        request.multi_turn = true;
+        request.mcp = Some(self.mcp());
+        request
+    }
+
+    /// Starts the leader's runner with the fake agent; returns the conductor's side.
+    fn start_leader(&self, scenario: &Value, prior: Option<SessionTotals>) -> LeaderRun {
+        self.start_leader_with(self.leader_request(scenario), prior)
+    }
+
+    fn start_leader_with(&self, request: LaunchRequest, prior: Option<SessionTotals>) -> LeaderRun {
+        let (input, rx) = mpsc::channel(16);
+        let (signals_tx, signals) = mpsc::unbounded_channel();
+        let mut context = self.context_with(&fake_agent().to_string_lossy(), request, fast());
+        context.leader = Some(LeaderLink {
+            input: rx,
+            signals: signals_tx,
+            prior,
+        });
+        let stop = StopSignal::new();
+        let handle = tokio::spawn(run_worker(context, stop.clone()));
+        LeaderRun {
+            input: Some(input),
+            signals,
+            seen: Vec::new(),
+            stop,
+            handle,
+        }
+    }
+
+    /// Moves a stopped leader row back to `starting`, as the conductor does to relaunch it.
+    async fn restart_row(&self) {
+        let (ack, answer) = oneshot::channel();
+        self.store
+            .sender()
+            .send(WriteMsg::Transition {
+                worker_id: self.worker,
+                to: WorkerState::Starting,
+                reason: None,
+                message: None,
+                patch: WorkerPatch::default(),
+                ack: Some(ack),
+            })
+            .await
+            .expect("writer is running");
+        answer.await.expect("answer").expect("restart allowed");
+    }
+}
+
+/// The conductor's side of a running leader.
+struct LeaderRun {
+    input: Option<mpsc::Sender<String>>,
+    signals: mpsc::UnboundedReceiver<LeaderSignal>,
+    /// Every signal received so far, in order.
+    seen: Vec<LeaderSignal>,
+    stop: StopSignal,
+    handle: tokio::task::JoinHandle<WorkerOutcome>,
+}
+
+impl LeaderRun {
+    /// Reads signals until `wanted` arrives.
+    async fn wait_for(&mut self, wanted: LeaderSignal) {
+        let wait = async {
+            loop {
+                let signal = self.signals.recv().await.unwrap_or_else(|| {
+                    panic!("the signals ended before {wanted:?}: {:?}", self.seen)
+                });
+                self.seen.push(signal);
+                if signal == wanted {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(WAIT, wait)
+            .await
+            .unwrap_or_else(|_| panic!("no {wanted:?} signal"));
+    }
+
+    async fn send(&self, text: &str) {
+        self.input
+            .as_ref()
+            .expect("the input is open")
+            .send(text.to_owned())
+            .await
+            .expect("the runner reads the input");
+    }
+
+    /// Drops the sender: stdin closes.
+    fn close_input(&mut self) {
+        self.input = None;
+    }
+
+    async fn finish(self) -> WorkerOutcome {
+        let outcome = finish(self.handle).await;
+        drop(self.input);
+        outcome
+    }
+}
+
+const TURN_ENDED: LeaderSignal = LeaderSignal::TurnEnded { is_error: false };
+
+/// Two turns: the second begins when a message with "ping" arrives. Costs add up (0.04).
+fn two_turns() -> Value {
+    json!({
+        "echo_input": true,
+        "steps": [
+            { "say": { "text": "hello" } },
+            { "end_turn": { "cost_usd": 0.01 } },
+            { "wait": { "contains": "ping" } },
+            { "say": { "text": "pong" } },
+            { "end_turn": { "cost_usd": 0.03 } },
+        ],
+    })
+}
+
+fn near(got: Option<f64>, want: f64) {
+    let got = got.expect("a cost");
+    assert!((got - want).abs() < 1e-9, "{got} is not {want}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_keeps_stdin_open_forwards_lines_and_follows_its_turns() {
+    let fx = Fixture::new_leader().await;
+    let mut leader = fx.start_leader(&two_turns(), None);
+
+    leader.wait_for(TURN_ENDED).await;
+    // Between turns: the first result made the row idle.
+    assert_eq!(fx.row().state, WorkerState::Idle);
+    leader.send("ping").await;
+    leader.wait_for(LeaderSignal::InputWritten).await;
+    leader.wait_for(TURN_ENDED).await;
+    leader.close_input();
+    let seen = leader.seen.clone();
+    let outcome = leader.finish().await;
+
+    assert_eq!(
+        outcome,
+        WorkerOutcome {
+            state: WorkerState::Succeeded,
+            reason: None,
+            message: None
+        }
+    );
+    assert_eq!(
+        seen,
+        [
+            LeaderSignal::Running,
+            TURN_ENDED,
+            LeaderSignal::InputWritten,
+            TURN_ENDED
+        ]
+    );
+    // The leader row begins at `starting` (the conductor's insert, one entry): the runner adds
+    // no `queued -> starting` of its own.
+    assert_eq!(
+        fx.states(),
+        [
+            WorkerState::Starting,
+            WorkerState::Running,
+            WorkerState::Idle,
+            WorkerState::Running,
+            WorkerState::Idle,
+            WorkerState::Succeeded
+        ]
+    );
+    let echoed = fx.stderr_lines();
+    assert!(
+        echoed
+            .iter()
+            .any(|line| line.starts_with("fake-agent-input ") && line.contains("\"ping\"")),
+        "{echoed:?}"
+    );
+    let row = fx.row();
+    assert_eq!(row.state, WorkerState::Succeeded);
+    assert_eq!(row.exit_code, Some(0));
+    // Session totals of the last result: cost cumulative, tokens from `modelUsage`.
+    near(row.cost_usd, 0.04);
+    assert!(row.cost_final && row.usage_final);
+    assert_eq!(
+        row.usage,
+        crate::event::TokenUsage {
+            input: 20,
+            output: 40,
+            cache_read: 200,
+            cache_write: 10
+        }
+    );
+    // A leader has no changes of its own to list.
+    assert_eq!(row.changed_files, None);
+    assert!(
+        !fx.records()
+            .iter()
+            .any(|r| matches!(r, RunnerRecord::ChangedFiles { .. }))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_written_mid_turn_is_folded_into_the_turn() {
+    let fx = Fixture::new_leader().await;
+    let scenario = json!({
+        "steps": [
+            { "say": { "text": "working" } },
+            { "wait": { "contains": "ping" } },
+            { "end_turn": { "cost_usd": 0.01 } },
+        ],
+    });
+    let mut leader = fx.start_leader(&scenario, None);
+
+    leader.wait_for(LeaderSignal::Running).await;
+    leader.send("ping").await;
+    leader.wait_for(TURN_ENDED).await;
+    leader.close_input();
+    let outcome = leader.finish().await;
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    // One turn, one `idle`: the write changed nothing because the row was already running.
+    assert_eq!(
+        fx.states(),
+        [
+            WorkerState::Starting,
+            WorkerState::Running,
+            WorkerState::Idle,
+            WorkerState::Succeeded
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exit_without_closing_stdin_is_session_ended() {
+    let fx = Fixture::new_leader().await;
+    let scenario = json!({
+        "steps": [
+            { "say": { "text": "hello" } },
+            { "end_turn": { "cost_usd": 0.01 } },
+            { "exit": { "code": 0 } },
+        ],
+    });
+    let leader = fx.start_leader(&scenario, None);
+
+    // The sender stays open until the run is over.
+    let outcome = tokio::time::timeout(WAIT, leader.handle)
+        .await
+        .expect("the run ends")
+        .expect("no panic");
+    drop(leader.input);
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::SessionEnded));
+    let row = fx.row();
+    assert_eq!(
+        row.failure.map(|failure| failure.reason),
+        Some(WorkerFailureReason::SessionEnded)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nonzero_exit_of_the_leader_keeps_the_phase_1_reason() {
+    let fx = Fixture::new_leader().await;
+    let scenario = json!({ "steps": [{ "say": { "text": "bye" } }, { "exit": { "code": 3 } }] });
+    let leader = fx.start_leader(&scenario, None);
+
+    let outcome = tokio::time::timeout(WAIT, leader.handle)
+        .await
+        .expect("the run ends")
+        .expect("no panic");
+    drop(leader.input);
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::ExitNonzero));
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_result_stops_the_leader_as_result_error() {
+    let fx = Fixture::new_leader().await;
+    let scenario = json!({
+        "steps": [
+            { "say": { "text": "the API said no" } },
+            { "end_turn": { "cost_usd": 0.01, "is_error": true } },
+            "hang",
+        ],
+    });
+    let mut leader = fx.start_leader(&scenario, None);
+
+    leader
+        .wait_for(LeaderSignal::TurnEnded { is_error: true })
+        .await;
+    // No stop from outside: the runner stops the process by itself.
+    let outcome = leader.finish().await;
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::ResultError));
+    assert_eq!(outcome.message.as_deref(), Some("the API said no"));
+    // No `idle` on the way: the failed turn goes straight to `failed`.
+    assert_eq!(
+        fx.states(),
+        [
+            WorkerState::Starting,
+            WorkerState::Running,
+            WorkerState::Failed
+        ]
+    );
+    // Nobody asked for a cancel, so none is recorded.
+    assert!(!fx.records().contains(&RunnerRecord::CancelRequested));
+    let row = fx.row();
+    assert_eq!(row.state, WorkerState::Failed);
+    assert_eq!(row.cancel_requested_at, None);
+    assert_eq!(
+        row.failure.map(|failure| failure.message),
+        Some(Some("the API said no".to_owned()))
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspend_ends_an_idle_leader_dormant() {
+    let fx = Fixture::new_leader().await;
+    let scenario = json!({
+        "steps": [
+            { "say": { "text": "hello" } },
+            { "end_turn": { "cost_usd": 0.01 } },
+            { "wait": { "contains": "never" } },
+        ],
+    });
+    let mut leader = fx.start_leader(&scenario, None);
+
+    leader.wait_for(TURN_ENDED).await;
+    assert!(leader.stop.stop(StopReason::Suspend));
+    let outcome = leader.finish().await;
+
+    assert_eq!(outcome.state, WorkerState::Dormant);
+    assert_eq!(outcome.reason, None);
+    assert_eq!(fx.row().state, WorkerState::Dormant);
+    assert_eq!(
+        fx.states(),
+        [
+            WorkerState::Starting,
+            WorkerState::Running,
+            WorkerState::Idle,
+            WorkerState::Dormant
+        ]
+    );
+    assert!(fx.records().contains(&RunnerRecord::CancelRequested));
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspend_ends_a_leader_in_the_middle_of_a_turn_interrupted() {
+    let fx = Fixture::new_leader().await;
+    let scenario = json!({ "steps": [{ "say": { "text": "working" } }, "hang"] });
+    let mut rx = fx.store.subscribe();
+    let mut leader = fx.start_leader(&scenario, None);
+
+    leader.wait_for(LeaderSignal::Running).await;
+    wait_for_entry(&mut rx, is_agent_event).await;
+    assert!(leader.stop.stop(StopReason::Suspend));
+    let outcome = leader.finish().await;
+
+    assert_eq!(outcome.state, WorkerState::Interrupted);
+    assert_eq!(
+        outcome.reason,
+        Some(StateReason::Interrupt(InterruptReason::AppClosed))
+    );
+    assert_eq!(fx.row().state, WorkerState::Interrupted);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shutdown_interrupts_even_an_idle_leader() {
+    let fx = Fixture::new_leader().await;
+    let scenario = json!({
+        "steps": [
+            { "say": { "text": "hello" } },
+            { "end_turn": { "cost_usd": 0.01 } },
+            { "wait": { "contains": "never" } },
+        ],
+    });
+    let mut leader = fx.start_leader(&scenario, None);
+
+    leader.wait_for(TURN_ENDED).await;
+    leader.stop.stop(StopReason::Shutdown);
+    let outcome = leader.finish().await;
+
+    assert_eq!(outcome.state, WorkerState::Interrupted);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_leader_is_cancelled_and_a_missing_repository_fails_it() {
+    let fx = Fixture::new_leader().await;
+    let scenario = json!({ "steps": [{ "say": { "text": "working" } }, "hang"] });
+    let mut leader = fx.start_leader(&scenario, None);
+    leader.wait_for(LeaderSignal::Running).await;
+
+    leader.stop.stop(StopReason::Cancel);
+    let outcome = leader.finish().await;
+
+    assert_eq!(outcome.state, WorkerState::Cancelled);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_run_without_its_input_channel_fails_before_spawning() {
+    let fx = Fixture::new_leader().await;
+    let context = fx.context_with(
+        &fake_agent().to_string_lossy(),
+        fx.leader_request(&json!({})),
+        fast(),
+    );
+
+    let outcome = finish(tokio::spawn(run_worker(context, StopSignal::new()))).await;
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::SpawnFailed));
+    assert!(
+        fx.records()
+            .iter()
+            .all(|r| !matches!(r, RunnerRecord::Spawned { .. }))
+    );
+    assert_eq!(fx.row().state, WorkerState::Failed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_started_signal_fires_at_once_for_a_leader() {
+    let fx = Fixture::new_leader().await;
+    let (started, started_rx) = oneshot::channel();
+    let scenario = json!({ "steps": [{ "say": { "text": "hi" } }, "hang"] });
+    let (input, rx) = mpsc::channel(1);
+    let (signals, _signals_rx) = mpsc::unbounded_channel();
+    let mut context = fx.context_with(
+        &fake_agent().to_string_lossy(),
+        fx.leader_request(&scenario),
+        fast(),
+    );
+    context.leader = Some(LeaderLink {
+        input: rx,
+        signals,
+        prior: None,
+    });
+    context.started = Some(started);
+    let stop = StopSignal::new();
+    let handle = tokio::spawn(run_worker(context, stop.clone()));
+
+    tokio::time::timeout(WAIT, started_rx)
+        .await
+        .expect("fires")
+        .expect("sent");
+    stop.stop(StopReason::Cancel);
+    finish(handle).await;
+    drop(input);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resumed_leader_shows_the_providers_totals_and_never_adds_runs_up() {
+    let fx = Fixture::new_leader().await;
+    let state = tempfile::tempdir().expect("state dir");
+    let first = json!({
+        "session_id": "sess-1",
+        "state_dir": state.path(),
+        "steps": [
+            { "say": { "text": "one" } },
+            { "end_turn": { "cost_usd": 0.20 } },
+            { "wait": { "contains": "never" } },
+        ],
+        "resume_steps": [
+            { "say": { "text": "two" } },
+            { "end_turn": { "cost_usd": 0.10 } },
+            { "wait": { "contains": "never" } },
+        ],
+    });
+    let mut run = fx.start_leader(&first, None);
+    run.wait_for(TURN_ENDED).await;
+    run.stop.stop(StopReason::Suspend);
+    assert_eq!(run.finish().await.state, WorkerState::Dormant);
+    near(fx.row().cost_usd, 0.20);
+
+    // Relaunch with --resume: the provider's total (0.30) already includes the first run.
+    fx.restart_row().await;
+    let mut request = fx.leader_request(&json!({ "state_dir": state.path() }));
+    request.resume_session_id = Some("sess-1".into());
+    let row = fx.row();
+    let prior = SessionTotals {
+        usage: row.usage,
+        cost_usd: row.cost_usd,
+    };
+    let mut run = fx.start_leader_with(request, Some(prior));
+    run.wait_for(TURN_ENDED).await;
+    run.stop.stop(StopReason::Suspend);
+    assert_eq!(run.finish().await.state, WorkerState::Dormant);
+
+    let row = fx.row();
+    near(row.cost_usd, 0.30);
+    assert!(row.cost_final);
+    assert_eq!(row.usage.input, 20, "two turns of the session, not four");
+}
+
+// ---- MCP configuration files -----------------------------------------------------------------
+
+#[cfg(unix)]
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mcp_config_is_private_present_while_the_leader_runs_and_gone_afterwards() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new_leader().await;
+    let path = fx.mcp_path();
+    let dir = path.parent().expect("a directory").to_owned();
+    // A directory and a file from an earlier life, both too open and out of date.
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    std::fs::write(&path, "stale").expect("stale file");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+    let scenario = json!({ "steps": [{ "say": { "text": "working" } }, "hang"] });
+    let mut rx = fx.store.subscribe();
+    let mut leader = fx.start_leader(&scenario, None);
+
+    leader.wait_for(LeaderSignal::Running).await;
+    // The fake agent opened the file at start-up (it exits otherwise), so it was complete
+    // before the spawn.
+    wait_for_entry(&mut rx, is_agent_event).await;
+    let wanted = ClaudeCodeAdapter::new()
+        .mcp_config_file(&fx.mcp())
+        .expect("a config");
+    assert_eq!(std::fs::read_to_string(&path).expect("file"), wanted);
+    assert_eq!(mode_of(&path), 0o600);
+    assert_eq!(mode_of(&dir), 0o700);
+    let spawned = fx
+        .records()
+        .into_iter()
+        .find_map(|record| match record {
+            RunnerRecord::Spawned { args, .. } => Some(args),
+            _ => None,
+        })
+        .expect("spawned");
+    assert!(
+        spawned.contains(&format!("--mcp-config={}", path.display())),
+        "{spawned:?}"
+    );
+
+    leader.stop.stop(StopReason::Cancel);
+    leader.finish().await;
+
+    assert!(!path.exists(), "the file is deleted when the run ends");
+    assert!(dir.is_dir());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mcp_config_is_gone_after_a_failed_spawn() {
+    let fx = Fixture::new_leader().await;
+    let (_input, rx) = mpsc::channel(1);
+    let (signals, _signals_rx) = mpsc::unbounded_channel();
+    let mut context = fx.context_with(
+        "/nonexistent/orquestra-agent",
+        fx.leader_request(&json!({})),
+        fast(),
+    );
+    context.leader = Some(LeaderLink {
+        input: rx,
+        signals,
+        prior: None,
+    });
+
+    let outcome = finish(tokio::spawn(run_worker(context, StopSignal::new()))).await;
+
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::CliNotFound));
+    assert!(!fx.mcp_path().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_mcp_config_that_cannot_be_written_fails_the_run_before_spawning() {
+    let fx = Fixture::new_leader().await;
+    // The "directory" is a file.
+    let blocker = fx.data.path().join("run");
+    std::fs::write(&blocker, "not a directory").expect("file");
+    let scenario = json!({ "steps": ["hang"] });
+    let leader = fx.start_leader(&scenario, None);
+
+    let outcome = tokio::time::timeout(WAIT, leader.handle)
+        .await
+        .expect("the run ends")
+        .expect("no panic");
+    drop(leader.input);
+
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::SpawnFailed));
+    assert!(
+        outcome
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("MCP configuration")),
+        "{outcome:?}"
+    );
+    assert!(
+        fx.records()
+            .iter()
+            .all(|r| !matches!(r, RunnerRecord::Spawned { .. }))
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_with_an_mcp_attachment_gets_the_same_private_file() {
+    let fx = Fixture::new().await;
+    let path = fx.data.path().join("run").join("worker-1.mcp.json");
+    let mcp = McpAttachment {
+        config_path: path.clone(),
+        ..Fixture::new_leader().await.mcp()
+    };
+    let mut request = LaunchRequest::new(json!({}).to_string(), &fx.worktree);
+    request.mcp = Some(mcp);
+    let mut scenario = fixture_scenario("bash_tool.jsonl");
+    scenario["hang"] = json!(true);
+    request.brief = scenario.to_string();
+    let mut rx = fx.store.subscribe();
+    let stop = StopSignal::new();
+    let context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    let handle = tokio::spawn(run_worker(context, stop.clone()));
+
+    wait_for_entry(&mut rx, is_agent_event).await;
+    assert_eq!(mode_of(&path), 0o600);
+    assert_eq!(mode_of(path.parent().expect("dir")), 0o700);
+    stop.stop(StopReason::Cancel);
+    let outcome = finish(handle).await;
+
+    assert_eq!(outcome.state, WorkerState::Cancelled);
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn the_startup_sweep_deletes_leftover_mcp_configs_and_nothing_else() {
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(dir.path().join("a-1.mcp.json"), "{}").expect("file");
+    std::fs::write(dir.path().join("b-2.mcp.json"), "{}").expect("file");
+    std::fs::write(dir.path().join("notes.txt"), "keep").expect("file");
+
+    let removed = sweep_mcp_configs(dir.path()).await.expect("sweeps");
+
+    assert_eq!(removed, 2);
+    let left: Vec<String> = std::fs::read_dir(dir.path())
+        .expect("dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(left, ["notes.txt"]);
+    // A directory that does not exist yet is fine.
+    assert_eq!(
+        sweep_mcp_configs(&dir.path().join("missing"))
+            .await
+            .expect("ok"),
+        0
+    );
+}
+
+// ---- rule 17: leftovers of a worker in a leader orchestration --------------------------------
+
+impl Fixture {
+    fn leftover_context(&self, scenario: &Value) -> WorkerContext {
+        let mut context = self.fake_context(scenario, fast());
+        context.leftover_commit = true;
+        context
+    }
+
+    async fn run_leftover(&self, scenario: &Value) -> WorkerOutcome {
+        let context = self.leftover_context(scenario);
+        finish(tokio::spawn(run_worker(context, StopSignal::new()))).await
+    }
+
+    fn head(&self) -> String {
+        git_head(&self.worktree)
+    }
+}
+
+fn git_head(dir: &std::path::Path) -> String {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .expect("git");
+    String::from_utf8(output.stdout)
+        .expect("utf8")
+        .trim()
+        .to_owned()
+}
+
+fn files_scenario() -> Value {
+    let mut scenario = fixture_scenario("bash_tool.jsonl");
+    scenario["write_files"] = json!([
+        { "path": "out.txt", "content": "x" },
+        { "path": "README.md", "content": "changed\n" }
+    ]);
+    scenario
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leftover_files_are_committed_before_the_changed_files_are_computed() {
+    let fx = Fixture::new().await;
+
+    let outcome = fx.run_leftover(&files_scenario()).await;
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    let commit = fx.head();
+    assert_ne!(commit, fx.base);
+    let row = fx.row();
+    assert_eq!(row.leftover_commit.as_deref(), Some(commit.as_str()));
+    assert_eq!(
+        row.changed_files,
+        Some(vec![
+            ChangedFile {
+                path: "README.md".into(),
+                status: ChangedFileStatus::Modified
+            },
+            ChangedFile {
+                path: "out.txt".into(),
+                status: ChangedFileStatus::Added
+            },
+        ])
+    );
+    // The worktree is clean and the commit is the only one ahead of the base.
+    let status = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(&fx.worktree)
+        .output()
+        .expect("git");
+    assert!(status.stdout.is_empty());
+    let kinds: Vec<String> = fx
+        .entries()
+        .iter()
+        .map(|entry| format!("{}/{}", entry.body.source(), entry.body.kind()))
+        .collect();
+    assert!(
+        log_index(&kinds, "runner/exited") < log_index(&kinds, "orchestrator/leftover_committed")
+    );
+    assert!(
+        log_index(&kinds, "orchestrator/leftover_committed")
+            < log_index(&kinds, "runner/changed_files")
+    );
+    assert!(fx.entries().iter().any(|entry| matches!(
+        &entry.body,
+        EntryBody::Orchestrator { record: OrchestratorRecord::LeftoverCommitted { commit: c } } if *c == commit
+    )));
+    assert_eq!(fx.states().last(), Some(&WorkerState::Succeeded));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_committed_without_the_flag_or_when_the_worktree_is_clean() {
+    // Phase 1 behavior: the flag is off, the files stay where they are.
+    let manual = Fixture::new().await;
+    manual.run(files_scenario()).await;
+    assert_eq!(manual.head(), manual.base);
+    assert_eq!(manual.row().leftover_commit, None);
+
+    // Everything was already committed by the agent.
+    let clean = Fixture::new().await;
+    let mut scenario = files_scenario();
+    scenario["commit"] = json!(true);
+    let outcome = clean.run_leftover(&scenario).await;
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    assert_eq!(clean.row().leftover_commit, None);
+    assert!(
+        !clean
+            .entries()
+            .iter()
+            .any(|entry| matches!(&entry.body, EntryBody::Orchestrator { .. }))
+    );
+    assert_eq!(clean.row().changed_files.map(|files| files.len()), Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_did_not_succeed_keeps_its_leftovers_uncommitted() {
+    let fx = Fixture::new().await;
+    let mut scenario = files_scenario();
+    scenario["exit_code"] = json!(1);
+
+    let outcome = fx.run_leftover(&scenario).await;
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert_eq!(fx.head(), fx.base);
+    assert_eq!(fx.row().leftover_commit, None);
+    assert_eq!(fx.row().changed_files.map(|files| files.len()), Some(2));
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_leftover_commit_fails_the_worker_with_gits_message() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new().await;
+    // A git that refuses to commit and otherwise is the real one.
+    let bin = tempfile::tempdir().expect("bin dir");
+    let wrapper = bin.path().join("git-refusing-commits");
+    std::fs::write(
+        &wrapper,
+        "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = commit ]; then\n    echo 'fatal: simulated commit failure' >&2\n    exit 1\n  fi\ndone\nexec git \"$@\"\n",
+    )
+    .expect("script");
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let mut context = fx.leftover_context(&files_scenario());
+    context.git = Git::new(&wrapper);
+
+    let outcome = finish(tokio::spawn(run_worker(context, StopSignal::new()))).await;
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::CommitFailed));
+    assert!(
+        outcome
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("simulated commit failure")),
+        "{outcome:?}"
+    );
+    let row = fx.row();
+    assert_eq!(row.state, WorkerState::Failed);
+    assert_eq!(row.leftover_commit, None);
+    assert_eq!(
+        row.failure.map(|failure| failure.reason),
+        Some(WorkerFailureReason::CommitFailed)
+    );
+    // The files are still listed, so the user can see what was lost.
+    assert_eq!(row.changed_files.map(|files| files.len()), Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn changed_files_are_computed_against_the_workers_own_base_commit() {
+    let fx = Fixture::new().await;
+    // The orchestration tip moved on after the orchestration's base commit.
+    std::fs::write(fx.repo.path().join("earlier.txt"), "from another subtask\n").expect("file");
+    fx.user_git(&["add", "earlier.txt"]);
+    fx.user_git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@localhost",
+        "commit",
+        "--quiet",
+        "--no-verify",
+        "-m",
+        "tip",
+    ]);
+    let tip = fx.user_git(&["rev-parse", "HEAD"]).trim().to_owned();
+    assert_ne!(tip, fx.base);
+    let mut scenario = fixture_scenario("bash_tool.jsonl");
+    scenario["write_files"] = json!([{ "path": "mine.txt", "content": "x" }]);
+    let mut context = fx.leftover_context(&scenario);
+    context.base_commit.clone_from(&tip);
+
+    let outcome = finish(tokio::spawn(run_worker(context, StopSignal::new()))).await;
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    // The worktree starts at the worker's base, and only the worker's own file is listed.
+    assert_eq!(
+        fx.row().changed_files,
+        Some(vec![ChangedFile {
+            path: "mine.txt".into(),
+            status: ChangedFileStatus::Added
+        }])
+    );
+    assert!(fx.worktree.join("earlier.txt").exists());
+    assert_eq!(
+        fx.user_git(&["rev-list", "--count", &format!("{tip}..{}", fx.branch)])
+            .trim(),
+        "1"
+    );
 }

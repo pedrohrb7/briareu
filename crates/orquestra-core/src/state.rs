@@ -121,7 +121,7 @@ pub(crate) enum StopReason {
         not(test),
         expect(
             dead_code,
-            reason = "phase 2a step 3: the runner and conductor (steps 6 and 9) are the first to suspend"
+            reason = "phase 2a step 6: the runner handles it; the conductor (step 9) is the first to send it"
         )
     )]
     Suspend,
@@ -181,13 +181,6 @@ pub(crate) fn classify_exit(
 /// `Suspend` ends an idle leader as `dormant` (a leader mid-turn is `interrupted`); a clean exit
 /// is `succeeded` only when Orquestra closed stdin first, else `failed(session_ended)`; and the
 /// result of a single turn does not decide the outcome, because the session spans many turns.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 3: the leader runner (step 6) is the first to classify a leader exit"
-    )
-)]
 pub(crate) fn classify_leader_exit(
     stop: Option<StopReason>,
     exit: ExitInfo,

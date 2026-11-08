@@ -5,6 +5,11 @@
 //! the cost estimate, the last step and the denials. When `Completed` arrives, the provider's
 //! totals replace the estimates and the `*_final` flags are set.
 //!
+//! A leader process is different: it lives across many turns and its `result` lines carry
+//! session totals. [`LiveState::session`] keeps those as base totals (never summed across
+//! results or runs: the provider's totals are cumulative) and adds a live estimate for the turn
+//! in progress; the `*_final` flags are true only between turns (spec 2, `live.rs`).
+//!
 //! The store drops the patch of a line that produced no events, so the runner only asks for a
 //! patch when the adapter yielded events; [`LiveState::apply`] on an empty slice returns an
 //! empty patch anyway.
@@ -44,6 +49,33 @@ struct View {
     cost_final: bool,
 }
 
+/// Session totals a resumed leader run starts from: what the row already holds.
+///
+/// The provider's totals of a resumed session include the earlier runs, so these are only the
+/// base the live estimate of the first turn is added to; the first `result` replaces them.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct SessionTotals {
+    pub(crate) usage: TokenUsage,
+    pub(crate) cost_usd: Option<f64>,
+}
+
+/// What a leader session knows between turns (see [`LiveState::session`]).
+#[derive(Debug)]
+struct Session {
+    /// Totals after the latest `result` (or the resumed run's starting point).
+    usage: TokenUsage,
+    /// `usage` came from the provider's session totals, not from summing per-result usage.
+    usage_exact: bool,
+    cost_usd: Option<f64>,
+    /// `cost_usd` is the provider's `total_cost_usd`.
+    cost_exact: bool,
+    /// A turn is running: the first one from the spawn, later ones from the line the runner
+    /// writes. Between turns the totals are final.
+    in_turn: bool,
+    /// Denials before this index were settled by an earlier `result`.
+    denials_settled: usize,
+}
+
 /// Per-worker state turning events into row patches.
 #[derive(Debug)]
 pub(crate) struct LiveState {
@@ -61,6 +93,8 @@ pub(crate) struct LiveState {
     usage_unidentified: TokenUsage,
     denials: Vec<PermissionDenial>,
     completed: Option<RunResult>,
+    /// `Some` for a leader (multi-turn) session.
+    session: Option<Session>,
     sent: Sent,
 }
 
@@ -93,8 +127,45 @@ impl LiveState {
             usage_unidentified: TokenUsage::default(),
             denials: Vec::new(),
             completed: None,
+            session: None,
             sent: Sent::default(),
         }
+    }
+
+    /// A state for a leader session. `prior` is what the row holds when the run resumes an
+    /// earlier session. The first turn is in progress from the start.
+    pub(crate) fn session(requested_model: Option<String>, prior: Option<SessionTotals>) -> Self {
+        Self::session_with_prices(requested_model, prior, pricing::DEFAULT_PRICES)
+    }
+
+    /// [`LiveState::session`] with an explicit price table.
+    pub(crate) fn session_with_prices(
+        requested_model: Option<String>,
+        prior: Option<SessionTotals>,
+        prices: &'static PriceTable,
+    ) -> Self {
+        let prior = prior.unwrap_or_default();
+        let mut live = Self::with_prices(requested_model, prices);
+        live.session = Some(Session {
+            usage: prior.usage,
+            usage_exact: false,
+            cost_usd: prior.cost_usd,
+            cost_exact: false,
+            in_turn: true,
+            denials_settled: 0,
+        });
+        live
+    }
+
+    /// A new turn starts (the runner wrote a line to an idle leader): the totals are estimates
+    /// again until its `result`. Returns the row columns that change; empty when a turn was
+    /// already in progress or this is not a session.
+    pub(crate) fn begin_turn(&mut self) -> WorkerPatch {
+        match self.session.as_mut() {
+            Some(session) if !session.in_turn => session.in_turn = true,
+            _ => return WorkerPatch::default(),
+        }
+        self.patch_for_view(None)
     }
 
     /// Whether a `SessionStarted` event was seen.
@@ -123,6 +194,10 @@ impl LiveState {
                     session_id, model, ..
                 } => {
                     self.session_started = true;
+                    if let Some(session) = self.session.as_mut() {
+                        // Every turn of a multi-turn run opens with its own `init` line.
+                        session.in_turn = true;
+                    }
                     self.session_id = Some(session_id.clone());
                     if model.is_some() {
                         self.model.clone_from(model);
@@ -140,7 +215,7 @@ impl LiveState {
                     // The live signal carries no input; the final list has it.
                     input: Value::Null,
                 }),
-                AgentEvent::Completed(result) => self.completed = Some(result.clone()),
+                AgentEvent::Completed(result) => self.complete(result),
                 AgentEvent::Message { .. }
                 | AgentEvent::Command { .. }
                 | AgentEvent::ToolCall { .. } => step = last_step_of(event).or(step),
@@ -151,6 +226,12 @@ impl LiveState {
             }
         }
 
+        self.patch_for_view(step)
+    }
+
+    /// The columns of the current view that differ from what the previous patches told the
+    /// store.
+    fn patch_for_view(&mut self, step: Option<LastStep>) -> WorkerPatch {
         let mut patch = WorkerPatch::default();
         if self.model != self.sent.model {
             patch.model.clone_from(&self.model);
@@ -172,11 +253,12 @@ impl LiveState {
         if before.is_none_or(|before| before.denials != view.denials) {
             patch.denials = Some(view.denials.clone());
         }
-        if view.usage_final && !before.is_some_and(|before| before.usage_final) {
-            patch.usage_final = Some(true);
+        // The flags only ever go back to false in a session, when a new turn begins.
+        if view.usage_final != before.is_some_and(|before| before.usage_final) {
+            patch.usage_final = Some(view.usage_final);
         }
-        if view.cost_final && !before.is_some_and(|before| before.cost_final) {
-            patch.cost_final = Some(true);
+        if view.cost_final != before.is_some_and(|before| before.cost_final) {
+            patch.cost_final = Some(view.cost_final);
         }
         if let Some(step) = step
             && self.sent.last_step.as_ref() != Some(&step)
@@ -200,7 +282,7 @@ impl LiveState {
     /// `Completed` was seen (the estimates then stay, still labeled as estimates). Applied again
     /// with the final transition so the last row always holds the provider's totals.
     pub(crate) fn final_patch(&self) -> WorkerPatch {
-        if self.completed.is_none() {
+        if self.completed.is_none() && self.session.is_none() {
             return WorkerPatch::default();
         }
         let view = self.view();
@@ -215,8 +297,42 @@ impl LiveState {
         }
     }
 
+    /// A `result` line. For a one-shot run it ends the run; for a session it settles the turn:
+    /// the totals become the new base and the per-message estimates start over.
+    fn complete(&mut self, result: &RunResult) {
+        self.completed = Some(result.clone());
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        match result.session_usage {
+            Some(total) => {
+                session.usage = total;
+                session.usage_exact = true;
+            }
+            // The provider reports no session totals: the turns add up, and the sum stays an
+            // estimate (it is only as good as the per-result numbers).
+            None => {
+                session.usage = add_usage(session.usage, result.usage);
+                session.usage_exact = false;
+            }
+        }
+        // `total_cost_usd` is cumulative: the latest one is the session total, never a part.
+        session.cost_usd = result.cost_usd;
+        session.cost_exact = result.cost_usd.is_some();
+        session.in_turn = false;
+        self.usage_by_message.clear();
+        self.usage_unidentified = TokenUsage::default();
+        // The result lists this turn's denials with their input; the live ones were only hints.
+        self.denials.truncate(session.denials_settled);
+        self.denials
+            .extend(result.permission_denials.iter().cloned());
+        session.denials_settled = self.denials.len();
+    }
+
     fn record_usage(&mut self, message_id: &Option<String>, usage: TokenUsage) {
-        if self.completed.is_some() {
+        if let Some(session) = self.session.as_mut() {
+            session.in_turn = true;
+        } else if self.completed.is_some() {
             return;
         }
         match message_id {
@@ -249,7 +365,34 @@ impl LiveState {
         pricing::estimate_with(self.prices, model, usage)
     }
 
+    fn session_view(&self, session: &Session) -> View {
+        // Empty between turns, so the base totals show unchanged.
+        let turn = self.summed_usage();
+        let usage = add_usage(session.usage, turn);
+        let cost_usd = match session.cost_usd {
+            Some(base) if turn == TokenUsage::default() => Some(base),
+            Some(base) => Some(base + self.estimate(&turn).unwrap_or(0.0)),
+            None => self.estimate(&usage),
+        };
+        let between_turns = !session.in_turn;
+        View {
+            usage,
+            cost_usd,
+            session_id: self
+                .completed
+                .as_ref()
+                .and_then(|result| result.session_id.clone())
+                .or_else(|| self.session_id.clone()),
+            denials: self.denials.clone(),
+            usage_final: between_turns && session.usage_exact,
+            cost_final: between_turns && session.cost_exact,
+        }
+    }
+
     fn view(&self) -> View {
+        if let Some(session) = &self.session {
+            return self.session_view(session);
+        }
         match &self.completed {
             Some(result) => View {
                 usage: result.usage,
@@ -280,6 +423,15 @@ impl LiveState {
 }
 
 /// The board-card step an event stands for, if it is one.
+fn add_usage(a: TokenUsage, b: TokenUsage) -> TokenUsage {
+    TokenUsage {
+        input: a.input + b.input,
+        output: a.output + b.output,
+        cache_read: a.cache_read + b.cache_read,
+        cache_write: a.cache_write + b.cache_write,
+    }
+}
+
 fn last_step_of(event: &AgentEvent) -> Option<LastStep> {
     match event {
         AgentEvent::Message { text } => Some(LastStep::Message {
@@ -700,6 +852,172 @@ mod tests {
         let mut live = LiveState::new(None);
 
         assert!(live.apply(&[]).is_empty());
+    }
+
+    // --- session mode (a leader process across turns) -----------------------------------------
+
+    /// A `result` line of turn `n` of a session: cumulative cost, and cumulative tokens when
+    /// `session` is given. `usage` is the turn's own usage.
+    fn turn_result(cost: Option<f64>, session: Option<TokenUsage>) -> RunResult {
+        RunResult {
+            usage: usage(10, 5),
+            session_usage: session,
+            permission_denials: Vec::new(),
+            ..result(cost)
+        }
+    }
+
+    fn completed(cost: Option<f64>, session: Option<TokenUsage>) -> AgentEvent {
+        AgentEvent::Completed(turn_result(cost, session))
+    }
+
+    #[test]
+    fn a_session_shows_the_latest_totals_never_a_sum() {
+        let mut live = LiveState::session_with_prices(None, None, PRICES);
+        live.apply(&[started(Some("claude-test"))]);
+
+        let first = live.apply(&[completed(Some(0.10), Some(usage(100, 10)))]);
+        live.begin_turn();
+        live.apply(&[started(None)]);
+        let second = live.apply(&[completed(Some(0.25), Some(usage(250, 30)))]);
+        live.begin_turn();
+        let third = live.apply(&[completed(Some(0.30), Some(usage(300, 40)))]);
+
+        assert_eq!(first.cost_usd, Some(0.10));
+        assert_eq!(second.cost_usd, Some(0.25));
+        assert_eq!(second.usage, Some(usage(250, 30)));
+        assert_eq!(third.cost_usd, Some(0.30));
+        assert_eq!(third.usage, Some(usage(300, 40)));
+        assert_eq!(live.final_patch().cost_usd, Some(0.30));
+    }
+
+    #[test]
+    fn a_resumed_session_replaces_the_prior_totals_instead_of_adding_to_them() {
+        let prior = SessionTotals {
+            usage: usage(1_000, 100),
+            cost_usd: Some(0.50),
+        };
+        let mut live = LiveState::session_with_prices(None, Some(prior), PRICES);
+
+        // The first turn of the resumed run shows the prior totals plus its own estimate.
+        let live_turn = live.apply(&[
+            started(Some("claude-test")),
+            usage_event(Some("m1"), usage(10, 5)),
+        ]);
+        // The provider's total already includes the earlier runs.
+        let done = live.apply(&[completed(Some(0.60), Some(usage(1_020, 110)))]);
+
+        assert_eq!(live_turn.usage, Some(usage(1_010, 105)));
+        let estimate = live_turn.cost_usd.expect("a live cost");
+        assert!((estimate - (0.50 + 20.0 / 1e6)).abs() < 1e-12, "{estimate}");
+        assert_eq!(done.cost_usd, Some(0.60));
+        assert_eq!(done.usage, Some(usage(1_020, 110)));
+    }
+
+    #[test]
+    fn the_totals_are_final_between_turns_and_estimates_during_one() {
+        let mut live = LiveState::session_with_prices(None, None, PRICES);
+
+        let first_turn =
+            live.apply(&[started(Some("claude-test")), usage_event(None, usage(7, 7))]);
+        let idle = live.apply(&[completed(Some(0.10), Some(usage(100, 10)))]);
+        let next = live.begin_turn();
+        let mid = live.apply(&[usage_event(Some("m2"), usage(20, 4))]);
+        let again = live.begin_turn();
+        let idle_again = live.apply(&[completed(Some(0.12), Some(usage(125, 15)))]);
+
+        assert_eq!(
+            first_turn.usage_final, None,
+            "the first turn is in progress"
+        );
+        assert_eq!(first_turn.cost_final, None);
+        assert_eq!(idle.usage_final, Some(true));
+        assert_eq!(idle.cost_final, Some(true));
+        // A new turn takes the flags back.
+        assert_eq!(next.usage_final, Some(false));
+        assert_eq!(next.cost_final, Some(false));
+        // The live estimate rides on the base totals.
+        assert_eq!(mid.usage, Some(usage(120, 14)));
+        let cost = mid.cost_usd.expect("a live cost");
+        assert!((cost - (0.10 + 28.0 / 1e6)).abs() < 1e-12, "{cost}");
+        assert!(
+            again.is_empty(),
+            "a turn already in progress changes nothing"
+        );
+        assert_eq!(idle_again.usage, Some(usage(125, 15)));
+        assert_eq!(idle_again.cost_usd, Some(0.12));
+        assert_eq!(idle_again.usage_final, Some(true));
+        assert_eq!(idle_again.cost_final, Some(true));
+    }
+
+    #[test]
+    fn without_session_usage_the_per_result_usage_is_summed_and_flagged_as_an_estimate() {
+        let mut live = LiveState::session_with_prices(None, None, PRICES);
+        live.apply(&[started(Some("claude-test"))]);
+
+        let first = live.apply(&[completed(Some(0.10), None)]);
+        live.begin_turn();
+        let second = live.apply(&[completed(Some(0.20), None)]);
+
+        assert_eq!(first.usage, Some(usage(10, 5)));
+        assert_eq!(second.usage, Some(usage(20, 10)));
+        // The cost is the provider's and final; the tokens are a sum, so they stay estimates.
+        assert_eq!(second.cost_usd, Some(0.20));
+        assert_eq!(second.cost_final, Some(true));
+        assert_eq!(second.usage_final, None, "never final");
+        assert_eq!(live.final_patch().usage_final, Some(false));
+        assert_eq!(live.final_patch().cost_final, Some(true));
+    }
+
+    #[test]
+    fn a_session_result_without_cost_is_priced_from_the_tokens_and_not_final() {
+        let mut live = LiveState::session_with_prices(None, None, PRICES);
+        live.apply(&[started(Some("claude-test"))]);
+
+        let patch = live.apply(&[completed(None, Some(usage(100, 50)))]);
+
+        assert_eq!(patch.cost_usd, Some(200.0 / 1e6));
+        assert_eq!(patch.usage_final, Some(true));
+        assert_eq!(patch.cost_final, None);
+    }
+
+    #[test]
+    fn session_denials_accumulate_over_turns() {
+        let denied = |summary: &str| AgentEvent::PermissionDenied {
+            call_id: None,
+            tool: "Bash".into(),
+            summary: summary.into(),
+        };
+        let with_denial = |summary: &str| {
+            let mut result = turn_result(Some(0.1), Some(usage(1, 1)));
+            result.permission_denials = vec![PermissionDenial {
+                call_id: None,
+                tool: "Bash".into(),
+                summary: summary.into(),
+                input: json!({ "command": summary }),
+            }];
+            AgentEvent::Completed(result)
+        };
+        let mut live = LiveState::session_with_prices(None, None, PRICES);
+
+        live.apply(&[started(None), denied("one")]);
+        live.apply(&[with_denial("one")]);
+        live.begin_turn();
+        live.apply(&[denied("two")]);
+        let patch = live.apply(&[with_denial("two")]);
+
+        let denials = patch.denials.expect("denials");
+        let summaries: Vec<&str> = denials.iter().map(|d| d.summary.as_str()).collect();
+        assert_eq!(summaries, ["one", "two"]);
+        assert!(denials.iter().all(|denial| !denial.input.is_null()));
+    }
+
+    #[test]
+    fn begin_turn_means_nothing_to_a_one_shot_run() {
+        let mut live = LiveState::new(None);
+        live.apply(&[started(None), AgentEvent::Completed(result(Some(0.1)))]);
+
+        assert!(live.begin_turn().is_empty());
     }
 
     /// Feeds a recorded stream line by line and returns the state and every patch.

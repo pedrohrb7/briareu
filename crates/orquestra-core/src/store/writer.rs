@@ -137,13 +137,6 @@ pub(crate) enum WriteMsg {
     /// Apply a [`ChangeSet`] of orchestrator decisions atomically (phase 2a). The ack carries the
     /// id of the set's last entry; a refused transition or a constraint error undoes the whole
     /// set and answers `Err`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "phase 2a step 3: the conductor (step 9) is the first to send change sets"
-        )
-    )]
     Apply(ChangeSet),
     /// Commit everything before this message, then answer.
     #[cfg_attr(

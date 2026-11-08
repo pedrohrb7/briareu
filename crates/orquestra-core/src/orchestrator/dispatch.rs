@@ -221,6 +221,8 @@ async fn start_job(
         repo_lock: Arc::clone(repo_lock),
         timing: inner.config.timing,
         started: Some(started),
+        leader: None,
+        leftover_commit: false,
     };
     let guard = SlotGuard {
         inner: Arc::clone(inner),
