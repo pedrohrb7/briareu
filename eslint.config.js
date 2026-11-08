@@ -47,4 +47,9 @@ export default defineConfig([
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },
   },
+  // The static UI prototype runs in a browser (docs/concepts/ui-mockups), not in Node.
+  {
+    files: ["docs/**/*.js"],
+    languageOptions: { globals: globals.browser },
+  },
 ]);

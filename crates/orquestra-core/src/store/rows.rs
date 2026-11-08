@@ -31,6 +31,8 @@ text_enum! {
 
 text_enum! {
     /// Whether an orchestration is hand-planned (phase 1) or run by a leader (phase 2a).
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
     pub enum OrchestrationMode {
         Manual => "manual",
         Leader => "leader",
@@ -59,6 +61,8 @@ impl OrchestrationPhase {
 text_enum! {
     /// The two sides of a conversation: who wrote a plan, who a question is addressed to, who
     /// answered it.
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
     pub enum Party {
         Leader => "leader",
         User => "user",
@@ -67,6 +71,8 @@ text_enum! {
 
 text_enum! {
     /// Where a plan version is in its life.
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
     pub enum PlanStatus {
         Pending => "pending",
         Approved => "approved",
@@ -78,6 +84,8 @@ text_enum! {
 
 text_enum! {
     /// Whether a question still waits for an answer.
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
     pub enum QuestionState {
         Open => "open",
         Answered => "answered",
@@ -87,6 +95,8 @@ text_enum! {
 
 text_enum! {
     /// Where a check run is.
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
     pub enum CheckState {
         Running => "running",
         Finished => "finished",
@@ -97,6 +107,8 @@ text_enum! {
 
 text_enum! {
     /// Where a review summary is.
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
     pub enum SummaryState {
         Pending => "pending",
         Approved => "approved",

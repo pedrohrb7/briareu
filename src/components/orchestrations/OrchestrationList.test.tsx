@@ -6,7 +6,7 @@ import { summary, zeroTotals } from "../../test/fixtures";
 import { detail, renderWithStore } from "../../test/render";
 import { OrchestrationList } from "./OrchestrationList";
 
-const none = { queued: 0, starting: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 };
+const none = { queued: 0, starting: 0, running: 0, waiting: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 };
 
 describe("OrchestrationList", () => {
   it("shows a skeleton while the list loads", () => {

@@ -1,7 +1,7 @@
 import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { batch, entry, summary, worker } from "../test/fixtures";
+import { batch, entry, summary, worker, emptyLeaderDetail } from "../test/fixtures";
 import { FakeTransport } from "../test/fakeTransport";
 import { mockLayout } from "../test/layout";
 import { readyTransport, renderWithStore } from "../test/render";
@@ -24,7 +24,7 @@ const workers = [
 function served(): FakeTransport {
   return readyTransport()
     .on("list_orchestrations", { cursor: 1, items: [summary("o1", { goal: "Ship the feature" })] })
-    .on("get_orchestration", { cursor: 5, summary: summary("o1", { goal: "Ship the feature" }), tasks: [], workers })
+    .on("get_orchestration", { cursor: 5, summary: summary("o1", { goal: "Ship the feature" }), tasks: [], workers, ...emptyLeaderDetail })
     .on("get_worker_log", { entries: [entry(1, "w1", 1)], last_seq: 1, more: false })
     .on("get_raw_lines", { lines: [], more: false });
 }
@@ -97,7 +97,7 @@ describe("OrchestrationPage", () => {
     expect(alert).toHaveTextContent("Could not load the workers.");
     expect(alert).toHaveTextContent("cannot read workers");
 
-    transport.on("get_orchestration", { cursor: 5, summary: summary("o1", { goal: "Ship the feature" }), tasks: [], workers });
+    transport.on("get_orchestration", { cursor: 5, summary: summary("o1", { goal: "Ship the feature" }), tasks: [], workers, ...emptyLeaderDetail });
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Add paging, Running" })).toBeInTheDocument();
   });

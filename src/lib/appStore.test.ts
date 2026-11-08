@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FakeTransport } from "../test/fakeTransport";
-import { batch, entry, entryWith, rawLine, summary, worker } from "../test/fixtures";
+import { batch, entry, entryWith, rawLine, summary, worker, emptyLeaderDetail } from "../test/fixtures";
 import { boardColumnsEqual, createAppStore, selectBoardColumns, type AppStore } from "./appStore";
 import { ApiCallError } from "./transport";
 
@@ -15,6 +15,7 @@ function setup() {
       cursor: 12,
       summary: summary(request.params.id, { last_event_id: 9 }),
       tasks: [],
+      ...emptyLeaderDetail,
       workers: [worker("w1", request.params.id, { last_event_id: 9 })],
     }))
     .on("get_worker_log", { entries: [entry(3, "w1", 1), entry(4, "w1", 2)], last_seq: 2, more: false });
@@ -194,6 +195,7 @@ describe("focus", () => {
       cursor: 12,
       summary: summary(request.params.id),
       tasks: [],
+      ...emptyLeaderDetail,
       workers: [],
     }));
     store.selectView({ kind: "orchestration", id: "o1" });
@@ -254,6 +256,7 @@ describe("actions", () => {
       cursor: 40,
       summary: summary("o7", { goal: request.params.goal, last_event_id: 40 }),
       tasks: [],
+      ...emptyLeaderDetail,
       workers: [worker("w7", "o7", { state: "queued", last_event_id: 40 })],
     }));
     transport.on("cancel_worker", worker("w7", "o7", { state: "cancelled", last_event_id: 45 }));
@@ -397,6 +400,7 @@ describe("board selectors and reloads", () => {
       cursor: 12,
       summary: summary(request.params.id),
       tasks: [],
+      ...emptyLeaderDetail,
       workers: [
         worker("w3", "o1", { position: 2, state: "failed" }),
         worker("w1", "o1", { position: 0, state: "running" }),

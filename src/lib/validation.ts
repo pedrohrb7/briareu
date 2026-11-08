@@ -15,6 +15,12 @@ export const DEFAULT_LIMITS: Limits = {
   tasks_max: 50,
   allowed_commands_max: 50,
   allowed_command_max: 200,
+  message_max: 20_000,
+  feedback_max: 20_000,
+  answer_max: 20_000,
+  key_max: 40,
+  model_max: 200,
+  rationale_max: 10_000,
 };
 
 // Same as Rust's char::is_control: Cc (C0, DEL, C1).

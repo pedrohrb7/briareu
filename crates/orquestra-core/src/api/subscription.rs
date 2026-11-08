@@ -12,8 +12,15 @@
 //! 4. on `Lagged`, catches up again from the cursor it last sent.
 //!
 //! Summaries are recomputed from the database for every orchestration that has a changed row
-//! or a changed worker, because an orchestration's totals and counts change when only a worker
-//! does, while the orchestration row (and the store's `CommittedBatch`) does not say so.
+//! or a changed worker, plan version, question or review summary, because an orchestration's
+//! totals, counts and `needs_user` change when only one of those does, while the orchestration
+//! row (and the store's `CommittedBatch`) does not say so.
+//!
+//! The detail rows of the leader tables (subtasks, plans, questions, checks, review summaries,
+//! messages) are sent only for the orchestrations in the entry scope, like entries. Their views
+//! are made of several rows (a subtask follows its workers, the plan versions and its
+//! dependencies), so for every orchestration with a change in any of those tables the views
+//! are rebuilt and the ones with a `last_event_id` above the cursor are sent.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,13 +32,14 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::types::{
-    EntryScope, LogBatch, OrchestrationSummary, StreamMessage, SubscribeRequest, SubscriptionId,
+    CheckView, EntryScope, LeaderMessageView, LogBatch, OrchestrationSummary, PlanVersionView,
+    QuestionView, ReviewSummaryView, StreamMessage, SubscribeRequest, SubscriptionId, SubtaskView,
     WorkerView,
 };
-use super::views::{Reader, entry_view, summary_of};
+use super::views::{Reader, Rows, entry_view, summary_of};
 use crate::id::OrchestrationId;
 use crate::log::LogEntry;
-use crate::store::rows::WorkerRow;
+use crate::store::rows::{OrchestrationMode, WorkerRow};
 use crate::store::{CommittedBatch, open_reader, read};
 
 /// Most entries in one `Batch` message.
@@ -86,6 +94,100 @@ fn in_scope(scope: EntryScope, entry: &LogEntry) -> bool {
     }
 }
 
+/// Whether the detail rows of an orchestration are in the scope of a subscription.
+fn detail_in_scope(scope: EntryScope, id: OrchestrationId) -> bool {
+    match scope {
+        EntryScope::All => true,
+        EntryScope::Orchestration { id: wanted } => wanted == id,
+        EntryScope::None | EntryScope::Worker { .. } => false,
+    }
+}
+
+/// The detail rows of a batch.
+#[derive(Default)]
+struct Detail {
+    subtasks: Vec<SubtaskView>,
+    plans: Vec<PlanVersionView>,
+    questions: Vec<QuestionView>,
+    checks: Vec<CheckView>,
+    summaries: Vec<ReviewSummaryView>,
+    leader_messages: Vec<LeaderMessageView>,
+}
+
+impl Detail {
+    fn is_empty(&self) -> bool {
+        self.subtasks.is_empty()
+            && self.plans.is_empty()
+            && self.questions.is_empty()
+            && self.checks.is_empty()
+            && self.summaries.is_empty()
+            && self.leader_messages.is_empty()
+    }
+
+    /// The detail rows with a `last_event_id` above `after` of the leader orchestrations in
+    /// `touched` that are in `scope`.
+    fn read(
+        conn: &Connection,
+        scope: EntryScope,
+        touched: &[OrchestrationId],
+        after: u64,
+    ) -> rusqlite::Result<Self> {
+        let mut detail = Self::default();
+        for id in touched.iter().filter(|id| detail_in_scope(scope, **id)) {
+            let Some(row) = read::orchestration(conn, *id)? else {
+                continue;
+            };
+            if row.mode != OrchestrationMode::Leader {
+                continue;
+            }
+            let rows = Rows::load(conn, &row, true)?;
+            detail.subtasks.extend(
+                rows.subtask_views()
+                    .into_iter()
+                    .filter(|view| view.last_event_id > after),
+            );
+            detail.plans.extend(
+                rows.plans
+                    .iter()
+                    .filter(|plan| plan.last_event_id > after)
+                    .map(|plan| rows.plan_view(plan, false)),
+            );
+            detail.questions.extend(
+                rows.questions
+                    .iter()
+                    .filter(|question| question.last_event_id > after)
+                    .map(|question| rows.question_view(question)),
+            );
+            detail.checks.extend(
+                rows.checks
+                    .iter()
+                    .filter(|check| check.last_event_id > after)
+                    .map(|check| rows.check_view(check)),
+            );
+            detail.summaries.extend(
+                rows.summaries
+                    .iter()
+                    .filter(|summary| summary.last_event_id > after)
+                    .map(Rows::summary_view),
+            );
+            detail.leader_messages.extend(
+                rows.inbox
+                    .iter()
+                    .filter(|row| row.last_event_id > after)
+                    .filter_map(Rows::message_view),
+            );
+        }
+        Ok(detail)
+    }
+}
+
+/// Appends `id` unless it is there already.
+fn add_unique(ids: &mut Vec<OrchestrationId>, id: OrchestrationId) {
+    if !ids.contains(&id) {
+        ids.push(id);
+    }
+}
+
 /// Starts the feed task of a validated request.
 pub(super) fn start(
     id: SubscriptionId,
@@ -119,6 +221,27 @@ async fn send(
     tokio::select! {
         () = cancel.cancelled() => false,
         sent = out.send(message) => sent.is_ok(),
+    }
+}
+
+fn batch_of(
+    cursor: u64,
+    entries: Vec<super::types::LogEntryView>,
+    workers: Vec<WorkerView>,
+    orchestrations: Vec<OrchestrationSummary>,
+    detail: Detail,
+) -> LogBatch {
+    LogBatch {
+        cursor,
+        entries,
+        workers,
+        orchestrations,
+        subtasks: detail.subtasks,
+        plans: detail.plans,
+        questions: detail.questions,
+        checks: detail.checks,
+        summaries: detail.summaries,
+        leader_messages: detail.leader_messages,
     }
 }
 
@@ -207,7 +330,7 @@ impl Feed {
         let from = self.cursor;
         let scope = self.scope;
         let filter = filter_of(scope);
-        let Some((end, first, workers, orchestrations)) = self
+        let Some((end, first, workers, orchestrations, detail)) = self
             .blocking(move |conn| {
                 let tx = conn.unchecked_transaction()?;
                 let end = read::max_event_id(&tx)?;
@@ -222,11 +345,47 @@ impl Feed {
                     .iter()
                     .map(|row| summary_of(&tx, row))
                     .collect::<rusqlite::Result<Vec<_>>>()?;
+                // Every orchestration with a changed row in any table of its detail.
+                let mut touched = Vec::new();
+                let ids = read::tasks_changed_after(&tx, from)?
+                    .into_iter()
+                    .map(|row| row.orchestration_id)
+                    .chain(worker_rows.iter().map(|row| row.orchestration_id))
+                    .chain(
+                        read::plan_versions_changed_after(&tx, from)?
+                            .into_iter()
+                            .map(|row| row.orchestration_id),
+                    )
+                    .chain(
+                        read::questions_changed_after(&tx, from)?
+                            .into_iter()
+                            .map(|row| row.orchestration_id),
+                    )
+                    .chain(
+                        read::inbox_changed_after(&tx, from)?
+                            .into_iter()
+                            .map(|row| row.orchestration_id),
+                    )
+                    .chain(
+                        read::checks_changed_after(&tx, from)?
+                            .into_iter()
+                            .map(|row| row.orchestration_id),
+                    )
+                    .chain(
+                        read::summaries_changed_after(&tx, from)?
+                            .into_iter()
+                            .map(|row| row.orchestration_id),
+                    );
+                for id in ids {
+                    add_unique(&mut touched, id);
+                }
+                let detail = Detail::read(&tx, scope, &touched, from)?;
                 Ok((
                     end,
                     first.into_iter().map(|e| entry_view(e, false)).collect(),
                     workers,
                     orchestrations,
+                    detail,
                 ))
             })
             .await
@@ -237,6 +396,7 @@ impl Feed {
         let mut page: Vec<_> = first;
         let mut workers = workers;
         let mut orchestrations = orchestrations;
+        let mut detail = detail;
         loop {
             let last_page = page.len() < PAGE as usize;
             let last_id = page
@@ -248,13 +408,18 @@ impl Feed {
             } else {
                 last_id.unwrap_or(end)
             };
-            if !page.is_empty() || !workers.is_empty() || !orchestrations.is_empty() {
-                let batch = LogBatch {
+            if !page.is_empty()
+                || !workers.is_empty()
+                || !orchestrations.is_empty()
+                || !detail.is_empty()
+            {
+                let batch = batch_of(
                     cursor,
-                    entries: std::mem::take(&mut page),
-                    workers: std::mem::take(&mut workers),
-                    orchestrations: std::mem::take(&mut orchestrations),
-                };
+                    std::mem::take(&mut page),
+                    std::mem::take(&mut workers),
+                    std::mem::take(&mut orchestrations),
+                    std::mem::take(&mut detail),
+                );
                 if !send(&self.out, &self.cancel, StreamMessage::Batch(batch)).await {
                     return false;
                 }
@@ -307,46 +472,98 @@ impl Feed {
             .filter(|worker| worker.last_event_id > cursor)
             .cloned()
             .collect();
+        // The summary of an orchestration changes with its own row, its workers, plan
+        // versions, questions and review summaries.
         let mut touched: Vec<OrchestrationId> = Vec::new();
         let ids = batch
             .orchestrations
             .iter()
             .filter(|row| row.last_event_id > cursor)
             .map(|row| row.id)
-            .chain(workers.iter().map(|worker| worker.orchestration_id));
+            .chain(workers.iter().map(|worker| worker.orchestration_id))
+            .chain(
+                batch
+                    .plans
+                    .iter()
+                    .filter(|row| row.last_event_id > cursor)
+                    .map(|row| row.orchestration_id),
+            )
+            .chain(
+                batch
+                    .questions
+                    .iter()
+                    .filter(|row| row.last_event_id > cursor)
+                    .map(|row| row.orchestration_id),
+            )
+            .chain(
+                batch
+                    .summaries
+                    .iter()
+                    .filter(|row| row.last_event_id > cursor)
+                    .map(|row| row.orchestration_id),
+            );
         for id in ids {
-            if !touched.contains(&id) {
-                touched.push(id);
-            }
+            add_unique(&mut touched, id);
+        }
+        // The detail rows also follow tasks, inbox rows and checks.
+        let mut detail_touched = touched.clone();
+        let detail_ids = batch
+            .tasks
+            .iter()
+            .filter(|row| row.last_event_id > cursor)
+            .map(|row| row.orchestration_id)
+            .chain(
+                batch
+                    .inbox
+                    .iter()
+                    .filter(|row| row.last_event_id > cursor)
+                    .map(|row| row.orchestration_id),
+            )
+            .chain(
+                batch
+                    .checks
+                    .iter()
+                    .filter(|row| row.last_event_id > cursor)
+                    .map(|row| row.orchestration_id),
+            );
+        for id in detail_ids {
+            add_unique(&mut detail_touched, id);
         }
         self.cursor = batch.cursor;
-        if entries.is_empty() && workers.is_empty() && touched.is_empty() {
+        if entries.is_empty() && workers.is_empty() && detail_touched.is_empty() {
             return true;
         }
 
-        let Some((worker_views, orchestrations)) = self
-            .blocking(
-                move |conn| -> rusqlite::Result<(Vec<WorkerView>, Vec<OrchestrationSummary>)> {
-                    let views = Reader::default().worker_views(conn, &workers)?;
-                    let mut summaries = Vec::with_capacity(touched.len());
-                    for id in touched {
-                        if let Some(row) = read::orchestration(conn, id)? {
-                            summaries.push(summary_of(conn, &row)?);
+        let Some((worker_views, orchestrations, detail)) =
+            self
+                .blocking(
+                    move |conn| -> rusqlite::Result<(
+                        Vec<WorkerView>,
+                        Vec<OrchestrationSummary>,
+                        Detail,
+                    )> {
+                        let views = Reader::default().worker_views(conn, &workers)?;
+                        let mut summaries = Vec::with_capacity(touched.len());
+                        for id in touched {
+                            if let Some(row) = read::orchestration(conn, id)? {
+                                summaries.push(summary_of(conn, &row)?);
+                            }
                         }
-                    }
-                    Ok((views, summaries))
-                },
-            )
-            .await
+                        let detail = Detail::read(conn, scope, &detail_touched, cursor)?;
+                        Ok((views, summaries, detail))
+                    },
+                )
+                .await
         else {
             return false;
         };
-        let message = StreamMessage::Batch(LogBatch {
-            cursor: batch.cursor,
-            entries: entries.into_iter().map(|e| entry_view(e, false)).collect(),
-            workers: worker_views,
+        let message = StreamMessage::Batch(batch_of(
+            batch.cursor,
+            entries.into_iter().map(|e| entry_view(e, false)).collect(),
+            worker_views,
             orchestrations,
-        });
+            detail,
+        ));
         send(&self.out, &self.cancel, message).await
     }
 }

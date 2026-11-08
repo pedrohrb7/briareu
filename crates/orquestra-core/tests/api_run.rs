@@ -93,7 +93,7 @@ async fn two_workers_run_to_success_through_the_api() {
     assert_eq!(detail.summary.totals.usage.output, usage_sum);
     assert_eq!(detail.summary.worker_counts.succeeded, 2);
     let write_worker = detail.workers.iter().find(|w| w.title == "write").unwrap();
-    assert_eq!(write_worker.position, 0);
+    assert_eq!(write_worker.position, Some(0));
     assert!(
         detail
             .workers
@@ -101,7 +101,7 @@ async fn two_workers_run_to_success_through_the_api() {
             .find(|w| w.title == "shell")
             .unwrap()
             .position
-            == 1
+            == Some(1)
     );
     assert!(write_worker.last_step.is_some());
 

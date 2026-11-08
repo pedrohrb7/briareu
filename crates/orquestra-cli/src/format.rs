@@ -96,6 +96,7 @@ pub fn counts(counts: &WorkerCounts) -> String {
         ("queued", counts.queued),
         ("starting", counts.starting),
         ("running", counts.running),
+        ("waiting", counts.waiting),
         ("succeeded", counts.succeeded),
         ("failed", counts.failed),
         ("cancelled", counts.cancelled),

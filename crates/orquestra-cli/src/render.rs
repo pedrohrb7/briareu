@@ -11,8 +11,10 @@ fn tasks_by_id(detail: &OrchestrationDetail) -> HashMap<TaskId, &TaskView> {
 }
 
 fn slug<'a>(tasks: &'a HashMap<TaskId, &TaskView>, worker: &WorkerView) -> &'a str {
-    tasks
-        .get(&worker.task_id)
+    worker
+        .task_id
+        .as_ref()
+        .and_then(|id| tasks.get(id))
         .map_or("?", |task| task.slug.as_str())
 }
 

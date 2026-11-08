@@ -5,14 +5,6 @@
 //! of the set's last entry as `last_event_id`, whatever the kind of row: that is what lets a
 //! client catching up from a cursor find the rows that changed.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 3: the conductor (step 9) is the first to build change sets"
-    )
-)]
-
 use rusqlite::{named_params, params};
 
 use super::{Ack, BatchState, WriteError, Writer, json};

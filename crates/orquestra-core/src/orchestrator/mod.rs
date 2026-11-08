@@ -55,13 +55,16 @@ use tracing::Instrument;
 use ts_rs::TS;
 
 pub(crate) use self::dispatch::repo_present_blocking;
-#[allow(
-    unused_imports,
-    reason = "phase 2a step 12: the API wraps the conductor commands"
-)]
-pub(crate) use self::leader::{
-    CreatedLeaderOrchestration, LeaderError, NewLeaderOrchestration, UserCommand,
+pub use self::leader::plan::{
+    DiffChange, DiffSubtask, PlanDiff, PlanField, PlanInput, PlanSubtaskInput,
 };
+pub(crate) use self::leader::plan::{PlanBody, diff as plan_diff, held_refs};
+pub(crate) use self::leader::prompts::CheckCommandResult;
+pub(crate) use self::leader::review::MergeResult;
+pub use self::leader::review::{
+    CleanupError, CleanupReport, MergeBlocker, SummaryBody, SummarySubtask,
+};
+pub(crate) use self::leader::{LeaderError, NewLeaderOrchestration};
 pub(crate) use self::recovery::RecoveryReport;
 use self::registry::{OrchestrationEntry, Registry, WorkerSlot};
 use crate::adapter::AgentAdapter;
@@ -108,6 +111,18 @@ pub struct Limits {
     pub tasks_max: usize,
     pub allowed_commands_max: usize,
     pub allowed_command_max: usize,
+    /// The longest message to the leader, in characters.
+    pub message_max: usize,
+    /// The longest feedback (plan rejection, requested changes), in characters.
+    pub feedback_max: usize,
+    /// The longest answer to a question, in characters.
+    pub answer_max: usize,
+    /// The longest subtask key of a plan.
+    pub key_max: usize,
+    /// The longest model name.
+    pub model_max: usize,
+    /// The longest rationale of a plan.
+    pub rationale_max: usize,
 }
 
 impl Default for Limits {
@@ -124,6 +139,12 @@ impl Default for Limits {
             tasks_max: 50,
             allowed_commands_max: 50,
             allowed_command_max: 200,
+            message_max: crate::mcp::tools::TEXT_MAX,
+            feedback_max: crate::mcp::tools::TEXT_MAX,
+            answer_max: crate::mcp::tools::TEXT_MAX,
+            key_max: leader::plan::KEY_MAX,
+            model_max: leader::plan::MODEL_MAX,
+            rationale_max: leader::plan::RATIONALE_MAX,
         }
     }
 }
@@ -579,15 +600,21 @@ impl Orchestrator {
         }
         // If recovery fails, `inner` drops here and the store with it, releasing the lock.
         inner.recovery = recovery::recover(&inner).await?;
-        Ok(Self {
-            inner: Arc::new(inner),
-        })
+        let inner = Arc::new(inner);
+        // A crash during the clean-up of an approved result leaves it unfinished (rule 35).
+        inner.resume_cleanups().await;
+        Ok(Self { inner })
     }
 
     /// What startup recovery did.
     #[cfg(test)]
     pub(crate) fn recovery(&self) -> &RecoveryReport {
         &self.inner.recovery
+    }
+
+    /// The agent CLIs the core can launch, with whether each can lead an orchestration.
+    pub(crate) fn agents(&self) -> Vec<(&'static str, bool)> {
+        vec![(PROVIDER, self.inner.adapter.supports_leader())]
     }
 
     /// The limits input is validated against.

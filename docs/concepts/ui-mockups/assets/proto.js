@@ -6,8 +6,8 @@
   var isIndex = body.getAttribute("data-page") === "index";
   var K_THEME = "orquestra-proto-theme", K_FIT = "orquestra-proto-fit", K_HOT = "orquestra-proto-hotspots";
 
-  function read(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
-  function write(k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* storage can be blocked */ } }
+  function read(k) { try { return window.localStorage.getItem(k); } catch { return null; } }
+  function write(k, v) { try { window.localStorage.setItem(k, v); } catch { /* storage can be blocked */ } }
   function query(name) {
     var m = new RegExp("[?&]" + name + "=([^&#]*)").exec(window.location.search);
     return m ? decodeURIComponent(m[1]) : null;

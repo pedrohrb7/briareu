@@ -28,19 +28,30 @@ pub use self::error::{ApiError, ApiErrorCode, ApiErrorDetails};
 pub use self::subscription::Subscription;
 pub use self::types::*;
 use crate::git::Git;
-pub use crate::id::{OrchestrationId, TaskId, WorkerId};
+pub use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
 pub use crate::log::{
-    ChangedFile, ChangedFileStatus, EntryBody, LastStep, RunnerRecord, WorkerHint,
+    ChangedFile, ChangedFileStatus, EntryBody, LastStep, OrchestratorRecord, RunnerRecord,
+    WorkerHint,
 };
-pub use crate::orchestrator::{ConcurrencyLimits, FieldError, Limits, NewOrchestration, NewTask};
-use crate::orchestrator::{Orchestrator, OrchestratorConfig, OrchestratorError};
+pub use crate::orchestrator::{
+    CleanupError, CleanupReport, ConcurrencyLimits, DiffChange, DiffSubtask, FieldError, Limits,
+    MergeBlocker, NewOrchestration, NewTask, PlanDiff, PlanField, PlanInput, PlanSubtaskInput,
+    SummaryBody, SummarySubtask,
+};
+use crate::orchestrator::{
+    NewLeaderOrchestration as CoreNewLeaderOrchestration, Orchestrator, OrchestratorConfig,
+    OrchestratorError,
+};
 pub use crate::state::{
     CancelledBy, InterruptReason, StateReason, WorkerFailureReason, WorkerRole, WorkerState,
 };
 pub use crate::store::OpenError;
 use crate::store::StoreConfig;
 use crate::store::read;
-pub use crate::store::rows::{PermissionMode as OrchestrationPermissionMode, WorkerFailure};
+pub use crate::store::rows::{
+    CheckState, OrchestrationMode, Party, PermissionMode as OrchestrationPermissionMode,
+    PlanStatus, QuestionState, SummaryState, WorkerFailure,
+};
 
 /// Most entries or lines one page returns.
 const PAGE_LIMIT_MAX: u32 = 1000;
@@ -157,6 +168,23 @@ impl Orquestra {
             .await
             .map_err(ApiError::internal)?;
         let git_version = self.git.version().await.ok();
+        let last_leader = self
+            .orchestrator
+            .read(read::newest_leader)
+            .await
+            .map_err(error::from_orchestrator)?
+            .map(|(provider, model)| LeaderChoice { provider, model });
+        let leaders = self
+            .orchestrator
+            .agents()
+            .into_iter()
+            .map(|(provider, supports_tools)| LeaderOption {
+                provider: provider.to_owned(),
+                label: leader_label(provider),
+                installed: claude_found,
+                supports_tools,
+            })
+            .collect();
         Ok(AppInfo {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             host: HostInfo {
@@ -170,6 +198,8 @@ impl Orquestra {
                 git_version,
                 claude_found,
             },
+            leaders,
+            last_leader,
         })
     }
 
@@ -372,6 +402,286 @@ impl Orquestra {
             .map_err(error::from_orchestrator)
     }
 
+    // ---- leader orchestrations (phase 2a, spec 7) ---------------------------------------------
+
+    /// Validates, records and starts an orchestration with a leader. The leader is `starting`
+    /// in the answer; it has no subtasks until a plan is approved.
+    ///
+    /// Errors: `invalid_input`, the repository errors, `dirty_tree_unconfirmed`,
+    /// `leader_unavailable` (the provider cannot lead or is not installed).
+    pub async fn create_leader_orchestration(
+        &self,
+        input: NewLeaderOrchestration,
+    ) -> Result<OrchestrationDetail, ApiError> {
+        let limits = self.orchestrator.limits();
+        let provider = input.leader.provider.trim().to_owned();
+        if provider.is_empty() {
+            return Err(ApiError::invalid_field(
+                "leader.provider",
+                "must not be empty",
+            ));
+        }
+        let leader_model = match input.leader.model.as_deref() {
+            Some(model) => Some(check_text("leader.model", model, limits.model_max)?),
+            None => None,
+        };
+        let created = self
+            .orchestrator
+            .create_leader_orchestration(CoreNewLeaderOrchestration {
+                goal: input.goal,
+                repo_path: input.repo_path,
+                leader_provider: Some(provider),
+                leader_model,
+                model: input.model,
+                concurrency: input.concurrency,
+                allowed_commands: input.allowed_commands,
+                bypass_permissions: input.bypass_permissions,
+                confirm_dirty: input.confirm_dirty,
+            })
+            .await
+            .map_err(error::from_orchestrator)?;
+        // Read right after the creation was acknowledged, before the leader could start.
+        let cursor = created
+            .orchestration
+            .last_event_id
+            .max(created.leader.last_event_id);
+        self.runtime
+            .spawn_blocking(move || {
+                views::detail_from_rows(cursor, &created.orchestration, &[], &[created.leader])
+            })
+            .await
+            .map_err(ApiError::internal)
+    }
+
+    /// A plan version with its briefs in full. `not_found` for an unknown orchestration or
+    /// version.
+    pub async fn get_plan_version(
+        &self,
+        orchestration_id: OrchestrationId,
+        version: u32,
+    ) -> Result<PlanVersionView, ApiError> {
+        self.orchestrator
+            .read(move |conn| views::plan_version(conn, orchestration_id, version))
+            .await
+            .map_err(error::from_orchestrator)?
+            .ok_or_else(|| {
+                ApiError::not_found(format!(
+                    "orchestration {orchestration_id} has no plan version {version}"
+                ))
+            })
+    }
+
+    /// Approves a pending plan version (rules 11, 12), with the user's own plan when `edited`
+    /// is given: the edit becomes a new version approved in the same step.
+    ///
+    /// Errors: `not_found`, `conflict` (the version is not pending), `invalid_input` (the
+    /// edited plan breaks the plan rules; one field error per problem).
+    pub async fn approve_plan(
+        &self,
+        orchestration_id: OrchestrationId,
+        version: u32,
+        edited: Option<PlanInput>,
+    ) -> Result<OrchestrationDetail, ApiError> {
+        self.orchestrator
+            .approve_plan(orchestration_id, version, edited)
+            .await
+            .map_err(error::from_orchestrator)?;
+        self.get_orchestration(orchestration_id).await
+    }
+
+    /// Rejects a pending plan version with feedback for the leader (rule 12).
+    ///
+    /// Errors: `not_found`, `conflict`, `invalid_input` (empty or too long feedback).
+    pub async fn reject_plan(
+        &self,
+        orchestration_id: OrchestrationId,
+        version: u32,
+        feedback: String,
+    ) -> Result<OrchestrationDetail, ApiError> {
+        let feedback = check_text(
+            "feedback",
+            &feedback,
+            self.orchestrator.limits().feedback_max,
+        )?;
+        self.orchestrator
+            .reject_plan(orchestration_id, version, feedback)
+            .await
+            .map_err(error::from_orchestrator)?;
+        self.get_orchestration(orchestration_id).await
+    }
+
+    /// Answers a question addressed to the user (rule 28).
+    ///
+    /// Errors: `not_found`, `conflict` (closed, answered, or addressed to the leader),
+    /// `invalid_input`.
+    pub async fn answer_question(
+        &self,
+        question_id: QuestionId,
+        answer: String,
+    ) -> Result<QuestionView, ApiError> {
+        let answer = check_text("answer", &answer, self.orchestrator.limits().answer_max)?;
+        let question = self
+            .orchestrator
+            .read(move |conn| read::question(conn, question_id))
+            .await
+            .map_err(error::from_orchestrator)?
+            .ok_or_else(|| ApiError::not_found(format!("question {question_id} not found")))?;
+        self.orchestrator
+            .answer_question(question.orchestration_id, question.reference, answer)
+            .await
+            .map_err(error::from_orchestrator)?;
+        self.orchestrator
+            .read(move |conn| views::question(conn, question_id))
+            .await
+            .map_err(error::from_orchestrator)?
+            .ok_or_else(|| ApiError::not_found(format!("question {question_id} not found")))
+    }
+
+    /// Sends the leader a free-text message (rule 28a). It waits while the leader is stopped.
+    ///
+    /// Errors: `not_found`, `conflict` (completed, cancelled, or a manual orchestration),
+    /// `invalid_input`.
+    pub async fn send_leader_message(
+        &self,
+        orchestration_id: OrchestrationId,
+        text: String,
+    ) -> Result<LeaderMessageView, ApiError> {
+        let text = check_text("text", &text, self.orchestrator.limits().message_max)?;
+        let id = self
+            .orchestrator
+            .send_leader_message(orchestration_id, text)
+            .await
+            .map_err(error::from_orchestrator)?;
+        self.orchestrator
+            .read(move |conn| views::leader_message(conn, id))
+            .await
+            .map_err(error::from_orchestrator)?
+            .ok_or_else(|| ApiError::internal(format!("message {id} was not stored")))
+    }
+
+    /// Approves the leader's summary (rules 33, 35): the orchestration is completed and its
+    /// worktrees and worker branches are cleaned up in the background; the orchestration
+    /// branch stays.
+    ///
+    /// Errors: `not_found`, `conflict` (not waiting for a review, or the summary is stale).
+    pub async fn approve_result(
+        &self,
+        orchestration_id: OrchestrationId,
+        summary_id: SummaryId,
+    ) -> Result<OrchestrationDetail, ApiError> {
+        self.orchestrator
+            .approve_result(orchestration_id, summary_id)
+            .await
+            .map_err(error::from_orchestrator)?;
+        self.get_orchestration(orchestration_id).await
+    }
+
+    /// Asks the leader for changes after its summary (rules 33, 34).
+    ///
+    /// Errors: `not_found`, `conflict`, `invalid_input` (empty or too long feedback).
+    pub async fn request_changes(
+        &self,
+        orchestration_id: OrchestrationId,
+        summary_id: SummaryId,
+        feedback: String,
+    ) -> Result<OrchestrationDetail, ApiError> {
+        let feedback = check_text(
+            "feedback",
+            &feedback,
+            self.orchestrator.limits().feedback_max,
+        )?;
+        self.orchestrator
+            .request_changes(orchestration_id, summary_id, feedback)
+            .await
+            .map_err(error::from_orchestrator)?;
+        self.get_orchestration(orchestration_id).await
+    }
+
+    /// Whether the orchestration branch can be merged into the user's branch now (rule 39).
+    /// A blocker is a normal answer, not an error.
+    pub async fn get_merge_status(
+        &self,
+        orchestration_id: OrchestrationId,
+    ) -> Result<MergeStatus, ApiError> {
+        let status = self
+            .orchestrator
+            .merge_status(orchestration_id)
+            .await
+            .map_err(error::from_orchestrator)?;
+        Ok(MergeStatus {
+            target_branch: status.base_ref,
+            orchestration_branch: status.orchestration_branch,
+            available: status.blocker.is_none(),
+            blocker: status.blocker,
+            merged_at: status.merged_at,
+            merge_commit: status.merge_commit,
+        })
+    }
+
+    /// Merges the orchestration branch into the user's branch (rule 39), re-checking every
+    /// blocker under the repository lock. A blocker or a conflict changes nothing and is
+    /// reported in the outcome.
+    pub async fn merge_into_base(
+        &self,
+        orchestration_id: OrchestrationId,
+    ) -> Result<MergeOutcome, ApiError> {
+        use crate::orchestrator::{LeaderError, MergeResult};
+        match self.orchestrator.merge_into_base(orchestration_id).await {
+            Ok(MergeResult::Merged { commit }) => Ok(MergeOutcome {
+                merged: true,
+                commit: Some(commit),
+                blocker: None,
+                conflicts: None,
+            }),
+            Ok(MergeResult::Conflicts { files }) => Ok(MergeOutcome {
+                merged: false,
+                commit: None,
+                blocker: None,
+                conflicts: Some(files),
+            }),
+            Err(OrchestratorError::Leader(LeaderError::MergeBlocked(blocker))) => {
+                Ok(MergeOutcome {
+                    merged: false,
+                    commit: None,
+                    blocker: Some(blocker),
+                    conflicts: None,
+                })
+            }
+            Err(other) => Err(error::from_orchestrator(other)),
+        }
+    }
+
+    /// Starts a failed or interrupted leader again with its session (rules 37, 38).
+    ///
+    /// Errors: `not_found`, `conflict` (the leader is not stopped, or the orchestration is
+    /// over), `repo_not_found`, `orchestration_branch_missing`, `orchestration_branch_changed`.
+    pub async fn restart_leader(
+        &self,
+        orchestration_id: OrchestrationId,
+    ) -> Result<OrchestrationDetail, ApiError> {
+        self.orchestrator
+            .restart_leader(orchestration_id)
+            .await
+            .map_err(error::from_orchestrator)?;
+        self.get_orchestration(orchestration_id).await
+    }
+
+    /// Cancels a leader orchestration (rule 36): the leader and every worker stop; branches and
+    /// worktrees stay.
+    ///
+    /// Errors: `not_found`, `conflict` (already completed or cancelled, or a manual
+    /// orchestration).
+    pub async fn cancel_orchestration(
+        &self,
+        orchestration_id: OrchestrationId,
+    ) -> Result<OrchestrationDetail, ApiError> {
+        self.orchestrator
+            .cancel_orchestration(orchestration_id)
+            .await
+            .map_err(error::from_orchestrator)?;
+        self.get_orchestration(orchestration_id).await
+    }
+
     /// Follows the log from a cursor (spec 5.3): everything after `request.from` first, then
     /// `CaughtUp`, then live batches, without gaps or duplicates.
     ///
@@ -426,6 +736,29 @@ impl Orquestra {
             &self.runtime,
             self.closing.clone(),
         ))
+    }
+}
+
+/// A text the user typed: trimmed, not empty and at most `max` characters.
+fn check_text(field: &str, text: &str, max: usize) -> Result<String, ApiError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(ApiError::invalid_field(field, "must not be empty"));
+    }
+    if text.chars().count() > max {
+        return Err(ApiError::invalid_field(
+            field,
+            format!("must be at most {max} characters"),
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+/// The name the UI shows for an agent provider.
+fn leader_label(provider: &str) -> String {
+    match provider {
+        "claude_code" => "Claude Code".to_owned(),
+        other => other.to_owned(),
     }
 }
 

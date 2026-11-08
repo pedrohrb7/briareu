@@ -136,7 +136,7 @@ export function formatRelative(ms: number, now: number): string {
   return days <= 30 ? `${String(days)} d ago` : formatAbsolute(ms);
 }
 
-const COUNT_ORDER = ["running", "starting", "queued", "succeeded", "failed", "cancelled", "interrupted"] as const;
+const COUNT_ORDER = ["running", "waiting", "starting", "queued", "succeeded", "failed", "cancelled", "interrupted"] as const;
 
 /** The states that have workers with their counts, most active first. The words are the caller's. */
 export function workerCountParts(counts: WorkerCounts): { state: (typeof COUNT_ORDER)[number]; count: number }[] {

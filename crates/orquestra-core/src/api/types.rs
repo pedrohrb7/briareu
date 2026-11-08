@@ -11,11 +11,14 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::event::TokenUsage;
-use crate::id::{OrchestrationId, TaskId, WorkerId};
+use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
 use crate::log::{ChangedFile, EntryBody, LastStep, WorkerHint};
-use crate::orchestrator::Limits;
-use crate::state::WorkerState;
-use crate::store::rows::{PermissionMode, WorkerFailure};
+use crate::orchestrator::{CleanupReport, Limits, MergeBlocker, PlanDiff, PlanInput, SummaryBody};
+use crate::state::{CancelledBy, WorkerRole, WorkerState};
+use crate::store::rows::{
+    CheckState, OrchestrationMode, Party, PermissionMode, PlanStatus, QuestionState, SummaryState,
+    WorkerFailure,
+};
 
 // ---- app info and preflight -------------------------------------------------------------------
 
@@ -28,6 +31,59 @@ pub struct AppInfo {
     pub host: HostInfo,
     pub limits: Limits,
     pub tools: ToolStatus,
+    /// The agent CLIs that can lead an orchestration, installed or not.
+    pub leaders: Vec<LeaderOption>,
+    /// The leader of the newest leader orchestration, to prefill the form (rule 3); `None`
+    /// before the first one.
+    pub last_leader: Option<LeaderChoice>,
+}
+
+/// One agent CLI the user may pick as leader.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LeaderOption {
+    pub provider: String,
+    /// For people.
+    pub label: String,
+    /// The program was found on the host.
+    pub installed: bool,
+    /// The adapter can attach the MCP tools a leader needs.
+    pub supports_tools: bool,
+}
+
+/// A leader provider and model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LeaderChoice {
+    pub provider: String,
+    /// The CLI's default when absent.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
+}
+
+/// Everything the user enters to start an orchestration with a leader (rule 2). Fields with a
+/// default may be left out of the JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewLeaderOrchestration {
+    pub goal: String,
+    pub repo_path: String,
+    pub leader: LeaderChoice,
+    /// 1 to 8; the limits' default (4) when absent.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub concurrency: Option<u8>,
+    /// The workers' model; the CLI's default when absent.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub allowed_commands: Vec<String>,
+    #[serde(default)]
+    pub bypass_permissions: bool,
+    #[serde(default)]
+    pub confirm_dirty: bool,
 }
 
 /// The machine the core runs on. All paths are on that machine.
@@ -88,6 +144,8 @@ pub struct WorkerCounts {
     pub queued: u32,
     pub starting: u32,
     pub running: u32,
+    /// Blocked in a question to the leader.
+    pub waiting: u32,
     pub succeeded: u32,
     pub failed: u32,
     pub cancelled: u32,
@@ -95,13 +153,14 @@ pub struct WorkerCounts {
 }
 
 impl WorkerCounts {
+    /// Counts one subtask worker; the leader is not counted (spec 7). `idle` and `dormant` are
+    /// leader states and never reach here from a worker, but count sensibly if they did.
     pub(crate) fn add(&mut self, state: WorkerState) {
         let slot = match state {
             WorkerState::Queued => &mut self.queued,
             WorkerState::Starting => &mut self.starting,
-            // The leader states have no counter of their own until the leader API (step 11): a
-            // blocked worker and an idle leader count as running, a dormant leader as stopped.
-            WorkerState::Running | WorkerState::Waiting | WorkerState::Idle => &mut self.running,
+            WorkerState::Running | WorkerState::Idle => &mut self.running,
+            WorkerState::Waiting => &mut self.waiting,
             WorkerState::Dormant => &mut self.interrupted,
             WorkerState::Succeeded => &mut self.succeeded,
             WorkerState::Failed => &mut self.failed,
@@ -156,9 +215,92 @@ pub struct OrchestrationSummary {
     pub model: Option<String>,
     pub created_at: u64,
     pub finished_at: Option<u64>,
+    /// The subtask workers by state. The leader is not counted.
     pub worker_counts: WorkerCounts,
+    /// Usage and cost of every process of the orchestration, the leader included.
     pub totals: Totals,
     pub last_event_id: u64,
+    pub mode: OrchestrationMode,
+    /// Where a leader orchestration is; `None` in manual mode.
+    pub stage: Option<OrchestrationStage>,
+    /// `None` in manual mode.
+    pub leader: Option<LeaderBrief>,
+    /// What waits for the user. Empty in manual mode and once the orchestration ended.
+    pub needs_user: NeedsUser,
+    /// The branch the leader's work accumulates on; `None` in manual mode.
+    pub orchestration_branch: Option<String>,
+    /// Set once the orchestration branch was merged into the user's branch (rule 39).
+    pub merge: Option<MergeRecord>,
+    /// What the clean-up after the approval did; `None` until it ended (rule 35).
+    pub cleanup: Option<CleanupReport>,
+}
+
+/// Where a leader orchestration is, derived in this order of precedence: a terminal phase, the
+/// leader `interrupted`, the leader `failed`, a pending plan, the phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum OrchestrationStage {
+    Planning,
+    AwaitingApproval,
+    Running,
+    Reviewing,
+    AwaitingReview,
+    Completed,
+    Cancelled,
+    /// The leader failed; the user can restart it.
+    LeaderStopped,
+    /// The app closed or crashed while the leader worked; the user can resume it.
+    Interrupted,
+}
+
+/// The leader's row as the header shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LeaderBrief {
+    pub worker_id: WorkerId,
+    pub provider: String,
+    /// From the session when known, else the requested one.
+    pub model: Option<String>,
+    pub state: WorkerState,
+    pub usage: TokenUsage,
+    pub usage_final: bool,
+    pub cost_usd: Option<f64>,
+    pub cost_final: bool,
+}
+
+/// What the leader needs from the user to go on. It changes exactly when a new item needs the
+/// user (a plan, a question, a summary, a stopped leader), so a client can notify on a change.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NeedsUser {
+    /// The plan version waiting for approval.
+    pub plan_version: Option<u32>,
+    /// The refs of the open questions addressed to the user, oldest first.
+    pub questions: Vec<String>,
+    /// The summary waiting for a decision.
+    pub review: Option<SummaryId>,
+    /// The leader process is gone and the user can bring it back.
+    pub leader_action: Option<LeaderAction>,
+}
+
+/// How the user brings a stopped leader back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum LeaderAction {
+    /// The leader failed (rule 37).
+    Restart,
+    /// The app closed or crashed while the leader worked (rule 38).
+    Resume,
+}
+
+/// When and where the orchestration branch was merged into the user's branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MergeRecord {
+    pub commit: String,
+    pub at: u64,
 }
 
 /// The orchestrations, newest first, with the cursor they were read at.
@@ -196,8 +338,12 @@ pub struct ExitView {
 pub struct WorkerView {
     pub id: WorkerId,
     pub orchestration_id: OrchestrationId,
-    pub task_id: TaskId,
-    pub position: u32,
+    pub role: WorkerRole,
+    /// `None` for the leader.
+    pub task_id: Option<TaskId>,
+    /// The position of the subtask; `None` for the leader.
+    pub position: Option<u32>,
+    /// The subtask's title; `Leader` for the leader.
     pub title: String,
     pub provider: String,
     /// From the session when known, else the requested one.
@@ -226,6 +372,33 @@ pub struct WorkerView {
     /// The orchestration runs with `bypassPermissions` (rule 9).
     pub bypass_permissions: bool,
     pub last_event_id: u64,
+    /// The attempt number of the subtask (1 for the first run); for the leader, how many times
+    /// it was launched.
+    pub attempt: u32,
+    /// The commit the worktree was created from.
+    pub base_commit: Option<String>,
+    /// Who cancelled the worker and why.
+    pub cancellation: Option<Cancellation>,
+    /// The question the worker is blocked in.
+    pub waiting: Option<Waiting>,
+    /// The commit Orquestra made from changes the worker left uncommitted (rule 17).
+    pub leftover_commit: Option<String>,
+}
+
+/// Who cancelled a worker, and the reason the leader gave (rule 22).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Cancellation {
+    pub by: CancelledBy,
+    pub message: Option<String>,
+}
+
+/// The question a worker waits on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Waiting {
+    pub question_id: QuestionId,
+    pub since: u64,
 }
 
 /// An orchestration with its tasks and workers, read at `cursor`.
@@ -234,8 +407,279 @@ pub struct WorkerView {
 pub struct OrchestrationDetail {
     pub cursor: u64,
     pub summary: OrchestrationSummary,
+    /// The hand-written subtasks of a manual orchestration; empty in leader mode, where
+    /// `subtasks` holds them.
     pub tasks: Vec<TaskView>,
+    /// Every worker, the leader's row included (`role`).
     pub workers: Vec<WorkerView>,
+    /// The subtasks of a leader orchestration, removed ones included (`status`).
+    pub subtasks: Vec<SubtaskView>,
+    /// Every plan version, oldest first.
+    pub plans: Vec<PlanVersionView>,
+    pub questions: Vec<QuestionView>,
+    pub checks: Vec<CheckView>,
+    pub summaries: Vec<ReviewSummaryView>,
+    /// The messages the user sent the leader, oldest first.
+    pub leader_messages: Vec<LeaderMessageView>,
+}
+
+// ---- leader orchestration rows ----------------------------------------------------------------
+
+/// Where a subtask stands. `planned` waits for its dependencies, `ready` can start, `active` has
+/// a worker running (or queued or waiting), `accepted` is merged into the orchestration branch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SubtaskStatus {
+    Planned,
+    Ready,
+    Active,
+    Succeeded,
+    Accepted,
+    Conflict,
+    Failed,
+    Cancelled,
+    Interrupted,
+    /// A replan took it out of the plan.
+    Removed,
+}
+
+/// A subtask named by id and ref.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SubtaskLink {
+    pub id: TaskId,
+    #[serde(rename = "ref")]
+    pub reference: String,
+}
+
+/// The attempt that was merged into the orchestration branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AcceptedView {
+    pub worker_id: WorkerId,
+    pub at: u64,
+    /// The merge commit; `None` when the attempt changed nothing.
+    pub commit: Option<String>,
+}
+
+/// The last refused acceptance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConflictView {
+    pub worker_id: WorkerId,
+    pub files: Vec<String>,
+}
+
+/// A subtask of a leader orchestration. It follows its workers: it is sent again whenever one
+/// of them (or the plan) changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SubtaskView {
+    pub id: TaskId,
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub position: u32,
+    pub title: String,
+    pub slug: String,
+    /// Cut at 16 KiB in lists and streams; `get_plan_version` has it in full.
+    pub brief: String,
+    pub brief_truncated: bool,
+    pub provider: String,
+    pub model: Option<String>,
+    pub depends_on: Vec<SubtaskLink>,
+    pub status: SubtaskStatus,
+    /// The dependencies that are not accepted yet, by ref.
+    pub blocked_by: Vec<String>,
+    /// The pending plan version that changes, removes or reruns this subtask: it does not start
+    /// and its result is not accepted until the user decides (rule 25).
+    pub held_by_version: Option<u32>,
+    pub latest_worker_id: Option<WorkerId>,
+    /// How many workers ran for the subtask.
+    pub attempts: u32,
+    pub accepted: Option<AcceptedView>,
+    pub conflict: Option<ConflictView>,
+    pub last_event_id: u64,
+}
+
+/// One subtask of a plan version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PlanSubtaskView {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub title: String,
+    pub brief: String,
+    pub brief_truncated: bool,
+    pub provider: String,
+    pub model: Option<String>,
+    /// Refs.
+    pub depends_on: Vec<String>,
+    /// The version asks to run the subtask again.
+    pub rerun: bool,
+}
+
+/// A plan version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PlanVersionView {
+    pub orchestration_id: OrchestrationId,
+    pub version: u32,
+    pub author: Party,
+    /// The approved version this one changes; `None` for the first plan.
+    pub based_on: Option<u32>,
+    /// The proposal a user edit started from.
+    pub edits_version: Option<u32>,
+    pub rationale: String,
+    pub status: PlanStatus,
+    pub feedback: Option<String>,
+    pub created_at: u64,
+    pub decided_at: Option<u64>,
+    pub subtasks: Vec<PlanSubtaskView>,
+    /// Against `based_on`; `None` for the first plan.
+    pub diff: Option<PlanDiff>,
+    pub last_event_id: u64,
+}
+
+/// Who asked a question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QuestionAsker {
+    pub worker_id: WorkerId,
+    pub role: WorkerRole,
+    /// The ref of the worker's subtask; `None` for the leader.
+    pub subtask_ref: Option<String>,
+    pub subtask_title: Option<String>,
+}
+
+/// A question to the user or to the leader (rule 28).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct QuestionView {
+    pub id: QuestionId,
+    pub orchestration_id: OrchestrationId,
+    /// `q4`.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub asked_by: QuestionAsker,
+    pub addressed_to: Party,
+    /// The worker question this one forwards to the user.
+    pub forwards_question_id: Option<QuestionId>,
+    pub question: String,
+    /// Why it is asked.
+    pub context: Option<String>,
+    /// The answer the leader proposes.
+    pub suggestion: Option<String>,
+    pub state: QuestionState,
+    pub answer: Option<String>,
+    pub answered_by: Option<Party>,
+    /// `worker_ended`, `removed_by_replan`, `orchestration_ended` or `call_cancelled`.
+    pub close_reason: Option<String>,
+    pub created_at: u64,
+    pub answered_at: Option<u64>,
+    pub last_event_id: u64,
+}
+
+/// A message the user sent the leader (rule 28a).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct LeaderMessageView {
+    pub id: InboxId,
+    pub orchestration_id: OrchestrationId,
+    /// The order the leader receives its messages in.
+    pub seq: u32,
+    pub text: String,
+    pub created_at: u64,
+    /// Written to the leader's input; `None` while the leader is stopped.
+    pub delivered_at: Option<u64>,
+    /// The leader finished a turn after receiving it.
+    pub settled_at: Option<u64>,
+    pub last_event_id: u64,
+}
+
+/// How one check command ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CheckCommandView {
+    pub command: String,
+    pub exit_code: Option<i32>,
+    pub signal: Option<i32>,
+    pub duration_ms: u64,
+    pub timed_out: bool,
+    /// The last 4 KiB of the output.
+    pub output: String,
+    /// `output` is shorter than what the command printed.
+    pub output_truncated: bool,
+    /// The `seq` of the leader's log entry with the full output (`get_log_entry`).
+    pub output_seq: Option<u64>,
+}
+
+/// A run of check commands (rule 31).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CheckView {
+    pub id: CheckId,
+    pub orchestration_id: OrchestrationId,
+    /// `c2`.
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub commands: Vec<String>,
+    pub state: CheckState,
+    /// One per command that ended.
+    pub results: Vec<CheckCommandView>,
+    pub requested_at: u64,
+    pub ended_at: Option<u64>,
+    pub last_event_id: u64,
+}
+
+/// The leader's summary of a finished orchestration, waiting for the user (rule 32).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReviewSummaryView {
+    pub id: SummaryId,
+    pub orchestration_id: OrchestrationId,
+    /// 1, 2, ... (rule 34).
+    pub round: u32,
+    pub plan_version: u32,
+    pub body: SummaryBody,
+    /// The orchestration branch against the base commit.
+    pub changed_files: Vec<ChangedFile>,
+    /// The tip the summary describes.
+    pub branch_commit: String,
+    pub state: SummaryState,
+    pub feedback: Option<String>,
+    pub created_at: u64,
+    pub decided_at: Option<u64>,
+    pub last_event_id: u64,
+}
+
+/// Whether the orchestration branch can be merged into the user's branch (rule 39).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MergeStatus {
+    /// The branch the orchestration started on; `None` for a detached start.
+    pub target_branch: Option<String>,
+    pub orchestration_branch: String,
+    /// The merge can be done now.
+    pub available: bool,
+    /// Why not (in the order of the spec); `None` when `available`.
+    pub blocker: Option<MergeBlocker>,
+    pub merged_at: Option<u64>,
+    pub merge_commit: Option<String>,
+}
+
+/// What `merge_into_base` did. Exactly one of `merged`, `blocker` and `conflicts` applies;
+/// nothing changed unless `merged`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MergeOutcome {
+    pub merged: bool,
+    /// The merge commit.
+    pub commit: Option<String>,
+    /// Re-checked under the repository lock: the merge was not possible.
+    pub blocker: Option<MergeBlocker>,
+    /// The files that conflict; the merge was aborted.
+    pub conflicts: Option<Vec<String>>,
 }
 
 // ---- log and raw lines ------------------------------------------------------------------------
@@ -357,10 +801,79 @@ pub struct CancelWorkerParams {
     pub worker_id: WorkerId,
 }
 
+/// Parameters of the methods that act on one orchestration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OrchestrationParams {
+    pub orchestration_id: OrchestrationId,
+}
+
+/// Parameters of `get_plan_version`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct GetPlanVersionParams {
+    pub orchestration_id: OrchestrationId,
+    pub version: u32,
+}
+
+/// Parameters of `approve_plan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApprovePlanParams {
+    pub orchestration_id: OrchestrationId,
+    pub version: u32,
+    /// The user's own version of the plan; it becomes a new version approved in the same step.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub edited: Option<PlanInput>,
+}
+
+/// Parameters of `reject_plan`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RejectPlanParams {
+    pub orchestration_id: OrchestrationId,
+    pub version: u32,
+    pub feedback: String,
+}
+
+/// Parameters of `answer_question`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AnswerQuestionParams {
+    pub question_id: QuestionId,
+    pub answer: String,
+}
+
+/// Parameters of `send_leader_message`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SendLeaderMessageParams {
+    pub orchestration_id: OrchestrationId,
+    pub text: String,
+}
+
+/// Parameters of `approve_result`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApproveResultParams {
+    pub orchestration_id: OrchestrationId,
+    pub summary_id: SummaryId,
+}
+
+/// Parameters of `request_changes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RequestChangesParams {
+    pub orchestration_id: OrchestrationId,
+    pub summary_id: SummaryId,
+    pub feedback: String,
+}
+
 // ---- subscription -----------------------------------------------------------------------------
 
-/// Which log entries a subscription wants. Summary changes (workers and orchestrations) are
-/// always sent whatever the scope.
+/// Which log entries and detail rows a subscription wants. Summary changes (workers and
+/// orchestrations) are always sent whatever the scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "scope", rename_all = "snake_case")]
@@ -389,6 +902,10 @@ pub struct SubscribeRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a stream message is built once and moved to the client; boxing the batch would change every client's match"
+)]
 pub enum StreamMessage {
     /// Entries in scope and the rows that changed. Applying batches in order, newer
     /// `last_event_id` wins per row, and dropping entries already seen, gives the state at
@@ -411,6 +928,16 @@ pub struct LogBatch {
     /// Summaries of the orchestrations that changed, including those whose only change is in
     /// one of their workers.
     pub orchestrations: Vec<OrchestrationSummary>,
+    // The detail rows of the leader tables. Like entries they are sent only for the
+    // orchestrations in the entry scope (`Orchestration` or `All`); summaries and workers are
+    // not scoped.
+    /// Subtasks whose row, worker or plan changed.
+    pub subtasks: Vec<SubtaskView>,
+    pub plans: Vec<PlanVersionView>,
+    pub questions: Vec<QuestionView>,
+    pub checks: Vec<CheckView>,
+    pub summaries: Vec<ReviewSummaryView>,
+    pub leader_messages: Vec<LeaderMessageView>,
 }
 
 /// Identifies one subscription for a transport that keeps several (the Tauri layer).

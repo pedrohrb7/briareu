@@ -12,6 +12,7 @@ import styles from "./OrchestrationRow.module.css";
 /** One whole string per state; the number is formatted by `formatNumber`. */
 const COUNT_TEXT = {
   running: (n: string) => `${n} running`,
+  waiting: (n: string) => `${n} waiting`,
   starting: (n: string) => `${n} starting`,
   queued: (n: string) => `${n} queued`,
   succeeded: (n: string) => `${n} succeeded`,

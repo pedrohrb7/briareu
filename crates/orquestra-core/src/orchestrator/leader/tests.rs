@@ -1112,7 +1112,9 @@ async fn restart_is_refused_when_the_orchestration_branch_was_changed() {
     let refused = h.orch().restart_leader(id).await;
     assert!(matches!(
         refused,
-        Err(OrchestratorError::Leader(LeaderError::CannotRestart(reason))) if reason.contains("changed")
+        Err(OrchestratorError::Leader(
+            LeaderError::OrchestrationBranchChanged(_)
+        ))
     ));
     assert_eq!(h.leader(id).state, WorkerState::Failed);
     h.finish().await;
@@ -1310,7 +1312,7 @@ async fn a_vanished_repository_stops_the_leader() {
     );
     assert!(matches!(
         h.orch().restart_leader(id).await,
-        Err(OrchestratorError::Leader(LeaderError::CannotRestart(_)))
+        Err(OrchestratorError::Leader(LeaderError::RepoMissing))
     ));
     h.finish().await;
 }

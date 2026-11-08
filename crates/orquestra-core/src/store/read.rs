@@ -2,14 +2,6 @@
 //! re-read rows after a commit, readers use them on a read-only one. Async wrappers come with
 //! the API.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 3: the conductor and the leader API (steps 9 and 11) are the first readers of the leader tables"
-    )
-)]
-
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
@@ -497,6 +489,25 @@ pub(crate) fn checks_changed_after(
     .collect()
 }
 
+/// The `seq` of the leader's log entry holding the full output of each check command, by
+/// `(check id, command index)`.
+pub(crate) fn check_output_seqs(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<std::collections::HashMap<(String, u32), u64>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT json_extract(payload, '$.check_id'), json_extract(payload, '$.index'), seq \
+         FROM events WHERE orchestration_id = ?1 AND kind = 'check_command_finished'",
+    )?;
+    let rows = statement.query_map([orchestration_id], |row| {
+        Ok((
+            (row.get::<_, String>(0)?, row.get::<_, u32>(1)?),
+            row.get::<_, u64>(2)?,
+        ))
+    })?;
+    rows.collect()
+}
+
 /// The review summaries of an orchestration, by round.
 pub(crate) fn summaries(
     conn: &Connection,
@@ -705,9 +716,36 @@ pub(crate) fn orchestrations_newest_first(
     .collect()
 }
 
+/// The leader of the newest leader orchestration: provider and model.
+pub(crate) fn newest_leader(
+    conn: &Connection,
+) -> rusqlite::Result<Option<(String, Option<String>)>> {
+    conn.prepare_cached(
+        "SELECT leader_provider, leader_model FROM orchestrations \
+         WHERE mode = 'leader' AND leader_provider IS NOT NULL \
+         ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    )?
+    .query_row([], |row| Ok((row.get(0)?, row.get(1)?)))
+    .optional()
+}
+
+/// The completed leader orchestrations whose clean-up never finished (a crash during it).
+pub(crate) fn orchestrations_awaiting_cleanup(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<OrchestrationRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {ORCHESTRATION_COLUMNS} FROM orchestrations \
+         WHERE mode = 'leader' AND phase = 'completed' AND cleanup IS NULL \
+         ORDER BY created_at, rowid"
+    ))?
+    .query_map([], orchestration_from_row)?
+    .collect()
+}
+
 /// The orchestrations whose summary changed after `after_id`: their own row changed, or one of
 /// their workers did (a summary aggregates its workers, so a worker change alone changes it,
-/// while the orchestration row's own `last_event_id` stays where it was).
+/// while the orchestration row's own `last_event_id` stays where it was), or a plan version,
+/// a question or a review summary did (the summary says what needs the user).
 pub(crate) fn orchestrations_changed_after(
     conn: &Connection,
     after_id: u64,
@@ -715,6 +753,9 @@ pub(crate) fn orchestrations_changed_after(
     conn.prepare_cached(&format!(
         "SELECT {ORCHESTRATION_COLUMNS} FROM orchestrations WHERE last_event_id > ?1 \
          OR id IN (SELECT orchestration_id FROM workers WHERE last_event_id > ?1) \
+         OR id IN (SELECT orchestration_id FROM plan_versions WHERE last_event_id > ?1) \
+         OR id IN (SELECT orchestration_id FROM questions WHERE last_event_id > ?1) \
+         OR id IN (SELECT orchestration_id FROM review_summaries WHERE last_event_id > ?1) \
          ORDER BY created_at, rowid"
     ))?
     .query_map([after_id], orchestration_from_row)?

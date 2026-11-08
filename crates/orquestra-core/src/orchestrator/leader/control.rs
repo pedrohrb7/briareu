@@ -16,7 +16,7 @@ const MESSAGE_MAX: usize = crate::mcp::tools::TEXT_MAX;
 
 impl Conductor {
     /// Rule 28a: queue the message; it is delivered now, or when the leader is back.
-    pub(super) async fn send_message(&mut self, text: String) -> Res<()> {
+    pub(super) async fn send_message(&mut self, text: String) -> Res<crate::id::InboxId> {
         self.model.ensure_open()?;
         let text = text.trim().to_owned();
         let problem = if text.is_empty() {
@@ -44,7 +44,7 @@ impl Conductor {
         let entry = self.leader_entry(OrchestratorRecord::MessageReceived { inbox_id, text });
         self.apply(vec![entry], changes).await?;
         self.after_change().await;
-        Ok(())
+        Ok(inbox_id)
     }
 
     /// Rule 36: the leader and every worker stop, the open questions and the pending plan are

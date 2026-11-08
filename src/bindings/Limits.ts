@@ -4,4 +4,28 @@ import type { ConcurrencyLimits } from "./ConcurrencyLimits";
 /**
  * The input limits of spec 5.2 and 5.4.
  */
-export type Limits = { concurrency: ConcurrencyLimits, title_max: number, brief_max: number, goal_max: number, tasks_max: number, allowed_commands_max: number, allowed_command_max: number, };
+export type Limits = { concurrency: ConcurrencyLimits, title_max: number, brief_max: number, goal_max: number, tasks_max: number, allowed_commands_max: number, allowed_command_max: number, 
+/**
+ * The longest message to the leader, in characters.
+ */
+message_max: number, 
+/**
+ * The longest feedback (plan rejection, requested changes), in characters.
+ */
+feedback_max: number, 
+/**
+ * The longest answer to a question, in characters.
+ */
+answer_max: number, 
+/**
+ * The longest subtask key of a plan.
+ */
+key_max: number, 
+/**
+ * The longest model name.
+ */
+model_max: number, 
+/**
+ * The longest rationale of a plan.
+ */
+rationale_max: number, };

@@ -3,7 +3,7 @@ import type { OrchestrationId } from "./OrchestrationId";
 import type { WorkerId } from "./WorkerId";
 
 /**
- * Which log entries a subscription wants. Summary changes (workers and orchestrations) are
- * always sent whatever the scope.
+ * Which log entries and detail rows a subscription wants. Summary changes (workers and
+ * orchestrations) are always sent whatever the scope.
  */
 export type EntryScope = { "scope": "none" } | { "scope": "orchestration", id: OrchestrationId, } | { "scope": "worker", id: WorkerId, } | { "scope": "all" };

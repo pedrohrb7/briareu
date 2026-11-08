@@ -3,4 +3,8 @@
 /**
  * How many workers are in each state.
  */
-export type WorkerCounts = { queued: number, starting: number, running: number, succeeded: number, failed: number, cancelled: number, interrupted: number, };
+export type WorkerCounts = { queued: number, starting: number, running: number, 
+/**
+ * Blocked in a question to the leader.
+ */
+waiting: number, succeeded: number, failed: number, cancelled: number, interrupted: number, };

@@ -90,10 +90,6 @@ pub(crate) fn unique_slugs_with_taken<S: AsRef<str>, T: AsRef<str>>(
 }
 
 /// The longest goal slug in an orchestration branch name.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "phase 2a step 4: used by orchestration_branch")
-)]
 const MAX_GOAL_SLUG_LEN: usize = 40;
 
 /// The orchestration branch: `orquestra/<goal slug, at most 40>-<short id>` (rule 14).
@@ -101,13 +97,6 @@ const MAX_GOAL_SLUG_LEN: usize = 40;
 /// The leaf ends in `-` and the 8 hex digits of the short id, so it is never itself a short id,
 /// which is the directory name of every worker branch (`orquestra/<short id>/...`): the two can
 /// never conflict as git refs, and no ref lives below the orchestration branch.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 4: the conductor (steps 9 and 10) is the first caller"
-    )
-)]
 pub(crate) fn orchestration_branch(goal: &str, orchestration: &OrchestrationId) -> String {
     let goal_slug = cut(&slugify(goal), MAX_GOAL_SLUG_LEN);
     format!("orquestra/{goal_slug}-{}", orchestration.short())
@@ -115,13 +104,6 @@ pub(crate) fn orchestration_branch(goal: &str, orchestration: &OrchestrationId) 
 
 /// The orchestration branch's worktree: `<data>/worktrees/<short id>/_orchestration`. `_` is
 /// not a slug character, so no worker worktree can take the name.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 4: the conductor (steps 9 and 10) is the first caller"
-    )
-)]
 pub(crate) fn orchestration_worktree(data_dir: &Path, orchestration: &OrchestrationId) -> PathBuf {
     data_dir
         .join("worktrees")

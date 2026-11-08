@@ -730,3 +730,112 @@ async fn a_changed_orchestration_branch_blocks_the_merge() {
     );
     h.finish().await;
 }
+
+// ---- the approval never blocks the clean-up ----------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_that_ignores_the_closed_stdin_is_stopped_after_the_grace_period() {
+    let mut h = Harness::new_with(|config| {
+        config.timing.kill_grace = Duration::from_millis(500);
+    })
+    .await;
+    // After its summary the fake leader sleeps for ever: it never notices that stdin closed.
+    let mut scenario = one_subtask_leader("model.txt", "m");
+    scenario["steps"]
+        .as_array_mut()
+        .expect("steps")
+        .push(json!("hang"));
+    let id = h.create(scenario).await;
+    approve_pending(&mut h, id).await;
+    wait_phase(&mut h, id, OrchestrationPhase::AwaitingReview).await;
+    let summary = summaries_of(&h.conn, id).remove(0).id;
+    let started = Instant::now();
+    h.orch()
+        .approve_result(id, summary)
+        .await
+        .expect("approved");
+    h.wait("the clean-up report", move |conn| {
+        orch_row(conn, id).cleanup.is_some()
+    })
+    .await;
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    let leader = h.leader(id);
+    assert!(
+        !leader.state.is_active(),
+        "the leader was stopped: {:?}",
+        leader.state
+    );
+    let row = h.orchestration(id);
+    assert_eq!(row.phase, Some(OrchestrationPhase::Completed));
+    let report: rv::CleanupReport =
+        serde_json::from_value(row.cleanup.expect("report")).expect("report");
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    h.finish().await;
+}
+
+// ---- a crash during the clean-up ---------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_resumes_a_cleanup_a_crash_interrupted() {
+    let mut h = Harness::new().await;
+    let id = completed(&mut h, "model.txt", "m").await;
+    h.wait_leader(id, WorkerState::Succeeded).await;
+    let row = h.orchestration(id);
+    let branch = row.orchestration_branch.clone().expect("branch");
+    let worktree = row.orchestration_worktree.clone().expect("worktree");
+    let workers: Vec<_> = read::workers_of(&h.conn, id)
+        .expect("workers")
+        .into_iter()
+        .filter(|w| w.role == WorkerRole::Worker)
+        .collect();
+    assert!(!std::path::Path::new(&worktree).exists());
+
+    // Simulate the crash: the report was never written, and the orchestration worktree and a
+    // worker branch are still there.
+    let data = h.data.path().to_path_buf();
+    if let Some(orch) = h.orch.take() {
+        orch.shutdown().await;
+    }
+    {
+        let db = rusqlite::Connection::open(data.join("orquestra.sqlite3")).expect("database");
+        db.execute(
+            "UPDATE orchestrations SET cleanup = NULL WHERE id = ?1",
+            [id],
+        )
+        .expect("clear the report");
+    }
+    h.repo
+        .git(&["worktree", "add", "--quiet", &worktree, &branch]);
+    let worker_branch = workers[0].branch.clone();
+    h.repo.git(&["branch", &worker_branch, &branch]);
+
+    h.reopen().await;
+    h.wait("the clean-up report", move |conn| {
+        orch_row(conn, id).cleanup.is_some()
+    })
+    .await;
+    let row = h.orchestration(id);
+    let report: rv::CleanupReport =
+        serde_json::from_value(row.cleanup.expect("report")).expect("report");
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.removed_worktrees, vec![worktree.clone()]);
+    assert_eq!(report.deleted_branches, vec![worker_branch.clone()]);
+    assert!(!std::path::Path::new(&worktree).exists());
+    let branches = h.git_branches();
+    assert!(!branches.contains(&worker_branch));
+    assert!(branches.contains(&branch));
+    assert!(
+        h.records(id)
+            .iter()
+            .filter(|r| matches!(r, OrchestratorRecord::CleanupFinished { .. }))
+            .count()
+            >= 2
+    );
+    // The conductor ended by itself.
+    let deadline = Instant::now() + WAIT;
+    while h.orch().inner.registry().sizes() != (0, 0, 0) {
+        assert!(Instant::now() < deadline, "the conductor did not end");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    h.finish().await;
+}

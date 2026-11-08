@@ -21,7 +21,18 @@ export const cleanRepository: RepoPreflight = {
 };
 
 export function detail(id: string, goal = "goal"): OrchestrationDetail {
-  return { cursor: 5, summary: summary(id, { goal }), tasks: [], workers: [] };
+  return {
+    cursor: 5,
+    summary: summary(id, { goal }),
+    tasks: [],
+    workers: [],
+    subtasks: [],
+    plans: [],
+    questions: [],
+    checks: [],
+    summaries: [],
+    leader_messages: [],
+  };
 }
 
 /** A transport that has loaded an empty list; tests add what they need with `on`. */

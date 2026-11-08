@@ -504,5 +504,5 @@ export { boardColumnsEqual };
 export function selectWorkersOf(state: AppState, id: OrchestrationId): WorkerView[] {
   return [...state.workers.values()]
     .filter((worker) => worker.orchestration_id === id)
-    .sort((a, b) => a.position - b.position);
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
 }

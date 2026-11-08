@@ -7,9 +7,12 @@ use ts_rs::TS;
 use super::Orquestra;
 use super::error::ApiError;
 use super::types::{
-    AppInfo, CancelWorkerParams, GetLogEntryParams, GetOrchestrationParams, GetRawLineParams,
-    GetRawLinesParams, GetWorkerLogParams, LogEntryView, LogPage, OrchestrationDetail,
-    OrchestrationList, PreflightRepositoryParams, RawLinePage, RawLineView, RepoPreflight,
+    AnswerQuestionParams, AppInfo, ApprovePlanParams, ApproveResultParams, CancelWorkerParams,
+    GetLogEntryParams, GetOrchestrationParams, GetPlanVersionParams, GetRawLineParams,
+    GetRawLinesParams, GetWorkerLogParams, LeaderMessageView, LogEntryView, LogPage, MergeOutcome,
+    MergeStatus, NewLeaderOrchestration, OrchestrationDetail, OrchestrationList,
+    OrchestrationParams, PlanVersionView, PreflightRepositoryParams, QuestionView, RawLinePage,
+    RawLineView, RejectPlanParams, RepoPreflight, RequestChangesParams, SendLeaderMessageParams,
     WorkerView,
 };
 use crate::orchestrator::NewOrchestration;
@@ -30,6 +33,18 @@ pub enum ApiRequest {
     GetRawLines(GetRawLinesParams),
     GetRawLine(GetRawLineParams),
     CancelWorker(CancelWorkerParams),
+    CreateLeaderOrchestration(NewLeaderOrchestration),
+    GetPlanVersion(GetPlanVersionParams),
+    ApprovePlan(ApprovePlanParams),
+    RejectPlan(RejectPlanParams),
+    AnswerQuestion(AnswerQuestionParams),
+    SendLeaderMessage(SendLeaderMessageParams),
+    ApproveResult(ApproveResultParams),
+    RequestChanges(RequestChangesParams),
+    GetMergeStatus(OrchestrationParams),
+    MergeIntoBase(OrchestrationParams),
+    RestartLeader(OrchestrationParams),
+    CancelOrchestration(OrchestrationParams),
 }
 
 /// The answer to an [`ApiRequest`], with the same method name: `{ "method": ..., "result": ... }`.
@@ -47,6 +62,18 @@ pub enum ApiResponse {
     GetRawLines(RawLinePage),
     GetRawLine(RawLineView),
     CancelWorker(WorkerView),
+    CreateLeaderOrchestration(OrchestrationDetail),
+    GetPlanVersion(PlanVersionView),
+    ApprovePlan(OrchestrationDetail),
+    RejectPlan(OrchestrationDetail),
+    AnswerQuestion(QuestionView),
+    SendLeaderMessage(LeaderMessageView),
+    ApproveResult(OrchestrationDetail),
+    RequestChanges(OrchestrationDetail),
+    GetMergeStatus(MergeStatus),
+    MergeIntoBase(MergeOutcome),
+    RestartLeader(OrchestrationDetail),
+    CancelOrchestration(OrchestrationDetail),
 }
 
 impl Orquestra {
@@ -83,6 +110,49 @@ impl Orquestra {
             ApiRequest::CancelWorker(params) => {
                 ApiResponse::CancelWorker(self.cancel_worker(params.worker_id).await?)
             }
+            ApiRequest::CreateLeaderOrchestration(input) => ApiResponse::CreateLeaderOrchestration(
+                self.create_leader_orchestration(input).await?,
+            ),
+            ApiRequest::GetPlanVersion(params) => ApiResponse::GetPlanVersion(
+                self.get_plan_version(params.orchestration_id, params.version)
+                    .await?,
+            ),
+            ApiRequest::ApprovePlan(params) => ApiResponse::ApprovePlan(
+                self.approve_plan(params.orchestration_id, params.version, params.edited)
+                    .await?,
+            ),
+            ApiRequest::RejectPlan(params) => ApiResponse::RejectPlan(
+                self.reject_plan(params.orchestration_id, params.version, params.feedback)
+                    .await?,
+            ),
+            ApiRequest::AnswerQuestion(params) => ApiResponse::AnswerQuestion(
+                self.answer_question(params.question_id, params.answer)
+                    .await?,
+            ),
+            ApiRequest::SendLeaderMessage(params) => ApiResponse::SendLeaderMessage(
+                self.send_leader_message(params.orchestration_id, params.text)
+                    .await?,
+            ),
+            ApiRequest::ApproveResult(params) => ApiResponse::ApproveResult(
+                self.approve_result(params.orchestration_id, params.summary_id)
+                    .await?,
+            ),
+            ApiRequest::RequestChanges(params) => ApiResponse::RequestChanges(
+                self.request_changes(params.orchestration_id, params.summary_id, params.feedback)
+                    .await?,
+            ),
+            ApiRequest::GetMergeStatus(params) => {
+                ApiResponse::GetMergeStatus(self.get_merge_status(params.orchestration_id).await?)
+            }
+            ApiRequest::MergeIntoBase(params) => {
+                ApiResponse::MergeIntoBase(self.merge_into_base(params.orchestration_id).await?)
+            }
+            ApiRequest::RestartLeader(params) => {
+                ApiResponse::RestartLeader(self.restart_leader(params.orchestration_id).await?)
+            }
+            ApiRequest::CancelOrchestration(params) => ApiResponse::CancelOrchestration(
+                self.cancel_orchestration(params.orchestration_id).await?,
+            ),
         })
     }
 }

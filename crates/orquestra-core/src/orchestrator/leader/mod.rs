@@ -68,12 +68,12 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
-pub(crate) use self::create::{CreatedLeaderOrchestration, NewLeaderOrchestration};
+pub(crate) use self::create::NewLeaderOrchestration;
 use self::plan::PlanInput;
 use self::session::Session;
 use super::registry::OrchestrationEntry;
 use super::{FieldError, Inner, Orchestrator, OrchestratorError, describe};
-use crate::id::{CheckId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
+use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
 use crate::log::{EntryBody, OrchestratorRecord};
 use crate::mcp::ToolCall;
 use crate::runner::{LeaderSignal, WorkerOutcome};
@@ -116,6 +116,15 @@ pub(crate) enum LeaderError {
     /// The leader cannot be restarted now (rule 37 and the edge cases of 5.6).
     #[error("the leader cannot be restarted: {0}")]
     CannotRestart(String),
+    /// The repository is gone, so the leader cannot be restarted (spec 5.6).
+    #[error("the repository is no longer available")]
+    RepoMissing,
+    /// The orchestration branch was deleted, so the leader cannot be restarted (spec 5.6).
+    #[error("the orchestration branch {0} no longer exists")]
+    OrchestrationBranchMissing(String),
+    /// The orchestration branch moved outside Orquestra, so the leader cannot be restarted.
+    #[error("the orchestration branch {0} was changed outside Orquestra")]
+    OrchestrationBranchChanged(String),
     /// The leader's CLI cannot be used (rule 3).
     #[error("the leader is unavailable: {0}")]
     Unavailable(String),
@@ -174,8 +183,9 @@ pub(crate) enum UserCommand {
 pub(crate) enum ConductorCommand {
     /// A validated MCP tool call of the leader (or a worker).
     Tool(ToolCall),
-    /// A decision of the user, answered when it was written.
-    User(UserCommand, oneshot::Sender<Res<()>>),
+    /// A decision of the user, answered when it was written. A message to the leader answers
+    /// with the id of its inbox row.
+    User(UserCommand, oneshot::Sender<Res<Option<InboxId>>>),
     /// The runner reports on the leader process of launch `run`.
     Signal { run: u32, signal: LeaderSignal },
     /// The leader process of launch `run` ended.
@@ -196,6 +206,9 @@ pub(crate) enum ConductorCommand {
     },
     /// The clean-up after the approval ended (rule 35).
     CleanupDone(review::CleanupReport),
+    /// The leader of launch `run` had the grace period to end after the approval closed its
+    /// stdin. If it still runs, it is stopped so the clean-up is never blocked.
+    ApprovalGrace { run: u32 },
 }
 
 /// The conductor's in-memory copy of its orchestration, re-read after every write.
@@ -344,6 +357,9 @@ pub(super) enum Start {
     LaunchLeader,
     /// Loaded lazily (after a restart): wait for a command.
     Idle,
+    /// Startup recovery: the orchestration was approved but a crash left its clean-up
+    /// unfinished (`cleanup` is still NULL), so the clean-up runs again.
+    Cleanup,
 }
 
 /// Removes the orchestration from the registry when its conductor ends, however it ends.
@@ -477,9 +493,16 @@ impl Conductor {
             inner: Arc::clone(&self.inner),
             id: self.id,
         };
-        if start == Start::LaunchLeader {
-            // A failure marks the leader failed inside; nothing more to do here.
-            let _ = self.launch(session::LaunchKind::Fresh).await;
+        match start {
+            Start::LaunchLeader => {
+                // A failure marks the leader failed inside; nothing more to do here.
+                let _ = self.launch(session::LaunchKind::Fresh).await;
+            }
+            Start::Cleanup => {
+                self.cleanup = review::CleanupState::Pending;
+                self.maybe_start_cleanup();
+            }
+            Start::Idle => {}
         }
         let halt = self.halt.clone();
         loop {
@@ -539,12 +562,13 @@ impl Conductor {
                 result,
             } => self.on_check_command(check_id, index, result).await,
             ConductorCommand::CleanupDone(report) => self.on_cleanup_done(report).await,
+            ConductorCommand::ApprovalGrace { run } => self.on_approval_grace(run),
         }
     }
 
-    async fn handle_user(&mut self, command: UserCommand) -> Res<()> {
+    async fn handle_user(&mut self, command: UserCommand) -> Res<Option<InboxId>> {
         self.refresh().await?;
-        match command {
+        let done = match command {
             UserCommand::ApprovePlan { version, edited } => {
                 self.approve_plan(version, edited).await
             }
@@ -554,7 +578,9 @@ impl Conductor {
             UserCommand::AnswerQuestion { question, answer } => {
                 self.answer_question(&question, answer).await
             }
-            UserCommand::SendMessage { text } => self.send_message(text).await,
+            UserCommand::SendMessage { text } => {
+                return self.send_message(text).await.map(Some);
+            }
             UserCommand::Cancel => self.cancel_orchestration().await,
             UserCommand::RestartLeader => self.restart_leader().await,
             UserCommand::CancelWorker { worker_id } => self.user_cancel_worker(worker_id).await,
@@ -563,7 +589,8 @@ impl Conductor {
                 summary_id,
                 feedback,
             } => self.request_changes(summary_id, feedback).await,
-        }
+        };
+        done.map(|()| None)
     }
 
     /// Re-reads the model from the database (committed state only).
@@ -684,9 +711,14 @@ impl Orchestrator {
     }
 
     /// Sends the leader a free-text message (rule 28a). It waits while the leader is stopped.
-    pub(crate) async fn send_leader_message(&self, id: OrchestrationId, text: String) -> Res<()> {
-        self.user_command(id, UserCommand::SendMessage { text })
-            .await
+    pub(crate) async fn send_leader_message(
+        &self,
+        id: OrchestrationId,
+        text: String,
+    ) -> Res<InboxId> {
+        self.user_command_reply(id, UserCommand::SendMessage { text })
+            .await?
+            .ok_or_else(|| OrchestratorError::Task("the message has no inbox row".to_owned()))
     }
 
     /// Cancels the orchestration (rule 36): the leader and every worker stop, branches and
@@ -707,6 +739,15 @@ impl Orchestrator {
         id: OrchestrationId,
         command: UserCommand,
     ) -> Res<()> {
+        self.user_command_reply(id, command).await.map(drop)
+    }
+
+    /// [`Orchestrator::user_command`] with the id of the inbox row the command created, if any.
+    async fn user_command_reply(
+        &self,
+        id: OrchestrationId,
+        command: UserCommand,
+    ) -> Res<Option<InboxId>> {
         let inner = &self.inner;
         inner.ensure_running()?;
         // A conductor that ends between the lookup and the send is replaced once.
@@ -720,7 +761,14 @@ impl Orchestrator {
             {
                 continue;
             }
-            return answer.await.map_err(|_| OrchestratorError::ShutDown)?;
+            // A conductor that ended with the command still in its mailbox drops the reply:
+            // the command was never handled, so the next conductor (or the refusal of a
+            // finished orchestration) answers it.
+            match answer.await {
+                Ok(result) => return result,
+                Err(_) if inner.is_shutting_down() => return Err(OrchestratorError::ShutDown),
+                Err(_) => {}
+            }
         }
         Err(OrchestratorError::ShutDown)
     }

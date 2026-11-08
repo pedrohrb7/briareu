@@ -30,30 +30,34 @@ pub(crate) const RATIONALE_MAX: usize = 10_000;
 pub(crate) const DEFAULT_PROVIDER: &str = "claude_code";
 
 /// One subtask as the leader (`propose_plan`) or the user (an edited plan) writes it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct PlanSubtaskInput {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct PlanSubtaskInput {
     /// An existing ref to keep or change that subtask, or any other unique string for a new one.
-    pub(crate) key: String,
-    pub(crate) title: String,
-    pub(crate) brief: String,
+    pub key: String,
+    pub title: String,
+    pub brief: String,
     /// The default provider when absent or blank.
     #[serde(default)]
-    pub(crate) provider: Option<String>,
+    #[ts(optional = nullable)]
+    pub provider: Option<String>,
     /// The CLI's default model when absent or blank.
     #[serde(default)]
-    pub(crate) model: Option<String>,
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
     /// Keys of the subtasks that must be accepted first.
     #[serde(default)]
-    pub(crate) depends_on: Vec<String>,
+    pub depends_on: Vec<String>,
     /// Run the subtask again (rule 23). Only for an ended, unaccepted subtask of the current plan.
     #[serde(default)]
-    pub(crate) rerun: bool,
+    pub rerun: bool,
 }
 
 /// A whole plan as written: the full list of subtasks, in the order they should start.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct PlanInput {
-    pub(crate) subtasks: Vec<PlanSubtaskInput>,
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct PlanInput {
+    pub subtasks: Vec<PlanSubtaskInput>,
 }
 
 /// One subtask of a stored plan.
@@ -553,17 +557,19 @@ pub(crate) fn assign_refs(plan: &ValidPlan, used_refs: &[String]) -> AssignedPla
 }
 
 /// A subtask named in a diff.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct DiffSubtask {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct DiffSubtask {
     #[serde(rename = "ref")]
-    pub(crate) reference: String,
-    pub(crate) title: String,
+    pub reference: String,
+    pub title: String,
 }
 
 /// The fields of a subtask a replan can change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum PlanField {
+pub enum PlanField {
     Title,
     Brief,
     Provider,
@@ -587,23 +593,44 @@ impl PlanField {
 }
 
 /// A subtask of both plans that differs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct DiffChange {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct DiffChange {
     #[serde(rename = "ref")]
-    pub(crate) reference: String,
+    pub reference: String,
     /// The title in the new plan.
-    pub(crate) title: String,
-    pub(crate) fields: Vec<PlanField>,
+    pub title: String,
+    pub fields: Vec<PlanField>,
 }
 
 /// What a plan changes against the plan it is based on (rule 24). Computed on read, never stored.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct PlanDiff {
-    pub(crate) added: Vec<DiffSubtask>,
-    pub(crate) removed: Vec<DiffSubtask>,
-    pub(crate) changed: Vec<DiffChange>,
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct PlanDiff {
+    pub added: Vec<DiffSubtask>,
+    pub removed: Vec<DiffSubtask>,
+    pub changed: Vec<DiffChange>,
     /// Subtasks the new plan runs again.
-    pub(crate) rerun: Vec<DiffSubtask>,
+    pub rerun: Vec<DiffSubtask>,
+}
+
+/// The subtasks a pending plan touches (rule 25): removed, changed besides moving, or run
+/// again. They do not start and their results are not accepted until the user decides.
+pub(crate) fn held_refs(
+    current: &PlanBody,
+    proposed: &PlanBody,
+) -> std::collections::HashSet<String> {
+    let diff = diff(current, proposed);
+    let mut held: std::collections::HashSet<String> =
+        diff.removed.into_iter().map(|s| s.reference).collect();
+    held.extend(
+        diff.changed
+            .into_iter()
+            .filter(|change| change.fields.iter().any(|f| *f != PlanField::Position))
+            .map(|change| change.reference),
+    );
+    held.extend(diff.rerun.into_iter().map(|s| s.reference));
+    held
 }
 
 impl PlanDiff {

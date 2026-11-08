@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { batch, entry, rawLine, summary, worker } from "../test/fixtures";
+import { batch, entry, rawLine, summary, worker, emptyLeaderDetail } from "../test/fixtures";
 import {
   applyBatch,
   applyDetail,
@@ -38,6 +38,7 @@ describe("applyBatch rows", () => {
       cursor: w.last_event_id,
       summary: summary("o1", { last_event_id: w.last_event_id }),
       tasks: [],
+      ...emptyLeaderDetail,
       workers: [w],
     });
 

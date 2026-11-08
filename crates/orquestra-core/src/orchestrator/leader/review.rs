@@ -27,6 +27,7 @@ use crate::log::OrchestratorRecord;
 use crate::mcp::tools::SubmitSummaryArgs;
 use crate::orchestrator::dispatch::repo_present;
 use crate::orchestrator::{FieldError, Inner, Orchestrator, OrchestratorError};
+use crate::state::StopReason;
 use crate::store::rows::{
     CheckState, OrchestrationPatch, OrchestrationPhase, OrchestrationRow, SummaryPatch, SummaryRow,
     SummaryState, WorkerRow,
@@ -45,43 +46,48 @@ const DIRTY_PATHS_LISTED: usize = 20;
 // ---------------------------------------------------------------------------------------------
 
 /// What one subtask did, in the leader's words.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SummarySubtask {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct SummarySubtask {
     #[serde(rename = "ref")]
-    pub(crate) reference: String,
-    pub(crate) title: String,
-    pub(crate) summary: String,
+    pub reference: String,
+    pub title: String,
+    pub summary: String,
 }
 
 /// The body of a review summary (rule 32), stored as JSON in `review_summaries.body`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SummaryBody {
-    pub(crate) subtasks: Vec<SummarySubtask>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct SummaryBody {
+    pub subtasks: Vec<SummarySubtask>,
     /// Refs of the checks that back the summary.
-    pub(crate) checks: Vec<String>,
-    pub(crate) known_issues: String,
-    pub(crate) recommendation: String,
+    pub checks: Vec<String>,
+    pub known_issues: String,
+    pub recommendation: String,
 }
 
 /// One thing the clean-up could not do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CleanupError {
-    pub(crate) target: String,
-    pub(crate) message: String,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct CleanupError {
+    pub target: String,
+    pub message: String,
 }
 
 /// What the clean-up after an approval did (rule 35), stored in `orchestrations.cleanup`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CleanupReport {
-    pub(crate) removed_worktrees: Vec<String>,
-    pub(crate) deleted_branches: Vec<String>,
-    pub(crate) errors: Vec<CleanupError>,
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct CleanupReport {
+    pub removed_worktrees: Vec<String>,
+    pub deleted_branches: Vec<String>,
+    pub errors: Vec<CleanupError>,
 }
 
 /// Why the merge into the user's branch is not available (spec 6.6, in this order).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error, ts_rs::TS)]
+#[ts(export)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum MergeBlocker {
+pub enum MergeBlocker {
     #[error("the orchestration is not completed")]
     NotCompleted,
     #[error("the orchestration started from a detached HEAD, so there is no branch to merge into")]
@@ -377,10 +383,36 @@ impl Conductor {
         // Dropping the sender closes the leader's stdin: it ends `succeeded` (rule 35).
         if let Some(session) = &mut self.session {
             session.input = None;
+            // A leader that ignores the closed stdin must not block the clean-up for ever.
+            let run = session.run;
+            let grace = self.inner.config.timing.kill_grace;
+            let mailbox = self.mailbox.clone();
+            self.inner.runtime.spawn(async move {
+                tokio::time::sleep(grace).await;
+                // The conductor may be gone already: then nothing is left to stop.
+                let _ = mailbox.send(ConductorCommand::ApprovalGrace { run }).await;
+            });
         }
         self.cleanup = CleanupState::Pending;
         self.maybe_start_cleanup();
         Ok(())
+    }
+
+    /// The grace period after the approval ran out: a leader that has not ended is stopped the
+    /// usual way (graceful, then forced). It ends `cancelled`; the phase stays `completed`.
+    pub(super) fn on_approval_grace(&mut self, run: u32) {
+        let running = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.run == run);
+        if !running || self.cleanup != CleanupState::Pending {
+            return;
+        }
+        tracing::warn!(
+            orchestration_id = %self.id,
+            "the leader did not end after its stdin was closed; stopping it"
+        );
+        self.stop_leader(StopReason::Cancel);
     }
 
     /// Rule 33, 34: the user wants changes; the leader proposes a replan.
@@ -583,6 +615,34 @@ async fn remove_worktree(
 // ---------------------------------------------------------------------------------------------
 
 impl Inner {
+    /// Startup recovery (spec 5.6, rule 35): an approved orchestration whose clean-up never
+    /// finished (`cleanup` is still NULL after a crash) gets a conductor that runs it again
+    /// and writes the same report. Best effort: a failure is logged.
+    pub(in crate::orchestrator) async fn resume_cleanups(self: &Arc<Self>) {
+        let ids = match self
+            .read(crate::store::read::orchestrations_awaiting_cleanup)
+            .await
+        {
+            Ok(rows) => rows.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+            Err(error) => {
+                tracing::warn!(%error, "could not look for unfinished clean-ups");
+                return;
+            }
+        };
+        for id in ids {
+            let resumed = match Model::load(self, id).await {
+                Ok(model) => super::spawn_conductor(self, model, super::Start::Cleanup).map(drop),
+                Err(error) => Err(error),
+            };
+            match resumed {
+                Ok(()) => tracing::info!(orchestration_id = %id, "resuming an unfinished clean-up"),
+                Err(error) => {
+                    tracing::warn!(orchestration_id = %id, %error, "could not resume a clean-up");
+                }
+            }
+        }
+    }
+
     /// Writes a change set for an orchestration that has no conductor.
     async fn apply_direct(
         &self,

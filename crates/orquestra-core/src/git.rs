@@ -469,13 +469,6 @@ pub(crate) enum Hooks {
     Run,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 5: the runner (step 6) and the conductor (steps 9 to 11) are the first callers"
-    )
-)]
 impl Git {
     /// Create `branch` at `base` without checking it out: `git branch <branch> <base>`. git
     /// refuses an existing branch, and nothing is changed then.

@@ -7,7 +7,7 @@ import type { LogEntryView } from "../bindings/LogEntryView";
 import type { RawLineView } from "../bindings/RawLineView";
 import type { WorkerView } from "../bindings/WorkerView";
 import { FakeTransport } from "./fakeTransport";
-import { summary } from "./fixtures";
+import { summary, emptyLeaderDetail } from "./fixtures";
 import { readyTransport, renderWithStore } from "./render";
 
 interface Options {
@@ -24,6 +24,7 @@ export function serveWorker(worker: WorkerView, { entries = [], lines = [], rawP
       cursor: 5,
       summary: summary(worker.orchestration_id),
       tasks: [],
+      ...emptyLeaderDetail,
       workers: [worker],
     })
     .on("get_worker_log", { entries, last_seq: entries.at(-1)?.seq ?? 0, more: false })

@@ -121,16 +121,7 @@ impl Conductor {
             return Ok(HashSet::new());
         };
         let proposed = super::plans::body_of(row)?;
-        let diff = super::plan::diff(&current, &proposed);
-        let mut held: HashSet<String> = diff.removed.into_iter().map(|s| s.reference).collect();
-        held.extend(
-            diff.changed
-                .into_iter()
-                .filter(|change| change.fields.iter().any(|f| *f != PlanField::Position))
-                .map(|change| change.reference),
-        );
-        held.extend(diff.rerun.into_iter().map(|s| s.reference));
-        Ok(held)
+        Ok(super::plan::held_refs(&current, &proposed))
     }
 
     /// The first ready subtask in plan order, when a slot is free (rules 6, 18, 25, 26).

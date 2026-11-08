@@ -55,6 +55,9 @@ const CODES: Record<ApiErrorCode, true> = {
   not_found: true,
   conflict: true,
   shutting_down: true,
+  leader_unavailable: true,
+  orchestration_branch_missing: true,
+  orchestration_branch_changed: true,
   internal: true,
 };
 

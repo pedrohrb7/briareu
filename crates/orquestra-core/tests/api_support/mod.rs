@@ -230,3 +230,160 @@ impl StreamChecker {
         self.entries.iter().map(|e| e.id).collect()
     }
 }
+
+// ---- leader orchestrations ---------------------------------------------------------------------
+
+use std::path::PathBuf;
+
+use orquestra_core::api::{LeaderChoice, NewLeaderOrchestration};
+
+/// A scripted step: an MCP tool call of the fake leader.
+pub fn call(tool: &str, arguments: Value) -> Value {
+    json!({"call": {"tool": tool, "arguments": arguments}})
+}
+
+pub fn end_turn() -> Value {
+    json!({"end_turn": {"cost_usd": 0.01}})
+}
+
+pub fn wait_for(text: &str) -> Value {
+    json!({"wait": {"contains": text}})
+}
+
+/// A leader that waits for its first message, then runs `steps`.
+pub fn leader_scenario(steps: Vec<Value>) -> Value {
+    let mut all = vec![json!({"wait": {"contains": ""}})];
+    all.extend(steps);
+    json!({"steps": all})
+}
+
+/// A leader with a session that can be resumed (needs [`state_wrapper`]).
+pub fn resumable_scenario(state_dir: &Path, steps: Vec<Value>, resume: Vec<Value>) -> Value {
+    let mut all = vec![json!({"wait": {"contains": ""}})];
+    all.extend(steps);
+    json!({
+        "session_id": "leader-session",
+        "state_dir": state_dir,
+        "steps": all,
+        "resume_steps": resume,
+    })
+}
+
+/// A subtask of a plan whose worker plays `scenario`.
+pub fn plan_subtask(key: &str, title: &str, scenario: &Value, depends_on: &[&str]) -> Value {
+    json!({
+        "key": key,
+        "title": title,
+        "brief": format!("Do {title}.\n```fake-agent-scenario\n{scenario}\n```"),
+        "depends_on": depends_on,
+    })
+}
+
+/// A worker that writes `file`, commits and ends.
+pub fn writes(file: &str, content: &str) -> Value {
+    json!({
+        "write_files": [{"path": file, "content": content}],
+        "commit": true,
+        "steps": [{"say": {"text": "done"}}, end_turn()],
+    })
+}
+
+/// The steps of a leader that proposes `subtasks`, waits for the approval and then runs
+/// `steps`.
+pub fn planning(subtasks: Value, steps: Vec<Value>) -> Value {
+    let mut all = vec![
+        call(
+            "propose_plan",
+            json!({"rationale": "Do it in order.", "subtasks": subtasks}),
+        ),
+        end_turn(),
+        wait_for("plan_approved"),
+        end_turn(),
+    ];
+    all.extend(steps);
+    leader_scenario(all)
+}
+
+/// A program that tells the fake agent where its stored sessions are (a resumed run has no
+/// scenario block to say so) and runs it.
+pub fn state_wrapper(data: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let state = data.join("fake-state");
+    std::fs::create_dir_all(&state).expect("state dir");
+    let path: PathBuf = data.join("fake-leader.sh");
+    let script = format!(
+        "#!/bin/sh\nFAKE_AGENT_STATE_DIR='{}' exec '{}' \"$@\"\n",
+        state.display(),
+        fake_agent().display()
+    );
+    std::fs::write(&path, script).expect("wrapper");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    path.to_string_lossy().into_owned()
+}
+
+impl Env {
+    /// The input of a leader orchestration whose leader plays `scenario`.
+    pub fn leader_input(&self, scenario: &Value) -> NewLeaderOrchestration {
+        NewLeaderOrchestration {
+            goal: format!("Build the thing.\n```fake-agent-scenario\n{scenario}\n```"),
+            repo_path: self.repo.path().display().to_string(),
+            leader: LeaderChoice {
+                provider: "claude_code".to_owned(),
+                model: None,
+            },
+            concurrency: Some(2),
+            model: None,
+            allowed_commands: Vec::new(),
+            bypass_permissions: false,
+            confirm_dirty: false,
+        }
+    }
+
+    pub async fn create_leader(&self, scenario: &Value) -> OrchestrationDetail {
+        self.core
+            .create_leader_orchestration(self.leader_input(scenario))
+            .await
+            .expect("the leader orchestration is created")
+    }
+
+    /// Commits a script that prints a lot, which `run_checks` can run when allowed.
+    pub fn add_big_script(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = self.repo.path().join("big.sh");
+        std::fs::write(&path, "#!/bin/sh\nseq 1 3000\n").expect("script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        self.repo.git(&["add", "big.sh"]);
+        self.repo.git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@localhost",
+            "commit",
+            "--quiet",
+            "--no-verify",
+            "-m",
+            "script",
+        ]);
+    }
+}
+
+/// Waits (on a subscription) until `ready` holds for the detail of `id`; returns it.
+pub async fn wait_detail(
+    core: &Orquestra,
+    id: OrchestrationId,
+    what: &str,
+    ready: impl Fn(&OrchestrationDetail) -> bool,
+) -> OrchestrationDetail {
+    let mut subscription = subscribe(core, 0, EntryScope::None).await;
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let detail = core.get_orchestration(id).await.expect("detail");
+        if ready(&detail) {
+            return detail;
+        }
+        let message = tokio::time::timeout_at(deadline, subscription.next())
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {what}\n{detail:#?}"));
+        assert!(message.is_some(), "the subscription ended");
+    }
+}

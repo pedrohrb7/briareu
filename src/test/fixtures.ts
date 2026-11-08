@@ -17,6 +17,16 @@ export const zeroTotals: Totals = {
   cost_partial: false,
 };
 
+/** The leader rows of an orchestration detail, empty as in manual mode. */
+export const emptyLeaderDetail = {
+  subtasks: [],
+  plans: [],
+  questions: [],
+  checks: [],
+  summaries: [],
+  leader_messages: [],
+};
+
 export function summary(id: string, overrides: Partial<OrchestrationSummary> = {}): OrchestrationSummary {
   return {
     id,
@@ -34,9 +44,16 @@ export function summary(id: string, overrides: Partial<OrchestrationSummary> = {
     model: null,
     created_at: 1_000,
     finished_at: null,
-    worker_counts: { queued: 0, starting: 0, running: 1, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 },
+    worker_counts: { queued: 0, starting: 0, running: 1, waiting: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 },
     totals: zeroTotals,
     last_event_id: 1,
+    mode: "manual",
+    stage: null,
+    leader: null,
+    needs_user: { plan_version: null, questions: [], review: null, leader_action: null },
+    orchestration_branch: null,
+    merge: null,
+    cleanup: null,
     ...overrides,
   };
 }
@@ -45,6 +62,7 @@ export function worker(id: string, orchestrationId: string, overrides: Partial<W
   return {
     id,
     orchestration_id: orchestrationId,
+    role: "worker",
     task_id: `task-${id}`,
     position: 0,
     title: `task ${id}`,
@@ -69,6 +87,11 @@ export function worker(id: string, orchestrationId: string, overrides: Partial<W
     exit: null,
     bypass_permissions: false,
     last_event_id: 1,
+    attempt: 1,
+    base_commit: null,
+    cancellation: null,
+    waiting: null,
+    leftover_commit: null,
     ...overrides,
   };
 }
@@ -87,7 +110,19 @@ export function entry(id: number, workerId: string, seq: number, orchestrationId
 }
 
 export function batch(overrides: Partial<LogBatch> = {}): LogBatch {
-  return { cursor: 0, entries: [], workers: [], orchestrations: [], ...overrides };
+  return {
+    cursor: 0,
+    entries: [],
+    workers: [],
+    orchestrations: [],
+    subtasks: [],
+    plans: [],
+    questions: [],
+    checks: [],
+    summaries: [],
+    leader_messages: [],
+    ...overrides,
+  };
 }
 
 /** An entry with any body, for the tests of the event stream. */

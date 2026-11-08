@@ -115,7 +115,7 @@ describe("text", () => {
 });
 
 describe("workerCountParts", () => {
-  const none = { queued: 0, starting: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 };
+  const none = { queued: 0, starting: 0, running: 0, waiting: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 };
 
   it("lists only the states that have workers, most active first", () => {
     expect(workerCountParts({ ...none, failed: 1, running: 2, succeeded: 3 })).toEqual([

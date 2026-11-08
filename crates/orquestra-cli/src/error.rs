@@ -71,6 +71,9 @@ impl CliError {
                 | ApiErrorCode::RepoBare
                 | ApiErrorCode::RepoNoCommits
                 | ApiErrorCode::DirtyTreeUnconfirmed
+                | ApiErrorCode::LeaderUnavailable
+                | ApiErrorCode::OrchestrationBranchMissing
+                | ApiErrorCode::OrchestrationBranchChanged
                 | ApiErrorCode::NotFound
                 | ApiErrorCode::Conflict => EXIT_INVALID_INPUT,
                 ApiErrorCode::GitUnavailable

@@ -42,7 +42,11 @@ impl Progress {
             .workers
             .iter()
             .map(|worker| {
-                let slug = slugs.get(&worker.task_id).copied().unwrap_or("?");
+                let slug = worker
+                    .task_id
+                    .as_ref()
+                    .and_then(|id| slugs.get(id).copied())
+                    .unwrap_or("?");
                 (
                     worker.id,
                     Tracked {
@@ -189,7 +193,8 @@ mod tests {
             "usage": {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0},
             "usage_final": false, "cost_usd": null, "cost_final": false, "last_step": null,
             "denials": [], "changed_files": null, "exit": null, "bypass_permissions": false,
-            "last_event_id": 0
+            "last_event_id": 0, "role": "worker", "attempt": 1, "base_commit": null,
+            "cancellation": null, "waiting": null, "leftover_commit": null
         });
         serde_json::from_value(json).expect("a worker view")
     }
@@ -212,11 +217,14 @@ mod tests {
             "dirty_at_start": false, "state": "running", "permission_mode": "accept_edits",
             "allowed_commands": [], "concurrency": 2, "model": null, "created_at": 0,
             "finished_at": null,
-            "worker_counts": {"queued":2,"starting":0,"running":0,"succeeded":0,"failed":0,"cancelled":0,"interrupted":0},
+            "worker_counts": {"queued":2,"starting":0,"running":0,"waiting":0,"succeeded":0,"failed":0,"cancelled":0,"interrupted":0},
             "totals": {"usage": {"input":0,"output":0,"cache_read":0,"cache_write":0},
                        "cost_usd": null, "usage_is_estimate": false, "cost_is_estimate": false,
                        "cost_partial": false},
-            "last_event_id": 0
+            "last_event_id": 0, "mode": "manual", "stage": null, "leader": null,
+            "needs_user": {"plan_version": null, "questions": [], "review": null,
+                           "leader_action": null},
+            "orchestration_branch": null, "merge": null, "cleanup": null
         }))
         .expect("a summary");
         OrchestrationDetail {
@@ -227,6 +235,12 @@ mod tests {
                 worker(1, WorkerState::Queued),
                 worker(2, WorkerState::Queued),
             ],
+            subtasks: Vec::new(),
+            plans: Vec::new(),
+            questions: Vec::new(),
+            checks: Vec::new(),
+            summaries: Vec::new(),
+            leader_messages: Vec::new(),
         }
     }
 
@@ -260,6 +274,12 @@ mod tests {
             entries,
             workers,
             orchestrations: Vec::new(),
+            subtasks: Vec::new(),
+            plans: Vec::new(),
+            questions: Vec::new(),
+            checks: Vec::new(),
+            summaries: Vec::new(),
+            leader_messages: Vec::new(),
         })
     }
 

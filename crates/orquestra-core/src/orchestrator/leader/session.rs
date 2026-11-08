@@ -416,10 +416,7 @@ impl Conductor {
         };
         let repo = PathBuf::from(&self.model.orchestration.repo_path);
         if !repo_present(&repo).await {
-            return Err(LeaderError::CannotRestart(
-                "the repository is no longer available".to_owned(),
-            )
-            .into());
+            return Err(LeaderError::RepoMissing.into());
         }
         let branch = self
             .model
@@ -427,12 +424,14 @@ impl Conductor {
             .orchestration_branch
             .clone()
             .unwrap_or_default();
-        let tip = self.inner.git.branch_tip(&repo, &branch).await?;
-        if tip.as_deref() != self.model.orchestration.orchestration_tip.as_deref() {
-            return Err(LeaderError::CannotRestart(format!(
-                "the orchestration branch {branch} is missing or was changed outside Orquestra"
-            ))
-            .into());
+        match self.inner.git.branch_tip(&repo, &branch).await? {
+            None => return Err(LeaderError::OrchestrationBranchMissing(branch).into()),
+            Some(tip)
+                if Some(tip.as_str()) != self.model.orchestration.orchestration_tip.as_deref() =>
+            {
+                return Err(LeaderError::OrchestrationBranchChanged(branch).into());
+            }
+            Some(_) => {}
         }
         self.launch(LaunchKind::Resume { cause: Some(cause) }).await
     }

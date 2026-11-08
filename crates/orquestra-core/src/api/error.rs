@@ -27,9 +27,18 @@ pub enum ApiErrorCode {
     DirtyTreeUnconfirmed,
     /// The git program could not be run.
     GitUnavailable,
-    /// The worker, entry or line does not exist.
+    /// The leader's agent CLI cannot lead an orchestration or is not installed (rule 3).
+    LeaderUnavailable,
+    /// The orchestration branch was deleted, so the leader cannot be restarted.
+    OrchestrationBranchMissing,
+    /// The orchestration branch was changed outside Orquestra, so the leader cannot be
+    /// restarted.
+    OrchestrationBranchChanged,
+    /// The worker, orchestration, plan version, question or entry does not exist.
     NotFound,
-    /// The request is valid but the current state forbids it (cancelling a final worker).
+    /// The request is valid but the current state forbids it (cancelling a final worker,
+    /// deciding a plan that is not pending, answering a closed question, acting on a
+    /// completed, cancelled or manual orchestration).
     Conflict,
     /// The core is shutting down.
     ShuttingDown,
@@ -144,17 +153,35 @@ pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
         E::Write(WriteError::InvalidTransition(_)) => {
             ApiError::new(ApiErrorCode::Conflict, message)
         }
-        // Interim mapping until step 12 gives the leader refusals their own codes.
         E::Leader(leader) => match leader {
             LeaderError::InvalidPlan(fields) | LeaderError::InvalidInput(fields) => ApiError {
                 fields,
                 ..ApiError::new(ApiErrorCode::InvalidInput, message)
             },
             LeaderError::NotFound(_)
-            | LeaderError::NotLeaderOrchestration(_)
-            | LeaderError::QuestionNotFound(_) => ApiError::not_found(message),
+            | LeaderError::QuestionNotFound(_)
+            | LeaderError::SummaryNotFound(_) => ApiError::not_found(message),
+            LeaderError::Unavailable(_) => ApiError::new(ApiErrorCode::LeaderUnavailable, message),
+            LeaderError::RepoMissing => ApiError::new(ApiErrorCode::RepoNotFound, message),
+            LeaderError::OrchestrationBranchMissing(_) => {
+                ApiError::new(ApiErrorCode::OrchestrationBranchMissing, message)
+            }
+            LeaderError::OrchestrationBranchChanged(_) => {
+                ApiError::new(ApiErrorCode::OrchestrationBranchChanged, message)
+            }
+            // The state of the orchestration forbids the request.
+            LeaderError::NotLeaderOrchestration(_)
+            | LeaderError::Terminal(_)
+            | LeaderError::PlanNotPending(_)
+            | LeaderError::QuestionNotOpen(_)
+            | LeaderError::CannotRestart(_)
+            | LeaderError::NotAwaitingReview(_)
+            | LeaderError::SummaryNotPending(_)
+            | LeaderError::MergeBlocked(_)
+            | LeaderError::MergeFailed(_)
+            | LeaderError::BranchExists(_)
+            | LeaderError::PathExists(_) => ApiError::new(ApiErrorCode::Conflict, message),
             LeaderError::Mcp(_) => ApiError::internal(message),
-            _ => ApiError::new(ApiErrorCode::Conflict, message),
         },
         E::ShutDown => ApiError::new(
             ApiErrorCode::ShuttingDown,
