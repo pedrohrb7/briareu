@@ -474,3 +474,42 @@ fn without_flag_or_variable_the_default_is_the_desktop_apps_folder() {
     );
     drop(env);
 }
+
+#[test]
+fn human_output_escapes_terminal_control_sequences_from_agents() {
+    // An agent (or a file it read) printing an escape sequence must not drive the terminal:
+    // clear the screen, set the clipboard through OSC 52, or rewrite a line with a carriage
+    // return. The human views show it escaped; the JSON view keeps the exact text.
+    let env = Env::new();
+    let evil = "evil \u{1b}[2J\u{1b}]52;c;cGF5bG9hZA==\u{7} done\rfake";
+    let file = env.orchestration(&[fixture_task(
+        "Evil",
+        "bash_tool.jsonl",
+        json!({ "stderr": [evil] }),
+    )]);
+    assert_success(&env.run(&file, &[]));
+    let worker = env.only_orchestration().workers[0].id;
+
+    let plain = output(env.orquestra(&["log", &worker.to_string()]));
+    assert_success(&plain);
+    assert!(
+        !plain.stdout.contains(&0x1b),
+        "a raw ESC reached the terminal"
+    );
+    assert!(!plain.stdout.contains(&0x07) && !plain.stdout.contains(&b'\r'));
+    assert!(
+        text(&plain.stdout)
+            .contains("evil \\u{1b}[2J\\u{1b}]52;c;cGF5bG9hZA==\\u{7} done\\u{d}fake")
+    );
+
+    let json_log = output(env.orquestra(&["log", &worker.to_string(), "--json"]));
+    assert_success(&json_log);
+    assert!(
+        !json_log.stdout.contains(&0x1b),
+        "JSON escapes control characters itself"
+    );
+    assert!(env
+        .log_entries(worker)
+        .iter()
+        .any(|entry| matches!(&entry.body, EntryBody::Runner { record: RunnerRecord::Stderr { text } } if text == evil)));
+}

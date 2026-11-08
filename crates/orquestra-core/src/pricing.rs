@@ -5,9 +5,15 @@
 //! and the provider's `total_cost_usd` replaces it when the run ends. A model that is not in the
 //! table has no estimate (`None`, shown as "-").
 //!
-//! The production prices are open question 3 and are decided in step 10 of the spec, taken from
-//! the official pricing page; this module ships the mechanism with an empty table on purpose
-//! and invents no prices.
+//! The built-in prices come from the official pricing page
+//! (<https://platform.claude.com/docs/en/about-claude/pricing>, read 2026-11-07). Update them
+//! when the page changes; the final cost never depends on them, since it is the provider's.
+//!
+//! Two simplifications, both only affecting the live estimate:
+//! - `cache_write` is the price of 1-hour cache writes, because Claude Code writes 1-hour cache
+//!   entries (every recorded fixture reports its cache writes as `ephemeral_1h_input_tokens`).
+//! - Claude Haiku 5.5 costs more for requests whose prompt is over 100,000 tokens; the live
+//!   estimate uses the lower tier, since it only sees summed usage, not each request's prompt.
 
 use crate::event::TokenUsage;
 
@@ -23,9 +29,46 @@ pub(crate) struct ModelPrice {
 /// A price table: `(model id, price)`, matched exactly against the model id the CLI reports.
 pub(crate) type PriceTable = [(&'static str, ModelPrice)];
 
-/// The built-in table. Empty until step 10 fills it from the official pricing page (open
-/// question 3), so every estimate is `None` for now.
-pub(crate) const DEFAULT_PRICES: &PriceTable = &[];
+/// The built-in table: the current Claude models, by the exact model id Claude Code reports.
+pub(crate) const DEFAULT_PRICES: &PriceTable = &[
+    (
+        "claude-fable-5-1",
+        ModelPrice {
+            input: 10.0,
+            output: 50.0,
+            cache_read: 0.25,
+            cache_write: 20.0,
+        },
+    ),
+    (
+        "claude-opus-5-5",
+        ModelPrice {
+            input: 4.0,
+            output: 20.0,
+            cache_read: 0.20,
+            cache_write: 8.0,
+        },
+    ),
+    (
+        "claude-sonnet-5-5",
+        ModelPrice {
+            input: 2.0,
+            output: 10.0,
+            cache_read: 0.10,
+            cache_write: 4.0,
+        },
+    ),
+    (
+        // Prompts up to 100,000 tokens; see the module comment.
+        "claude-haiku-5-5",
+        ModelPrice {
+            input: 0.10,
+            output: 0.50,
+            cache_read: 0.01,
+            cache_write: 0.20,
+        },
+    ),
+];
 
 const TOKENS_PER_PRICE_UNIT: f64 = 1_000_000.0;
 
@@ -121,8 +164,30 @@ mod tests {
     }
 
     #[test]
-    fn the_default_table_is_empty_until_step_10() {
-        assert!(DEFAULT_PRICES.is_empty());
-        assert_eq!(estimate("claude-haiku-5-5", &usage(1, 1, 1, 1)), None);
+    fn the_default_table_reproduces_real_haiku_costs() {
+        // Final usage and total_cost_usd of the recorded runs (Claude Code 2.1.319, haiku):
+        // the estimate from the built-in prices equals what the provider billed.
+        let bash_tool = estimate("claude-haiku-5-5", &usage(4, 218, 29_590, 7_069));
+        assert!(close(bash_tool.unwrap(), 0.001_819_1), "{bash_tool:?}");
+        let write_edit = estimate("claude-haiku-5-5", &usage(6, 316, 22_673, 4_093));
+        assert!(close(write_edit.unwrap(), 0.001_203_93), "{write_edit:?}");
+    }
+
+    #[test]
+    fn the_default_table_covers_the_current_models_only() {
+        for model in [
+            "claude-fable-5-1",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+        ] {
+            assert!(estimate(model, &usage(1, 1, 1, 1)).is_some(), "{model}");
+        }
+        assert_eq!(
+            estimate("haiku", &usage(1, 1, 1, 1)),
+            None,
+            "aliases are not ids"
+        );
+        assert_eq!(estimate("claude-test", &usage(1, 1, 1, 1)), None);
     }
 }

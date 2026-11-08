@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use orquestra_core::adapter::AgentAdapter;
 use orquestra_core::adapter::claude_code::{ClaudeCodeAdapter, WORKER_TOOLS};
-use orquestra_core::event::{AgentEvent, FileChange, RunResult, TokenUsage};
+use orquestra_core::event::{AgentEvent, ErrorCategory, FileChange, RunResult, TokenUsage};
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -327,9 +327,11 @@ fn api_errors_written_by_the_cli_are_errors_not_agent_messages() {
         .filter(|event| !matches!(event, AgentEvent::SessionStarted { .. }))
         .collect();
     assert_eq!(kinds.len(), 2, "{kinds:#?}");
-    assert!(
-        matches!(kinds[0], AgentEvent::Error { message } if message.contains("not-a-real-model"))
-    );
+    assert!(matches!(
+        kinds[0],
+        AgentEvent::Error { message, category }
+            if message.contains("not-a-real-model") && *category == ErrorCategory::ModelUnavailable
+    ));
     assert!(matches!(kinds[1], AgentEvent::Completed(_)));
 }
 
@@ -340,4 +342,21 @@ fn hook_and_status_lines_from_user_settings_are_ignored() {
     let main_events = without_usage(&events);
     assert_eq!(main_events.len(), 3, "{main_events:#?}");
     assert!(matches!(main_events[1], AgentEvent::Message { text } if text == "ok"));
+}
+
+#[test]
+fn a_cli_that_is_not_logged_in_starts_a_session_then_reports_an_authentication_error() {
+    // Recorded with an empty CLAUDE_CONFIG_DIR: the CLI prints its init line, then a synthetic
+    // error message with the code `authentication_failed`, then a failed result (exit code 1).
+    let events = replay("not_logged_in.jsonl");
+
+    assert!(matches!(events[0], AgentEvent::SessionStarted { .. }));
+    assert!(matches!(
+        &events[1],
+        AgentEvent::Error { message, category }
+            if message.starts_with("Not logged in") && *category == ErrorCategory::Authentication
+    ));
+    let result = completed(&events);
+    assert!(result.is_error);
+    assert_eq!(result.cost_usd, Some(0.0));
 }

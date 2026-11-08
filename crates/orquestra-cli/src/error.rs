@@ -1,5 +1,6 @@
 //! What can go wrong in a command, and the exit code each failure gets.
 
+use crate::format::terminal_safe;
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -88,7 +89,7 @@ impl CliError {
         match self {
             Self::Interrupted | Self::WorkersFailed => {}
             Self::Api(error) => report_api(error),
-            other => eprintln!("orquestra: {other}"),
+            other => eprintln!("orquestra: {}", terminal_safe(&other.to_string())),
         }
     }
 
@@ -103,7 +104,11 @@ fn report_api(error: &ApiError) {
         (ApiErrorCode::InvalidInput, _) if !error.fields.is_empty() => {
             eprintln!("orquestra: the input is invalid:");
             for field in &error.fields {
-                eprintln!("  {}: {}", field.field, field.message);
+                eprintln!(
+                    "  {}: {}",
+                    terminal_safe(&field.field),
+                    terminal_safe(&field.message)
+                );
             }
         }
         (
@@ -117,7 +122,7 @@ fn report_api(error: &ApiError) {
                 "orquestra: the working tree has {dirty_count} uncommitted path(s); workers branch from the last commit and will not see them:"
             );
             for path in dirty_paths.iter().take(DIRTY_PATHS_SHOWN) {
-                eprintln!("  {path}");
+                eprintln!("  {}", terminal_safe(path));
             }
             let hidden = dirty_count.saturating_sub(dirty_paths.len().min(DIRTY_PATHS_SHOWN));
             if hidden > 0 {
@@ -125,7 +130,7 @@ fn report_api(error: &ApiError) {
             }
             eprintln!("run again with --yes to start anyway");
         }
-        _ => eprintln!("orquestra: {}", error.message),
+        _ => eprintln!("orquestra: {}", terminal_safe(&error.message)),
     }
 }
 

@@ -113,7 +113,7 @@ fn agent(event: &AgentEvent) -> (&'static str, String, String) {
             let (summary, body) = inline_or_body(format!("{tool}:"), summary);
             ("permission_denied", summary, body)
         }
-        AgentEvent::Error { message } => {
+        AgentEvent::Error { message, .. } => {
             let (summary, body) = inline_or_body(String::new(), message);
             ("error", summary, body)
         }

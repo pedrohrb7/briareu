@@ -59,9 +59,29 @@ pub enum AgentEvent {
     },
     /// The provider reported an error (for example the model API failed). The run may go on,
     /// for instance after a retry, or end with a failed [`AgentEvent::Completed`].
-    Error { message: String },
+    Error {
+        message: String,
+        /// What kind of error, when the adapter recognizes the provider's code. Defaults to
+        /// `other` so events stored before this field existed still load.
+        #[serde(default)]
+        category: ErrorCategory,
+    },
     /// The run ended, successfully or not.
     Completed(RunResult),
+}
+
+/// Provider-neutral kinds of provider errors, for hints and filtering. Adapters map only the
+/// codes they have seen in real output; anything else is `other`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCategory {
+    /// The CLI is not logged in, or its credentials were rejected.
+    Authentication,
+    /// The requested model does not exist or the account cannot use it.
+    ModelUnavailable,
+    #[default]
+    Other,
 }
 
 /// How a reported file change affected the file.
@@ -188,6 +208,11 @@ mod tests {
             },
             AgentEvent::Error {
                 message: "overloaded".into(),
+                category: ErrorCategory::Other,
+            },
+            AgentEvent::Error {
+                message: "Not logged in".into(),
+                category: ErrorCategory::Authentication,
             },
             AgentEvent::Completed(result),
         ];

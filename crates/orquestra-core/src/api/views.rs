@@ -64,7 +64,7 @@ fn cut_body(body: &mut EntryBody) -> bool {
             AgentEvent::Command { command, .. } => cut_str(command, &mut cut),
             AgentEvent::ToolResult { output, .. } => cut_str(output, &mut cut),
             AgentEvent::PermissionDenied { summary, .. } => cut_str(summary, &mut cut),
-            AgentEvent::Error { message } => cut_str(message, &mut cut),
+            AgentEvent::Error { message, .. } => cut_str(message, &mut cut),
             AgentEvent::Completed(result) => cut_result(result, &mut cut),
             AgentEvent::SessionStarted { .. }
             | AgentEvent::FileChanged { .. }

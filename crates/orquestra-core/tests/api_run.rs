@@ -163,6 +163,22 @@ async fn repo_missing_is_computed_on_every_read() {
         )
         .await;
     assert!(!detail.summary.repo_missing);
+    // Delete the repository only once the worker runs: removing it while the worktree is
+    // still being created fails the worker with `worktree_failed` instead (a race seen under
+    // the full parallel suite).
+    let worker_id = detail.workers[0].id;
+    let mut subscription = api_support::subscribe(
+        &env.core,
+        detail.cursor,
+        orquestra_core::api::EntryScope::None,
+    )
+    .await;
+    api_support::read_until(&mut subscription, |message| {
+        matches!(message, orquestra_core::api::StreamMessage::Batch(batch)
+            if batch.workers.iter().any(|w| w.id == worker_id && w.state == WorkerState::Running))
+    })
+    .await;
+    drop(subscription);
 
     // Gone: the watcher fails the worker, and the summary says so.
     let Env {

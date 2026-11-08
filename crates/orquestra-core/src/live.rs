@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::event::{AgentEvent, PermissionDenial, RunResult, TokenUsage};
+use crate::event::{AgentEvent, ErrorCategory, PermissionDenial, RunResult, TokenUsage};
 use crate::log::LastStep;
 use crate::pricing::{self, PriceTable};
 use crate::store::rows::WorkerPatch;
@@ -52,6 +52,8 @@ pub(crate) struct LiveState {
     model: Option<String>,
     session_id: Option<String>,
     session_started: bool,
+    /// The provider reported an authentication failure (not logged in).
+    auth_failed: bool,
     /// The newest usage of each model call, by message id. Claude repeats the usage of one call
     /// while it streams, each time with larger numbers, so the calls are summed, not the lines.
     usage_by_message: HashMap<String, TokenUsage>,
@@ -86,6 +88,7 @@ impl LiveState {
             model: requested_model,
             session_id: None,
             session_started: false,
+            auth_failed: false,
             usage_by_message: HashMap::new(),
             usage_unidentified: TokenUsage::default(),
             denials: Vec::new(),
@@ -94,9 +97,16 @@ impl LiveState {
         }
     }
 
-    /// Whether a `SessionStarted` event was seen (the `log_in` hint depends on it).
+    /// Whether a `SessionStarted` event was seen.
+    #[cfg(test)]
     pub(crate) fn session_started(&self) -> bool {
         self.session_started
+    }
+
+    /// Whether the agent got a working session: it started one and the provider did not report
+    /// an authentication failure. A failure without one suggests the CLI needs a login.
+    pub(crate) fn session_usable(&self) -> bool {
+        self.session_started && !self.auth_failed
     }
 
     /// The provider's final result, once a `Completed` event was seen.
@@ -134,9 +144,10 @@ impl LiveState {
                 AgentEvent::Message { .. }
                 | AgentEvent::Command { .. }
                 | AgentEvent::ToolCall { .. } => step = last_step_of(event).or(step),
-                AgentEvent::ToolResult { .. }
-                | AgentEvent::FileChanged { .. }
-                | AgentEvent::Error { .. } => {}
+                AgentEvent::Error { category, .. } => {
+                    self.auth_failed |= *category == ErrorCategory::Authentication;
+                }
+                AgentEvent::ToolResult { .. } | AgentEvent::FileChanged { .. } => {}
             }
         }
 
@@ -440,7 +451,39 @@ mod tests {
     }
 
     #[test]
-    fn the_default_table_gives_no_estimate() {
+    fn an_authentication_error_makes_the_session_unusable() {
+        let mut live = LiveState::new(None);
+        live.apply(&[AgentEvent::SessionStarted {
+            session_id: "s1".into(),
+            model: Some("claude-haiku-5-5".into()),
+            tools: Vec::new(),
+            cli_version: None,
+        }]);
+        assert!(live.session_usable());
+
+        live.apply(&[AgentEvent::Error {
+            message: "Not logged in".into(),
+            category: ErrorCategory::Authentication,
+        }]);
+        assert!(live.session_started());
+        assert!(!live.session_usable());
+
+        let mut other = LiveState::new(None);
+        other.apply(&[AgentEvent::SessionStarted {
+            session_id: "s2".into(),
+            model: None,
+            tools: Vec::new(),
+            cli_version: None,
+        }]);
+        other.apply(&[AgentEvent::Error {
+            message: "overloaded".into(),
+            category: ErrorCategory::Other,
+        }]);
+        assert!(other.session_usable(), "only authentication errors count");
+    }
+
+    #[test]
+    fn a_model_missing_from_the_default_table_gives_no_estimate() {
         let mut live = LiveState::new(Some("claude-test".into()));
 
         let patch = live.apply(&[usage_event(Some("m1"), usage(5, 5))]);

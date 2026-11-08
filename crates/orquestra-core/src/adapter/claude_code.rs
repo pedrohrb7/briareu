@@ -30,7 +30,9 @@ use super::{
     AgentAdapter, LaunchError, LaunchRequest, LaunchSpec, ParseError, PermissionMode, Provider,
     StreamParser,
 };
-use crate::event::{AgentEvent, FileChange, PermissionDenial, RunResult, TokenUsage};
+use crate::event::{
+    AgentEvent, ErrorCategory, FileChange, PermissionDenial, RunResult, TokenUsage,
+};
 
 /// Tools a worker gets. Without an explicit list Claude Code also exposes orchestration tools
 /// (subagents, workflows, messaging, worktrees, cron) that would let a worker act outside the
@@ -210,6 +212,7 @@ impl ClaudeCodeParser {
         if line.is_api_error_message {
             // Written by the CLI, not the model: report it as an error, and skip its usage,
             // which is zero under a made-up message id.
+            let category = error_category(line.error.as_deref());
             let text = text_of(&message.content);
             let message = if text.is_empty() {
                 line.error
@@ -217,7 +220,7 @@ impl ClaudeCodeParser {
             } else {
                 text
             };
-            return vec![AgentEvent::Error { message }];
+            return vec![AgentEvent::Error { message, category }];
         }
 
         let mut events = Vec::new();
@@ -374,6 +377,16 @@ fn flatten_text(content: &Value) -> String {
             .join("\n"),
         Value::Null => String::new(),
         other => other.to_string(),
+    }
+}
+
+/// The `error` codes Claude Code puts on its synthetic error messages, as seen in recorded
+/// output: `authentication_failed` (not logged in) and `model_not_found` (unknown model).
+fn error_category(code: Option<&str>) -> ErrorCategory {
+    match code {
+        Some("authentication_failed") => ErrorCategory::Authentication,
+        Some("model_not_found") => ErrorCategory::ModelUnavailable,
+        _ => ErrorCategory::Other,
     }
 }
 
@@ -792,7 +805,8 @@ mod tests {
         assert_eq!(
             events,
             [AgentEvent::Error {
-                message: "overloaded".into()
+                message: "overloaded".into(),
+                category: ErrorCategory::Other,
             }]
         );
     }

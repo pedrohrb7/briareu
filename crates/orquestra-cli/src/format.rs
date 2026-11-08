@@ -1,5 +1,8 @@
 //! Small text helpers shared by the commands. Output is plain ASCII.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
 use orquestra_core::api::{
     LastStep, OrchestrationState, Totals, WorkerCounts, WorkerFailure, WorkerHint,
 };
@@ -197,9 +200,52 @@ pub fn duration(ms: u64) -> String {
     }
 }
 
+/// Text for the terminal. Agent output, tool results, file names from git and file contents
+/// are untrusted: a control character (other than newline and tab), a C1 control or a Unicode
+/// bidirectional override could move the cursor, rewrite earlier lines, set the clipboard (OSC
+/// 52) or disguise text. They are shown escaped as `\u{1b}` instead. JSON output needs none of
+/// this: serde_json escapes control characters itself.
+pub fn terminal_safe(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(needs_escape) {
+        return Cow::Borrowed(text);
+    }
+    let mut safe = String::with_capacity(text.len() + 8);
+    for c in text.chars() {
+        if needs_escape(c) {
+            // Writing to a String cannot fail.
+            let _ = write!(safe, "\\u{{{:x}}}", u32::from(c));
+        } else {
+            safe.push(c);
+        }
+    }
+    Cow::Owned(safe)
+}
+
+fn needs_escape(c: char) -> bool {
+    (c.is_control() && c != '\n' && c != '\t')
+        || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_safe_escapes_controls_and_bidi_overrides_only() {
+        assert!(matches!(
+            terminal_safe("plain text\twith tab\nand newline"),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(terminal_safe("a\u{1b}[2Jb"), "a\\u{1b}[2Jb");
+        assert_eq!(
+            terminal_safe("x\u{1b}]52;c;AAA\u{7}y"),
+            "x\\u{1b}]52;c;AAA\\u{7}y"
+        );
+        assert_eq!(terminal_safe("over\rwrite"), "over\\u{d}write");
+        assert_eq!(terminal_safe("c1\u{9b}31m"), "c1\\u{9b}31m");
+        assert_eq!(terminal_safe("txt\u{202e}gpj.exe"), "txt\\u{202e}gpj.exe");
+        assert_eq!(terminal_safe("acentuação · 日本"), "acentuação · 日本");
+    }
 
     fn totals(cost: Option<f64>, usage_est: bool, cost_est: bool, partial: bool) -> Totals {
         Totals {

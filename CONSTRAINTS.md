@@ -30,6 +30,7 @@
 - The app never stores API keys or provider credentials; they stay in each CLI.
 - Permission-skipping modes (`bypassPermissions` in Claude Code, `--sandbox danger-full-access` in Codex) require an explicit opt-in per orchestration and only ever apply inside worktrees.
 - Tauri capabilities allow the frontend only the commands it needs (`src-tauri/capabilities/`).
+- Agent output, tool results and file names are untrusted text. Every terminal-facing view (the CLI today, the TUI later) escapes control characters, C1 controls and Unicode bidirectional overrides before printing; JSON output relies on JSON escaping.
 - The core service never listens on a non-loopback interface. Native clients reach it through a Unix socket (named pipe on Windows), remote ones only through the user's own SSH access. The optional web server binds to loopback only, requires a token created at each start and checks the request origin; from another machine it is reached through an SSH tunnel. The service runs with the user's permissions.
 
 ## Explicitly not a constraint

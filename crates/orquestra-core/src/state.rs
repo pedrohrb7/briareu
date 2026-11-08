@@ -112,17 +112,17 @@ pub(crate) struct ExitClassification {
 /// 5. `Completed.is_error`: `failed(result_error)` with the result text as message;
 /// 6. otherwise `succeeded`.
 ///
-/// `session_started` says whether a `SessionStarted` event was seen; a failure of reason 3, 4
-/// or 5 before one gets the `log_in` hint.
+/// `session_usable` says whether the agent got a working session (a `SessionStarted` event and
+/// no authentication error); a failure of reason 3, 4 or 5 without one gets the `log_in` hint.
 pub(crate) fn classify_exit(
     stop: Option<StopReason>,
     exit: ExitInfo,
     result: Option<&RunResult>,
-    session_started: bool,
+    session_usable: bool,
 ) -> ExitClassification {
     let ended = |state, reason: Option<StateReason>, message: Option<String>| {
         let hints = match reason {
-            Some(StateReason::Failure(failure)) => failure_hints(failure, session_started),
+            Some(StateReason::Failure(failure)) => failure_hints(failure, session_usable),
             _ => Vec::new(),
         };
         ExitClassification {
@@ -187,15 +187,16 @@ pub(crate) fn classify_exit(
 }
 
 /// The advice that goes with a failure: `install_cli` for `cli_not_found`; `log_in` for
-/// `exit_nonzero`, `no_result` and `result_error` when no `SessionStarted` was seen (the CLI
-/// probably needs a login, refined in open question 4).
-pub(crate) fn failure_hints(reason: WorkerFailureReason, session_started: bool) -> Vec<WorkerHint> {
+/// `exit_nonzero`, `no_result` and `result_error` when the agent never got a usable session:
+/// no `SessionStarted`, or an authentication error. Claude Code does start a session when it is
+/// not logged in, then reports `authentication_failed` (recorded in `not_logged_in.jsonl`).
+pub(crate) fn failure_hints(reason: WorkerFailureReason, session_usable: bool) -> Vec<WorkerHint> {
     match reason {
         WorkerFailureReason::CliNotFound => vec![WorkerHint::InstallCli],
         WorkerFailureReason::ExitNonzero
         | WorkerFailureReason::NoResult
         | WorkerFailureReason::ResultError
-            if !session_started =>
+            if !session_usable =>
         {
             vec![WorkerHint::LogIn]
         }
@@ -495,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn log_in_is_suggested_only_before_a_session_started() {
+    fn log_in_is_suggested_only_without_a_usable_session() {
         let nonzero = ExitInfo {
             code: Some(1),
             signal: None,

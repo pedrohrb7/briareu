@@ -10,11 +10,12 @@ use std::io::{self, Write};
 
 use serde::Serialize;
 
-/// Prints lines on stdout.
+/// Prints human-readable lines on stdout, with control characters escaped (see
+/// [`crate::format::terminal_safe`]); every human output of the commands goes through here.
 fn print_lines(lines: &[String]) -> io::Result<()> {
     let mut out = io::stdout().lock();
     for line in lines {
-        writeln!(out, "{line}")?;
+        writeln!(out, "{}", crate::format::terminal_safe(line))?;
     }
     Ok(())
 }

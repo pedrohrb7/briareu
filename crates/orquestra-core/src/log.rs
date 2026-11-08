@@ -251,6 +251,7 @@ mod tests {
             },
             AgentEvent::Error {
                 message: "e".into(),
+                category: crate::event::ErrorCategory::Other,
             },
             AgentEvent::PermissionDenied {
                 call_id: None,

@@ -514,8 +514,14 @@ async fn without_a_result_the_estimates_stay_marked_as_estimates() {
     assert_eq!(outcome.reason, failure(WorkerFailureReason::NoResult));
     let row = fx.row();
     assert!(!row.usage_final);
-    assert!(!row.cost_final);
-    assert_eq!(row.cost_usd, None, "the default price table is empty");
+    assert!(
+        !row.cost_final,
+        "no provider total, so the cost stays an estimate"
+    );
+    // The live usage of the one model call seen (input 2, output 16, cache read 11,382, cache
+    // write 6,826) priced with the built-in claude-haiku-5-5 row.
+    let estimate = row.cost_usd.expect("a live estimate from the price table");
+    assert!((estimate - 0.001_487_22).abs() < 1e-12, "{estimate}");
     assert!(row.session_id.is_some());
 }
 
@@ -669,6 +675,22 @@ async fn a_nonzero_exit_before_any_session_suggests_logging_in() {
 
     assert_eq!(outcome.reason, failure(WorkerFailureReason::ExitNonzero));
     assert_eq!(fx.row().hints, [WorkerHint::LogIn]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_that_is_not_logged_in_fails_with_the_log_in_hint() {
+    // The real behavior (not_logged_in.jsonl): a session starts, then the CLI reports
+    // `authentication_failed` and exits 1. The session started, but it was never usable.
+    let fx = Fixture::new().await;
+    let mut scenario = fixture_scenario("not_logged_in.jsonl");
+    scenario["exit_code"] = json!(1);
+
+    let outcome = fx.run(scenario).await;
+
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::ExitNonzero));
+    let row = fx.row();
+    assert!(row.session_id.is_some(), "the session did start");
+    assert_eq!(row.hints, [WorkerHint::LogIn]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
