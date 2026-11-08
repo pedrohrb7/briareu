@@ -6,7 +6,7 @@
 
 ## Up next
 
-- [ ] Implement phase 1 in the 17 steps of `docs/specs/2026-11-07-phase-1-workers-design.md` (Implementation order). Next: steps 15 and 16 (orchestration board, worker panel), then step 17 (end-to-end check and docs).
+- [ ] Implement phase 1 in the 17 steps of `docs/specs/2026-11-07-phase-1-workers-design.md` (Implementation order). Next: step 17 (end-to-end check and docs).
 - [ ] Push the repository to GitHub so CI runs.
 
 ## Backlog
@@ -24,6 +24,7 @@
 - [x] Idea validation: technical feasibility and market review (2026-11-07) - `docs/concepts/agent-cli-contracts.md`, `docs/concepts/market-landscape.md`.
 - [x] Project scaffold (2026-11-07): Cargo workspace, Claude Code adapter tested on recorded streams, `orquestra replay` CLI, React shell, Tauri shell, CI.
 - [x] Phase 1 blockers resolved (2026-11-07): command allowlist per orchestration, `ts-rs` + `src/lib/bridge.ts`, `rusqlite` bundled with a single writer (`OPEN_QUESTIONS.md`, Resolved).
+- [x] Phase 1, steps 15 and 16 (2026-11-07): orchestration view and board (header with goal, base commit, totals with estimate and partial markers, read-only allowlist, bypass and missing-repository notices; five columns; cards with every rule 12 field, ticking elapsed time from one shared clock) and the worker panel (docked from 1360px, overlay below; failure and hints, worktree and branch with copy, denials, Cancel with confirmation; Events, Raw and Changed files tabs over virtualized lists with tail following, "Jump to latest" and "Show full"); store additions (raw-line paging, full entry and raw line, clock, board selectors); 265 frontend tests; checked in the real WebView in light and dark, at 1440x900 and 960x600. Details in the spec's addendum.
 - [x] Phase 1, steps 13 and 14 (2026-11-07): app shell with the orchestrations sidebar (states, cost markers, repository-missing badge), connection banner, and the new orchestration screen (repository preflight, subtasks with keyboard reordering, allowlist, bypass opt-in, dirty-tree dialog, field errors from client and core); 124 frontend tests; checked in the real app in both themes, creating orchestrations from the UI.
 - [x] Phase 1, step 12 (2026-11-07): frontend data layer: `Transport` (with `tauriTransport` in the only module that imports Tauri, enforced by ESLint), the app store fed by snapshots and the catch-up stream (newer rows win in any order, per-frame batching, reconnect with backoff), client-side validation and formatting, a fake transport for tests; checked against the real app.
 - [x] Design system (2026-11-07): `DESIGN_SYSTEM.md` filled and mirrored in `src/styles/tokens.css` (semantic colors, seven worker states with glyph plus label, type, spacing, layout, motion, component conventions), WCAG AA contrast measured in both themes by `npm run check:tokens`, Inter and JetBrains Mono bundled locally (about 89 kB); checked in the real WebView.

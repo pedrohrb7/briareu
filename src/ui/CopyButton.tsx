@@ -1,0 +1,76 @@
+import { useEffect, useRef, useState } from "react";
+
+import { copyText } from "../lib/clipboard";
+import { Button } from "./Button";
+import { CheckIcon, CopyIcon } from "./icons";
+import { useToast } from "./toastContext";
+import styles from "./CopyButton.module.css";
+
+const FEEDBACK_MS = 2000;
+
+interface CopyButtonProps {
+  /** What is copied. */
+  value: string;
+  /** The accessible name, naming the thing copied: "Copy worktree path". */
+  label: string;
+  /** `icon` is a small icon button beside a value; `button` is a labelled button for a footer. */
+  variant?: "icon" | "button";
+}
+
+/**
+ * A small icon button that copies `value` and says so: the icon turns into a check for a moment
+ * and a polite live region announces it. A refused copy shows an error toast.
+ */
+export function CopyButton({ value, label, variant = "icon" }: CopyButtonProps) {
+  const toasts = useToast();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  async function copy(): Promise<void> {
+    if (await copyText(value)) {
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        setCopied(false);
+      }, FEEDBACK_MS);
+    } else {
+      toasts.push({ tone: "error", message: "Could not copy to the clipboard." });
+    }
+  }
+
+  return (
+    <span className={styles.copy}>
+      {variant === "icon" ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={label}
+          title={label}
+          icon={copied ? <CheckIcon /> : <CopyIcon />}
+          onClick={() => {
+            void copy();
+          }}
+        />
+      ) : (
+        <Button
+          icon={copied ? <CheckIcon /> : <CopyIcon />}
+          onClick={() => {
+            void copy();
+          }}
+        >
+          {label}
+        </Button>
+      )}
+      <span className="visually-hidden" role="status">
+        {copied ? "Copied to the clipboard." : ""}
+      </span>
+    </span>
+  );
+}

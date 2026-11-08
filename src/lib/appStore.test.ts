@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FakeTransport } from "../test/fakeTransport";
-import { batch, entry, summary, worker } from "../test/fixtures";
-import { createAppStore, type AppStore } from "./appStore";
+import { batch, entry, entryWith, rawLine, summary, worker } from "../test/fixtures";
+import { boardColumnsEqual, createAppStore, selectBoardColumns, type AppStore } from "./appStore";
 import { ApiCallError } from "./transport";
 
 const frame = () => vi.advanceTimersByTimeAsync(20);
@@ -284,5 +284,157 @@ describe("actions", () => {
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiCallError);
     expect((error as ApiCallError).error.fields[0]?.field).toBe("goal");
+  });
+});
+
+describe("raw lines", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function openWorker() {
+    const ctx = setup();
+    ctx.transport.on("get_raw_lines", { lines: [rawLine("w1", 1), rawLine("w1", 2)], more: false });
+    await connected(ctx.store, ctx.transport);
+    ctx.store.selectView({ kind: "orchestration", id: "o1", workerId: "w1" });
+    await settle();
+    return ctx;
+  }
+
+  it("pages on demand: nothing is asked for until the Raw tab asks, then one page per call", async () => {
+    const { store, transport } = await openWorker();
+    expect(transport.callsTo("get_raw_lines")).toHaveLength(0);
+    expect(store.getState().rawLines.size).toBe(0);
+
+    transport.on("get_raw_lines", { lines: [rawLine("w1", 1), rawLine("w1", 2)], more: true });
+    store.loadRawLines("w1");
+    await settle();
+    expect(transport.callsTo("get_raw_lines")[0]).toEqual({
+      method: "get_raw_lines",
+      params: { worker_id: "w1", after_line_seq: 0, limit: 1000 },
+    });
+    expect(store.getState().rawLines.get("w1")).toMatchObject({ lastLineSeq: 2, complete: false, loading: false });
+
+    transport.on("get_raw_lines", { lines: [rawLine("w1", 3)], more: false });
+    store.loadRawLines("w1");
+    await settle();
+    expect(transport.callsTo("get_raw_lines")[1]).toMatchObject({ params: { after_line_seq: 2 } });
+    expect(store.getState().rawLines.get("w1")).toMatchObject({ lastLineSeq: 3, complete: true });
+
+    store.loadRawLines("w1"); // complete: nothing more to ask
+    await settle();
+    expect(transport.callsTo("get_raw_lines")).toHaveLength(2);
+  });
+
+  it("asks again when the log of the open worker grows, since raw lines are not streamed", async () => {
+    const { store, transport } = await openWorker();
+    store.loadRawLines("w1");
+    await settle();
+    expect(store.getState().rawLines.get("w1")?.complete).toBe(true);
+
+    transport.on("get_raw_lines", { lines: [rawLine("w1", 3)], more: false });
+    transport.lastSubscription.push({ type: "batch", ...batch({ cursor: 40, entries: [entry(40, "w1", 3)] }) });
+    await frame();
+    await settle();
+    expect(transport.callsTo("get_raw_lines")).toHaveLength(2);
+    expect(store.getState().rawLines.get("w1")?.lines.map((line) => line.line_seq)).toEqual([1, 2, 3]);
+  });
+
+  it("keeps the error for the Retry and drops the lines when another worker opens", async () => {
+    const { store, transport } = await openWorker();
+    transport.fail("get_raw_lines", { code: "internal", message: "disk error" });
+    store.loadRawLines("w1");
+    await settle();
+    expect(store.getState().rawLines.get("w1")?.error?.message).toBe("disk error");
+    expect(store.getState().rawLines.get("w1")?.loading).toBe(false);
+
+    store.selectView({ kind: "orchestration", id: "o1", workerId: "w2" });
+    expect(store.getState().rawLines.size).toBe(0);
+  });
+});
+
+describe("full content", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("fetches one entry and one raw line in full through the transport, without keeping them", async () => {
+    const { store, transport } = setup();
+    const full = entryWith(7, { source: "agent", event: { kind: "message", text: "x".repeat(40_000) } });
+    transport.on("get_log_entry", full);
+    transport.on("get_raw_line", rawLine("w1", 4, { text: "y".repeat(40_000) }));
+
+    expect(await store.getFullEntry("w1", 7)).toBe(full);
+    expect(transport.callsTo("get_log_entry")[0]).toEqual({ method: "get_log_entry", params: { worker_id: "w1", seq: 7 } });
+    expect((await store.getFullRawLine("w1", 4)).text).toHaveLength(40_000);
+    expect(transport.callsTo("get_raw_line")[0]).toEqual({ method: "get_raw_line", params: { worker_id: "w1", line_seq: 4 } });
+  });
+
+  it("surfaces a failure to the caller", async () => {
+    const { store, transport } = setup();
+    transport.fail("get_log_entry", { code: "not_found" });
+    await expect(store.getFullEntry("w1", 1)).rejects.toBeInstanceOf(ApiCallError);
+  });
+});
+
+describe("board selectors and reloads", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("groups the workers of one orchestration in task order and keeps the result when nothing changed", async () => {
+    const { store, transport } = setup();
+    transport.on("get_orchestration", (request) => ({
+      cursor: 12,
+      summary: summary(request.params.id),
+      tasks: [],
+      workers: [
+        worker("w3", "o1", { position: 2, state: "failed" }),
+        worker("w1", "o1", { position: 0, state: "running" }),
+        worker("w2", "o1", { position: 1, state: "starting" }),
+        worker("x", "other", { position: 0, state: "running" }),
+      ],
+    }));
+    store.selectView({ kind: "orchestration", id: "o1" });
+    await settle();
+
+    const first = selectBoardColumns(store.getState(), "o1");
+    expect(first.running.map((w) => w.id)).toEqual(["w1", "w2"]);
+    expect(first.failed.map((w) => w.id)).toEqual(["w3"]);
+    expect(first.queued).toEqual([]);
+    expect(boardColumnsEqual(first, selectBoardColumns(store.getState(), "o1"))).toBe(true);
+  });
+
+  it("reloads an orchestration and a worker log on request", async () => {
+    const { store, transport } = setup();
+    await connected(store, transport);
+    store.selectView({ kind: "orchestration", id: "o1", workerId: "w1" });
+    await settle();
+    const orchestrations = transport.callsTo("get_orchestration").length;
+    const logs = transport.callsTo("get_worker_log").length;
+
+    store.reloadOrchestration("o1");
+    store.reloadWorkerLog("w1");
+    await settle();
+    expect(transport.callsTo("get_orchestration")).toHaveLength(orchestrations + 1);
+    expect(transport.callsTo("get_worker_log")).toHaveLength(logs + 1);
+  });
+
+  it("offers the shared clock, which ticks only while it has a subscriber", () => {
+    const { store } = setup();
+    expect(vi.getTimerCount()).toBe(0);
+    const stop = store.clock.subscribe(() => undefined);
+    expect(vi.getTimerCount()).toBe(1);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

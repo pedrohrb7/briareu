@@ -143,8 +143,8 @@
   --size-header: 44px;
   --size-sidebar: 280px;
   --size-worker-panel: 520px;
-  --size-card-min: 240px;
-  --size-column: 272px;
+  --size-card-min: 184px;
+  --size-column: 208px;
   --gap-card: 12px;
   --size-row-sm: 28px;
   --size-row: 40px;
@@ -162,6 +162,7 @@
   --size-illustration: 112px;
   --measure-text: 44ch;
   --measure-dialog: 480px;
+  --measure-dialog-wide: 880px;
   --measure-toast: 360px;
   --measure-form: 720px;
 }

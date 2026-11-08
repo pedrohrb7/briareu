@@ -185,15 +185,15 @@ Layout tokens for the screens to come (header, sidebar, worker panel, board, row
 | `--size-header`        | `44px`  | App header height                                                                              |
 | `--size-sidebar`       | `280px` | Orchestrations sidebar width                                                                   |
 | `--size-worker-panel`  | `520px` | Worker panel width                                                                             |
-| `--size-card-min`      | `240px` | Worker card minimum width                                                                      |
-| `--size-column`        | `272px` | Board column width (card minimum plus column padding)                                          |
+| `--size-card-min`      | `184px` | Worker card minimum width                                                                      |
+| `--size-column`        | `208px` | Board column width (card minimum plus column padding)                                          |
 | `--gap-card`           | `12px`  | Gap between cards and between columns                                                          |
 | `--size-row-sm`        | `28px`  | Dense row: changed file, raw line minimum                                                      |
 | `--size-row`           | `40px`  | Standard list row, event row minimum                                                           |
 | `--size-row-lg`        | `56px`  | Orchestration row in the sidebar (goal plus meta); the minimum, the row grows with its content |
 | `--size-row-indicator` | `3px`   | Accent bar on the leading edge of the selected list row                                        |
 
-Screen skeleton: a fixed header (`--size-header`), a sidebar (`--size-sidebar`) with the orchestrations list, and a main area. The board is a horizontally scrolling row of five columns (Queued, Running, Succeeded, Failed, Stopped), each `--size-column` wide with `--gap-card` between columns and between cards, so the columns never squeeze a card under `--size-card-min`. Selecting a card opens the worker panel (`--size-worker-panel`).
+Screen skeleton: a fixed header (`--size-header`), a sidebar (`--size-sidebar`) with the orchestrations list, and a main area. The board is five columns (Queued, Running, Succeeded, Failed, Stopped) in a grid of `minmax(--size-column, 1fr)` with `--gap-card` between columns and between cards: they share a wide window and scroll horizontally in a narrow one, and never squeeze a card under `--size-card-min`. From a 1440 px window, without the worker panel, all five fit side by side. Each column has its own title row and its own vertical scroll. Selecting a card opens the worker panel (`--size-worker-panel`): from `bp.docked` it sits beside the board, below it it overlays the board over the full height of the view (the orchestration header included), on `--z-panel` with `--shadow-md`.
 
 ### Breakpoints
 
@@ -218,6 +218,7 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px); there is n
 | `--size-illustration` | `112px` | Empty-state illustration width                                         |
 | `--measure-text`      | `44ch`  | Maximum line length of prose                                           |
 | `--measure-dialog`    | `480px` | Dialog width                                                           |
+| `--measure-dialog-wide` | `880px` | Wide dialog (the full text of a log entry); never wider than the window |
 | `--measure-toast`     | `360px` | Toast width                                                            |
 | `--measure-form`      | `720px` | Maximum width of the form column (new orchestration)                   |
 
@@ -277,7 +278,7 @@ Motion explains a change (something entered, something selected); it never decor
 
 ## Component conventions
 
-Primitives (`ui/Button`, `Badge`, `StateBadge`, `Tabs`, `Dialog`, `TextField`, `TextArea`, `Toast`, `Skeleton`, `Spinner`) are created when the first screen needs them, in `src/ui/` with a CSS module each. They take explicit variants (`variant="primary"`), not boolean flags, and compose through `children`. A component goes to `ui/` only if a second feature would reuse it as is; anything knowing about workers, orchestrations or events lives in `components/<feature>/`. All sizing, spacing, color and type come from the tokens above.
+Primitives (`ui/Button`, `Badge`, `StateBadge`, `Tabs`, `Dialog`, `Notice`, `CopyButton`, `TextField`, `TextArea`, `Toast`, `Skeleton`, `Spinner`) are created when the first screen needs them, in `src/ui/` with a CSS module each. They take explicit variants (`variant="primary"`), not boolean flags, and compose through `children`. A component goes to `ui/` only if a second feature would reuse it as is; anything knowing about workers, orchestrations or events lives in `components/<feature>/`. All sizing, spacing, color and type come from the tokens above.
 
 ### Buttons
 
@@ -309,8 +310,8 @@ Primitives (`ui/Button`, `Badge`, `StateBadge`, `Tabs`, `Dialog`, `TextField`, `
 ### Cards
 
 - Worker card: a `<button>` (or a link) with an accessible name of title and state. `--color-surface` fill, `--border-width` solid `--color-border-subtle`, `--radius-md`, padding `--space-3`, vertical gap `--space-2`, minimum width `--size-card-min`.
-- Content order: title (`--text-md`, `--weight-medium`, one line, ellipsis, full text in `title`), state badge, provider and model (neutral badges), numbers row (elapsed, input and output tokens, cost; `.tabular`, `--text-sm`, tokens and cost marked "est." while running), last step (mono, `--text-mono-sm`, two lines, clamped), denial count when above zero.
-- Hover: `--color-surface-hover` and `--color-border-strong`. Selected: `--color-accent-subtle` fill, `--color-accent` border and `aria-pressed="true"` (or `aria-current`). Focus: the ring, never replaced.
+- Content order: title (`--text-md`, `--weight-medium`, one line, ellipsis, full text in `title`), state badge, provider and model (neutral badges), numbers row (elapsed, input and output tokens, cost; `.tabular`, `--text-sm`, tokens and cost marked "est." while running), last step (mono, `--text-mono-sm`, one line with an ellipsis, full text in `title`), denial count when above zero (warning badge), failure reason in words when failed (`--color-danger`), the bypass-permissions warning badge. A queued card has no numbers: it says it waits for a free slot. A worker that failed before any message says "No usage reported" instead of dashes.
+- Hover: `--color-surface-hover` and `--color-border-strong`. Selected (its panel is open): `--color-accent-subtle` fill, `--color-accent` border and `aria-pressed="true"`; the card is a toggle, so a second click closes the panel. Focus: the ring, never replaced; when the panel closes, focus returns to its card. The accessible name is the title and the state; the numbers, last step and flags are its description.
 - A card's position and content change in place without animation (live data).
 
 ### Tabs
@@ -322,6 +323,7 @@ Primitives (`ui/Button`, `Badge`, `StateBadge`, `Tabs`, `Dialog`, `TextField`, `
 ### Dialogs
 
 - Native `<dialog>` opened with `showModal()` (focus trap, Escape and inert background for free) or an equivalent with the same behavior. `--color-surface-raised`, `--radius-lg`, `--shadow-lg`, width `--measure-dialog`, padding `--space-5`, over `--color-scrim` at `--z-dialog`.
+- `size="wide"` (width `--measure-dialog-wide`, never wider than the window) is for the full text of a log entry or raw line; its text sits in a `--color-surface-sunken` mono block that scrolls inside the dialog.
 - Structure: title (`--text-lg`, `aria-labelledby`), body, footer with actions right-aligned: secondary (Cancel) then primary or danger. Initial focus goes to the safest action (Cancel) for destructive dialogs, otherwise the first field.
 - Escape and the backdrop close it unless closing would lose input; focus returns to the element that opened it. Enter animation: `--duration-slow`, `--ease-enter`, fade plus a `--space-1` rise.
 
@@ -344,8 +346,10 @@ Every async view has all four states: loading, error, empty, success.
 ### Lists and logs
 
 - List row: `--size-row` (orchestrations: `--size-row-lg`), `--space-3` side padding, `--color-border-subtle` divider, hover `--color-surface-hover`, selected `--color-accent-subtle` with an accent indicator bar on the leading edge. Rows are links or buttons, never a clickable `div`.
-- Event and raw rows sit on `--color-surface-sunken` in mono (`--text-mono-sm`); `stderr` rows get `--color-danger-subtle` with a "stderr" label, parse warnings `--color-warning-subtle` with a "warning" label. Long output is clamped with "Show full".
-- Changed files: a status letter (A, M, D, R) plus a status color (`--color-success`, `--color-warning`, `--color-danger`), path in mono, truncated from the middle with the full path in `title`.
+- Event and raw rows sit on `--color-surface-sunken`; commands, paths, output and raw lines are mono (`--text-mono-sm`), messages stay in the UI face. A row is the time (mono, `--color-text-tertiary`), a label (`--text-xs`, `--weight-semibold`) and a headline, with the body under it. `stderr` rows get `--color-danger-subtle` with a "stderr" label, parse warnings and denials `--color-warning-subtle` with a "warning" or "Denied" label, provider errors `--color-danger-subtle`; state changes, usage and process facts are quiet (`--color-text-secondary`). The output of a command or tool call sits under it behind a `--focus-ring-width` rule in `--color-border-strong`, not in a row of its own.
+- Long content is collapsed in the list (events: 8 lines or 480 characters; raw lines: 3 lines or 200 characters, ending in "...") and a ghost "Show full" button opens it in the wide dialog. Content the core cut at 16 KiB is fetched whole when the dialog opens; content that was only collapsed is shown from what the list holds.
+- Virtualized lists (events, raw lines) follow the tail while the user is at the bottom; scrolling up stops that and shows a secondary "Jump to latest" button, centered at the bottom of the list on `--shadow-md`. Rows keep their measured height, so a result can arrive under its command.
+- Changed files: a status letter (A added, M modified, D deleted, T type changed) plus a status color (`--color-success`, `--color-warning`, `--color-danger`, `--color-info`) and the word for assistive technology, path in mono, the folder shrinking with an ellipsis before the file name does (the full path in `title`).
 
 ### Focus and keyboard
 

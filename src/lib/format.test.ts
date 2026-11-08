@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { zeroTotals } from "../test/fixtures";
 import {
   formatAbsolute,
+  formatBytes,
+  formatCardTokens,
+  formatClock,
+  formatPlural,
   formatDuration,
   formatElapsed,
   formatLastStep,
@@ -123,5 +127,35 @@ describe("workerCountParts", () => {
 
   it("is empty when there are no workers", () => {
     expect(workerCountParts(none)).toEqual([]);
+  });
+});
+
+describe("worker card formats", () => {
+  const usage = { input: 1234, output: 56, cache_read: 0, cache_write: 0 };
+
+  it("shows tokens compactly and marks estimates", () => {
+    expect(formatCardTokens(usage, true)).toBe("in 1.2K / out 56");
+    expect(formatCardTokens(usage, false)).toBe("in 1.2K / out 56 (est.)");
+    expect(formatCardTokens({ ...usage, input: 0, output: 0 }, false)).toBe("in 0 / out 0 (est.)");
+    expect(formatCardTokens({ ...usage, input: 0, output: 0 }, true)).toBe("in 0 / out 0");
+  });
+
+  it("formats a time of day in 24 hours", () => {
+    expect(formatClock(Date.UTC(2026, 10, 7, 21, 30, 5), "UTC")).toBe("21:30:05");
+    expect(formatClock(Date.UTC(2026, 10, 7, 0, 0, 0), "UTC")).toBe("00:00:00");
+  });
+
+  it("formats stored lengths", () => {
+    expect(formatBytes(950)).toBe("950 B");
+    expect(formatBytes(1536)).toBe("1.5 KiB");
+    expect(formatBytes(2 * 1024 * 1024)).toBe("2.0 MiB");
+  });
+
+  it("picks the singular for one and fills in the count", () => {
+    const forms = { one: "{count} denial", other: "{count} denials" };
+    expect(formatPlural(1, forms)).toBe("1 denial");
+    expect(formatPlural(2, forms)).toBe("2 denials");
+    expect(formatPlural(0, forms)).toBe("0 denials");
+    expect(formatPlural(1500, forms)).toBe("1,500 denials");
   });
 });

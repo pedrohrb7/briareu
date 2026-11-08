@@ -142,3 +142,39 @@ const COUNT_ORDER = ["running", "starting", "queued", "succeeded", "failed", "ca
 export function workerCountParts(counts: WorkerCounts): { state: (typeof COUNT_ORDER)[number]; count: number }[] {
   return COUNT_ORDER.filter((state) => counts[state] > 0).map((state) => ({ state, count: counts[state] }));
 }
+
+/** A worker card's tokens, "in 1.2K / out 340"; "(est.)" until the provider's totals arrive. */
+export function formatCardTokens(usage: TokenUsage, isFinal: boolean): string {
+  const text = `in ${formatTokensCompact(usage.input)} / out ${formatTokensCompact(usage.output)}`;
+  return isFinal ? text : `${text} (est.)`;
+}
+
+/** Time of day, 24 hours, e.g. "21:30:05"; the log rows use it. `timeZone` is for tests. */
+export function formatClock(ms: number, timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+    timeZone,
+  }).format(ms);
+}
+
+/** "950 B", "1.5 KiB", "2.0 MiB": the stored length of a raw line. */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) {
+    return `${formatNumber(bytes)} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KiB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+const plurals = new Intl.PluralRules("en-US");
+
+/** Picks the sentence for `count` ("one" or "other" in English) and fills `{count}` with the formatted number. */
+export function formatPlural(count: number, forms: { one: string; other: string }): string {
+  const form = plurals.select(count) === "one" ? forms.one : forms.other;
+  return form.replace("{count}", formatNumber(count));
+}

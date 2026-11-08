@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
+import { cx } from "./cx";
 import styles from "./Dialog.module.css";
 
 export interface DialogProps {
@@ -10,6 +11,8 @@ export interface DialogProps {
   onClose: () => void;
   /** Actions, right-aligned: the secondary one first, the primary or danger one last. */
   footer: ReactNode;
+  /** `wide` is for content that needs room, such as the full text of a log entry. */
+  size?: "default" | "wide";
   /** The element that gets focus on open; defaults to the first focusable element. */
   initialFocus?: RefObject<HTMLElement | null>;
   children: ReactNode;
@@ -27,7 +30,7 @@ export function Dialog(props: DialogProps) {
   return props.open ? <DialogSurface {...props} /> : null;
 }
 
-function DialogSurface({ title, onClose, footer, initialFocus, children }: DialogProps) {
+function DialogSurface({ title, onClose, footer, size = "default", initialFocus, children }: DialogProps) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const scrim = useRef<HTMLDivElement>(null);
@@ -96,7 +99,7 @@ function DialogSurface({ title, onClose, footer, initialFocus, children }: Dialo
     >
       <div
         ref={panel}
-        className={styles.dialog}
+        className={cx(styles.dialog, size === "wide" && styles.wide)}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

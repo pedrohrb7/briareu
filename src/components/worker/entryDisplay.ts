@@ -1,0 +1,229 @@
+// How a log entry reads on screen: label, tone, a one-line headline and an optional body. Pure,
+// so each kind is tested without rendering. The wording is English for now and lives here, in
+// the component folder, never in lib/ or the store.
+
+import type { AgentEvent } from "../../bindings/AgentEvent";
+import type { LogEntryView } from "../../bindings/LogEntryView";
+import type { RunnerRecord } from "../../bindings/RunnerRecord";
+import { formatDuration, formatNumber, formatPlural, formatTokens, formatUsd } from "../../lib/format";
+import { STATE_LABELS } from "../../ui/stateLabels";
+import { FAILURE_TEXT, INTERRUPTED_TEXT } from "./messages";
+
+export type RowTone = "default" | "muted" | "stderr" | "warning" | "error" | "denied";
+
+export interface EntryDisplay {
+  label: string;
+  tone: RowTone;
+  /** One line next to the label. */
+  headline: string | null;
+  headlineMono: boolean;
+  /** Longer content under the headline; collapsed in the stream, complete in the dialog. */
+  body: string | null;
+  bodyMono: boolean;
+}
+
+function display(
+  label: string,
+  tone: RowTone,
+  parts: Partial<Pick<EntryDisplay, "headline" | "headlineMono" | "body" | "bodyMono">> = {},
+): EntryDisplay {
+  return {
+    label,
+    tone,
+    headline: parts.headline ?? null,
+    headlineMono: parts.headlineMono ?? false,
+    body: parts.body ?? null,
+    bodyMono: parts.bodyMono ?? false,
+  };
+}
+
+const TARGET_KEYS = ["file_path", "path", "notebook_path", "pattern", "command", "url", "query", "description"] as const;
+
+/** The thing a tool call works on, when its input names one ("file_path": "src/a.ts"). */
+export function toolTarget(input: unknown): { key: string; value: string } | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return null;
+  }
+  const record = input as Record<string, unknown>;
+  for (const key of TARGET_KEYS) {
+    const value = record[key];
+    if (typeof value === "string" && value !== "") {
+      return { key, value };
+    }
+  }
+  return null;
+}
+
+function toolCall(event: Extract<AgentEvent, { kind: "tool_call" }>): EntryDisplay {
+  const target = toolTarget(event.input);
+  const keys = typeof event.input === "object" && event.input !== null ? Object.keys(event.input) : [];
+  const json = JSON.stringify(event.input, null, 2);
+  // A call whose whole input is its target needs no JSON under the headline.
+  const onlyTarget = target !== null && keys.length === 1;
+  return display(event.tool, "default", {
+    headline: target?.value ?? null,
+    headlineMono: true,
+    body: onlyTarget || json === "{}" ? null : json,
+    bodyMono: true,
+  });
+}
+
+function agent(event: AgentEvent): EntryDisplay {
+  switch (event.kind) {
+    case "session_started": {
+      const parts = [
+        event.model === null ? null : `model ${event.model}`,
+        event.cli_version === null ? null : `CLI ${event.cli_version}`,
+        formatPlural(event.tools.length, { one: "{count} tool", other: "{count} tools" }),
+      ].filter((part) => part !== null);
+      return display("Session", "muted", { headline: `Session started (${parts.join(", ")})` });
+    }
+    case "message":
+      return display("Agent", "default", { body: event.text });
+    case "tool_call":
+      return toolCall(event);
+    case "command":
+      return display("Command", "default", { body: event.command, bodyMono: true });
+    case "tool_result":
+      return event.is_error
+        ? display("Error output", "error", { body: event.output, bodyMono: true })
+        : display("Output", "default", { body: event.output, bodyMono: true });
+    case "file_changed":
+      return display("File", "default", {
+        headline: `${event.change === "created" ? "Created" : "Modified"} ${event.path}`,
+        headlineMono: true,
+      });
+    case "usage":
+      return display("Usage", "muted", { headline: formatTokens(event.usage) });
+    case "permission_denied":
+      return display("Denied", "denied", {
+        headline: `${event.tool}: ${event.summary}`,
+        headlineMono: true,
+        body: "This needed approval, so it was denied and the worker went on.",
+      });
+    case "error": {
+      const category =
+        event.category === "authentication"
+          ? "Authentication error"
+          : event.category === "model_unavailable"
+            ? "Model unavailable"
+            : "Provider error";
+      return display(category, "error", { body: event.message });
+    }
+    case "completed": {
+      const facts = [
+        event.cost_usd === null ? null : formatUsd(event.cost_usd),
+        event.num_turns === null ? null : formatPlural(event.num_turns, { one: "{count} turn", other: "{count} turns" }),
+        event.duration_ms === null ? null : formatDuration(event.duration_ms),
+      ].filter((fact) => fact !== null);
+      return display(event.is_error ? "Finished with an error" : "Finished", event.is_error ? "error" : "default", {
+        headline: facts.length > 0 ? facts.join(", ") : null,
+        body: event.text,
+      });
+    }
+  }
+}
+
+function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
+  switch (record.kind) {
+    case "state_changed": {
+      const reason =
+        record.reason === null
+          ? null
+          : record.reason === "app_closed"
+            ? INTERRUPTED_TEXT
+            : FAILURE_TEXT[record.reason];
+      // "Now failed. The process exited with an error (the agent exited with code 3)."
+      const sentence = reason === null ? null : record.message === null ? reason : `${reason.replace(/\.$/, "")} (${record.message}).`;
+      return display("State", "muted", {
+        headline: [`Now ${STATE_LABELS[record.state].toLowerCase()}.`, sentence ?? record.message]
+          .filter((part) => part !== null)
+          .join(" "),
+      });
+    }
+    case "spawned":
+      return display("Process", "muted", {
+        headline: `Started with process id ${String(record.pid)}`,
+        body: [record.program, ...record.args].join(" "),
+        bodyMono: true,
+      });
+    case "stderr":
+      return display("stderr", "stderr", { body: record.text, bodyMono: true });
+    case "parse_error":
+      return display("warning", "warning", {
+        headline: rawLineSeq === null ? null : `Raw line ${formatNumber(rawLineSeq)} could not be read`,
+        body: record.message,
+        bodyMono: true,
+      });
+    case "cancel_requested":
+      return display("Cancel", "muted", { headline: "Cancel requested" });
+    case "exited": {
+      const how =
+        record.code !== null
+          ? `Process exited with code ${String(record.code)}`
+          : record.signal !== null
+            ? `Process stopped by signal ${String(record.signal)}`
+            : "Process ended";
+      return display("Process", "muted", { headline: how });
+    }
+    case "changed_files":
+      return display("Changed files", "muted", {
+        headline: formatPlural(record.files.length, { one: "{count} file changed", other: "{count} files changed" }),
+        body: record.files.length === 0 ? null : record.files.map((file) => `${file.status} ${file.path}`).join("\n"),
+        bodyMono: true,
+      });
+    case "changed_files_error":
+      return display("warning", "warning", {
+        headline: "Could not list the changed files",
+        body: record.message,
+        bodyMono: true,
+      });
+    case "orphan_terminated":
+      return display("Process", "muted", {
+        headline: `A leftover process from an earlier run (id ${String(record.pid)}) was stopped`,
+      });
+    case "orphan_unverified":
+      return display("warning", "warning", {
+        headline: `A process from an earlier run (id ${String(record.pid)}) may still be running`,
+      });
+    case "internal_error":
+      return display("Internal error", "error", { body: record.message, bodyMono: true });
+  }
+}
+
+export function displayEntry(entry: LogEntryView): EntryDisplay {
+  return entry.body.source === "agent"
+    ? agent(entry.body.event)
+    : runner(entry.body.record, entry.raw_line_seq);
+}
+
+// --- Collapsing long content --------------------------------------------------------------
+
+export const PREVIEW_MAX_LINES = 8;
+export const PREVIEW_MAX_CHARS = 480;
+
+export interface Preview {
+  /** The start of the text; it ends in "..." when it was cut. */
+  text: string;
+  /** The text was cut: offer "Show full". */
+  cut: boolean;
+}
+
+/** The first lines of a text, at most `maxLines` lines and `maxChars` characters. */
+export function previewOf(text: string, maxLines = PREVIEW_MAX_LINES, maxChars = PREVIEW_MAX_CHARS): Preview {
+  let end = 0;
+  let lines = 0;
+  while (end < text.length && lines < maxLines && end < maxChars) {
+    const next = text.indexOf("\n", end);
+    if (next === -1) {
+      end = text.length;
+      break;
+    }
+    end = next + 1;
+    lines += 1;
+  }
+  if (end >= text.length) {
+    return text.length > maxChars ? { text: `${text.slice(0, maxChars)}...`, cut: true } : { text, cut: false };
+  }
+  return { text: `${text.slice(0, Math.min(end, maxChars)).trimEnd()}...`, cut: true };
+}

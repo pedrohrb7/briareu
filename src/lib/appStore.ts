@@ -5,18 +5,25 @@ import type { EntryScope } from "../bindings/EntryScope";
 import type { NewOrchestration } from "../bindings/NewOrchestration";
 import type { OrchestrationDetail } from "../bindings/OrchestrationDetail";
 import type { OrchestrationId } from "../bindings/OrchestrationId";
+import type { LogEntryView } from "../bindings/LogEntryView";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
+import type { RawLineView } from "../bindings/RawLineView";
 import type { RepoPreflight } from "../bindings/RepoPreflight";
 import type { StreamMessage } from "../bindings/StreamMessage";
 import type { WorkerId } from "../bindings/WorkerId";
 import type { WorkerView } from "../bindings/WorkerView";
+import { boardColumnsEqual, groupByColumn, type BoardColumns } from "./board";
+import { createClock, type Clock } from "./clock";
 import {
   applyDetail,
   applyLogPage,
   applyMessage,
+  applyRawPage,
   emptyLog,
+  emptyRawLines,
   initialState,
   patchLog,
+  patchRaw,
   upsertSummaries,
   upsertWorkers,
   type AppState,
@@ -37,6 +44,21 @@ export interface AppStore {
   selectView(view: View): void;
   createOrchestration(input: NewOrchestration): Promise<OrchestrationDetail>;
   cancelWorker(workerId: WorkerId): Promise<WorkerView>;
+  /** Fetches the orchestration again, for the Retry button of its error state. */
+  reloadOrchestration(id: OrchestrationId): void;
+  /** Pages the log of a worker again from the entries held, for the Retry of the Events tab. */
+  reloadWorkerLog(workerId: WorkerId): void;
+  /**
+   * Asks for the next page of raw lines of a worker (the Raw tab; it creates the state on first
+   * use). Raw lines are not streamed: the store asks again when the worker's log grows.
+   */
+  loadRawLines(workerId: WorkerId): void;
+  /** One log entry in full (never truncated), for "Show full". Not kept in the state. */
+  getFullEntry(workerId: WorkerId, seq: number): Promise<LogEntryView>;
+  /** One raw line in full (never truncated), for "Show full". Not kept in the state. */
+  getFullRawLine(workerId: WorkerId, lineSeq: number): Promise<RawLineView>;
+  /** The shared clock of the elapsed times; ticks only while something is subscribed. */
+  readonly clock: Clock;
   preflightRepository(path: string): Promise<RepoPreflight>;
   pickDirectory(): Promise<string | null>;
 }
@@ -44,6 +66,8 @@ export interface AppStore {
 export interface StoreOptions {
   /** Delay before reconnect attempt `n` (1-based) in ms. */
   backoff?: (attempt: number) => number;
+  /** Tick of the shared clock in ms; the elapsed times show seconds. */
+  clockIntervalMs?: number;
 }
 
 const PAGE_LIMIT = 1000;
@@ -58,8 +82,12 @@ export function scopeForView(view: View): EntryScope {
 
 const focusOf = (view: View): OrchestrationId | null => (view.kind === "orchestration" ? view.id : null);
 
+const openWorkerOf = (view: View): WorkerId | undefined =>
+  view.kind === "orchestration" ? view.workerId : undefined;
+
 export function createAppStore(transport: Transport, options: StoreOptions = {}): AppStore {
   const backoff = options.backoff ?? defaultBackoff;
+  const clock = createClock(options.clockIntervalMs ?? 1000);
   let state: AppState = initialState;
   const listeners = new Set<() => void>();
 
@@ -76,6 +104,8 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
 
   const loadingLogs = new Set<WorkerId>();
   const logAgain = new Set<WorkerId>();
+  const loadingRaw = new Set<WorkerId>();
+  const rawAgain = new Set<WorkerId>();
 
   function set(next: AppState): void {
     if (next === state) {
@@ -101,6 +131,7 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     }
     const messages = queue;
     queue = [];
+    const before = state;
     let next = state;
     const refetch = new Set<WorkerId>();
     for (const message of messages) {
@@ -121,6 +152,19 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
         void loadLog(id);
       }
     });
+    refreshRawLines(before);
+  }
+
+  /** Raw lines are not streamed: when the open worker grew or changed, ask for what is new. */
+  function refreshRawLines(before: AppState): void {
+    const open = openWorkerOf(state.view);
+    if (open === undefined || !state.rawLines.has(open)) {
+      return;
+    }
+    const grown = state.logs.get(open)?.lastSeq !== before.logs.get(open)?.lastSeq;
+    if (grown || state.workers.get(open) !== before.workers.get(open)) {
+      void loadRawLines(open, true);
+    }
   }
 
   function enqueue(message: StreamMessage): void {
@@ -258,6 +302,47 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     }
   }
 
+  /** One page of raw lines per call. A call during a load asks for one more page afterwards. */
+  async function loadRawLines(workerId: WorkerId, fresh = false): Promise<void> {
+    if (state.rawLines.get(workerId) === undefined) {
+      set({ ...state, rawLines: new Map(state.rawLines).set(workerId, emptyRawLines) });
+    }
+    if (fresh) {
+      set(patchRaw(state, workerId, { complete: false }));
+    }
+    if (loadingRaw.has(workerId)) {
+      if (state.rawLines.get(workerId)?.complete !== true) {
+        rawAgain.add(workerId);
+      }
+      return;
+    }
+    if (state.rawLines.get(workerId)?.complete === true) {
+      return;
+    }
+    loadingRaw.add(workerId);
+    set(patchRaw(state, workerId, { loading: true, error: null }));
+    try {
+      do {
+        rawAgain.delete(workerId);
+        const after = state.rawLines.get(workerId)?.lastLineSeq;
+        if (after === undefined) {
+          return; // dropped: the panel moved on
+        }
+        const page = await transport.call({
+          method: "get_raw_lines",
+          params: { worker_id: workerId, after_line_seq: after, limit: PAGE_LIMIT },
+        });
+        set(applyRawPage(state, workerId, page));
+      } while (rawAgain.has(workerId));
+    } catch (error) {
+      set(patchRaw(state, workerId, { error: toApiCallError(error).error }));
+    } finally {
+      loadingRaw.delete(workerId);
+      rawAgain.delete(workerId);
+      set(patchRaw(state, workerId, { loading: false }));
+    }
+  }
+
   // --- Views ---------------------------------------------------------------------------------
 
   async function focusOrchestration(id: OrchestrationId): Promise<void> {
@@ -300,7 +385,14 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
 
   function selectView(view: View): void {
     const changedFocus = focusOf(state.view) !== focusOf(view);
-    set({ ...state, view, logs: changedFocus ? new Map() : state.logs });
+    const changedWorker = openWorkerOf(state.view) !== openWorkerOf(view);
+    set({
+      ...state,
+      view,
+      logs: changedFocus ? new Map() : state.logs,
+      // Raw lines are heavy and asked for on demand: only the open worker keeps them.
+      rawLines: changedFocus || changedWorker ? new Map() : state.rawLines,
+    });
     if (view.kind === "orchestration") {
       if (changedFocus) {
         void focusOrchestration(view.id);
@@ -333,6 +425,8 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     queue = [];
     loadingLogs.clear();
     logAgain.clear();
+    loadingRaw.clear();
+    rawAgain.clear();
     const previous = unsubscribe;
     unsubscribe = null;
     void previous?.();
@@ -361,6 +455,22 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
       }
     },
     selectView,
+    clock,
+    reloadOrchestration(id) {
+      void focusOrchestration(id);
+    },
+    reloadWorkerLog(workerId) {
+      if (state.logs.has(workerId)) {
+        void loadLog(workerId);
+      }
+    },
+    loadRawLines(workerId) {
+      void loadRawLines(workerId);
+    },
+    getFullEntry: (workerId, seq) =>
+      transport.call({ method: "get_log_entry", params: { worker_id: workerId, seq } }),
+    getFullRawLine: (workerId, lineSeq) =>
+      transport.call({ method: "get_raw_line", params: { worker_id: workerId, line_seq: lineSeq } }),
     async createOrchestration(input) {
       const detail = await transport.call({ method: "create_orchestration", params: input });
       set(applyDetail(state, detail));
@@ -382,6 +492,13 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
 export function selectOrchestrationList(state: AppState): OrchestrationSummary[] {
   return [...state.orchestrations.values()].sort((a, b) => b.created_at - a.created_at);
 }
+
+/** The workers of an orchestration in task order, grouped in the board's five columns. */
+export function selectBoardColumns(state: AppState, id: OrchestrationId): BoardColumns {
+  return groupByColumn(selectWorkersOf(state, id));
+}
+
+export { boardColumnsEqual };
 
 /** The workers of an orchestration in task order. */
 export function selectWorkersOf(state: AppState, id: OrchestrationId): WorkerView[] {

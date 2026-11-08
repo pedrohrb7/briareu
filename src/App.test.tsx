@@ -55,9 +55,9 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: /Fix the login bug/ }));
 
     const page = await screen.findByRole("region", { name: "Fix the login bug" });
-    expect(within(page).getByText("Running")).toBeInTheDocument();
+    expect(within(page).getAllByText("Running")).toHaveLength(2); // the state badge and the column
     expect(within(page).getByText("0123456 on main")).toBeInTheDocument();
-    expect(within(page).getByText(/board is coming/)).toBeInTheDocument();
+    expect(within(page).getByRole("group", { name: "Workers by state" })).toBeInTheDocument();
   });
 });
 

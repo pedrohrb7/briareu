@@ -1,0 +1,5 @@
+/* One box for the button and its live region, so a grid or flex parent sees a single item. */
+.copy {
+  position: relative;
+  display: inline-flex;
+}

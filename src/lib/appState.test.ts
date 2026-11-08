@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { batch, entry, summary, worker } from "../test/fixtures";
+import { batch, entry, rawLine, summary, worker } from "../test/fixtures";
 import {
   applyBatch,
   applyDetail,
   applyLogPage,
   applyMessage,
+  applyRawPage,
   emptyLog,
+  emptyRawLines,
+  patchRaw,
   initialState,
   type AppState,
 } from "./appState";
@@ -120,5 +123,26 @@ describe("applyMessage", () => {
     const { state } = applyMessage({ ...initialState, connection: "catching_up" }, { type: "caught_up", cursor: 12 });
     expect(state.cursor).toBe(12);
     expect(state.connection).toBe("live");
+  });
+});
+
+describe("raw lines", () => {
+  const open = (lastLineSeq = 0): AppState => ({
+    ...initialState,
+    rawLines: new Map().set("w1", { ...emptyRawLines, lastLineSeq }),
+  });
+
+  it("appends a page, skips lines already held and records whether more follow", () => {
+    const first = applyRawPage(open(), "w1", { lines: [rawLine("w1", 1), rawLine("w1", 2)], more: true });
+    expect(first.rawLines.get("w1")).toMatchObject({ lastLineSeq: 2, complete: false });
+
+    const next = applyRawPage(first, "w1", { lines: [rawLine("w1", 2), rawLine("w1", 3)], more: false });
+    expect(next.rawLines.get("w1")?.lines.map((line) => line.line_seq)).toEqual([1, 2, 3]);
+    expect(next.rawLines.get("w1")?.complete).toBe(true);
+  });
+
+  it("ignores a page for a worker whose raw lines are not open", () => {
+    expect(applyRawPage(initialState, "w9", { lines: [rawLine("w9", 1)], more: false })).toBe(initialState);
+    expect(patchRaw(initialState, "w9", { loading: true })).toBe(initialState);
   });
 });

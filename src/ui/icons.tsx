@@ -81,3 +81,20 @@ export function InfoIcon(props: SVGProps<SVGSVGElement>) {
     </Svg>
   );
 }
+
+export function CopyIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <rect x="5.5" y="5.5" width="7" height="7.5" rx="1.25" />
+      <path d="M10.5 3.75V3.5a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h.25" />
+    </Svg>
+  );
+}
+
+export function ChevronDownIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <path d="M4 6l4 4 4-4" />
+    </Svg>
+  );
+}

@@ -1,0 +1,81 @@
+.wrap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.basis {
+  flex: none;
+  padding: var(--space-2) var(--space-4);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.list {
+  /* A containing block, so the visually hidden status words stay inside this scroll area. */
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  background: var(--color-surface-sunken);
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--size-row-sm);
+  padding: var(--space-1) var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border-subtle);
+}
+
+.status {
+  flex: none;
+  width: var(--size-icon);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-sm);
+  line-height: var(--leading-mono-sm);
+  font-weight: var(--weight-semibold);
+  text-align: center;
+}
+
+.added {
+  color: var(--color-success);
+}
+
+.modified {
+  color: var(--color-warning);
+}
+
+.deleted {
+  color: var(--color-danger);
+}
+
+.type_changed {
+  color: var(--color-info);
+}
+
+.path {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-mono-sm);
+  line-height: var(--leading-mono-sm);
+  white-space: nowrap;
+}
+
+.folder {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+}
+
+.name {
+  flex: none;
+}

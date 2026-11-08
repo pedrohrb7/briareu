@@ -1,80 +1,76 @@
+/* Positioned so the overlaying panel can use the full height of the view, header included. */
 .page {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-6) var(--space-6);
+  height: 100%;
+  min-height: 0;
 }
 
-.header {
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.boardArea {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.boardError {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  max-width: var(--measure-form);
+  padding: var(--space-6);
 }
 
-.goal {
+/* Below the docked breakpoint the panel overlays the board; from it, the panel sits beside it. */
+.panelSlot {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  z-index: var(--z-panel);
+  width: min(var(--size-worker-panel), 100%);
+  border-inline-start: var(--border-width) solid var(--color-border-subtle);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+  animation: slide-in var(--duration-slow) var(--ease-enter);
+}
+
+/* bp.docked, 1360px: sidebar (280) + two board columns + panel (520) fit. A media query cannot read a custom property. */
+@media (min-width: 1360px) {
+  .panelSlot {
+    position: static;
+    flex: none;
+    width: var(--size-worker-panel);
+    box-shadow: none;
+    animation: none;
+  }
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--space-4));
+  }
+}
+
+/* Loading, not-found and error states of the whole view. */
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: var(--measure-form);
+  padding: var(--space-8) var(--space-6);
+}
+
+.notFound {
   font-size: var(--text-xl);
   line-height: var(--leading-xl);
   font-weight: var(--weight-semibold);
-  overflow-wrap: anywhere;
-}
-
-.meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  color: var(--color-text-secondary);
-}
-
-.totals {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-6);
-  margin: 0;
-}
-
-.totals dt {
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
-}
-
-.totals dd {
-  margin: 0;
-  font-size: var(--text-lg);
-  line-height: var(--leading-lg);
-  font-weight: var(--weight-semibold);
-}
-
-.workers {
-  display: flex;
-  flex-direction: column;
-  max-width: var(--measure-form);
-  margin: 0;
-  padding: 0;
-  border: var(--border-width) solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  list-style: none;
-}
-
-.worker {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  min-height: var(--size-row);
-  padding: var(--space-2) var(--space-3);
-}
-
-.worker + .worker {
-  border-top: var(--border-width) solid var(--color-border-subtle);
-}
-
-.workerTitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .muted {
@@ -84,18 +80,8 @@
   color: var(--color-text-secondary);
 }
 
-.problem {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--color-danger);
-  font-weight: var(--weight-medium);
-}
-
 .reason {
-  color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-mono-sm);
   line-height: var(--leading-mono-sm);
-  overflow-wrap: anywhere;
 }

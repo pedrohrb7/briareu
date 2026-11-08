@@ -23,6 +23,10 @@
   animation: enter var(--duration-slow) var(--ease-enter);
 }
 
+.wide {
+  width: var(--measure-dialog-wide);
+}
+
 .dialog:focus {
   outline: none;
 }

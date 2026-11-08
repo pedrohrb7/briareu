@@ -9,6 +9,8 @@ import type { LogPage } from "../bindings/LogPage";
 import type { OrchestrationDetail } from "../bindings/OrchestrationDetail";
 import type { OrchestrationId } from "../bindings/OrchestrationId";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
+import type { RawLinePage } from "../bindings/RawLinePage";
+import type { RawLineView } from "../bindings/RawLineView";
 import type { StreamMessage } from "../bindings/StreamMessage";
 import type { TaskView } from "../bindings/TaskView";
 import type { WorkerId } from "../bindings/WorkerId";
@@ -40,6 +42,17 @@ export interface LogState {
   error: ApiError | null;
 }
 
+export interface RawLinesState {
+  /** In `line_seq` order. Only what was asked for so far: raw lines are paged on demand. */
+  lines: readonly RawLineView[];
+  /** `line_seq` of the last line held; 0 when empty. */
+  lastLineSeq: number;
+  /** The lines were paged to their end (new ones are asked for when the log grows). */
+  complete: boolean;
+  loading: boolean;
+  error: ApiError | null;
+}
+
 export interface AppState {
   /** Everything with an id up to here is reflected in the state. Never moved by a detail snapshot. */
   cursor: number;
@@ -53,6 +66,8 @@ export interface AppState {
   details: ReadonlyMap<OrchestrationId, DetailEntry>;
   workers: ReadonlyMap<WorkerId, WorkerView>;
   logs: ReadonlyMap<WorkerId, LogState>;
+  /** Raw stdout lines of the worker whose panel is open (the Raw tab asks for them). */
+  rawLines: ReadonlyMap<WorkerId, RawLinesState>;
   view: View;
 }
 
@@ -66,12 +81,21 @@ export const initialState: AppState = {
   details: new Map(),
   workers: new Map(),
   logs: new Map(),
+  rawLines: new Map(),
   view: { kind: "home" },
 };
 
 export const emptyLog: LogState = {
   entries: [],
   lastSeq: 0,
+  complete: false,
+  loading: false,
+  error: null,
+};
+
+export const emptyRawLines: RawLinesState = {
+  lines: [],
+  lastLineSeq: 0,
   complete: false,
   loading: false,
   error: null,
@@ -220,4 +244,30 @@ export function applyDetail(state: AppState, detail: OrchestrationDetail): AppSt
     orchestrations: upsertSummaries(state.orchestrations, [detail.summary]),
     workers: upsertWorkers(state.workers, detail.workers),
   };
+}
+
+/** Appends a page of `get_raw_lines`; lines already held (by `line_seq`) are skipped. */
+export function applyRawPage(state: AppState, workerId: WorkerId, page: RawLinePage): AppState {
+  const raw = state.rawLines.get(workerId);
+  if (raw === undefined) {
+    return state;
+  }
+  const fresh = page.lines.filter((line) => line.line_seq > raw.lastLineSeq);
+  const rawLines = new Map(state.rawLines);
+  rawLines.set(workerId, {
+    ...raw,
+    lines: fresh.length > 0 ? raw.lines.concat(fresh) : raw.lines,
+    lastLineSeq: fresh[fresh.length - 1]?.line_seq ?? raw.lastLineSeq,
+    complete: !page.more,
+    error: null,
+  });
+  return { ...state, rawLines };
+}
+
+export function patchRaw(state: AppState, workerId: WorkerId, patch: Partial<RawLinesState>): AppState {
+  const raw = state.rawLines.get(workerId);
+  if (raw === undefined) {
+    return state;
+  }
+  return { ...state, rawLines: new Map(state.rawLines).set(workerId, { ...raw, ...patch }) };
 }
