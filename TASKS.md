@@ -6,14 +6,15 @@
 
 ## Up next
 
-- [ ] Validate phase 1 in the desktop app (`npm run tauri dev`, README "Running") and decide what changes before phase 2.
+- [ ] Approve the phase 2a spec (written 2026-11-08, Draft, pending approval: `docs/specs/2026-11-08-phase-2a-leader-design.md`; plan `docs/plans/2026-11-08-phase-2a-leader-plan.md`).
+- [ ] Run a real orchestration in the desktop app (phase 1 validation so far: the app starts and runs over SSH).
 - [ ] Push the repository to GitHub so CI runs.
 
 ## Backlog
 
-- [ ] Codex adapter (phase 2): install the Codex CLI, record fixtures, map `thread.*` / `turn.*` / `item.*` events, price tokens (Codex reports no USD cost).
-- [ ] Research agent CLIs that run on local models with a headless JSON stream (Codex `--oss`, OpenCode, aider, Goose, Claude Code with a local base URL) before the phase 2 plan (`OPEN_QUESTIONS.md`, offline orchestration).
-- [ ] Leader MCP server with `rmcp` (phase 2).
+- [ ] Codex adapter (phase 2b): install the Codex CLI, record fixtures, map `thread.*` / `turn.*` / `item.*` events, price tokens (Codex reports no USD cost).
+- [ ] Research agent CLIs that run on local models with a headless JSON stream (Codex `--oss`, OpenCode, aider, Goose, Claude Code with a local base URL) before the phase 2b plan (`OPEN_QUESTIONS.md`, offline orchestration).
+- [ ] Leader MCP server with `rmcp` (phase 2a, part of its spec).
 - [ ] Service and clients (phase 2.5): `orquestra serve` locally and remotely, desktop app attaching to it, SSH relay, host switcher, then the TUI client and the web client; decide the wire protocol, the service lifecycle, web authentication and multi-client needs first (`OPEN_QUESTIONS.md`), then write the phase 2.5 plan.
 - [ ] Example task per orchestration pattern in `examples/`.
 - [ ] Choose the final name and license.
@@ -23,6 +24,8 @@
 
 ## Done
 
+- [x] Phase 2a contract checks (2026-11-08): Claude Code 2.1.319 against a probe MCP server over HTTP: tool calls blocking up to 400 s (with MCP progress notifications, or a per-server `timeout`), ending a turn and resuming with `--resume`, multi-turn over stdin with mid-turn messages, session-cumulative costs on resume. Recorded in `docs/concepts/agent-cli-contracts.md`.
+- [x] Phase 2 shaped (2026-11-08): split into 2a (leader with Claude Code) and 2b (Codex, local models, other CLIs as leader); phase 2a product decisions recorded (`OPEN_QUESTIONS.md`) and its plan written and approved; `PRD.md` updated (O26 to O29).
 - [x] Idea validation: technical feasibility and market review (2026-11-07) - `docs/concepts/agent-cli-contracts.md`, `docs/concepts/market-landscape.md`.
 - [x] Project scaffold (2026-11-07): Cargo workspace, Claude Code adapter tested on recorded streams, `orquestra replay` CLI, React shell, Tauri shell, CI.
 - [x] Phase 1 blockers resolved (2026-11-07): command allowlist per orchestration, `ts-rs` + `src/lib/bridge.ts`, `rusqlite` bundled with a single writer (`OPEN_QUESTIONS.md`, Resolved).

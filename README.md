@@ -2,7 +2,7 @@
 
 Local-first desktop app for observable multi-agent coding: a leader agent splits a task, worker agents (Claude Code, Codex, other CLIs) run the parts in parallel in isolated git worktrees, and the UI shows who is doing what, what it costs and what changed, live and replayable from one event log.
 
-**Status:** pre-alpha. Phase 1 is built: you write the subtasks of a goal by hand, Orquestra runs each one as a Claude Code worker in its own git worktree (up to 8 at once), and the desktop app shows every worker live on a board, with its events, raw output, tokens, cost, denied commands and changed files. The same runs work headless with the `orquestra` CLI. The automatic leader comes in phase 2. Plan: `docs/plans/2026-11-07-phase-1-workers-plan.md`; product context: `PRD.md`.
+**Status:** pre-alpha. Phase 1 is built: you write the subtasks of a goal by hand, Orquestra runs each one as a Claude Code worker in its own git worktree (up to 8 at once), and the desktop app shows every worker live on a board, with its events, raw output, tokens, cost, denied commands and changed files. The same runs work headless with the `orquestra` CLI. The automatic leader comes in phase 2a (plan: `docs/plans/2026-11-08-phase-2a-leader-plan.md`). Plan: `docs/plans/2026-11-07-phase-1-workers-plan.md`; product context: `PRD.md`.
 
 ## Stack
 
@@ -108,7 +108,7 @@ git -C /path/to/repo worktree prune                                             
 ## Known limitations (phase 1)
 
 - Claude Code is the only agent CLI; workers get hand-written subtasks (no leader yet).
-- Commands a worker needs beyond file edits must be in the orchestration's allowlist; anything else is denied and listed (live approval comes in phase 2). Bypassing permissions is an explicit, flagged opt-in.
+- Commands a worker needs beyond file edits must be in the orchestration's allowlist; anything else is denied and listed (live approval from the UI is not planned yet). Bypassing permissions is an explicit, flagged opt-in.
 - A stopped or interrupted worker is not resumed; start a new orchestration to rerun it.
 - Worktrees and branches are kept until you remove them (above).
 - Submodules are not initialized in worktrees. The repository's `post-checkout` hook runs during `git worktree add`, as it would for you.

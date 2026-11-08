@@ -93,11 +93,13 @@ SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every
 - One worker = one subtask run = one CLI process in its own git worktree, on a branch created from the orchestration's base commit. The user's branch and working tree are never touched.
 - The adapter builds the launch (`LaunchSpec`: program, args, working directory, stdin). The brief goes on stdin.
 - Claude Code workers are isolated from the user's global configuration: `--setting-sources project`, `--strict-mcp-config`, `--tools Read,Edit,Write,Glob,Grep,Bash`, an explicit `--permission-mode`, and `--permission-prompts none` (anything that would prompt is denied and listed in the result). Rationale and verification: `agent-cli-contracts.md`.
-- Commands beyond edits come from the orchestration's allowlist, passed as `--allowedTools` rules (phase 1). Live approval from the UI through `--permission-prompt-tool` comes with the MCP server (phase 2).
+- Commands beyond edits come from the orchestration's allowlist, passed as `--allowedTools` rules (phase 1). Live approval from the UI through `--permission-prompt-tool` could use the MCP server that arrives in phase 2a; it is not planned yet.
 - Cancellation is generic (terminate the process group, then kill it after a grace period), so adapters do not implement it. Quitting the app, Ctrl-C in the CLI and SIGTERM to either stop every worker the same way; they end `interrupted` (**built**).
 - What changed is computed from git after the worker ends (the worktree's status against the base commit), not from the agent's file events (**built**).
 
-## Leader (phase 2)
+## Leader (phase 2a)
+
+Product rules: `docs/plans/2026-11-08-phase-2a-leader-plan.md` (approved). The tool list below is the original sketch; the phase 2a spec will settle it (for example, approved subtasks start on their own when their dependencies are accepted, and workers get a tool to ask the leader questions).
 
 The leader is an agent CLI (Claude Code by default) connected to Orquestra's MCP server. It never spawns processes; it calls tools:
 
@@ -156,4 +158,4 @@ struct Worker { id: Uuid, task_id: Uuid, provider: Provider, model: Option<Strin
 
 - **Tauri-free core:** the hard parts (processes, streams, git, state) are testable with plain `cargo test`, and a headless CLI comes for free.
 - **Raw lines first:** CLI output formats change between versions (Codex has no schema version). Keeping raw lines turns a format change into a re-parse instead of lost history.
-- **Leader as a client:** the leader uses the same orchestrator API as the UI, so the phase 2 leader adds no new execution path and stays fully visible.
+- **Leader as a client:** the leader uses the same orchestrator API as the UI, so the phase 2a leader adds no new execution path and stays fully visible.

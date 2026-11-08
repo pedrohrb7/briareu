@@ -1,0 +1,850 @@
+# Phase 2a - Leader with Claude Code: technical design
+
+- **Date:** 2026-11-08
+- **Status:** Draft
+- **Related plan:** [`docs/plans/2026-11-08-phase-2a-leader-plan.md`](../plans/2026-11-08-phase-2a-leader-plan.md)
+
+## Summary
+
+Phase 2a adds orchestrations **with a leader**: a long-lived Claude Code session that plans, coordinates and reviews through Orquestra's MCP tools, next to the unchanged phase 1 manual mode. The core gains an MCP server, a per-orchestration actor (the conductor) that owns plans, dependencies, questions, merges, checks and reviews, and an orchestration branch with its own worktree.
+
+| Layer | Path | Change |
+| --- | --- | --- |
+| Core | `crates/orquestra-core/` | New `mcp/` (Streamable HTTP MCP server on 127.0.0.1 with `rmcp`, one bearer token per agent run, role-based tools, progress heartbeats) and `orchestrator/leader/` (conductor actor: plan versions and validation, dependency-aware dispatch, leader inbox, questions, accept and merge, checks, review, cleanup, merge into the user's branch, restart and resume). Migration `0002_leader.sql`. Generic `WriteMsg::Apply` change sets in the writer. Runner: multi-turn stdin, MCP config files, worker base commit, leftover commit. Adapter: roles, multi-turn input, MCP attachment, session totals. `git.rs`: branches, merges, cleanup. API: 12 new methods, new views, scoped detail rows in the stream. |
+| Test support | `crates/orquestra-fake-agent/` | Multi-turn stream-json stdin, scenario taken from a fenced block, scripted steps, an MCP client over HTTP (progress aware), resume state, input echo. |
+| Headless CLI | `crates/orquestra-cli/` | `orquestra lead` and `orquestra resume` (interactive, or JSON lines in and out), `show` and `log` extended for plans, questions, checks and summaries. |
+| Desktop shell | `src-tauri/` | Quit confirmation also counts a running leader. Nothing else: every new call goes through `api_call`. |
+| Frontend | `src/` | Mode choice and leader form, orchestration view with **Needs you**, plan review editor with replan diff, questions, final summary and merge, message box, leader panel, board by subtask, live SVG graph with a hand-written layered layout. |
+
+## Background
+
+This spec implements the approved plan: business rules 1 to 40 plus 28a, its edge cases and its screens. Decisions it builds on:
+
+- **`OPEN_QUESTIONS.md`, Resolved:** phase 2a product decisions (2026-11-08); the leader is a CLI through the same adapters, connected to Orquestra's MCP server, never a direct model API call (2026-11-08); every interface reaches the core only through its API, and the core becomes a service in phase 2.5 (2026-11-07).
+- **`OPEN_QUESTIONS.md`, Open, "How does the leader's MCP server reach the running app?":** decided here (section 4): a Streamable HTTP endpoint **inside the core** (not `src-tauri`), bound to 127.0.0.1 on an OS-chosen port, one bearer token per agent run, passed through a generated `--mcp-config` file. The phase 2.5 service hosts it unchanged.
+- **`CONSTRAINTS.md`:** core without Tauri; agents only through adapters with the isolation flags; the leader acts only through Orquestra's MCP tools; raw lines stored before parsing; loopback only; no network dependency; ts-rs bindings.
+- **Verified CLI facts** (`docs/concepts/agent-cli-contracts.md`, section "Orquestra's MCP tools, long waits and resumed sessions", Claude Code 2.1.319): HTTP MCP config with an `Authorization` header works under `--strict-mcp-config`; MCP tools survive `--tools=Read,Glob,Grep`; they need `--allowedTools=mcp__<server>`; the `tool_use` line streams before the call returns; `tools/call` carries `_meta.progressToken` and `_meta["claudecode/toolUseId"]`; an SSE call that sends `notifications/progress` every 15 s survived a 400 s wait with no configuration; `--resume` keeps context; `total_cost_usd` and `modelUsage` are session-cumulative across resumes while `usage` is per run; `--input-format=stream-json` gives several turns in one process and a message written mid-turn is folded into the running turn.
+
+Existing code it builds on (phase 1, see the phase 1 spec and its addenda): the store with one writer thread and `last_event_id` on every row change (`store/`), the runner (`runner.rs`: process group, raw lines first, stop reasons, `classify_exit`), live usage (`live.rs`), the orchestrator with its claim on queued workers (`orchestrator/`), the API with catch-up subscriptions (`api/`), `git.rs` over the git CLI, the fake agent, the CLI over the API, and the frontend store fed by snapshots plus the stream.
+
+What the code forces:
+
+- `events.worker_id` is `NOT NULL REFERENCES workers`, and `events.source` has a `CHECK` limited to `agent` and `runner`. Leader activity and orchestration-level records therefore need a `workers` row for the leader, and a third source needs the `events` table rebuilt (section 3).
+- `workers.task_id` is `NOT NULL` with `UNIQUE (task_id)`: the leader has no task and reruns create several workers per task, so `workers` is rebuilt (the phase 1 spec already planned to drop that `UNIQUE`).
+- `tasks` has `UNIQUE (orchestration_id, position)` and `UNIQUE (orchestration_id, title)`: plans reorder and retitle subtasks across versions, so `tasks` is rebuilt.
+- The phase 1 dispatcher takes a fixed job list at creation. Dependencies, replans and acceptance need decisions on every change, so leader mode gets its own actor; the phase 1 dispatcher stays for manual mode (rule 1).
+- The runner writes the brief and closes stdin; the leader needs stdin kept open (section 5.4).
+- Git refuses `a/b` and `a/b/c` as refs at the same time. Phase 1 worker branches are `orquestra/<short id>/<slug>`; every new name below is chosen so it can never be the prefix directory or leaf of another (section 6).
+
+## Design
+
+### 1. Shape
+
+```
+                    +------------------------------ orquestra-core -------------------------------+
+ UI / CLI ---api--->|  api  (ApiRequest/ApiResponse, subscribe)                                   |
+                    |   |                                                                         |
+                    |   v                                                                         |
+                    |  orchestrator                                                               |
+                    |   manual mode: phase 1 dispatcher (unchanged)                               |
+                    |   leader mode: one Conductor task per orchestration (mailbox, serial)       |
+                    |     plan versions, dispatch by dependencies, inbox, questions,              |
+                    |     accept/merge, checks, review, cleanup, merge into base, restart         |
+                    |      ^ tool calls (oneshot replies)        | spawn runners, git, WriteMsg   |
+                    |      |                                     v                                |
+ leader CLI ---HTTP-+-> mcp (rmcp Streamable HTTP, 127.0.0.1:<port>/mcp, bearer token -> caller)  |
+ worker CLI ---HTTP-+-> (workers: ask_leader only, progress every 15 s while waiting)             |
+     ^   stdin lines|                                                                             |
+     +--------------+-- runner (leader: stream-json stdin kept open; workers: brief then EOF)      |
+                    |   store writer (single thread): Transition, Line, Record, Apply(ChangeSet)  |
+                    +-----------------------------------------------------------------------------+
+```
+
+Rules that hold everywhere:
+
+- The leader is a client of the orchestrator like the UI: every leader action is an MCP tool call that becomes a conductor command, validated, written with log entries, published, and shown in every client.
+- One conductor per leader orchestration serializes every decision about it (tool calls, user decisions, worker endings, check endings), so there is no race between, for example, an approval and a worker finishing.
+- Every row change of any table is written together with at least one log entry and sets that row's `last_event_id` (extends the phase 1 rule to the new tables).
+- The leader never edits files or runs commands (`--tools=Read,Glob,Grep`, no `Bash`); checks run in Orquestra, not in the agent.
+
+### 2. Changes to existing core types
+
+**`adapter/mod.rs`**
+
+| Change | Detail |
+| --- | --- |
+| `AgentRole { Worker, Leader }` (new, `TS`) | Chooses the tool list and permission mode in the adapter |
+| `LaunchRequest.role: AgentRole` | Default `Worker` |
+| `LaunchRequest.multi_turn: bool` | Stdin stays open; the brief is the first encoded message (section 5.4) |
+| `LaunchRequest.mcp: Option<McpAttachment { server_name, url, bearer_token, config_path }>` | Replaces `mcp_config: Option<PathBuf>`, which nothing sets today |
+| `LaunchSpec.keep_stdin_open: bool` | The runner then forwards encoded messages instead of closing stdin |
+| `AgentAdapter::encode_input(&self, text) -> Option<String>` | One stdin line for a multi-turn session; `None` when the CLI has no multi-turn input |
+| `AgentAdapter::mcp_config_file(&self, mcp) -> Option<String>` | Contents the runner writes at `config_path` (mode 0600) before spawning |
+| `AgentAdapter::supports_leader(&self) -> bool` | MCP tools plus multi-turn input (rule 3) |
+| `validate()` | Rejects `role = Leader` with `BypassPermissions` (rule 7), `multi_turn` on an adapter without `encode_input`, an empty token or URL |
+
+**`adapter/claude_code.rs`**
+
+- Leader launch (role `Leader`): the phase 1 flags with `--tools=Read,Glob,Grep` (`LEADER_TOOLS`), `--permission-mode=acceptEdits` whatever the orchestration chose (no edit tool is available, so it grants nothing), `--input-format=stream-json`, `--allowedTools=mcp__orquestra`, `--mcp-config=<file>`, optional `--model`, `--resume`. No `Bash(...)` rules.
+- Worker launch in leader mode: the phase 1 flags plus `--allowedTools=mcp__orquestra` and `--mcp-config=<file>`.
+- `encode_input`: `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"..."}]}}` (verified shape).
+- `mcp_config_file`: `{"mcpServers":{"orquestra":{"type":"http","url":"http://127.0.0.1:<port>/mcp","headers":{"Authorization":"Bearer <token>"}}}}` (verified shape; no `"timeout"`, progress keeps the call alive).
+- `result` line: parse `modelUsage` (sum over models, cache fields mapped like `usage`) into the new `RunResult.session_usage`.
+- `tool_progress` lines stay ignored (unknown type); waiting time comes from the worker row.
+
+**`event.rs`**
+
+- `RunResult.session_usage: Option<TokenUsage>` with `#[serde(default)]`: session-cumulative tokens when the provider reports them. Additive, old JSON loads.
+
+**`state.rs`**
+
+- `WorkerState` gains `waiting` (a worker blocked in `ask_leader`), `idle` (leader process alive between turns) and `dormant` (leader process not running, nothing lost; section 5.6). The text enum and the `CHECK` list change together (migration 0002).
+- `WorkerRole { Worker, Leader }`; `check_transition(role, from, to)` is role-aware:
+
+| Role | From | To |
+| --- | --- | --- |
+| worker | phase 1 table | unchanged |
+| worker | `running` | also `waiting` |
+| worker | `waiting` | `running`, `failed`, `cancelled`, `interrupted` |
+| leader | (new) | `starting` |
+| leader | `starting` | `running`, `failed`, `cancelled`, `interrupted` |
+| leader | `running` | `idle`, `succeeded`, `failed`, `cancelled`, `interrupted` |
+| leader | `idle` | `running`, `succeeded`, `failed`, `cancelled`, `interrupted`, `dormant` |
+| leader | `failed`, `interrupted`, `dormant` | `starting` (restart, resume, lazy resume) |
+| leader | `succeeded`, `cancelled` | none |
+
+- `WorkerState::is_final(role)`: for the leader only `succeeded` and `cancelled` are final.
+- `WorkerFailureReason` gains `commit_failed` (rule 17) and `session_ended` (the leader process ended without Orquestra closing its stdin).
+- `StopReason` gains `Suspend`: like `Shutdown` but ends an idle leader as `dormant`; a leader that is mid-turn still ends `interrupted`.
+- `StateReason` gains `Cancel(CancelledBy)`, `CancelledBy`: `user`, `leader`, `replan`, `orchestration`.
+
+**`log.rs`**
+
+- `EntryBody::Orchestrator { record: OrchestratorRecord }` (source `orchestrator`), section 3.4.
+
+**`live.rs`**
+
+- `LiveState::session()` for the leader: every `Completed` sets the base totals (`cost_usd` = latest `total_cost_usd`, tokens = latest `session_usage`, falling back to the sum of per-result `usage` flagged as an estimate); `Usage` events after it add a live estimate for the turn in progress; `usage_final` and `cost_final` are true while no turn is in progress. Costs are never summed across results or runs (verified: cumulative).
+
+### 3. Data model and migration
+
+#### 3.1 Data directory additions
+
+| Item | Path |
+| --- | --- |
+| Orchestration worktree | `<data>/worktrees/<short id>/_orchestration` |
+| Worker worktree, attempt n > 1 | `<data>/worktrees/<short id>/<slug>.<n>` |
+| MCP config files | `<data>/run/<worker id>-<run>.mcp.json` (dir 0700, files 0600, deleted when the run ends and at startup) |
+
+#### 3.2 Migration `0002_leader.sql`
+
+Appended to `MIGRATIONS` as `M::up(include_str!("migrations/0002_leader.sql")).foreign_key_check()` (`rusqlite_migration` 2.6.0, verified in its source). `Store::open` applies migrations before it enables `foreign_keys` (verified in `store/mod.rs`), which the table rebuilds below require; the existing pre-migration backup (`orquestra.sqlite3.bak-v1`) runs first. Rebuilds follow the SQLite "making other kinds of table schema changes" procedure: create `<t>_new`, copy, drop, rename, recreate indexes.
+
+```sql
+-- orchestrations: new columns only.
+ALTER TABLE orchestrations ADD COLUMN mode TEXT NOT NULL DEFAULT 'manual' CHECK (mode IN ('manual', 'leader'));
+ALTER TABLE orchestrations ADD COLUMN phase TEXT CHECK (phase IN
+  ('planning', 'running', 'reviewing', 'awaiting_review', 'completed', 'cancelled'));  -- NULL in manual mode
+ALTER TABLE orchestrations ADD COLUMN leader_provider TEXT;
+ALTER TABLE orchestrations ADD COLUMN leader_model TEXT;            -- NULL = CLI default
+ALTER TABLE orchestrations ADD COLUMN orchestration_branch TEXT;
+ALTER TABLE orchestrations ADD COLUMN orchestration_worktree TEXT;
+ALTER TABLE orchestrations ADD COLUMN orchestration_tip TEXT;       -- last commit Orquestra put on the branch
+ALTER TABLE orchestrations ADD COLUMN current_plan_version INTEGER; -- approved
+ALTER TABLE orchestrations ADD COLUMN pending_plan_version INTEGER; -- waiting for the user
+ALTER TABLE orchestrations ADD COLUMN cleanup TEXT;                 -- JSON CleanupReport (rule 35)
+ALTER TABLE orchestrations ADD COLUMN merged_at INTEGER;            -- rule 39
+ALTER TABLE orchestrations ADD COLUMN merge_commit TEXT;
+
+-- tasks: rebuilt. Identity of a subtask across plan versions; mutable fields mirror the current plan.
+CREATE TABLE tasks_new (
+  id                 TEXT PRIMARY KEY,
+  orchestration_id   TEXT NOT NULL REFERENCES orchestrations (id),
+  ref                TEXT,                      -- 's3' in leader mode, NULL in manual mode
+  position           INTEGER NOT NULL,          -- order in the current plan (rule 18)
+  title              TEXT NOT NULL,
+  slug               TEXT NOT NULL,             -- fixed at creation
+  brief              TEXT NOT NULL,
+  provider           TEXT NOT NULL DEFAULT 'claude_code',
+  model              TEXT,
+  depends_on         TEXT NOT NULL DEFAULT '[]',-- JSON TaskId[]
+  added_in_version   INTEGER,
+  changed_in_version INTEGER,
+  removed_in_version INTEGER,                   -- NULL while in the current plan
+  accepted_worker_id TEXT REFERENCES workers (id),
+  accepted_at        INTEGER,
+  accept_commit      TEXT,                      -- merge commit; NULL when nothing was merged
+  conflict           TEXT,                      -- JSON { worker_id, files[] } of the last refused acceptance
+  last_event_id      INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (orchestration_id, slug),
+  UNIQUE (orchestration_id, ref)
+);
+INSERT INTO tasks_new (id, orchestration_id, position, title, slug, brief)
+  SELECT id, orchestration_id, position, title, slug, brief FROM tasks;
+
+-- workers: rebuilt. The leader is a row with role 'leader' and no task.
+CREATE TABLE workers_new (
+  -- every phase 1 column, same names and meaning, except:
+  task_id             TEXT REFERENCES tasks (id),
+  state               TEXT NOT NULL CHECK (state IN ('queued', 'starting', 'running', 'waiting', 'idle',
+                        'dormant', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+  -- new:
+  role                TEXT NOT NULL DEFAULT 'worker' CHECK (role IN ('worker', 'leader')),
+  attempt             INTEGER NOT NULL DEFAULT 1,  -- workers: per task; leader: launch count
+  base_commit         TEXT,                        -- commit the worktree was created from
+  cancel_by           TEXT CHECK (cancel_by IN ('user', 'leader', 'replan', 'orchestration')),
+  cancel_message      TEXT,                        -- the leader's reason (rule 22)
+  waiting_question_id TEXT,
+  waiting_since       INTEGER,
+  leftover_commit     TEXT,                        -- rule 17
+  CHECK ((role = 'leader') = (task_id IS NULL)),
+  UNIQUE (task_id, attempt)
+);
+INSERT INTO workers_new (<phase 1 columns>, role, attempt, base_commit)
+  SELECT <phase 1 columns>, 'worker', 1,
+         (SELECT base_commit FROM orchestrations o WHERE o.id = workers.orchestration_id) FROM workers;
+-- indexes: workers_by_orchestration, workers_by_last_event (as before);
+-- workers_active ON workers (state) WHERE state IN ('queued','starting','running','waiting','idle');
+-- CREATE UNIQUE INDEX one_leader ON workers (orchestration_id) WHERE role = 'leader';
+
+-- events: rebuilt only to allow source 'orchestrator' (a CHECK cannot be altered).
+CREATE TABLE events_new (<same columns>,
+  source TEXT NOT NULL CHECK (source IN ('agent', 'runner', 'orchestrator')), ...);
+INSERT INTO events_new (<columns>) SELECT <columns> FROM events;   -- ids kept
+
+-- then: DROP TABLE tasks/workers/events; ALTER TABLE <t>_new RENAME TO <t>; recreate indexes.
+
+CREATE TABLE plan_versions (
+  orchestration_id TEXT NOT NULL REFERENCES orchestrations (id),
+  version          INTEGER NOT NULL,              -- 1-based per orchestration
+  author           TEXT NOT NULL CHECK (author IN ('leader', 'user')),
+  based_on         INTEGER,                       -- approved version it changes; NULL for the first plan
+  edits_version    INTEGER,                       -- the proposal a user edit started from
+  rationale        TEXT NOT NULL,                 -- leader rationale or replan reason; '' for user edits
+  plan             TEXT NOT NULL,                 -- JSON PlanBody (refs, titles, briefs, models, deps, reruns)
+  status           TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'edited', 'superseded')),
+  feedback         TEXT,
+  created_at       INTEGER NOT NULL,
+  decided_at       INTEGER,
+  last_event_id    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (orchestration_id, version)
+);
+
+CREATE TABLE questions (
+  id                   TEXT PRIMARY KEY,
+  orchestration_id     TEXT NOT NULL REFERENCES orchestrations (id),
+  ref                  TEXT NOT NULL,             -- 'q4'
+  asked_by_worker_id   TEXT NOT NULL REFERENCES workers (id),  -- the leader row or a worker
+  addressed_to         TEXT NOT NULL CHECK (addressed_to IN ('leader', 'user')),
+  forwards_question_id TEXT REFERENCES questions (id),
+  question             TEXT NOT NULL,
+  context              TEXT,                      -- why it is asked (rule 28)
+  tool_use_id          TEXT,                      -- _meta["claudecode/toolUseId"]
+  state                TEXT NOT NULL CHECK (state IN ('open', 'answered', 'closed')),
+  answer               TEXT,
+  answered_by          TEXT CHECK (answered_by IN ('leader', 'user')),
+  close_reason         TEXT,                      -- worker_ended, removed_by_replan, orchestration_ended
+  created_at           INTEGER NOT NULL,
+  answered_at          INTEGER,
+  last_event_id        INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (orchestration_id, ref)
+);
+
+CREATE TABLE leader_inbox (                       -- everything Orquestra tells the leader
+  id               TEXT PRIMARY KEY,
+  orchestration_id TEXT NOT NULL REFERENCES orchestrations (id),
+  seq              INTEGER NOT NULL,              -- delivery order
+  kind             TEXT NOT NULL,                 -- LeaderNotice kind (section 5.5)
+  body             TEXT NOT NULL,                 -- JSON LeaderNotice
+  created_at       INTEGER NOT NULL,
+  delivered_at     INTEGER,                       -- written to the leader's stdin
+  delivered_run    INTEGER,                       -- leader attempt that received it
+  settled_at       INTEGER,                       -- a result line followed the delivery
+  last_event_id    INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (orchestration_id, seq)
+);
+
+CREATE TABLE checks (
+  id               TEXT PRIMARY KEY,
+  orchestration_id TEXT NOT NULL REFERENCES orchestrations (id),
+  ref              TEXT NOT NULL,                 -- 'c2'
+  commands         TEXT NOT NULL,                 -- JSON string[]
+  state            TEXT NOT NULL CHECK (state IN ('running', 'finished', 'cancelled', 'interrupted')),
+  results          TEXT NOT NULL DEFAULT '[]',    -- JSON CheckCommandResult[]
+  requested_at     INTEGER NOT NULL,
+  ended_at         INTEGER,
+  last_event_id    INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (orchestration_id, ref)
+);
+
+CREATE TABLE review_summaries (
+  id               TEXT PRIMARY KEY,
+  orchestration_id TEXT NOT NULL REFERENCES orchestrations (id),
+  round            INTEGER NOT NULL,              -- 1, 2, ... (rule 34)
+  plan_version     INTEGER NOT NULL,
+  body             TEXT NOT NULL,                 -- JSON SummaryBody (rule 32)
+  changed_files    TEXT NOT NULL,                 -- JSON ChangedFile[], orchestration branch vs base
+  branch_commit    TEXT NOT NULL,                 -- tip the summary describes
+  state            TEXT NOT NULL CHECK (state IN ('pending', 'approved', 'changes_requested')),
+  feedback         TEXT,
+  created_at       INTEGER NOT NULL,
+  decided_at       INTEGER,
+  last_event_id    INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (orchestration_id, round)
+);
+-- one "<table>_by_last_event" index per new table and on tasks; questions_open partial index.
+```
+
+Notes:
+
+- **Backfill:** manual orchestrations get `mode = 'manual'`, `phase` NULL; their workers `role = 'worker'`, `attempt = 1`, `base_commit` = the orchestration's base. Nothing else changes for them (rule 1).
+- **Ids and cursors survive:** event ids are copied, and `ALTER TABLE ... RENAME` carries the `AUTOINCREMENT` sequence over, so a client cursor stays valid. A migration test asserts that the first event written after migrating has an id above every old one.
+- **Rollback:** no down migration (phase 1 policy, 3.6): install the previous build and restore `orquestra.sqlite3.bak-v1`. A phase 1 binary refuses the new schema with `SchemaTooNew`.
+- **Zero downtime:** not applicable (local app, migrations run at open before the writer starts). The `events` copy is proportional to the log size; it runs once, inside the migration transaction.
+- **Refs** (`s3`, `q4`, `c2`) are short per-orchestration names the leader and the user read; the conductor assigns the next number from the highest one stored (plan JSON for subtasks, tables for questions and checks), never reusing one.
+
+#### 3.3 Writer: change sets
+
+`WriteMsg::Apply(ChangeSet)` (new) applies orchestrator decisions atomically:
+
+```rust
+pub(crate) struct ChangeSet {
+    pub(crate) orchestration_id: OrchestrationId,
+    pub(crate) entries: Vec<NewEntry>,     // { worker_id, body: EntryBody }; at least one
+    pub(crate) changes: Vec<RowChange>,    // applied in order
+    pub(crate) ack: Option<Ack<u64>>,      // id of the last entry
+}
+pub(crate) enum RowChange {
+    InsertOrchestration(OrchestrationInsert), PatchOrchestration(OrchestrationPatch),
+    InsertTask(TaskRow), PatchTask(TaskId, TaskPatch),
+    InsertWorker(WorkerInsert), PatchWorker(WorkerId, WorkerPatch),
+    TransitionWorker { id: WorkerId, to: WorkerState, reason: Option<StateReason>, message: Option<String>, patch: WorkerPatch },
+    InsertPlanVersion(PlanVersionRow), PatchPlanVersion(OrchestrationId, u32, PlanVersionPatch),
+    InsertQuestion(QuestionRow), PatchQuestion(QuestionId, QuestionPatch),
+    InsertInbox(InboxRow), PatchInbox(InboxId, InboxPatch),
+    InsertCheck(CheckRow), PatchCheck(CheckId, CheckPatch),
+    InsertSummary(SummaryRow), PatchSummary(SummaryId, SummaryPatch),
+}
+```
+
+- One savepoint per change set: an invalid transition (role-aware table) or a constraint error rolls the whole set back and answers `Err`; the rest of the batch commits.
+- A set without entries is refused (`WriteError::NoEntry`): the "row change without entry" rule is enforced, not just documented.
+- `TransitionWorker` writes its own `state_changed` entry, as `WriteMsg::Transition` does.
+- Every changed row gets `last_event_id` = the id of the set's last entry.
+- `CommittedBatch` gains the re-read rows of each new kind: `tasks`, `plans`, `questions`, `inbox`, `checks`, `summaries`.
+- `finish_orchestration_if_done` applies to manual orchestrations only; leader orchestrations get `finished_at` with `phase` `completed` or `cancelled`.
+- `Recover` gains the leader rules of 5.6.
+- The runner keeps `Transition`, `Line` and `Record` unchanged. Who writes which worker transition: the runner writes all of them except `running <-> waiting`, which the conductor writes (the MCP handler knows when a question starts and ends). The writer's table arbitrates the only overlap (`waiting -> failed/cancelled/interrupted` from the runner wins over a late `waiting -> running`, which is then refused and ignored).
+
+#### 3.4 Orchestrator records (`log.rs`)
+
+`OrchestratorRecord`, `#[serde(tag = "kind", rename_all = "snake_case")]`, additive like `RunnerRecord`. Orchestration-level records go in the leader row's log; subtask-level ones in the worker's log.
+
+| `kind` | Log | Fields | Written when |
+| --- | --- | --- | --- |
+| `stage_changed` | leader | `phase` | Phase changes |
+| `leader_input` | leader | `notice_kind`, `inbox_id`, `text` | A line is written to the leader's stdin (rule 40: what the leader was told) |
+| `plan_proposed` | leader | `version`, `replan: bool` | Valid `propose_plan` |
+| `plan_refused` | leader | `errors: FieldError[]` | Invalid `propose_plan` (rule 10, edge case "invalid plans") |
+| `plan_edited` | leader | `version`, `from_version` | User edit saved with an approval |
+| `plan_approved` / `plan_rejected` | leader | `version`, `feedback` | Rules 12, 24 |
+| `question_asked` | asker | `question_id`, `ref`, `addressed_to`, `forwards` | Rules 8, 26, 27 |
+| `question_answered` / `question_closed` | asker | `question_id`, `by` / `reason` | Rules 27, 28, edge case "replan removes a waiting worker" |
+| `message_received` | leader | `inbox_id`, `text` | Rule 28a |
+| `result_accepted` | worker | `commit: Option` | Rule 19 |
+| `merge_conflict` | worker | `files` | Rule 20 |
+| `leftover_committed` | worker | `commit` | Rule 17 |
+| `check_requested` / `check_refused` | leader | `check_id`, `commands` / `commands`, `reasons` | Rule 31 |
+| `check_command_finished` | leader | `check_id`, `index`, `command`, `exit_code`, `signal`, `duration_ms`, `timed_out`, `output` (tail, at most 1 MiB), `output_truncated` | Rule 31 |
+| `summary_submitted` / `review_decided` | leader | `summary_id` / `summary_id`, `approved`, `feedback` | Rules 32 to 34 |
+| `tool_refused` | caller | `tool`, `message` | A tool call refused by the autonomy or state rules |
+| `cleanup_finished` | leader | `CleanupReport` | Rule 35 |
+| `merge_into_base` | leader | `branch`, `outcome` | Rule 39 |
+
+### 4. MCP server (`mcp/`)
+
+**Choice:** `rmcp` 3.9.0 (the official Rust SDK; features `server`, `transport-streamable-http-server`, default features off) served with `axum` 0.8.9 (`http1`, `tokio`). Verified 2026-11-08 by reading the published 3.9.0 source: `StreamableHttpService` is a tower service; `StreamableHttpServerConfig` has `sse_keep_alive`, `legacy_session_mode` (default true), `json_response`, a `cancellation_token`, `allowed_hosts` (loopback only by default, against DNS rebinding) and a request body limit; the request's `http::request::Parts` reach handlers through `RequestContext::extensions`; `Peer<RoleServer>::notify_progress(ProgressNotificationParam)` exists and the local session manager routes a progress notification to the stream of the request whose `progressToken` it carries; `RequestContext.ct` is cancelled when the client cancels; it supports protocol versions from 2025-06-18 to 2026-07-28. Not verified: which protocol version Claude Code 2.1.319 negotiates with it (step 1 and 9 check it with the real CLI). Alternatives in "Alternatives considered".
+
+| Item | Value |
+| --- | --- |
+| Bind | `127.0.0.1:0` (OS-chosen port), started when the first leader orchestration needs it, stopped at shutdown after the agents |
+| Path | `/mcp` |
+| Auth | `Authorization: Bearer <token>`, checked by an axum layer before `rmcp`: missing or unknown is `401`; the layer puts the resolved `Caller` in the request extensions |
+| Origin | Any request carrying an `Origin` header is `403` (no browser has a reason to call it) |
+| Host | `rmcp` default allowlist (`localhost`, `127.0.0.1`, `::1`) |
+| Tokens | 32 bytes from `getrandom` 0.4.3, hex; one per agent run (each leader launch, each worker); in memory only, never stored or logged; revoked when the run ends |
+| Caller | `Leader { orchestration_id, worker_id, run }` or `Worker { orchestration_id, worker_id }` |
+| Sessions | `rmcp` `LocalSessionManager`; the token identifies the caller on every request, the MCP session does not |
+| Server name | `orquestra`: tools appear as `mcp__orquestra__<tool>` in the stream |
+
+`tools/list` answers per caller: a worker sees only `ask_leader`, the leader sees the leader tools. `tools/call` checks the role again, validates the arguments (serde plus the size limits of 5.9), and sends a `ConductorCommand::Tool { caller, tool, args, tool_use_id, reply }` to the orchestration's conductor; the handler awaits the reply. Tool input schemas come from `schemars` derives (`rmcp` depends on `schemars` 1.x). Results are `CallToolResult` with one text block holding compact JSON plus `structuredContent`; refusals are `isError: true` with a message the model can act on, and a `tool_refused` entry.
+
+**Leader tools.** All return immediately (none waits for the user); decisions come back later as notices (5.5).
+
+| Tool | Arguments | Result | Refused when (rule) |
+| --- | --- | --- | --- |
+| `get_status` | `{ include_briefs?: bool }` | Phase, current plan (refs, titles, deps, subtask status, latest worker state), pending plan version, open questions, running checks, branch and tip, allowlist, concurrency | never |
+| `propose_plan` | `{ rationale, subtasks: PlanSubtaskInput[] }` | `{ version, refs: { key: ref }, status: "submitted; the user's decision will arrive as a message" }` | invalid plan with every error (10); a plan already pending; phase `awaiting_review`, `completed`, `cancelled` |
+| `ask_user` | `{ question, context?, about_question?: ref }` | `{ question: ref, status: "sent; the answer will arrive as a message" }` | terminal phase (8, 27, 28) |
+| `answer_worker` | `{ question: ref, answer }` | `{ delivered: true }` | not an open question to the leader (27) |
+| `read_result` | `{ subtask: ref, path?: string }` | Final message, changed files, numstat, leftover commit, denials; with `path`, that file's diff against the worker's base, cut at 50 KB | no ended attempt (19) |
+| `accept_result` | `{ subtask: ref }` | `{ merged: true, commit }`, `{ merged: false, reason: "no changes" }` or `{ conflict: true, files }` | latest attempt not `succeeded`; already accepted; touched by the pending replan (25); a check running (6.4); branch missing or changed by hand |
+| `cancel_worker` | `{ subtask: ref, reason }` | `{ cancelling: true }` | no active worker (22) |
+| `run_checks` | `{ commands: string[] }` | `{ check: ref, status: "started; results will arrive as a message" }` | any command outside the allowlist (all refused, nothing runs) or with shell operators; a check already running (31) |
+| `submit_summary` | `{ subtasks: [{ subtask: ref, summary }], checks: ref[], known_issues, recommendation }` | `{ summary: id, status: "submitted; the user's decision will arrive as a message" }` | phase not `reviewing`; a subtask of the current plan missing; unknown check (32) |
+
+`PlanSubtaskInput { key, title, brief, provider?, model?, depends_on: string[], rerun?: bool }`: `key` is an existing ref (keep or change that subtask) or any other unique string (a new subtask); `depends_on` lists keys. A plan proposed while an approved one exists is a replan (rule 23): the full new plan, from which the diff is computed (5.3).
+
+**Worker tool.**
+
+| Tool | Arguments | Behavior |
+| --- | --- | --- |
+| `ask_leader` | `{ question, context? }` | Creates the question (`tool_use_id` from `_meta`), moves the worker `running -> waiting` (rule 26), queues a `worker_question` notice, then waits for the answer. While waiting it sends `notifications/progress` with the call's `progressToken` every `mcp_progress_interval` (15 s; verified to reset Claude Code's 300 s idle timer). The answer returns as the tool result and the worker goes back to `running` before the result is sent. If the worker is stopped, the wait ends and the question is closed (`worker_ended` or `removed_by_replan`). No deadline (rule 28, edge case "hours"); step 1 checks a wait over one hour with the real CLI, and if it finds an absolute cap, the handler returns before it with "no answer yet, call `ask_leader` again with `{ "question": "<ref>" }`" (open question 7). |
+
+### 5. Conductor (`orchestrator/leader/`)
+
+One tokio task per leader orchestration, created at creation, or lazily (state loaded from the database) when a command reaches an orchestration that has none after a restart. Mailbox `mpsc::Sender<ConductorCommand>` (capacity 256), registered in the orchestrator registry. Commands: API calls (with a oneshot reply), tool calls (oneshot reply), runner signals (`LeaderSignal::{Spawned, TurnStarted, TurnEnded { is_error, message }, Exited(WorkerOutcome)}`, `WorkerEnded(WorkerOutcome)`), check endings, repository watcher alerts, shutdown. It keeps an in-memory model (orchestration row, plan versions, tasks, latest attempt per task, open questions, inbox cursor, running check) and updates it only after the writer acknowledged the change set.
+
+| File | Contents |
+| --- | --- |
+| `leader/mod.rs` | `Conductor`, `ConductorHandle`, command loop, model loading |
+| `leader/create.rs` | `create_leader_orchestration` (5.1) |
+| `leader/plan.rs` | `PlanBody`, validation (5.3), diff, cycle check (Kahn), ref assignment; pure, unit-tested |
+| `leader/dispatch.rs` | Ready set and starts (5.2) |
+| `leader/inbox.rs` | `LeaderNotice`, rendering, delivery and settling (5.5) |
+| `leader/questions.rs` | `ask_user`, `answer_worker`, `ask_leader`, `answer_question`, closing |
+| `leader/accept.rs` | Accept, merge, conflicts (6.3) |
+| `leader/checks.rs` | Allowlist matching, check runs (6.4) |
+| `leader/review.rs` | Summary, approve result, request changes, cleanup, merge into base (6.5, 6.6) |
+| `leader/session.rs` | Leader launch, restart, resume, lazy resume, stop (5.6) |
+| `leader/prompts.rs` | Leader brief, worker brief footer, notice texts (snapshot-tested) |
+
+#### 5.1 Creation (rules 2, 3, 14)
+
+`create_leader_orchestration(NewLeaderOrchestration)`: validate (goal, repository, concurrency, allowlist, bypass, model: phase 1 rules; leader provider must have an adapter that `supports_leader` and must be found on the host, else `leader_unavailable`), preflight with the dirty-tree confirmation, then under the repository lock: `git branch <orchestration branch> <base commit>` and `git worktree add <orchestration worktree> <orchestration branch>` (refusing an existing branch or path, as phase 1 does). One change set inserts the orchestration (`mode = 'leader'`, `phase = 'planning'`, `orchestration_tip = base`), the leader row (`role = 'leader'`, `state = 'starting'`, branch and worktree = the orchestration's) and a `stage_changed` entry. Then the conductor starts and launches the leader (5.6). No task rows exist yet (rule 2).
+
+#### 5.2 Dispatch (rules 6, 16, 18, 21, 25, 26, 37)
+
+After every change the conductor runs `dispatch()`:
+
+- Gate: the leader is `starting`, `running` or `idle` (rule 37: nothing starts while it is stopped); the phase is `running`, or a replan is pending over a running plan.
+- Active workers = rows in `queued`, `starting`, `running` or `waiting` (a waiting worker keeps its slot, rule 26; the leader never counts, rule 6).
+- Ready subtask: in the current plan, not removed, every dependency accepted, no active attempt, latest attempt absent or marked for a rerun by the approved plan, and not held by the pending plan (changed, removed or rerun there, rule 25).
+- While active < concurrency, the first ready subtask by plan position (rule 18) starts: one change set inserts its worker (`queued`, `attempt` n, branch and worktree from 6.1, `base_commit` = the conductor's `orchestration_tip`), then `run_worker` is spawned with the phase 1 claim (`WorkerSlot`). The base is the branch tip at that moment (rule 16); the conductor checks first that `refs/heads/<orchestration branch>` still equals its tip, otherwise it stops dispatching and reports `orchestration_branch_changed` (edge case).
+- Worker brief: the subtask brief, then the footer from `prompts.rs` (use `ask_leader` instead of guessing on decisions that affect other subtasks; do not merge or push; for a rerun, the branch of the previous attempt to inspect with read-only git commands).
+- A failed, cancelled or interrupted attempt leaves its dependents `planned` with `blocked_by` set (rule 21); the rest keeps running.
+
+#### 5.3 Plans and replans (rules 8 to 13, 23 to 25, 34)
+
+- **Validation** (`plan.rs`, same code for the leader and the user): 0 to `tasks_max` subtasks; `key` non-empty, at most 40 characters, unique; title non-empty after trim, at most `title_max`, unique; brief non-empty, at most `brief_max`; provider `claude_code` and installed (else "unavailable provider"); model trimmed, empty means CLI default, at most 200 characters; every dependency a key of the same plan, not itself, no duplicates, no cycle; for a replan, subtasks accepted in the current plan must be present and unchanged; `rerun` only on an ended, unaccepted subtask; leader rationale non-empty, at most 10 000 characters. Errors are `FieldError`s (`subtasks[2].depends_on[0]`), returned all at once.
+- **Approval needs at least one subtask** (edge case "empty plan": the user rejects or cancels): `approve_plan` refuses an empty resulting plan with a field error, and the UI disables Approve with the reason.
+- **Proposal:** valid plan gets the next version, `status = 'pending'`, refs for new keys; `pending_plan_version` set; `plan_proposed` entry. A second proposal while one is pending is refused.
+- **User edit and approval** (rules 11 to 13): `approve_plan { version, edited? }`. With `edited`, one change set inserts version n+1 (`author = 'user'`, `edits_version`, `based_on` unchanged), marks the proposal `edited`, approves n+1; without, it approves the proposal. `reject_plan { version, feedback }` marks it `rejected` and queues a `plan_rejected` notice. Both answer `conflict` when the version is no longer pending.
+- **Applying an approved plan:** insert task rows for new subtasks (slug from `slug::unique_slugs` against every slug the orchestration ever used), patch changed ones (`changed_in_version`, `position`), mark removed ones (`removed_in_version`); cancel the active worker of a removed subtask (`cancel_by = 'replan'`) and close its open question (`removed_by_replan`); a changed subtask with an active worker is cancelled and runs again with the new definition (open question 1); reruns become ready when their dependencies are accepted. Set `current_plan_version`, clear the pending one, phase `running`, queue `plan_approved` with the diff, dispatch.
+- **Diff** (rule 24): against `based_on`, by ref: `added`, `removed`, `changed` (fields: title, brief, provider, model, depends_on, position), `rerun`. Stored nowhere: computed on read (`PlanVersionView.diff`).
+- **Autonomy** (rule 23): the only tool that changes the plan is `propose_plan`, and it only creates a pending version. Accept, answer, ask, cancel and checks are the other tools; nothing else exists.
+
+#### 5.4 Leader session process (rules 4, 5, 7, 28a, 37)
+
+- Launch (`session.rs`): `LaunchRequest { role: Leader, multi_turn: true, mcp: Some(...), model: leader_model, resume_session_id }` in the orchestration worktree; a fresh token and config file per launch; `attempt` += 1.
+- Runner (`runner.rs`): with `keep_stdin_open`, a writer task writes the brief line, then forwards lines from an `mpsc::Receiver<String>` owned by the conductor (`LeaderInput`); dropping the sender closes stdin (approval, rule 35). The runner owns every leader transition: `starting -> running` after the spawn, `running -> idle` after each `result` line, `idle -> running` when it writes a line. It sends `LeaderSignal`s to the conductor.
+- A `result` with `is_error` (API error, not logged in) stops the process (stdin closed, then the phase 1 stop) and ends the leader `failed(result_error)` with the message and hints; exit without Orquestra closing stdin is `failed(session_ended)` (code 0) or the phase 1 reasons. The phase becomes "leader stopped" (rule 37).
+- Leader brief (`prompts.rs`): role and autonomy rules (23), goal, repository and base commit, orchestration branch, concurrency, allowlist, the tools and when to use each, "start by reading the repository, ask the user only what you cannot find, then call `propose_plan`".
+
+#### 5.5 Leader inbox (rules 19, 21, 27, 28a, 30, 37)
+
+Everything Orquestra tells the leader is an inbox row first, then a stdin line. `LeaderNotice` kinds: `plan_approved` (version, diff, edited by the user), `plan_rejected` (feedback), `user_answer` (question, answer, forwarded worker question), `worker_question`, `worker_succeeded` (final message cut at 4 000 characters, changed files, numstat, leftover commit, denials), `worker_failed` (reason, message, stderr tail), `worker_cancelled` (by whom, why), `worker_interrupted`, `check_finished` (per command: exit code, duration, last 8 000 characters of output), `all_accepted` (review now, rule 30), `changes_requested` (feedback), `user_message` (rule 28a), `restarted` (5.6).
+
+- Text: a header line `[orquestra <kind> #<seq>]` then plain sentences with refs, rendered by `prompts.rs`.
+- Delivery: when the leader is `starting`, `running` or `idle`, every undelivered row is written in `seq` order (`delivered_at`, `delivered_run`, a `leader_input` entry). A row written mid-turn is folded into the running turn after its current step (verified), which is sooner than "right after its current turn" (rule 28a; open question 8).
+- Settling: the next `result` line settles every row delivered before it.
+- While the leader is stopped, rows accumulate; a restart re-sends delivered but unsettled rows (marked "re-sent") and then the undelivered ones.
+
+#### 5.6 Stops, restarts and resume (rules 36, 37, 38; edge cases)
+
+| Situation | Leader row | Workers | Display stage | Action |
+| --- | --- | --- | --- | --- |
+| Leader crashes, errors, not logged in | `failed` with reason and hints | keep running; none starts; nothing accepted | `leader_stopped` | **Restart leader** (`restart_leader`) |
+| App closes or crashes while a turn runs, a worker or a check is active | `interrupted` | `interrupted` (phase 1), checks `interrupted` | `interrupted` | **Resume** (`restart_leader`) |
+| App closes or crashes while the leader is idle and nothing else is active (for example a plan waits for approval) | `dormant` | none active | the phase (still awaiting approval) | none: the next notice starts it |
+| Orchestration cancelled (rule 36) | `cancelled` | `cancelled` (`cancel_by = 'orchestration'`), questions closed, checks cancelled | `cancelled` | none |
+| Result approved (rule 35) | stdin closed, `succeeded` | already ended | `completed` | Merge (rule 39) |
+
+- Shutdown stops the leader with `Suspend` when it is idle and the orchestration has no active worker or check, else `Shutdown`; recovery applies the same rule to rows left `starting`, `running` or `idle`.
+- `restart_leader`: allowed when the leader is `failed` or `interrupted`; refused while the repository is missing or the orchestration branch is missing or changed (edge case). Relaunch with `--resume=<session_id>` (a fresh launch with the original brief when no session ever started), first message a `restarted` notice: why it stopped, and for `interrupted` the list of interrupted subtasks with "propose a replan to run them again" (rule 38: nothing starts on its own, since interrupted attempts need a rerun in an approved plan). Then the queued notices.
+- **Lazy resume** of a `dormant` leader: queuing a notice (the user approves, rejects, answers, sends a message, decides the review) launches it with `--resume`. This is how "after a restart it still waits" works without a Resume click (open question 2).
+- Leader cost across runs: the latest `total_cost_usd` is the session total (never summed, 2).
+- The repository watcher (phase 1) also stops the leader (`failed(repo_missing)`) when the repository disappears (edge case).
+
+### 6. Git
+
+#### 6.1 Names (rule 14; ref collisions)
+
+| Ref or path | Name | Why it cannot collide |
+| --- | --- | --- |
+| Orchestration branch | `orquestra/<goal slug, at most 40>-<short id>` | A short id is 8 hex digits with no `-`, so this leaf never equals a phase 1 directory `orquestra/<short id>`, and no ref lives under it |
+| Worker branch, attempt 1 | `orquestra/<short id>/<slug>` | Phase 1 scheme |
+| Worker branch, attempt n > 1 | `orquestra/<short id>/<slug>.<n>` | Slugs are `[a-z0-9-]`, so `<slug>.<n>` is never another slug and never a directory |
+| Orchestration worktree | `<data>/worktrees/<short id>/_orchestration` | `_` is not a slug character |
+
+`slug.rs` gains `orchestration_branch`, `orchestration_worktree`, `attempt_branch`, `attempt_worktree`, `unique_slugs_with_taken`.
+
+#### 6.2 New `git.rs` operations
+
+| Operation | Command |
+| --- | --- |
+| Create the orchestration branch | `git -C <root> branch <name> <base>` (refuse an existing branch) |
+| Worktree on an existing branch | `git -C <root> worktree add <path> <branch>` |
+| Branch tip | `git -C <root> rev-parse --verify --quiet refs/heads/<branch>^{commit}` |
+| Commit leftovers (rule 17) | `git -C <wt> status --porcelain=v1 -z` non-empty, then `git -C <wt> add -A` and `git -C <wt> commit --no-verify -m "Orquestra: uncommitted work of <ref> <title>"` |
+| Commits ahead | `git -C <root> rev-list --count <base>..<branch>` |
+| Numstat | `git -C <root> diff --numstat -z --no-renames <base> <branch>` |
+| File diff | `git -C <root> diff --no-ext-diff <base> <branch> -- <path>` |
+| Merge (6.3, 6.6) | `git -C <wt> merge --no-ff --no-edit --no-verify -m <msg> <branch>`; on failure `git -C <wt> diff --name-only -z --diff-filter=U`, `git -C <wt> merge --abort`, then `rev-parse HEAD` must equal the previous tip |
+| Remove a worktree | `git -C <root> worktree remove --force <path>`, then `git -C <root> worktree prune` |
+| Delete a branch | `git -C <root> branch -D <branch>` |
+| Current branch and cleanliness | phase 1 `head_ref` and `dirty_paths` |
+
+Commits made by Orquestra use the repository's configured identity, or `-c user.name=Orquestra -c user.email=orquestra@localhost` when none is configured (open question 4). All calls keep the phase 1 rules (argument arrays, scrubbed `GIT_*` variables, `git_timeout`).
+
+#### 6.3 Accepting a result (rules 15, 17, 19, 20)
+
+- Rule 17 runs in the runner, leader mode only: after the process exits and `classify_exit` says `succeeded`, the runner commits leftovers in the worker worktree, records `leftover_committed`, then computes changed files against the worker's `base_commit`. A failed commit ends the worker `failed(commit_failed)` with git's message.
+- `accept_result` (conductor, under the repository lock): no commits ahead of the worker's base gives "accepted, nothing merged" (`accept_commit` NULL; edge case). Otherwise merge in the orchestration worktree. Success: new tip, one change set (task accepted, `orchestration_tip`, `result_accepted` in the worker log, `stage_changed` when every subtask of the current plan is now accepted). Conflict: abort, the branch and worktree are as before, `task.conflict` with the files, `merge_conflict` entry, and the files in the tool result (rule 20). Any other merge failure (for example untracked files in the way) is a refusal with git's message, after the same abort.
+- The orchestration branch is written only here and never by agents (rule 15): the leader has no edit tool, and workers work on their own branches.
+
+#### 6.4 Checks (rule 31)
+
+- Matching: `shlex` 2.0.1 splits the command (refused if it does not parse); a token that is a shell operator (`;`, `&&`, `||`, `|`, `&`, `>`, `>>`, `<`, `2>`, or containing `` ` `` or `$(`) is refused; the command is allowed when the tokens of an allowlist entry are a prefix of its tokens (`npm test` allows `npm test -- --grep x`, not `npm testing`). Executed without a shell.
+- One check at a time per orchestration, in the orchestration worktree; commands run in order, each in its own process group, with the environment of Orquestra minus the `GIT_*` selection variables, stdout and stderr captured (tail of 1 MiB per command), and `check_timeout` (30 min) per command (open question 5).
+- `accept_result` is refused while a check runs, so a merge never changes files under a running test; the refusal says which check to wait for.
+- Each command ends with a `check_command_finished` entry; the end queues a `check_finished` notice.
+
+#### 6.5 Review, approval and cleanup (rules 30, 32 to 35)
+
+- `all_accepted`: when the last subtask of the current plan is accepted and no plan is pending, phase `reviewing` and an `all_accepted` notice.
+- `submit_summary`: stores the body, `changed_files` (`git diff --name-status` base to tip, the phase 1 parser) and `branch_commit`; phase `awaiting_review`.
+- `approve_result { summary_id }`: summary `approved`, phase `completed`, `finished_at`; close the leader's stdin (it ends `succeeded`); then cleanup in the background: remove every worker worktree, delete every worker branch, remove the orchestration worktree, keep the orchestration branch. Errors do not undo the approval; they are listed in `CleanupReport { removed_worktrees, deleted_branches, errors: [{ target, message }] }` with a `cleanup_finished` entry.
+- `request_changes { summary_id, feedback }`: summary `changes_requested`, phase `planning`, `changes_requested` notice; the leader's replan, once approved, runs and ends with a new summary (round + 1, no limit).
+
+#### 6.6 Merge into the user's branch (rule 39)
+
+`get_merge_status` computes availability; `merge_into_base` re-checks and merges, under the repository lock:
+
+| Check, in order | Blocker |
+| --- | --- |
+| Phase `completed` | `not_completed` |
+| `base_ref` exists | `detached_start` (no merge action) |
+| Not merged yet | `already_merged` |
+| Repository present | `repo_missing` |
+| Orchestration branch exists and equals `orchestration_tip` | `orchestration_branch_missing`, `orchestration_branch_changed` |
+| `HEAD` is `base_ref` | `branch_not_checked_out { current }` |
+| Working tree clean (phase 1 `dirty_paths`, untracked included) | `dirty_tree { count, paths }` |
+
+Then `git -C <repo> merge --no-ff --no-edit -m "Orquestra: <goal> (<short id>)" <orchestration branch>` (hooks run: it is the user's branch, open question 3). On conflict: collect files, `git merge --abort`, verify `HEAD` unchanged; outcome `conflicts { files }`, nothing changed. A clean tree makes the abort lossless. Success sets `merged_at` and `merge_commit`.
+
+### 7. Core API
+
+New `ApiRequest` / `ApiResponse` variants (same envelope as phase 1):
+
+| Method | Params | Result | Errors |
+| --- | --- | --- | --- |
+| `create_leader_orchestration` | `NewLeaderOrchestration { goal, repo_path, leader: { provider, model? }, concurrency?, allowed_commands, bypass_permissions, confirm_dirty }` | `OrchestrationDetail` | `invalid_input`, repo errors, `dirty_tree_unconfirmed`, `leader_unavailable` |
+| `get_plan_version` | `{ orchestration_id, version }` | `PlanVersionView` (never cut) | `not_found` |
+| `approve_plan` | `{ orchestration_id, version, edited?: PlanInput }` | `OrchestrationDetail` | `not_found`, `conflict` (not pending), `invalid_input` (field errors) |
+| `reject_plan` | `{ orchestration_id, version, feedback }` | `OrchestrationDetail` | `not_found`, `conflict`, `invalid_input` |
+| `answer_question` | `{ question_id, answer }` | `QuestionView` | `not_found`, `conflict` (closed, answered, or addressed to the leader), `invalid_input` |
+| `send_leader_message` | `{ orchestration_id, text }` | `LeaderMessageView` | `not_found`, `conflict` (completed or cancelled), `invalid_input` |
+| `approve_result` | `{ orchestration_id, summary_id }` | `OrchestrationDetail` | `not_found`, `conflict` |
+| `request_changes` | `{ orchestration_id, summary_id, feedback }` | `OrchestrationDetail` | `not_found`, `conflict`, `invalid_input` |
+| `get_merge_status` | `{ orchestration_id }` | `MergeStatus { target_branch, available, blocker? }` | `not_found` |
+| `merge_into_base` | `{ orchestration_id }` | `MergeOutcome { merged, commit?, blocker? }` | `not_found` |
+| `restart_leader` | `{ orchestration_id }` | `OrchestrationDetail` | `not_found`, `conflict`, `orchestration_branch_missing`, `orchestration_branch_changed`, `repo_not_found` |
+| `cancel_orchestration` | `{ orchestration_id }` | `OrchestrationDetail` | `not_found`, `conflict` (terminal or manual mode) |
+
+`cancel_worker` keeps working in leader mode for the user (`cancel_by = 'user'`; the leader gets a `worker_cancelled` notice; open question 6). Auth: in-process callers as in phase 1; the remote transport of phase 2.5 authenticates through SSH.
+
+View changes (all `TS`, in `src/bindings/`):
+
+| Type | Change |
+| --- | --- |
+| `AppInfo` | `leaders: LeaderOption[] { provider, label, installed, supports_tools }`; `last_leader: { provider, model } \| null` (from the newest leader orchestration, rule 3) |
+| `Limits` | `message_max` 20 000, `feedback_max` 20 000, `answer_max` 20 000, `key_max` 40, `model_max` 200, `rationale_max` 10 000 |
+| `OrchestrationSummary` | `mode`, `stage: OrchestrationStage \| null`, `leader: LeaderBrief \| null { worker_id, provider, model, state, usage, usage_final, cost_usd, cost_final }`, `needs_user: NeedsUser { plan_version, questions, review, leader_action: restart \| resume \| null }`, `orchestration_branch`, `merge: { commit, at } \| null`, `cleanup`. `worker_counts` (gains `waiting`) excludes the leader; `totals` include it (rule 5). |
+| `OrchestrationStage` | `planning`, `awaiting_approval`, `running`, `reviewing`, `awaiting_review`, `completed`, `cancelled`, `leader_stopped`, `interrupted`, derived in that order of precedence: terminal phase, leader `interrupted`, leader `failed`, pending plan, phase |
+| `OrchestrationDetail` | `subtasks: SubtaskView[]`, `plans: PlanVersionView[]`, `questions`, `checks`, `summaries`, `leader_messages` (empty in manual mode) |
+| `WorkerView` | `role`, `task_id` and `position` optional, `attempt`, `base_commit`, `cancellation: { by, message } \| null`, `waiting: { question_id, since } \| null`, `leftover_commit` |
+| `SubtaskView` (new) | `id`, `ref`, `position`, `title`, `slug`, `brief` (cut at 16 KiB, `brief_truncated`), `provider`, `model`, `depends_on` (ids and refs), `status: planned \| ready \| active \| succeeded \| accepted \| conflict \| failed \| cancelled \| interrupted \| removed`, `blocked_by`, `held_by_version`, `latest_worker_id`, `attempts`, `accepted: { worker_id, at, commit } \| null`, `conflict: { worker_id, files } \| null`, `last_event_id` |
+| `PlanVersionView` (new) | `version`, `author`, `based_on`, `edits_version`, `rationale`, `status`, `feedback`, `created_at`, `decided_at`, `subtasks: { ref, title, brief, brief_truncated, provider, model, depends_on, rerun }[]`, `diff: PlanDiff \| null`, `last_event_id` |
+| `QuestionView`, `LeaderMessageView`, `CheckView`, `ReviewSummaryView` (new) | The columns of their tables as typed fields; `QuestionView.asked_by` names the worker's subtask ref and title; check outputs cut to 4 KiB with the entry `seq` for the full text |
+| `LogEntryView.body` | `EntryBody` gains `orchestrator` |
+
+**Subscription.** `LogBatch` gains `subtasks`, `plans`, `questions`, `checks`, `summaries`, `leader_messages`. They are detail rows: sent only for orchestrations in the entry scope (`Orchestration { id }` or `All`), like entries, while summaries and worker rows stay unscoped (the sidebar marker reads `needs_user` from the summary). Catch-up reads each table with `last_event_id > from` in scope; live forwarding re-reads the subtask views of tasks whose workers changed (a subtask's status follows its worker, like a summary). Rows travel in the first catch-up batch, as phase 1 does.
+
+**Validation** (API layer before the conductor): text fields non-empty after trim and within `Limits`; plan input through `plan.rs`; ids parsed.
+
+### 8. Headless CLI (`crates/orquestra-cli`)
+
+The data directory admits one process, and the leader lives in the process that launched it, so leader orchestrations are driven from inside one CLI process until phase 2.5.
+
+| Command | Behavior |
+| --- | --- |
+| `orquestra lead <file.json> [--yes] [--json] [--data-dir] [--claude-program]` | Reads `NewLeaderOrchestration`, creates it, follows it. Human mode: progress lines (stage, workers, plan proposed, questions, checks, summary), each **Needs you** item printed in full, and a prompt reading commands: `plan` (show the pending plan), `approve`, `reject <feedback>`, `answer <q-ref> <text>`, `tell <text>`, `approve-result`, `changes <feedback>`, `merge`, `restart`, `cancel`, `quit`. Plan editing stays in the desktop app. `--json`: each `StreamMessage` as a JSON line on stdout, and each stdin line an `ApiRequest` whose `ApiResponse` or `ApiError` is printed as `{"response": ...}`: a complete scriptable client, used by the end-to-end tests. Ends when the orchestration is completed or cancelled (exit 0, or 1 when cancelled); Ctrl-C shuts down (leader and workers `interrupted`, exit 130). |
+| `orquestra resume <id> [--json]` | Opens an existing leader orchestration in the same loop (Resume or Restart available as commands) |
+| `orquestra show <id>` | Leader orchestrations add the stage, branch, current and pending plan with refs and dependencies, open questions, checks with exit codes, the latest summary, merge and cleanup |
+| `orquestra log <worker id>` | Orchestrator entries rendered (plan versions, notices given to the leader, acceptances, checks) |
+
+All terminal output keeps escaping control characters (`CONSTRAINTS.md`).
+
+### 9. Tauri layer (`src-tauri/`)
+
+No new command or capability: the twelve methods travel through `api_call`. The quit confirmation counts a running leader with the workers ("The leader and 2 workers are running. Quit and stop them?", wording in `messages.rs`), read from `OrchestrationSummary.leader.state`.
+
+### 10. Frontend (`src/`)
+
+**Store** (`lib/appState.ts`, `lib/appStore.ts`): `DetailEntry` gains `subtasks`, `plans`, `questions`, `checks`, `summaries`, `leaderMessages`, merged from snapshots and batches with the phase 1 "newer `last_event_id` wins" rule; actions for the twelve methods (typed errors to the caller); `mergeStatus` fetched when the summary area opens and after each change of the orchestration. Selectors: `selectNeedsYou(id)`, `selectSubtaskCards(id)` (subtask plus latest worker), `selectGraph(id)`, `selectPendingPlan(id)`. `validation.ts` mirrors `plan.rs` for instant feedback. No copy in `lib/`.
+
+| Screen / component | Files | States and behavior |
+| --- | --- | --- |
+| New orchestration | `pages/NewOrchestrationPage.tsx`, `components/new-orchestration/{ModeChoice,LeaderField}.tsx`, `lib/newOrchestrationForm.ts` | **With leader** (default) or **Manual** (phase 1 form unchanged) at the top. With leader: goal, repository (phase 1 field), leader CLI (from `app_info.leaders`, not installed ones disabled with the reason) and model (prefilled from `last_leader`), concurrency, allowlist, bypass. No subtasks. Start enabled when valid; dirty dialog as phase 1. |
+| Orchestration view | `pages/OrchestrationPage.tsx`, `components/leader/{LeaderHeader,NeedsYou,ViewToggle,MessageBox}.tsx` | Header adds the orchestration branch (copy), the stage badge and the leader's cost next to the total. **Needs you** above the content when anything waits: plan or replan review, questions, final summary, leader stopped (Restart leader), interrupted (Resume). Graph and Board toggle (Graph by default). Message box until completed or cancelled, with sent messages and their delivery state. Loading, not-found and error states as phase 1. |
+| Plan review | `components/plan/{PlanReview,PlanSubtaskEditor,DependencyPicker,PlanDiff}.tsx` | The phase 1 subtask editor extended with model and dependencies (multi-select of the other subtasks; a dependency that would create a cycle is disabled with the reason), the rationale, for a replan the changes against the current version (added, removed, changed fields, rerun). Approve (disabled with the reason while invalid or empty), Send feedback (dialog with text), Cancel orchestration (confirmation). Accepted subtasks are read-only in a replan. Editing starts from the pending version; a newer pending version replaces the form after a notice. |
+| Question | `components/leader/QuestionCard.tsx` | Who asked (the leader, or the worker of `s3 Title` through the leader), the question, the context, the original worker question when forwarded; answer box; submitting and error states. |
+| Final summary | `components/leader/{SummaryReview,MergeAction,CleanupResult}.tsx` | Per-subtask summary, checks with exit codes and a link to their entries, known issues, recommendation, files changed on the branch. Approve, Request changes (dialog). After approval: cleanup result and **Merge into `<branch>`** with the blocker in words when unavailable; no action when the orchestration started detached. |
+| Board (leader mode) | `components/board/{Board,SubtaskCard}.tsx`, `lib/board.ts` | One card per subtask of the current plan: Queued (planned, ready, queued), Running (starting, running, waiting with the question), Succeeded (with an **Accepted** badge once merged, rule 29), Failed (failed, conflict), Stopped (cancelled with who and why, interrupted). Card fields are phase 1's plus ref, attempt and blocked reason. Manual mode keeps `WorkerCard`. |
+| Graph | `components/graph/{GraphView,GraphNode,GraphEdge}.tsx`, `lib/graphLayout.ts` | Leader node, one node per subtask of the current plan, dependency edges, light edges from the leader to subtasks without dependencies. Glyph plus label per state (including waiting, blocked, accepted). Selecting a node opens its panel. Layout memoized on structure (ids and dependencies), so state changes do not move nodes. Nodes are buttons named `s3 Title, Running`, in layer order for Tab; the board is the list alternative. Empty state before the first approved plan (shows the pending plan's structure greyed when one exists). |
+| Leader panel | `components/worker/WorkerPanel.tsx` (role variant) | Events and Raw tabs of the leader row; no Changed files and no Cancel; state, model, run count, tokens and cost; orchestrator entries rendered in `entryDisplay.ts` (plan versions, notices given, questions, acceptances, checks). |
+| Sidebar | `components/orchestrations/OrchestrationRow.tsx` | "Needs you" badge (text and icon) from `needs_user`. |
+
+**Graph layout** (`lib/graphLayout.ts`, pure): layer = 1 + longest path from subtasks without dependencies (the leader is layer 0); order within a layer by plan position, then two barycenter sweeps (down, up) with ties kept by position; columns left to right; edges as cubic curves from a node's right side to the next node's left side with an arrow marker. At most 50 subtasks, so quadratic steps are fine. No dependency: graph libraries that bundle offline (dagre, elkjs) are either unmaintained or around 1.4 MB, for a layout this small.
+
+**Tokens** (both `tokens.css` and `DESIGN_SYSTEM.md`, checked by `npm run check:tokens`): state tokens and glyphs for `waiting`, `idle`, `dormant`, and node treatments for blocked and accepted; graph sizes (node width and height, layer and row gaps); stage badge colors. Chosen with the `design-system` skill in step 18.
+
+**Copy:** whole sentences in components, plurals explicit, numbers through `format.ts`.
+
+### 11. Security and privacy
+
+- MCP endpoint: loopback only, bearer token per agent run (256 bits, memory only, revoked at the end of the run), `Host` allowlist, any `Origin` refused, body size limit, role-based tool lists checked on every call. Config files 0600 in a 0700 directory, deleted after the run and at startup.
+- The leader cannot edit files or run commands: `--tools=Read,Glob,Grep`, no `Bash` rule, permission mode never `bypassPermissions` (rule 7), Read outside its worktree needs a permission nobody gives (denied, `--permission-prompts=none`).
+- Workers in leader mode gain only `ask_leader`.
+- Checks: allowlist matched on tokens, shell operators refused, no shell, timeout, process group killed on stop.
+- Prompt injection: worker output and questions reach the leader as untrusted text. The damage a manipulated leader can do is bounded by its tools: plan changes need the user's approval, checks only run allowlisted commands, merges only touch the orchestration branch, and the user's branch only changes through rule 39.
+- Untrusted text (plans, questions, messages, summaries, check output) is rendered as text by React and escaped by the CLI.
+- Nothing new leaves the machine: the MCP server serves local agents only.
+
+### 12. Observability
+
+- `tracing` spans with `orchestration_id`, `worker_id`, `tool`, `question_id`, `check_id`.
+- `info`: MCP tool calls (tool, caller role, duration, outcome; never arguments or tokens), stage changes, accepts and conflicts, check results, leader launches and exits, cleanup and merge outcomes.
+- `warn`: authentication failures and refused origins, invalid plans, merge aborts that needed `reset`, cleanup errors, a progress notification that could not be sent, a leader that ignored stdin close past `kill_grace`.
+- In-memory counters (tool calls per tool, refusals, wait durations, inbox lag between creation and delivery) logged at `debug` every 60 s and at shutdown. No metrics backend or alerts (local app).
+
+### 13. Remote readiness
+
+The MCP server, the conductor and every new method live in the core, so `orquestra serve` (phase 2.5) hosts them unchanged. Agents always run on the host of the core, so loopback is correct remotely too. New API types are plain serde types; the CLI and the UI use nothing else.
+
+### 14. Rollout
+
+- No feature flag: manual mode stays as it is (rule 1), and the leader mode is a new creation path.
+- Revert: revert the step's commits; after step 3 has shipped a database, restore `orquestra.sqlite3.bak-v1` with the previous build.
+- Needs the user's approval before merging (global instructions): the new dependencies (`rmcp`, `axum`, `getrandom`, `shlex` in the core; `ureq` in the fake agent), and the `examples/` folder.
+
+## Alternatives considered
+
+| Decision | Chosen | Rejected and why |
+| --- | --- | --- |
+| Where the MCP server lives | In the core | In `src-tauri`: the CLI and the phase 2.5 service could not host leaders, and the core would depend on the shell for orchestration logic |
+| MCP transport | Streamable HTTP on 127.0.0.1 with a bearer token per run | stdio sidecar binary forwarding to the app over a local socket: one more binary to ship and keep in sync, and the token problem moves to the socket; Unix socket URL: Claude Code's HTTP MCP config takes a URL, not a socket |
+| MCP implementation | `rmcp` 3.9.0 plus `axum` | Hand-written JSON-RPC over hyper: SSE framing, sessions, protocol version negotiation and the 2026-07-28 changes (sessions removed, `server/discover`) would all be ours to track; `rmcp` is the official SDK and already handles progress routing and Host validation |
+| Worker questions | Blocking `ask_leader` with progress notifications | End the turn and `--resume` with the answer (verified to work): the worker process ends, so the slot rule (26) needs a parked state, and a model told to "end your turn" may also write a final result that looks like success; the worker also loses its running process context (open files, background commands) |
+| Leader process | One long-lived process with stream-json stdin | A new `--resume` process per event: a process start, session reload and cache rebuild per worker event, and no mid-turn delivery for rule 28a |
+| Leader tools | Return at once; decisions come back as notices | Tools that block until the user decides: the leader would sit in one call for hours, unable to answer workers or accept results meanwhile |
+| Who starts approved subtasks | The conductor, when dependencies are accepted (rule 18) | A `dispatch_worker` tool (the architecture sketch): duplicates rule 18 in the model's judgment and lets the leader start work outside the approved plan |
+| Leader storage | A `workers` row with `role = 'leader'` | A separate `leader_sessions` table: `events.worker_id` must reference `workers`, and the panel, raw lines, costs and recovery would be duplicated |
+| Orchestration-level records | New `orchestrator` source (events table rebuilt) | New `RunnerRecord` kinds: avoids the rebuild but files plan and review decisions as process records, which every consumer would have to special-case forever |
+| Applying decisions | `WriteMsg::Apply` change sets built by a per-orchestration conductor | One `WriteMsg` variant per decision: the writer would grow orchestration logic; locking in the orchestrator instead of an actor: hard to keep approvals, worker endings and tool calls consistent |
+| Conflict detection | `git merge` in Orquestra's own worktree, then `--abort` | `git merge-tree --write-tree` (git 2.38+): never touches a worktree, but raises the git floor above Ubuntu 22.04's 2.34 (phase 1 open question 12) |
+| Checks location | The orchestration worktree, accept refused while a check runs | A detached snapshot worktree per check: no blocking, but contradicts rule 31's "in the orchestration branch's worktree" and doubles disk use for large repositories |
+| Graph | Hand-written layered layout in SVG | `dagre` (unmaintained), `elkjs` (about 1.4 MB), `reactflow` (interaction framework far beyond a read-only graph) |
+| Fake agent MCP client | `ureq` 3.5.1 (blocking HTTP, chunked bodies) in the test binary | The `rmcp` client: would test the server against its own SDK instead of an independent client like Claude Code; raw `TcpStream`: chunked decoding and SSE parsing by hand |
+| CLI approvals | Inside `orquestra lead` (one process holds the data directory) | Separate `orquestra approve` commands: impossible while another process holds the lock, until phase 2.5 |
+
+## Trade-offs
+
+- **Long-lived leader process:** gains immediate delivery and no reload per event; gives up isolation between turns (a stuck process needs the Restart path) and holds one process per active orchestration.
+- **Blocking `ask_leader`:** gains the worker's context and a simple slot rule; depends on progress notifications keeping the call alive, verified to 400 s, with a re-poll fallback if a cap shows up.
+- **Rebuilding `events`:** one-time copy of the log at upgrade, in exchange for a clean `orchestrator` source.
+- **Conductor actor:** serial decisions per orchestration (one slow git merge delays that orchestration's other commands by its duration), in exchange for no races between approvals, tool calls and worker endings.
+- **Accept refused during checks:** simple and correct worktree use; the leader may have to wait for a check before accepting.
+- **No `merge-tree`:** works with older git; a conflicting final merge briefly writes conflict markers into the user's clean working tree before the abort restores it.
+- **Detail rows scoped to the focused orchestration:** keeps catch-up small when plans hold long briefs; a client must resubscribe with the orchestration in scope to see plans, as it already does for entries.
+- **Commit leftovers with `add -A`:** the branch holds all the worker's work (rule 17), including files a repository forgot to ignore.
+
+## Testing
+
+Process-level tests use the fake agent, never the real CLI. Adapter tests use real recordings (step 1). Every new row kind is checked for `last_event_id` and its entry.
+
+### Fake agent (`crates/orquestra-fake-agent`)
+
+- **Scenario source:** the whole stdin as JSON (phase 1, unchanged), or, when stdin is not JSON or the args contain `--input-format=stream-json`, the first fenced block marked `fake-agent-scenario` in the first message (tests put it in the goal or a subtask brief; Orquestra's prompts wrap them).
+- **Multi-turn:** with `--input-format=stream-json`, stdin is read line by line as stream-json user messages; `echo_input` prints `fake-agent-input {"text": ...}` on stderr per message; end of stdin with the steps done exits 0.
+- **Steps** (`steps: [...]`, executed in order): `wait { contains, count }` (read messages until `count` contain the text; starts a turn: prints an `init` line), `call { tool, arguments, expect: ok | error | any }` (prints an `assistant` `tool_use` line named `mcp__orquestra__<tool>`, calls the MCP server, prints the `user` `tool_result` line), `say { text }`, `end_turn { cost_usd, is_error }` (prints a `result` line with a cumulative `total_cost_usd` and `modelUsage`), `exit { code }`, `hang`. Lines are printed in the shapes of the step 1 recordings (templates in `src/stream.rs`, checked against them by a core test).
+- **MCP client** (`src/mcp.rs`, `ureq`): reads `--mcp-config=<file>`, sends `initialize`, `notifications/initialized`, `tools/list`, `tools/call` with `_meta.progressToken` and `_meta["claudecode/toolUseId"]`, handles JSON and SSE responses, echoes each progress notification as `fake-agent-progress {"token":..., "progress":...}` and each response as `fake-agent-mcp {...}` on stderr. `mcp_token_override` sends a wrong token (auth tests); `mcp_origin` adds an `Origin` header.
+- **Resume:** `session_id` sets the `init` id; with `state_dir`, the fake stores its scenario under `<state_dir>/<session_id>.json`, and a run with `--resume=<id>` loads it and executes `resume_steps`.
+- Worker mode in leader orchestrations uses the phase 1 one-shot stdin plus `steps` (for `ask_leader`).
+- Own tests in `tests/scenarios.rs` against a small HTTP server written in the test (no core dependency).
+
+### Per module
+
+| Module | Tests (cases) |
+| --- | --- |
+| `adapter/claude_code.rs` | Leader launch: `--tools=Read,Glob,Grep`, `--permission-mode=acceptEdits` even when bypass was chosen, `--input-format=stream-json`, `--allowedTools=mcp__orquestra`, `--mcp-config`, resume; isolation flags present for both roles; leader with bypass rejected; worker in leader mode gets the MCP flags plus the allowlist; `encode_input` shape; `mcp_config_file` JSON; recorded multi-turn leader fixture: two `init` and two `result` lines, MCP `tool_use` names, `session_usage` from `modelUsage`; recorded worker fixture with `tool_progress` lines yields no events for them and no parse errors |
+| `event.rs` | `RunResult` without `session_usage` loads; round trip |
+| `state.rs` | Role-aware table (every allowed and refused pair, both roles); `is_final(role)`; `classify_exit` for the leader: stdin closed and code 0 gives `succeeded`, code 0 without close gives `failed(session_ended)`, `Suspend` idle gives `dormant`, `Suspend` mid-turn gives `interrupted` |
+| `live.rs` | Session mode: cost is the latest `total_cost_usd` across turns and across a resumed run (never summed), tokens from `session_usage`, fallback flagged as estimate, live estimate on top during a turn, `cost_final` while idle |
+| `slug.rs` | Orchestration branch never collides with `orquestra/<short>/<slug>` (property test over random goals and short ids), attempt names, `_orchestration` |
+| `git.rs` (real temp repos) | Create branch and worktree on it; tip; leftover commit (untracked, modified, deleted; none when clean; `--no-verify` skips a failing pre-commit hook); commits ahead; numstat; merge clean, merge conflict with files listed and branch and worktree unchanged after abort, merge blocked by an untracked file; worktree remove and branch delete; identity fallback when none is configured |
+| `store` | Migration from a phase 1 database built with `0001` and real rows: data kept, ids kept, next event id above the old maximum, `foreign_key_check` clean, backup written; new `CHECK`s; `Apply`: atomic rollback on a refused transition, refusal without entries, `last_event_id` on every changed row of every kind, `CommittedBatch` rows per kind; leader `finished_at` only from the phase; recovery rules of 5.6 |
+| `mcp` (unit and HTTP) | No token, wrong token: 401; `Origin`: 403; foreign `Host`: refused; worker `tools/list` has only `ask_leader`, leader list has the leader tools; a worker calling a leader tool is refused; token revoked at run end; progress notifications every interval with the call's token (short interval in tests) through the fake client; client cancellation ends the wait |
+| `leader/plan.rs` | Every validation rule with its field path; cycles of length 1, 2 and 5; unknown dependency; duplicate keys and titles; unavailable provider; accepted subtask changed or removed refused; rerun only on ended unaccepted subtasks; empty plan valid as a proposal, refused for approval; diff added, removed, changed fields, rerun; ref assignment never reuses |
+| `leader/checks.rs` | Token prefix matching (`npm test` allows `npm test -- x`, refuses `npm testing`, `npm`); shell operators and command substitution refused; unparsable quoting refused; all-or-nothing refusal; timeout kills the group; output tail cut at 1 MiB |
+| `leader/prompts.rs` | Snapshot of the leader brief, worker footer, every notice kind |
+| Conductor (unit, fake agent, temp repos) | Creation: branch and worktree, leader row, no tasks, `planning`. Plan: proposal pending, second proposal refused, invalid plan refused with errors and `plan_refused` entry and no version, approve, approve with edits (two versions, authors), reject with feedback delivered. Dispatch: dependencies wait for acceptance, plan order among ready, concurrency with waiting workers keeping slots, leader not counted, nothing starts while the leader is failed, branch changed by hand stops dispatch. Questions: worker `waiting` then answered by the leader, forwarded to the user and answered back, several at once in any order, closed when the worker is cancelled. Accept: merge, no-change accept, conflict leaves branch unchanged and lists files, refused while a check runs, refused for a held subtask. Failure and cancel: dependents blocked, leader notified, `cancel_by` and reason. Replan: untouched subtasks keep starting, held ones do not, removed active worker cancelled on approval and its question closed, rerun creates attempt 2 on `<slug>.2` from the current tip. Inbox: delivered in order, mid-turn delivery, settled on `result`, unsettled re-sent after restart. Review: `all_accepted` notice, summary refused outside `reviewing`, approve closes stdin and cleans up (worktrees and worker branches gone, orchestration branch kept), request changes back to `planning`, round 2. Stops: leader crash keeps workers running; restart resumes with `--resume` and a `restarted` notice; shutdown idle gives `dormant` and lazy resume on approval; shutdown with workers gives `interrupted` and Resume lists interrupted subtasks; cancel orchestration stops everything and keeps branches; repository deleted stops the leader too. |
+| `api` (integration, public API only) | Every new method's success and each error code; wire round trip of every new type; subscription: detail rows only in scope, catch-up equals snapshot, subtask views follow worker changes, no gaps across the switch; `needs_user` and `stage` precedence; totals include the leader, `worker_counts` exclude it; `app_info.leaders` and `last_leader` |
+| ts-rs | Bindings regenerate identically; CI fails when stale |
+| CLI (`tests/lead.rs`, real binary, fake agent) | `lead --json` full flow: create, plan proposed, approve, two dependent workers, a worker question answered through the user, accept, conflict then replan with rerun, check, summary, request changes, second round, approve, merge into the user's branch; human mode: plan printed, `approve` and `answer` commands; Ctrl-C gives `interrupted`, `resume` lists interrupted subtasks; `show` and `log` render leader data with control characters escaped |
+| Tauri shell | Quit wording counts the leader |
+| Frontend: store and libs | Merge of detail rows from snapshots and batches; actions and errors; `selectNeedsYou`, `selectSubtaskCards`, `selectGraph`; `validation.ts` plan rules; `graphLayout.ts` (layers, ordering stability, no node overlap, edges endpoints, deterministic output, layout unchanged on state change) |
+| Frontend: components | `NewOrchestrationPage` (mode choice, leader list with a missing CLI disabled, prefill from `last_leader`, Start rules); `PlanReview` (edit, add, remove, reorder, dependencies with cycle prevention, approve disabled while invalid or empty, feedback dialog, replan diff rendering, accepted read-only); `QuestionCard`; `SummaryReview` and `MergeAction` (every blocker in words, detached: no action); `NeedsYou` order and actions; `MessageBox` (disabled when terminal, delivery state); `SubtaskCard` (accepted badge, waiting with question, cancelled by leader with reason, blocked reason); `GraphView` (nodes, edges, selection opens panel, keyboard); leader panel variant; sidebar badge |
+
+### Business rule coverage
+
+| Rule | Tests |
+| --- | --- |
+| 1 | api: manual `create_orchestration` unchanged (phase 1 suite green); store migration keeps manual rows; `NewOrchestrationPage` Manual form unchanged |
+| 2 | api: leader creation validation (goal, repo, concurrency, allowlist, bypass, dirty); conductor: no tasks at creation |
+| 3 | api: `app_info.leaders` (installed, supports tools), `leader_unavailable`; `last_leader`; form prefill and disabled CLI |
+| 4 | adapter leader flags and isolation; conductor: leader has only MCP tools; mcp leader tool list |
+| 5 | live session mode; api totals include the leader and `leader` brief; header shows the leader's share |
+| 6 | conductor dispatch: leader not counted |
+| 7 | adapter: leader with bypass rejected, leader launch never `bypassPermissions` |
+| 8 | conductor: `ask_user` before any plan; `QuestionCard` |
+| 9 | `plan.rs` titles, dependencies, cycles, provider, free model |
+| 10 | `plan.rs` refusals; conductor: invalid plan never stored, `plan_refused` entry |
+| 11 | `plan.rs` shared validation; `PlanReview` edits and disabled Approve; api `approve_plan` with edits |
+| 12 | api approve, reject with feedback, cancel; conductor feedback notice |
+| 13 | conductor: nothing dispatched before approval; store: versions with authors and statuses |
+| 14 | conductor creation: base commit, branch name with slug and short id, worktree under the data dir; `slug.rs` |
+| 15 | git: merge only in the orchestration worktree; CLI: user's branch, index and tree unchanged until `merge` |
+| 16 | conductor: worker `base_commit` = tip at start; rerun from the newer tip |
+| 17 | git leftover commit; runner: `leftover_committed` before changed files, `commit_failed` |
+| 18 | conductor dispatch order and dependency wait |
+| 19 | conductor `worker_succeeded` notice content, `read_result`, accept merges without user approval |
+| 20 | git merge conflict abort; conductor conflict leaves branch unchanged and lists files |
+| 21 | conductor: dependents blocked, notice, others keep running |
+| 22 | conductor `cancel_worker` by leader with reason; `SubtaskCard` shows it |
+| 23 | mcp: tool list is the whole autonomy; `propose_plan` only creates a pending version |
+| 24 | `plan.rs` diff; `PlanDiff` component; approve after edit |
+| 25 | conductor: held subtasks do not start, untouched continue, removed running worker cancelled on approval |
+| 26 | conductor: `waiting` keeps the slot; mcp progress; `SubtaskCard` shows the question |
+| 27 | conductor: leader answers, or forwards and answers back |
+| 28 | api `needs_user`; sidebar badge; `QuestionCard` who and why; long wait without timeout (mcp test with many intervals; step 1 real check) |
+| 28a | conductor inbox: delivery idle and mid-turn, queued while stopped and delivered on restart; api `send_leader_message` refused when terminal; `MessageBox` |
+| 29 | `SubtaskCard` accepted badge; `SubtaskView.accepted` |
+| 30 | conductor `all_accepted` and `reviewing` |
+| 31 | `checks.rs` allowlist; conductor check run, entries, refusal |
+| 32 | conductor summary validation and changed files; `SummaryReview` |
+| 33 | api approve and request changes; `SummaryReview` actions |
+| 34 | conductor round 2 after request changes; CLI full flow |
+| 35 | conductor cleanup report, leader `succeeded`; git remove and delete; CLI branches after approval |
+| 36 | conductor cancel orchestration; api `cancel_orchestration`; branches kept |
+| 37 | conductor leader crash: workers continue, no start, no accept; restart with resume and notice; `NeedsYou` Restart |
+| 38 | store recovery and shutdown rules; conductor Resume lists interrupted subtasks, nothing starts; CLI `resume`; `NeedsYou` Resume |
+| 39 | conductor merge blockers in order, conflict changes nothing, success; `MergeAction`; CLI `merge` |
+| 40 | every conductor test asserts its entry; store `Apply` refuses a set without entries; `entryDisplay` renders every orchestrator kind |
+
+Edge cases: empty plan (`plan.rs`, `PlanReview`), repeated invalid plans (conductor), no-change worker (accept), parallel conflict (conductor), hours without an answer (mcp, step 1), several questions (conductor), user's branch moved (merge test with an extra commit on the base branch), branch deleted or changed by hand (accept, restart, merge, dispatch), repository deleted (conductor), `claude` missing or not logged in for the leader (conductor with `--claude-program` missing and the `not_logged_in.jsonl` replay: `leader_stopped` with the hint), replan removing a waiting worker (conductor), contradicting message (delivered as a notice; the replan path is covered), app closing while a plan waits (store recovery `dormant`, conductor lazy resume).
+
+### Desktop UI checks
+
+- Vitest for the store, libs and components above.
+- Real WebView under Xvfb (`src/CLAUDE.md`), light and dark, 1440x900 and 960x600, with a data dir prepared by `orquestra lead --json` and the fake agent: planning, plan review with a replan diff, running graph with waiting, blocked and accepted nodes, questions, leader stopped, interrupted, final summary, merge blockers, completed with cleanup.
+
+## Implementation order
+
+Each task is one PR with `cargo fmt`, clippy and tests green.
+
+1. **Contract checks and fixtures (real CLI, a few cents with haiku).** Stack: backend-rust. Files: `crates/orquestra-core/tests/fixtures/claude_code/{leader_multi_turn.jsonl,worker_ask_progress.jsonl,leader_resumed_stream.jsonl}`, `docs/concepts/agent-cli-contracts.md`. Depends on: none. Done when: recorded with the probe server and sanitized: a leader session with `--input-format=stream-json`, MCP tool calls and two turns; a worker blocked in an MCP call with progress and `tool_progress` lines; `--resume` combined with `--input-format=stream-json`; checked and documented: `modelUsage` cumulative across turns in one process, `--permission-mode=acceptEdits` with `--tools=Read,Glob,Grep` lists no edit tool, the MCP protocol version Claude Code negotiates, and a wait over one hour with progress (or the cap found, which sets open question 7).
+2. **Adapter: roles, multi-turn, MCP attachment, session totals.** Stack: backend-rust. Files: `src/adapter/{mod.rs,claude_code.rs}`, `src/event.rs`, `tests/claude_code_adapter.rs`. Depends on: 1. Done when: the adapter tests of Testing pass on the new fixtures.
+3. **Migration 0002, rows, change sets, reads.** Stack: backend-rust. Files: `src/store/{migrations/0002_leader.sql,mod.rs,rows.rs,writer.rs,read.rs,tests.rs}`, `src/log.rs`, `src/state.rs`. Depends on: none. Done when: store tests pass, including migrating a phase 1 database with real rows and the role-aware transition table.
+4. **Plan model and validation, slugs, prompts.** Stack: backend-rust. Files: `src/orchestrator/leader/{plan.rs,prompts.rs}`, `src/slug.rs`. Depends on: 3. Done when: plan, slug and prompt snapshot tests pass.
+5. **Git operations.** Stack: backend-rust. Files: `src/git.rs`. Depends on: none. Done when: the git tests of Testing pass on temporary repositories.
+6. **Runner and live state.** Stack: backend-rust. Files: `src/runner.rs`, `src/runner/tests.rs`, `src/live.rs`. Depends on: 2, 3, 5. Done when: stream stdin kept open and closed on drop, MCP config file written 0600 and removed, leader transitions (`running`/`idle`), `result` error stop, `Suspend`, leftover commit and `commit_failed`, per-worker base commit, session totals; phase 1 runner tests still pass.
+7. **Fake agent: multi-turn, steps, MCP client, resume.** Stack: backend-rust. Files: `crates/orquestra-fake-agent/src/{main.rs,stream.rs,mcp.rs,steps.rs}`, its `Cargo.toml` (`ureq`), `tests/scenarios.rs`, a core test comparing its lines with the step 1 fixtures. Depends on: 1. Done when: every new scenario option works against a test HTTP server.
+8. **MCP server.** Stack: backend-rust. Files: `src/mcp/{mod.rs,auth.rs,tools.rs,progress.rs}`, core `Cargo.toml` and workspace dependencies (`rmcp`, `axum`, `getrandom`). Depends on: 7. Done when: the `mcp` tests pass with the fake agent as client, with a stub conductor.
+9. **Conductor: creation, leader session, inbox, plans, questions to the user, messages, stops and restarts, cancel, recovery.** Stack: backend-rust. Files: `src/orchestrator/leader/{mod.rs,create.rs,session.rs,inbox.rs,questions.rs}`, `src/orchestrator/{mod.rs,registry.rs,recovery.rs}`. Depends on: 4, 6, 8. Done when: the conductor tests for creation, plans, `ask_user`, messages, inbox, crash and restart, dormant and lazy resume, interrupted and Resume, cancel pass.
+10. **Conductor: dispatch, worker questions, accept and merge, failures, replans and reruns.** Stack: backend-rust. Files: `src/orchestrator/leader/{dispatch.rs,accept.rs,questions.rs}`. Depends on: 9. Done when: the conductor tests for dispatch, `ask_leader`, accept, conflict, failure, cancel by leader and replans pass.
+11. **Conductor: checks, review, cleanup, merge into base.** Stack: backend-rust. Files: `src/orchestrator/leader/{checks.rs,review.rs}`, core `Cargo.toml` (`shlex`). Depends on: 10. Done when: the checks, review, cleanup and merge tests pass.
+12. **API, views, subscription, bindings.** Stack: backend-rust. Files: `src/api/{mod.rs,types.rs,dispatch.rs,views.rs,subscription.rs,error.rs}`, `tests/api_leader_*.rs`, regenerated `src/bindings/`. Depends on: 11. Done when: api tests pass, bindings regenerated and committed, frontend typecheck green.
+13. **Headless CLI.** Stack: backend-rust. Files: `crates/orquestra-cli/src/commands/{lead.rs,resume.rs,show.rs,log.rs}`, `src/main.rs`, `tests/lead.rs`. Depends on: 12. Done when: CLI tests pass, including the full `--json` flow and Ctrl-C then `resume`.
+14. **Real-run check.** Stack: backend-rust. Files: prompt wording in `prompts.rs`, `docs/concepts/agent-cli-contracts.md`, new fixtures if the real run shows new shapes. Depends on: 13. Done when: the headless scenario in Verification passes with real Claude Code.
+15. **Tauri quit wording.** Stack: backend-rust. Files: `src-tauri/src/{lib.rs,messages.rs}`. Depends on: 12. Done when: `cargo clippy -p orquestra-desktop` clean, the dialog counts the leader.
+16. **Frontend store and libs.** Stack: frontend-react. Files: `src/lib/{appState.ts,appStore.ts,validation.ts,board.ts,graphLayout.ts}`, `src/test/{fakeTransport.ts,fixtures.ts}`. Depends on: 12. Done when: store and lib tests pass.
+17. **New orchestration with a leader.** Stack: frontend-react. Files: `src/pages/NewOrchestrationPage.tsx`, `src/components/new-orchestration/{ModeChoice,LeaderField}.tsx`, `src/lib/newOrchestrationForm.ts`. Depends on: 16. Done when: component tests pass; a leader orchestration starts from the form with the fake agent.
+18. **Orchestration view: header, Needs you, message box, leader panel, board by subtask, tokens.** Stack: frontend-react. Files: `src/pages/OrchestrationPage.tsx`, `src/components/leader/{LeaderHeader,NeedsYou,ViewToggle,MessageBox}.tsx`, `src/components/board/{Board,SubtaskCard}.tsx`, `src/components/worker/{WorkerPanel,entryDisplay}.ts(x)`, `src/styles/tokens.css`, `DESIGN_SYSTEM.md`. Depends on: 16. Done when: component tests pass; checked in the real WebView in both themes.
+19. **Plan review and replan diff.** Stack: frontend-react. Files: `src/components/plan/`. Depends on: 18. Done when: component tests pass; plan approve, edit and reject work against the fake agent.
+20. **Questions, final summary, merge, restart and resume, sidebar marker.** Stack: frontend-react. Files: `src/components/leader/{QuestionCard,SummaryReview,MergeAction,CleanupResult}.tsx`, `src/components/orchestrations/OrchestrationRow.tsx`. Depends on: 18. Done when: component tests pass; the flows work against the fake agent.
+21. **Graph.** Stack: frontend-react. Files: `src/components/graph/`. Depends on: 18. Done when: component tests pass; a ten-subtask graph updates live without moving nodes, in both themes.
+22. **Example, docs and end-to-end check.** Stack: frontend-react. Files: `examples/leader-feature/` (README, `lead.json`, seed script), `docs/concepts/architecture.md` (leader section and tools as built, MCP transport), `OPEN_QUESTIONS.md` (MCP transport to Resolved), `PRD.md` phase table, `README.md`, `TASKS.md`, bugs found in `docs/backlog/`. Depends on: 14, 15, 17, 19, 20, 21. Done when: the full Verification passes, including the manual desktop scenario.
+
+## Verification
+
+Commands (all green):
+
+```
+cargo fmt --all --check
+cargo clippy -p orquestra-core -p orquestra-cli -p orquestra-fake-agent --all-targets --locked -- -D warnings
+cargo test -p orquestra-core -p orquestra-cli -p orquestra-fake-agent --locked
+rm -rf src/bindings && cargo test -p orquestra-core export_bindings --locked \
+  && git diff --exit-code -- src/bindings && test -z "$(git status --porcelain -- src/bindings)"
+npm run lint && npm run typecheck && npm test && npm run build
+cargo clippy -p orquestra-desktop --all-targets --locked -- -D warnings
+pgrep -fc 'orquestra-fake-agent|claude --print' || true   # 0 after the suites
+```
+
+Headless scenario with real Claude Code (step 14, haiku, a few cents):
+
+1. Throwaway repository with a small Node project (`package.json` with a `test` script, one module, one test), committed on `main`.
+2. `lead.json`: goal "Add a `subtract` and a `divide` function with tests; `divide` must reject division by zero", `leader: { provider: "claude_code", model: "haiku" }`, concurrency 2, allowlist `["npm test", "node"]`.
+3. `orquestra lead lead.json --data-dir /tmp/orq-data`: the leader reads the repository and proposes a plan with at least one dependency; `plan` shows it; `reject` with "also add a README section"; a new proposal arrives; `approve`.
+4. Workers start in dependency order: in the progress lines, a dependent starts only after its dependency's `result_accepted`, and at most two workers run at once.
+5. Send `tell do not change existing tests`: the leader receives it (`leader_input` in `log`).
+6. The leader runs `npm test` as a check; its output is in the log; a command outside the allowlist would be refused (check `tool_refused` if the leader tries one).
+7. Summary arrives; `changes` with "add a JSDoc comment to divide"; a replan arrives, approve, round 2 summary; `approve-result`: worker worktrees and branches are gone, the orchestration branch is kept.
+8. `merge`: `main` gains the merge commit; with a dirty tree first, the merge is refused with the paths and nothing changes.
+9. Interruption: a second orchestration, Ctrl-C while a worker runs: exit 130; `orquestra resume <id>`: the leader is resumed, lists the interrupted subtask and proposes a replan.
+10. Missing CLI: `--claude-program /nonexistent`: stage `leader_stopped` with the install hint.
+11. A worker question: a goal that forces `ask_leader` (for example "ask the leader which license header to use before writing files"); the worker shows `waiting`, the leader answers or forwards; after a forward, `answer q1 ...`; the worker continues.
+
+Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
+
+1. New orchestration, **With leader**: CLI list shows Claude Code installed, model prefilled from the previous run; Start.
+2. Planning: the leader panel streams; a clarifying question appears in **Needs you** and the sidebar shows the marker; answer it.
+3. Plan review: edit a brief, add a dependency (a cycle is prevented with the reason), approve; the graph shows the leader and the subtasks, nodes change state live, the board toggle shows the same subtasks with the Accepted badge as results merge.
+4. A replan (ask for one through the message box): the diff highlights added, removed and changed subtasks; approve after an edit.
+5. Final summary: checks and files listed; Request changes, then approve the second summary; cleanup result shown; **Merge into `main`** disabled with a dirty tree (reason shown), enabled after cleaning; merge succeeds.
+6. Quit while a worker runs: the dialog counts the leader and workers; restart the app: the orchestration shows **Resume**; resume and approve the leader's replan.
+7. Quit while a plan waits for approval and nothing runs: after restart the plan still waits with no Resume; approving starts the leader again by itself.
+8. Pixel check of every new screen at 1440x900 and 960x600 in both themes.
+
+## Open questions
+
+1. **A replan that changes a running subtask** (product, rule 25 covers removal only): recommendation: on approval, cancel its worker and run it again with the new definition. Alternatives: let it finish and run again after; forbid changing a running subtask.
+2. **Rule 38 versus the edge case "the app closes while a plan or a replan waits for approval"** (product): the design marks an idle leader with nothing else active as `dormant` instead of `interrupted`, shows no Resume, and starts the leader again by itself when the user's next decision must reach it. Recommendation: accept; it is the only reading that makes "after a restart it still waits" and "nothing becomes interrupted except a leader turn in progress" both true.
+3. **Git hooks for Orquestra's commits** (product): recommendation: `--no-verify` for leftover commits and accept merges (mechanical commits; checks are the verification), normal hooks for the merge into the user's branch.
+4. **Identity of Orquestra's commits** (product): recommendation: the repository's configured identity, falling back to `Orquestra <orquestra@localhost>` when none is set.
+5. **Checks: timeout and merges** (product): recommendation: 30 minutes per command, and accepting results refused while a check runs (rule 31 keeps checks in the orchestration worktree). Alternative: a snapshot worktree per check.
+6. **User cancel in leader mode** (product): the phase 1 Cancel in the worker panel stays, and the leader is told so it can propose a replan. Recommendation: keep.
+7. **Absolute cap on a blocking MCP call** (technical, verified in step 1): if Claude Code aborts a call after some total duration despite progress, `ask_leader` returns before the cap and asks the worker to call again with the question ref.
+8. **Rule 28a timing** (product): the plan says the leader receives a message "at once if it is idle, or right after its current turn"; the verified stream-json behavior folds a message into the running turn after its current step, which is sooner. Recommendation: deliver at once in every case. The alternative (hold messages until the turn's `result`) is also buildable.
+9. **`OPEN_QUESTIONS.md`, MCP transport:** decided in section 4; step 22 moves it to Resolved once this spec is approved.

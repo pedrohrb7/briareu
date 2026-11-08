@@ -46,7 +46,7 @@
 
 ### Which agent CLI makes offline orchestration possible?
 
-- **Status:** open, decide before phase 2
+- **Status:** open, decide before the phase 2b plan
 - **Owner:** Pedro
 - **Context:** the principles (`PRD.md`) require orchestrations that run with no internet, so at least one supported agent must work with local models (for example through Ollama or LM Studio) and offer a non-interactive mode with a machine-readable stream, like `claude -p --output-format stream-json`. Not researched yet.
 - **Options:**
@@ -77,16 +77,6 @@
   - Default language from the system, a manual choice kept per client (the web UI and the desktop app each remember their own); the CLI stays English; native dialogs written by the Rust shell follow the UI's language; field errors from the core get a code so the UI can show them translated.
 - **Leaning:** the typed module, system default with a manual choice, CLI in English.
 
-### Should the leader be a CLI (Claude Code + MCP) or a direct model API call?
-
-- **Status:** open, decide before phase 2
-- **Owner:** Pedro
-- **Context:** a CLI leader reuses the user's subscription and is observed like any worker. A direct API call gives full control but needs an API key and duplicates agent-loop work.
-- **Options:**
-  - Claude Code with Orquestra's MCP server.
-  - Direct Messages API call with tool use.
-- **Leaning:** CLI through the same adapters as the workers, so any agent can lead, a local-model one included. The independence principle (`PRD.md`, Principles) rules out a leader that only works with a hosted API; a direct call would at least have to support a local model server.
-
 ### How will Claude Code workers authenticate if `--bare` becomes the default for `-p`?
 
 - **Status:** open, watch
@@ -100,7 +90,7 @@
 
 ### How does the leader's MCP server reach the running app?
 
-- **Status:** open, decide before phase 2
+- **Status:** open, decide in the phase 2a spec
 - **Owner:** Pedro
 - **Context:** the leader is a separate process that must call into the orchestrator inside the app.
 - **Options:**
@@ -143,6 +133,29 @@
   - Apache-2.0 (explicit patent grant).
 
 ## Resolved
+
+### Phase 2a product decisions
+
+- **Decision:** after phase 1 was validated, phase 2 was split into 2a (the whole leader experience with Claude Code) and 2b (Codex, local-model agents, other CLIs as leader). For 2a:
+  1. Scope: the leader plans, the user approves the plan, and the leader then coordinates the run: it accepts results, handles questions and reviews the result.
+  2. Approval: the user approves the plan and every replan (any change to the approved plan or work outside it). Without approval the leader only accepts results, answers questions, asks the user, cancels stuck workers and requests checks.
+  3. Branches: one orchestration branch per orchestration. Each worker branches from its latest commit when it starts, accepted results are merged into it, and dependent subtasks start after their dependencies are in it, so they see that code.
+  4. Questions: workers ask the leader; the leader answers or passes the question on to the user. The leader may also ask the user clarifying questions before planning.
+  5. Leader choice: any agent CLI with an adapter that can use Orquestra's tools, chosen per orchestration (2a offers Claude Code only).
+  6. End: the leader runs the allowlisted checks and delivers a final summary; the user approves it (worker worktrees and branches removed, orchestration branch kept, optional merge into the user's branch when clean and conflict-free) or requests changes, which become a replan.
+  7. The phase 1 manual mode stays as it is, next to the new mode with a leader.
+  8. The user can send the leader a free message at any time until the orchestration ends, for information they forgot to give; anything that changes the plan still goes through a replan.
+  9. The details the plan settled on its own were accepted with it: approved subtasks start on their own, a waiting worker keeps its slot, approval removes every worker branch, the merge needs a clean checkout of the base branch.
+- **Date:** 2026-11-08
+- **Rationale:** the user stays in control of what runs and of the final result, while the leader removes the work of splitting, sequencing and checking. One branch per orchestration makes dependent subtasks build on each other and surfaces conflicts early, one subtask at a time. Splitting the phase keeps 2a about the leader experience instead of adapters.
+- **Promoted to:** `docs/plans/2026-11-08-phase-2a-leader-plan.md`, `PRD.md` (phase table, O26 to O29, flow "Implement feature X").
+
+### Should the leader be a CLI (Claude Code + MCP) or a direct model API call?
+
+- **Decision:** a CLI agent through the same adapters as the workers, connected to Orquestra's MCP server, so any agent with an adapter can lead, a local-model one included (phase 2b). No direct model API call.
+- **Date:** 2026-11-08
+- **Rationale:** it reuses the user's existing CLI accounts, is observed like any worker, and keeps the independence principle (`PRD.md`, Principles): a leader tied to a hosted API would break offline use. Rejected: a direct Messages API call with tool use (needs an API key and duplicates the agent loop).
+- **Promoted to:** `docs/plans/2026-11-08-phase-2a-leader-plan.md` (rules 3 and 4), `PRD.md` (O29).
 
 ### Which interfaces control an orchestration, and where does the core run?
 

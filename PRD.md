@@ -79,9 +79,9 @@ The primary user is the author: a developer learning to build agents who already
 ### Flow: "Implement feature X"
 
 1. The user describes the goal, picks the repository and a playbook.
-2. The leader proposes 4 subtasks with providers and dependencies; the user approves or edits the plan.
-3. Workers run in parallel in their own worktrees; the graph lights up as each one progresses.
-4. The user reviews each worker's diff and accepts (merges the worktree) or asks for changes.
+2. The leader may ask clarifying questions, then proposes 4 subtasks with providers and dependencies; the user approves or edits the plan.
+3. Workers run in parallel in their own worktrees, on branches taken from the orchestration branch; the leader accepts each result into it and answers the workers' questions. The graph lights up as each one progresses.
+4. The leader runs the checks and delivers a final summary; the user approves it (and merges the orchestration branch) or asks for changes, which the leader turns into a replan.
 
 ### Flow: "Cheap first"
 
@@ -121,8 +121,11 @@ Requirements, prioritized. Phases are each usable on their own: first workers wi
 | O4 | Board of worker cards: status, provider, model, time, tokens, cost, last step | P0 | 1 |
 | O5 | Worker panel: event stream (messages, commands, tool calls, changed files) | P0 | 1 |
 | O16 | Append-only event log in SQLite: raw lines plus canonical events | P0 | 1 |
-| O6 | Leader via MCP: generates the plan (subtasks, provider, dependencies) for the user to approve or edit | P0 | 2 |
-| O7 | Live graph leader -> workers, with dependencies and status by color | P0 | 2 |
+| O6 | Leader via MCP: generates the plan (subtasks, provider, dependencies) for the user to approve or edit | P0 | 2a |
+| O7 | Live graph leader -> workers, with dependencies and status by color | P0 | 2a |
+| O26 | The leader coordinates the run: answers workers' questions, passes the ones it cannot answer to the user, asks the user clarifying questions, takes free messages from the user at any time; every replan needs the user's approval | P0 | 2a |
+| O27 | Orchestration branch: workers start from it, accepted results are merged into it, dependent subtasks start after their dependencies are in it | P0 | 2a |
+| O28 | Final review: the leader runs the allowlisted checks and delivers a summary; the user approves (worker worktrees cleaned up, optional merge into their branch) or requests changes | P0 | 2a |
 | O8 | Diff review per worker: accept (merge), reject or request changes | P0 | 3 |
 | O9 | Controls: pause, cancel, reassign to another provider, rerun with an edited brief | P1 | 3 |
 | O10 | Budget per orchestration with automatic stop | P1 | 3 |
@@ -136,22 +139,24 @@ Requirements, prioritized. Phases are each usable on their own: first workers wi
 | O20 | The core always runs as a service, locally too; the desktop app starts or attaches to the local service, and several interfaces can attach to one service at the same time | P1 | 2.5 |
 | O21 | Terminal UI (TUI): board, worker panel, event stream and controls in the terminal, as a client of the core service, usable over SSH and tmux | P1 | 2.5 |
 | O22 | Web UI: the React interface in a browser, served by the core service on loopback with a token, reached through an SSH tunnel when remote | P2 | 2.5 |
-| O23 | Offline orchestration: at least one supported worker and leader agent runs on local models with no internet (which CLI is an open question) | P1 | 2 |
+| O23 | Offline orchestration: at least one supported worker and leader agent runs on local models with no internet (which CLI is an open question) | P1 | 2b |
+| O29 | Choose the leader per orchestration among the agent CLIs that have an adapter and can use Orquestra's tools (2a offers the choice with Claude Code only) | P1 | 2b |
 | O25 | Interface languages: English, Brazilian Portuguese, Spanish and French in the desktop and web UI, defaulting to the system language with a manual choice kept by the app; numbers, dates and costs formatted per language | P2 | after 1 |
 | O24 | Simple installation: desktop installers per OS that work offline and contain everything (the core service included), a single self-contained `orquestra` binary for servers and terminals (CLI, TUI, service, embedded web UI), and a first-run check that reports missing git or agent CLIs | P1 | 3 |
 | O19 | See and manage Claude Code sessions running on a host outside Orquestra (local or remote) | P2 | 4 |
 
-Changes from the original draft: O16 is new (the log is the foundation of every view), and O14 moved from phase 4 to phase 3 because replay reads the same log the timeline does. O17 to O19 were added on 2026-11-07 for remote mode: phase 1 lays the transport-independent API (O17) so the remote phase adds a transport instead of a rewrite. O20 to O22 were added the same day for multiple interfaces: every interface is a client of one core service, which turns phase 2.5 into "Service and clients" (TUI first, web right after). O23 and O24 were added the same day with the Principles section: independence, offline orchestration and simple installation. O25 (interface languages) was added the same day for a phase after phase 1; phase 1 ships English copy written so it can be translated later.
+Changes from the original draft: O16 is new (the log is the foundation of every view), and O14 moved from phase 4 to phase 3 because replay reads the same log the timeline does. O17 to O19 were added on 2026-11-07 for remote mode: phase 1 lays the transport-independent API (O17) so the remote phase adds a transport instead of a rewrite. O20 to O22 were added the same day for multiple interfaces: every interface is a client of one core service, which turns phase 2.5 into "Service and clients" (TUI first, web right after). O23 and O24 were added the same day with the Principles section: independence, offline orchestration and simple installation. O25 (interface languages) was added the same day for a phase after phase 1; phase 1 ships English copy written so it can be translated later. On 2026-11-08, after phase 1 was validated, phase 2 was split into 2a (the whole leader experience with Claude Code) and 2b (more agents: Codex, local models, other CLIs as leader), and O26 to O29 were added from the phase 2a decisions; the leader now accepts each worker's result into the orchestration branch, so O8 in phase 3 becomes the user's own diff review on top of it.
 
 | Phase | Contents | Plan | Spec | Status |
 | --- | --- | --- | --- | --- |
 | 1 - Workers | O1-O5, O16, O17 | `docs/plans/2026-11-07-phase-1-workers-plan.md` | `docs/specs/2026-11-07-phase-1-workers-design.md` | Implemented 2026-11-08 |
-| 2 - Leader | O6, O7, O23, Codex adapter | not written yet | not written yet | Not started |
+| 2a - Leader | O6, O7, O26, O27, O28 (Claude Code only) | `docs/plans/2026-11-08-phase-2a-leader-plan.md` | not written yet | Plan approved |
+| 2b - More agents | O23, O29, Codex adapter | not written yet | not written yet | Not started |
 | 2.5 - Service and clients | O18, O20, O21, O22 (TUI before web) | not written yet | not written yet | Not started |
 | 3 - Control | O8-O14, O24 | not written yet | not written yet | Not started |
 | 4 - Ecosystem | O15, O19, adapter plugins | not written yet | not written yet | Not started |
 
-Starting without a leader is deliberate: phase 1 forces solving the hardest parts (launching CLIs, reading the stream, isolating worktrees, showing everything live), and the phase 2 leader becomes just another client of the orchestrator. Each phase should ship with an example task in `examples/` for its orchestration pattern. Dates stay open, at the pace of a personal project.
+Starting without a leader is deliberate: phase 1 forces solving the hardest parts (launching CLIs, reading the stream, isolating worktrees, showing everything live), and the phase 2a leader becomes just another client of the orchestrator. Each phase should ship with an example task in `examples/` for its orchestration pattern. Dates stay open, at the pace of a personal project.
 
 ## Constraints and open questions
 
