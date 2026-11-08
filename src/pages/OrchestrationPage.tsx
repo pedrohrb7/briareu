@@ -4,6 +4,8 @@ import type { OrchestrationId } from "../bindings/OrchestrationId";
 import { Board, BoardSkeleton } from "../components/board/Board";
 import {
   BOARD_ERROR,
+  BOARD_LABEL_VIEW,
+  boardSummary,
   BOARD_RETRY,
   PAGE_BACK,
   PAGE_ERROR,
@@ -16,6 +18,7 @@ import { WorkerPanel } from "../components/worker/WorkerPanel";
 import { useAppStore, useAppStoreApi } from "../hooks/useAppStore";
 import { boardColumnsEqual, selectBoardColumns } from "../lib/appStore";
 import { BOARD_COLUMNS } from "../lib/board";
+import { formatNumber } from "../lib/format";
 import { Button } from "../ui/Button";
 import { AlertIcon } from "../ui/icons";
 import { Notice } from "../ui/Notice";
@@ -117,29 +120,42 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
       {/* The key handler serves everything inside: the board and the panel. */}
       <div ref={workspace} className={styles.workspace} onKeyDown={onKeyDown}>
         <div className={styles.boardArea}>
-          {status === "error" && workerCount === 0 ? (
-            <div className={styles.boardError}>
-              <Notice tone="danger" title={BOARD_ERROR} role="alert">
-                {detail?.error === null || detail === undefined ? null : (
-                  <p className={styles.reason}>{detail.error.message}</p>
-                )}
-              </Notice>
-              <div>
-                <Button
-                  icon={<AlertIcon />}
-                  onClick={() => {
-                    store.reloadOrchestration(id);
-                  }}
-                >
-                  {BOARD_RETRY}
-                </Button>
+          <div className={styles.views}>
+            <h2 className={styles.view}>{BOARD_LABEL_VIEW}</h2>
+            <p className={styles.summary}>
+              {boardSummary(
+                formatNumber(summary.concurrency),
+                formatNumber(columns.queued.length),
+                formatNumber(columns.running.length),
+                formatNumber(columns.done.length + columns.problems.length),
+              )}
+            </p>
+          </div>
+          <div className={styles.boardBody}>
+            {status === "error" && workerCount === 0 ? (
+              <div className={styles.boardError}>
+                <Notice tone="danger" title={BOARD_ERROR} role="alert">
+                  {detail?.error === null || detail === undefined ? null : (
+                    <p className={styles.reason}>{detail.error.message}</p>
+                  )}
+                </Notice>
+                <div>
+                  <Button
+                    icon={<AlertIcon />}
+                    onClick={() => {
+                      store.reloadOrchestration(id);
+                    }}
+                  >
+                    {BOARD_RETRY}
+                  </Button>
+                </div>
               </div>
-            </div>
-          ) : status === "loading" && workerCount === 0 ? (
-            <BoardSkeleton />
-          ) : (
-            <Board columns={columns} selectedWorkerId={openWorkerId} onToggleWorker={toggleWorker} />
-          )}
+            ) : status === "loading" && workerCount === 0 ? (
+              <BoardSkeleton />
+            ) : (
+              <Board columns={columns} selectedWorkerId={openWorkerId} onToggleWorker={toggleWorker} />
+            )}
+          </div>
         </div>
         {openWorkerId === undefined ? null : (
           <div className={styles.panelSlot}>

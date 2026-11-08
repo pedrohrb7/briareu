@@ -5,22 +5,32 @@
   gap: var(--space-3);
   /* A very long goal or allowlist scrolls here instead of pushing the board off the screen. */
   max-height: 50%;
-  padding: var(--space-4) var(--space-6);
+  padding: var(--space-4h) var(--space-6) var(--space-3h);
   overflow-y: auto;
-  border-bottom: var(--border-width) solid var(--color-border-subtle);
-  background: var(--color-surface);
 }
 
 .top {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: var(--space-4);
+}
+
+.titleBlock {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.titleRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
 }
 
 .goalBlock {
   display: flex;
-  flex: 1;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1);
@@ -32,6 +42,7 @@
   font-size: var(--text-xl);
   line-height: var(--leading-xl);
   font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -48,35 +59,43 @@
   margin-inline-start: calc(var(--space-3) * -1);
 }
 
-.facts {
+.state {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  /* Centers the words on the title's first line. */
+  height: var(--leading-xl);
+}
+
+/* The quiet monospace line: base commit and repository. */
+.meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1h);
+  min-width: 0;
   margin: 0;
+  color: var(--color-text-tertiary);
+}
+
+.meta dd {
+  margin: 0;
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
 }
 
 .fact {
-  min-width: 0;
+  flex: none;
+  white-space: nowrap;
 }
 
-.fact dt,
-.allowlistTitle {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: var(--weight-medium);
+.sep {
+  color: var(--color-border-strong);
 }
 
-.fact dd {
-  margin: 0;
-  font-size: var(--text-md);
-  line-height: var(--leading-md);
-}
-
-/* The path takes what the other facts leave, so the facts stay on one line while they fit. */
 .repository {
-  flex: 1 1 0;
-  min-width: calc(var(--size-card-min) / 2);
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .path {
@@ -85,40 +104,72 @@
   white-space: nowrap;
 }
 
-/* The label and its content share a line while they fit, which keeps the header short. */
+/* Small totals: the value first, then its word, like "$0.72 spent". */
+.tally {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+}
+
+.total {
+  display: flex;
+  flex-direction: row-reverse;
+  gap: var(--space-1);
+}
+
+.total dd {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.total dt {
+  font-weight: var(--weight-regular);
+}
+
 .allowlist {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   column-gap: var(--space-3);
   row-gap: var(--space-1);
 }
 
+.allowlistTitle {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-regular);
+}
+
 .commands {
   display: flex;
-  flex: 1 1 var(--size-card-min);
+  flex: 1 1 0;
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--space-1h);
   max-height: calc(var(--size-row-sm) * 3);
-  margin: 0;
-  padding: 0;
+  min-width: 0;
   overflow-y: auto;
-  list-style: none;
 }
 
 .command {
   max-width: 100%;
   padding: 0 var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-sunken);
-  color: var(--color-text-primary);
-  font-size: var(--text-mono-sm);
-  line-height: var(--leading-mono-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text-secondary);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-lg);
   overflow-wrap: anywhere;
 }
 
 .allowlistEmpty {
   color: var(--color-text-tertiary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   line-height: var(--leading-sm);
 }

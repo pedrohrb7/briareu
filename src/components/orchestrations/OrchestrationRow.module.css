@@ -1,13 +1,11 @@
 .row {
-  position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-0);
   width: 100%;
-  min-height: var(--size-row-lg);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1h) var(--space-2);
   border: 0;
-  border-bottom: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-primary);
   text-align: start;
@@ -16,58 +14,57 @@
 }
 
 .row:hover {
-  background: var(--color-surface-hover);
+  background: var(--color-surface);
 }
 
 .row[aria-current="true"] {
-  background: var(--color-accent-subtle);
+  background: var(--color-surface-raised);
 }
 
-.row[aria-current="true"]::before {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0;
-  width: var(--size-row-indicator);
-  background: var(--color-accent);
-}
-
-/* The ring would be clipped by the list's edge, so it sits inside the row. */
-.row:focus-visible {
-  outline-offset: calc(var(--focus-ring-width) * -1);
-}
-
-.goal {
-  overflow: hidden;
-  font-weight: var(--weight-medium);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.status,
-.meta {
+.top,
+.status {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-2h);
   min-width: 0;
 }
 
-.counts,
-.cost {
+/* Words line up under the goal, past the dot. */
+.status {
+  padding-inline-start: calc(var(--size-dot) + var(--space-2h));
+}
+
+.goal {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  color: var(--color-text-secondary);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.cost,
+.counts {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  white-space: nowrap;
+}
+
 .cost {
-  flex: 0 1 auto;
+  flex: none;
+}
+
+.counts {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.state {
+  flex: none;
 }
 
 /* Failures stand out, and the word "failed" says it without the color. */
 .failed {
   color: var(--color-danger);
-  font-weight: var(--weight-medium);
 }

@@ -5,6 +5,8 @@ import styles from "./Field.module.css";
 
 export interface FieldProps {
   label: string;
+  /** The label stays for assistive technology but is not drawn, for a field whose row already says what it is. */
+  labelHidden?: boolean;
   /** Helper text under the field. */
   hint?: ReactNode;
   /** The validation message; the field is invalid while it is set. */
@@ -23,7 +25,7 @@ export interface ControlProps {
 }
 
 /** Label above a control, with helper text and an error message below, linked for assistive tech. */
-export function Field({ label, hint, error, children }: FieldFrameProps) {
+export function Field({ label, labelHidden = false, hint, error, children }: FieldFrameProps) {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
@@ -32,7 +34,7 @@ export function Field({ label, hint, error, children }: FieldFrameProps) {
     .join(" ");
   return (
     <div className={styles.field}>
-      <label className={styles.label} htmlFor={id}>
+      <label className={labelHidden ? "visually-hidden" : styles.label} htmlFor={id}>
         {label}
       </label>
       {children({

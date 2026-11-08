@@ -67,32 +67,33 @@ function ratio(a, b) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const surfaces = ["background", "surface", "surface-raised", "surface-sunken"].map((s) => `--color-${s}`);
-const states = ["queued", "starting", "running", "succeeded", "failed", "cancelled", "interrupted"];
+// Surfaces a piece of text can sit on: the page, the sidebar and inspector, cards, buttons and chips,
+// pressed controls, and dialogs or toasts.
+const bgs = ["background", "sidebar", "surface", "surface-raised", "surface-strong", "surface-overlay"].map(
+  (s) => `--color-${s}`,
+);
+// Surfaces a control, a dot or a selected border sits on (never the pressed-control tone).
+const controlBgs = bgs.filter((s) => s !== "--color-surface-strong");
+const statusColors = ["running", "info", "success", "warning", "danger"];
 const pairs = []; // [foreground, background, minimum, role]
-for (const bg of surfaces) {
+for (const bg of bgs) {
   for (const t of ["primary", "secondary", "tertiary"]) {
     pairs.push([`--color-text-${t}`, bg, 4.5, "text"]);
   }
-  pairs.push(["--color-accent", bg, 4.5, "link text"]);
+  for (const s of statusColors) pairs.push([`--color-${s}`, bg, 4.5, "state or status words"]);
+}
+for (const bg of controlBgs) {
+  pairs.push(["--color-accent", bg, 4.5, "link text and selected border"]);
   pairs.push(["--color-focus-ring", bg, 3, "focus ring"]);
   pairs.push(["--color-border-strong", bg, 3, "control border"]);
-  for (const s of ["success", "warning", "danger", "info"]) pairs.push([`--color-${s}`, bg, 4.5, "status text"]);
-  for (const s of states) pairs.push([`--state-${s}-fg`, bg, 3, "state dot or icon"]);
+  pairs.push(["--color-idle", bg, 3, "idle dot or ring"]);
 }
-for (const s of ["success", "warning", "danger", "info"]) {
-  pairs.push([`--color-${s}`, `--color-${s}-subtle`, 4.5, "status text on subtle"]);
-}
+pairs.push(["--color-idle", "--color-surface-strong", 3, "idle dot or ring"]);
+pairs.push(["--color-text-primary", "--color-accent-subtle", 4.5, "selected text"]);
+pairs.push(["--color-text-secondary", "--color-accent-subtle", 4.5, "selected text"]);
 pairs.push(["--color-text-on-accent", "--color-accent", 4.5, "primary button"]);
 pairs.push(["--color-text-on-accent", "--color-accent-hover", 4.5, "primary button hover"]);
-pairs.push(["--color-text-on-accent", "--color-danger", 4.5, "danger button"]);
 pairs.push(["--color-accent", "--color-accent-subtle", 4.5, "accent on subtle"]);
-pairs.push(["--color-text-primary", "--color-accent-subtle", 4.5, "selected row"]);
-pairs.push(["--color-text-primary", "--color-surface-hover", 4.5, "hovered row"]);
-pairs.push(["--color-text-secondary", "--color-surface-hover", 4.5, "hovered row"]);
-for (const s of states) {
-  pairs.push([`--state-${s}-fg`, `--state-${s}-bg`, 4.5, "state badge"]);
-}
 
 const rows = [];
 for (const [theme, map] of [["light", light], ["dark", dark]]) {

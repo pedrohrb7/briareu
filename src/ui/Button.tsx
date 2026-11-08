@@ -5,7 +5,7 @@ import { Spinner } from "./Spinner";
 import styles from "./Button.module.css";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
-export type ButtonSize = "sm" | "md" | "lg";
+export type ButtonSize = "sm" | "md" | "lg" | "xl";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -28,7 +28,8 @@ export function Button({
   onClick,
   ...rest
 }: ButtonProps) {
-  const classes = cx(styles.button, styles[variant], styles[size], className);
+  const iconOnly = children === undefined;
+  const classes = cx(styles.button, styles[variant], styles[size], iconOnly && styles.iconOnly, className);
   return (
     <button
       {...rest}

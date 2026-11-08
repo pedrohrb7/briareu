@@ -1,4 +1,4 @@
-/* Positioned so the overlaying panel can use the full height of the view, header included. */
+/* Positioned so the overlaying inspector can use the full height of the view, header included. */
 .page {
   position: relative;
   display: flex;
@@ -14,8 +14,48 @@
 }
 
 .boardArea {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.views {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6) var(--space-2);
+}
+
+/* The one view of phase 1, drawn as the current view tab. */
+.view {
+  display: inline-flex;
+  align-items: center;
+  height: var(--size-row-sm);
+  padding: 0 var(--space-2h);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+}
+
+.summary {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.boardBody {
+  flex: 1;
   min-height: 0;
 }
 
@@ -24,28 +64,27 @@
   flex-direction: column;
   gap: var(--space-3);
   max-width: var(--measure-form);
-  padding: var(--space-6);
+  padding: var(--space-2) var(--space-6);
 }
 
-/* Below the docked breakpoint the panel overlays the board; from it, the panel sits beside it. */
+/* Below the docked breakpoint the inspector overlays the board; from it, it sits beside it. */
 .panelSlot {
   position: absolute;
   inset-block: 0;
   inset-inline-end: 0;
   z-index: var(--z-panel);
-  width: min(var(--size-worker-panel), 100%);
-  border-inline-start: var(--border-width) solid var(--color-border-subtle);
-  background: var(--color-surface);
+  width: min(var(--size-inspector), 100%);
+  background: var(--color-sidebar);
   box-shadow: var(--shadow-md);
   animation: slide-in var(--duration-slow) var(--ease-enter);
 }
 
-/* bp.docked, 1360px: sidebar (280) + two board columns + panel (520) fit. A media query cannot read a custom property. */
-@media (min-width: 1360px) {
+/* bp.docked, 1200px: sidebar (248) + two lanes + inspector (440) fit. A media query cannot read a custom property. */
+@media (min-width: 1200px) {
   .panelSlot {
     position: static;
     flex: none;
-    width: var(--size-worker-panel);
+    width: var(--size-inspector);
     box-shadow: none;
     animation: none;
   }
@@ -82,6 +121,6 @@
 
 .reason {
   font-family: var(--font-mono);
-  font-size: var(--text-mono-sm);
-  line-height: var(--leading-mono-sm);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
 }

@@ -98,3 +98,21 @@ export function ChevronDownIcon(props: SVGProps<SVGSVGElement>) {
     </Svg>
   );
 }
+
+/** Stop: a filled rounded square, for ending a running worker. */
+export function StopIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props} fill="currentColor" stroke="none">
+      <rect x="4" y="4" width="8" height="8" rx="1.5" />
+    </Svg>
+  );
+}
+
+export function HomeIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <path d="M2.5 7.3L8 2.7l5.5 4.6V12.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z" />
+      <path d="M6.5 13.5V9.5h3v4" />
+    </Svg>
+  );
+}

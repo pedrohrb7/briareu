@@ -5,20 +5,21 @@ import type { BoardColumn } from "../../lib/board";
 export const COLUMN_TITLES: Record<BoardColumn, string> = {
   queued: "Queued",
   running: "Running",
-  succeeded: "Succeeded",
-  failed: "Failed",
-  stopped: "Stopped",
-};
-
-export const COLUMN_EMPTY: Record<BoardColumn, string> = {
-  queued: "No worker is waiting.",
-  running: "No worker is running.",
-  succeeded: "No worker has succeeded.",
-  failed: "No worker has failed.",
-  stopped: "No worker was cancelled or interrupted.",
+  done: "Done",
+  problems: "Problems",
 };
 
 export const BOARD_LABEL = "Workers by state";
+
+/** The name of the one view of phase 1; Graph and Activity come with the leader screens. */
+export const BOARD_LABEL_VIEW = "Board";
+
+/** The board has no workers to group yet. */
+export const BOARD_EMPTY = "No workers yet.";
+
+/** The quiet line in the board toolbar: how many run at a time, and the totals by lane. */
+export const boardSummary = (concurrency: string, queued: string, running: string, finished: string): string =>
+  `${concurrency} at a time \u00b7 ${queued} queued \u00b7 ${running} running \u00b7 ${finished} finished`;
 
 /** A card with no step yet, while its process is up. */
 export const NO_STEP_YET = "Waiting for the first step...";
@@ -32,16 +33,17 @@ export const DENIALS = {
 export const HEADER_LABELS = {
   baseCommit: "Base commit",
   repository: "Repository",
-  tokens: "Tokens",
-  cost: "Cost",
+  tokens: "tokens",
+  cost: "spent",
   allowedCommands: "Allowed commands",
 } as const;
+
+export const MODE_LABELS = { manual: "manual", leader: "leader" } as const;
 
 export const GOAL_SHOW_FULL = "Show full goal";
 export const GOAL_SHOW_LESS = "Show less";
 
-export const ALLOWLIST_EMPTY =
-  "None. Workers can only run read-only commands such as git status.";
+export const ALLOWLIST_EMPTY = "None. Workers can only run read-only commands such as git status.";
 export const ALLOWLIST_FIXED = "Fixed for this orchestration.";
 
 export const BYPASS_NOTICE_TITLE = "Bypass permissions is on";

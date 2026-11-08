@@ -1,0 +1,37 @@
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1h);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  white-space: nowrap;
+}
+
+.quiet {
+  color: var(--color-text-secondary);
+}
+
+.running {
+  color: var(--color-running);
+}
+
+.info {
+  color: var(--color-info);
+}
+
+.success {
+  color: var(--color-success);
+}
+
+.warning {
+  color: var(--color-warning);
+}
+
+.danger {
+  color: var(--color-danger);
+}
+
+.accent {
+  color: var(--color-accent);
+}

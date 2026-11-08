@@ -3,5 +3,5 @@
   display: block;
   height: var(--space-4);
   border-radius: var(--radius-sm);
-  background: var(--color-surface-sunken);
+  background: var(--color-surface);
 }

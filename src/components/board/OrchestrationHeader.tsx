@@ -4,8 +4,9 @@ import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
 import { formatTotalCost, formatTotalTokens, shortSha } from "../../lib/format";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
+import { Chip } from "../../ui/Chip";
 import { Notice } from "../../ui/Notice";
-import { OrchestrationStateBadge } from "../orchestrations/OrchestrationStateBadge";
+import { OrchestrationStateText } from "../orchestrations/OrchestrationStateText";
 import styles from "./OrchestrationHeader.module.css";
 import {
   ALLOWLIST_EMPTY,
@@ -16,6 +17,7 @@ import {
   GOAL_SHOW_FULL,
   GOAL_SHOW_LESS,
   HEADER_LABELS,
+  MODE_LABELS,
   REPO_MISSING_TITLE,
   repoMissingText,
 } from "./messages";
@@ -80,49 +82,59 @@ export function OrchestrationHeader({ summary, goalId }: OrchestrationHeaderProp
   return (
     <header className={styles.header}>
       <div className={styles.top}>
-        {/* Keyed by the goal so a different goal starts collapsed. */}
-        <Goal key={summary.goal} id={goalId} text={summary.goal} />
-        <OrchestrationStateBadge state={summary.state} />
+        <div className={styles.titleBlock}>
+          <div className={styles.titleRow}>
+            {/* Keyed by the goal so a different goal starts collapsed. */}
+            <Goal key={summary.goal} id={goalId} text={summary.goal} />
+            <span className={styles.state}>
+              <OrchestrationStateText summary={summary} />
+              <Chip>{MODE_LABELS[summary.mode]}</Chip>
+            </span>
+          </div>
+          <dl className={styles.meta}>
+            <div className={styles.fact}>
+              <dt className="visually-hidden">{HEADER_LABELS.baseCommit}</dt>
+              <dd className="mono" title={summary.base_commit}>
+                {baseCommitText(shortSha(summary.base_commit), summary.base_ref)}
+              </dd>
+            </div>
+            <span className={styles.sep} aria-hidden="true">
+              &middot;
+            </span>
+            <div className={cx(styles.fact, styles.repository)}>
+              <dt className="visually-hidden">{HEADER_LABELS.repository}</dt>
+              <dd className={cx("mono", styles.path)} title={summary.repo_path}>
+                {summary.repo_path}
+              </dd>
+            </div>
+          </dl>
+        </div>
+        <dl className={styles.tally}>
+          <div className={styles.total}>
+            <dd className="tabular">{formatTotalCost(summary.totals)}</dd>
+            <dt>{HEADER_LABELS.cost}</dt>
+          </div>
+          <div className={styles.total}>
+            <dd className="tabular">{formatTotalTokens(summary.totals)}</dd>
+            <dt>{HEADER_LABELS.tokens}</dt>
+          </div>
+        </dl>
       </div>
 
-      <dl className={styles.facts}>
-        <div className={styles.fact}>
-          <dt>{HEADER_LABELS.baseCommit}</dt>
-          <dd className="mono" title={summary.base_commit}>
-            {baseCommitText(shortSha(summary.base_commit), summary.base_ref)}
-          </dd>
-        </div>
-        <div className={cx(styles.fact, styles.repository)}>
-          <dt>{HEADER_LABELS.repository}</dt>
-          <dd className={cx("mono", styles.path)} title={summary.repo_path}>
-            {summary.repo_path}
-          </dd>
-        </div>
-        <div className={styles.fact}>
-          <dt>{HEADER_LABELS.tokens}</dt>
-          <dd className="tabular">{formatTotalTokens(summary.totals)}</dd>
-        </div>
-        <div className={styles.fact}>
-          <dt>{HEADER_LABELS.cost}</dt>
-          <dd className="tabular">{formatTotalCost(summary.totals)}</dd>
-        </div>
-      </dl>
-
-      <section className={styles.allowlist} aria-labelledby={allowlistId}>
-        <h2 id={allowlistId} className={styles.allowlistTitle}>{HEADER_LABELS.allowedCommands}</h2>
+      <section className={styles.allowlist} aria-labelledby={allowlistId} title={ALLOWLIST_FIXED}>
+        <h2 id={allowlistId} className={styles.allowlistTitle}>
+          {HEADER_LABELS.allowedCommands}
+        </h2>
         {commands.length === 0 ? (
           <p className={styles.allowlistEmpty}>{ALLOWLIST_EMPTY}</p>
         ) : (
-          <>
-            <ul className={styles.commands}>
-              {commands.map((command) => (
-                <li key={command} className={cx("mono", styles.command)}>
-                  {command}
-                </li>
-              ))}
-            </ul>
-            <p className={styles.allowlistEmpty}>{ALLOWLIST_FIXED}</p>
-          </>
+          <ul className={styles.commands}>
+            {commands.map((command) => (
+              <li key={command} className={cx("mono", styles.command)}>
+                {command}
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

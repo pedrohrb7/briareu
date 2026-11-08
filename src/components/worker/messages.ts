@@ -76,13 +76,15 @@ export const PANEL_CLOSE = "Close worker panel";
 export const PANEL_NOT_FOUND = "This worker is not available.";
 export const WORKTREE_LABEL = "Worktree";
 export const BRANCH_LABEL = "Branch";
+export const MODEL_LABEL = "Model";
+export const PROVIDER_LABEL = "Provider";
 export const COPY_WORKTREE = "Copy worktree path";
 export const COPY_BRANCH = "Copy branch name";
 
 export const TAB_LIST_LABEL = "Worker details";
 export const TAB_EVENTS = "Events";
 export const TAB_RAW = "Raw";
-export const TAB_FILES = "Changed files";
+export const TAB_FILES = "Files";
 
 export const CANCEL_WORKER = "Cancel worker";
 export const CANCELLING = "Cancelling...";

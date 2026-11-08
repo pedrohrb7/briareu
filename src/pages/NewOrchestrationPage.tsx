@@ -9,18 +9,14 @@ import { SubtaskEditor } from "../components/new-orchestration/SubtaskEditor";
 import { useAppStore, useAppStoreApi } from "../hooks/useAppStore";
 import { useRepositoryPreflight } from "../hooks/useRepositoryPreflight";
 import { describeError } from "../components/new-orchestration/messages";
-import {
-  formReducer,
-  initialForm,
-  toNewOrchestration,
-} from "../lib/newOrchestrationForm";
+import { formReducer, initialForm, toNewOrchestration } from "../lib/newOrchestrationForm";
 import { formatNumber } from "../lib/format";
 import { toApiCallError } from "../lib/transport";
 import { DEFAULT_LIMITS, errorsByField, validateNewOrchestration } from "../lib/validation";
 import { Button } from "../ui/Button";
 import { TextArea } from "../ui/TextArea";
 import { TextField } from "../ui/TextField";
-import { AlertIcon } from "../ui/icons";
+import { Notice } from "../ui/Notice";
 import { useToast } from "../ui/toastContext";
 import styles from "./NewOrchestrationPage.module.css";
 
@@ -51,10 +47,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
   // --- Validation: the client's checks, shown once a field is left or holds something wrong ---
 
   const request = useMemo(() => toNewOrchestration(form, false), [form]);
-  const problems = useMemo(
-    () => errorsByField(validateNewOrchestration(request, limits)),
-    [request, limits],
-  );
+  const problems = useMemo(() => errorsByField(validateNewOrchestration(request, limits)), [request, limits]);
 
   function visibleError(field: string, shown: boolean): string | undefined {
     const message = (shown ? problems.get(field) : undefined) ?? form.serverErrors.get(field);
@@ -130,16 +123,28 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
       case "repo_not_git":
       case "repo_bare":
       case "repo_no_commits":
-        dispatch({ type: "server_rejected", fields: error.fields, repoRefusal: error });
+        dispatch({
+          type: "server_rejected",
+          fields: error.fields,
+          repoRefusal: error,
+        });
         return;
       case "invalid_input":
-        dispatch({ type: "server_rejected", fields: error.fields, repoRefusal: null });
+        dispatch({
+          type: "server_rejected",
+          fields: error.fields,
+          repoRefusal: null,
+        });
         if (error.fields.length === 0) {
           toast.push({ tone: "error", message: error.message });
         }
         return;
       default:
-        toast.push({ tone: "error", message: "The orchestration could not be created.", detail: `${error.code}: ${error.message}` });
+        toast.push({
+          tone: "error",
+          message: "The orchestration could not be created.",
+          detail: `${error.code}: ${error.message}`,
+        });
     }
   }
 
@@ -170,14 +175,24 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
         dispatch({ type: "repo", value: picked });
       }
     } catch (raw) {
-      toast.push({ tone: "error", message: "The folder picker failed.", detail: toApiCallError(raw).message });
+      toast.push({
+        tone: "error",
+        message: "The folder picker failed.",
+        detail: toApiCallError(raw).message,
+      });
     }
   }
 
   const checkCommand = (candidate: string): string | undefined => {
     const index = form.allowedCommands.length;
     const found = errorsByField(
-      validateNewOrchestration({ ...request, allowed_commands: [...request.allowed_commands, candidate] }, limits),
+      validateNewOrchestration(
+        {
+          ...request,
+          allowed_commands: [...request.allowed_commands, candidate],
+        },
+        limits,
+      ),
     ).get(`allowed_commands[${String(index)}]`);
     return found === undefined ? undefined : describeError(`allowed_commands[${String(index)}]`, found);
   };
@@ -234,21 +249,28 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
           </section>
 
           <section className={styles.section}>
-            <h2 className={styles.sectionTitle}>
-              Subtasks
-            </h2>
+            <h2 className={styles.sectionTitle}>Subtasks</h2>
             <p className={styles.help}>
-              Each subtask runs as one worker in its own worktree, in the order written once the limit below is
-              reached.
+              Each subtask runs as one worker in its own worktree, in the order written once the limit below is reached.
             </p>
             <SubtaskEditor tasks={form.tasks} dispatch={dispatch} errorFor={errorFor} />
           </section>
 
           <section className={styles.section}>
-            <h2 className={styles.sectionTitle}>
-              Run settings
-            </h2>
+            <h2 className={styles.sectionTitle}>Run settings</h2>
             <div className={styles.settings}>
+              <TextField
+                label="Model (optional)"
+                font="mono"
+                value={form.model}
+                placeholder="the CLI's default"
+                spellCheck={false}
+                autoComplete="off"
+                error={visibleError("model", true)}
+                onChange={(event) => {
+                  dispatch({ type: "model", value: event.target.value });
+                }}
+              />
               <TextField
                 label="Workers at once"
                 type="number"
@@ -263,25 +285,11 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
                   dispatch({ type: "concurrency", value: event.target.value });
                 }}
               />
-              <TextField
-                label="Model (optional)"
-                font="mono"
-                value={form.model}
-                placeholder="the CLI's default"
-                spellCheck={false}
-                autoComplete="off"
-                error={visibleError("model", true)}
-                onChange={(event) => {
-                  dispatch({ type: "model", value: event.target.value });
-                }}
-              />
             </div>
           </section>
 
           <section className={styles.section}>
-            <h2 className={styles.sectionTitle}>
-              Permissions
-            </h2>
+            <h2 className={styles.sectionTitle}>Permissions</h2>
             <AllowlistEditor
               commands={form.allowedCommands}
               check={checkCommand}
@@ -297,6 +305,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
               <label className={styles.check}>
                 <input
                   type="checkbox"
+                  className={styles.switch}
                   checked={form.bypassPermissions}
                   onChange={(event) => {
                     dispatch({ type: "bypass", value: event.target.checked });
@@ -304,13 +313,10 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
                 />
                 <span>Bypass permissions</span>
               </label>
-              <p className={styles.warning}>
-                <AlertIcon />
-                <span>
-                  Workers will run any command and edit any file without asking, and the allowlist is ignored. Use
-                  it only for a repository you can restore. It is marked on the orchestration and on every card.
-                </span>
-              </p>
+              <Notice tone="warning">
+                Workers will run any command and edit any file without asking, and the allowlist is ignored. Use it only
+                for a repository you can restore. It is marked on the orchestration and on every card.
+              </Notice>
             </div>
           </section>
         </fieldset>
@@ -320,6 +326,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
             {canStart ? "Ready to start." : needs.join(" ")}
           </p>
           <Button
+            variant="ghost"
             onClick={() => {
               store.selectView({ kind: "home" });
             }}

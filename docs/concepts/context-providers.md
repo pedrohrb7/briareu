@@ -1,6 +1,6 @@
 # Context providers
 
-**Status:** not built. The attachment model is decided: a gateway (`OPEN_QUESTIONS.md`, Resolved, "How do agents use the user's own knowledge sources?", 2026-11-08). Still open: the configuration details listed below, and "How do external tools consume finished orchestrations?".
+**Status:** not built. The attachment model is decided: a gateway (`OPEN_QUESTIONS.md`, Resolved, "How do agents use the user's own knowledge sources?", 2026-11-08). The product plan is `docs/plans/2026-11-08-context-providers-plan.md` (Draft); its open questions cover the configuration details below and "How do external tools consume finished orchestrations?".
 
 ## What a context provider is
 

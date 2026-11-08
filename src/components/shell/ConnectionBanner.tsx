@@ -1,11 +1,10 @@
 import { useAppStore, useAppStoreApi } from "../../hooks/useAppStore";
 import { Button } from "../../ui/Button";
-import { AlertIcon } from "../../ui/icons";
+import { Dot } from "../../ui/Dot";
 import { Spinner } from "../../ui/Spinner";
-import { cx } from "../../ui/cx";
 import styles from "./ConnectionBanner.module.css";
 
-/** Shown while the store connects for the first time or cannot reach the core; hidden otherwise. */
+/** Shown in the sidebar while the store connects for the first time or cannot reach the core; hidden otherwise. */
 export function ConnectionBanner() {
   const store = useAppStoreApi();
   const connection = useAppStore((state) => state.connection);
@@ -13,11 +12,13 @@ export function ConnectionBanner() {
 
   if (connection === "error") {
     return (
-      <div className={cx(styles.banner, styles.error)} role="alert">
-        <AlertIcon />
-        <div className={styles.text}>
-          <p>Cannot reach the core. Trying again automatically.</p>
-          {reason === undefined ? null : <p className={styles.reason}>{reason}</p>}
+      <div className={styles.banner} role="alert">
+        <div className={styles.head}>
+          <Dot kind="danger" />
+          <div className={styles.text}>
+            <p>Cannot reach the core. Trying again automatically.</p>
+            {reason === undefined ? null : <p className={styles.reason}>{reason}</p>}
+          </div>
         </div>
         <Button
           size="sm"
@@ -33,9 +34,11 @@ export function ConnectionBanner() {
 
   if (connection === "connecting") {
     return (
-      <div className={cx(styles.banner, styles.info)} role="status">
-        <Spinner />
-        <p className={styles.text}>Connecting to the core...</p>
+      <div className={styles.banner} role="status">
+        <div className={styles.head}>
+          <Spinner />
+          <p className={styles.text}>Connecting to the core...</p>
+        </div>
       </div>
     );
   }

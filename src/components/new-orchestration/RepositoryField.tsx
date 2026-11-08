@@ -4,7 +4,7 @@ import type { Preflight } from "../../hooks/useRepositoryPreflight";
 import { describeRefusal } from "./messages";
 import { formatNumber, shortSha } from "../../lib/format";
 import { Button } from "../../ui/Button";
-import { AlertIcon } from "../../ui/icons";
+import { Dot } from "../../ui/Dot";
 import { Spinner } from "../../ui/Spinner";
 import { TextField } from "../../ui/TextField";
 import { cx } from "../../ui/cx";
@@ -89,7 +89,7 @@ function RepositorySummary({ repository }: { repository: Extract<Preflight, { st
         <dt>Working tree</dt>
         {dirty ? (
           <dd className={cx(styles.dirty, "tabular")}>
-            <AlertIcon />
+            <Dot kind="warning" />
             <span>
               {repository.dirty_count === 1
                 ? "1 uncommitted change. Workers start from HEAD, without it."

@@ -124,7 +124,7 @@
 
 ### How do external tools consume finished orchestrations?
 
-- **Status:** open, decide before the phase that builds context providers
+- **Status:** open; proposed resolution in `docs/plans/2026-11-08-context-providers-plan.md` (rule 19: the public API only), resolved when that plan is approved
 - **Owner:** Pedro
 - **Context:** the other direction: users who want results (summaries, replans, failures, cost and acceptance per model) in their own systems. Orquestra must not push anything to any service. Explainer: `docs/concepts/context-providers.md`, "Results for external tools".
 - **Options:**

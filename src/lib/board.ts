@@ -1,16 +1,16 @@
-// The board's grouping rules (plan: five columns). Pure, and free of copy: the column titles are
+// The board's grouping rules (direction 2: four lanes, the empty ones hidden). Pure, and free of copy: the column titles are
 // the component's.
 
 import type { WorkerState } from "../bindings/WorkerState";
 import type { WorkerView } from "../bindings/WorkerView";
 
-export const BOARD_COLUMNS = ["queued", "running", "succeeded", "failed", "stopped"] as const;
+export const BOARD_COLUMNS = ["queued", "running", "done", "problems"] as const;
 export type BoardColumn = (typeof BOARD_COLUMNS)[number];
 export type BoardColumns = Record<BoardColumn, WorkerView[]>;
 
 /**
  * Running holds starting and running (and a worker blocked in a question, or an idle leader);
- * Stopped holds cancelled and interrupted (and a dormant leader).
+ * Done holds succeeded; Problems holds failed, cancelled and interrupted (and a dormant leader).
  */
 export function boardColumnOf(state: WorkerState): BoardColumn {
   switch (state) {
@@ -22,13 +22,12 @@ export function boardColumnOf(state: WorkerState): BoardColumn {
     case "idle":
       return "running";
     case "succeeded":
-      return "succeeded";
+      return "done";
     case "failed":
-      return "failed";
     case "cancelled":
     case "interrupted":
     case "dormant":
-      return "stopped";
+      return "problems";
   }
 }
 
@@ -53,7 +52,12 @@ export function isCancellable(state: WorkerState): boolean {
 
 /** Keeps the order of `workers` inside each column (callers pass them in task order). */
 export function groupByColumn(workers: readonly WorkerView[]): BoardColumns {
-  const columns: BoardColumns = { queued: [], running: [], succeeded: [], failed: [], stopped: [] };
+  const columns: BoardColumns = {
+    queued: [],
+    running: [],
+    done: [],
+    problems: [],
+  };
   for (const worker of workers) {
     columns[boardColumnOf(worker.state)].push(worker);
   }

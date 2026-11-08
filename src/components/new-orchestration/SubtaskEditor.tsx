@@ -84,8 +84,58 @@ export function SubtaskEditor({ tasks, dispatch, errorFor }: SubtaskEditorProps)
                 onKeyDown(event, task, index);
               }}
             >
+              <span className={styles.index} aria-hidden="true">
+                {position}
+              </span>
+              <h3 className="visually-hidden">Subtask {position}</h3>
+              <TextField
+                label={`Title of subtask ${position}`}
+                labelHidden
+                data-control="title"
+                value={task.title}
+                placeholder="Add pagination to the users endpoint"
+                error={errorFor(taskField(index, "title"))}
+                onChange={(event) => {
+                  dispatch({
+                    type: "task_edited",
+                    key: task.key,
+                    field: "title",
+                    value: event.target.value,
+                  });
+                }}
+                onBlur={() => {
+                  dispatch({
+                    type: "task_left",
+                    key: task.key,
+                    field: "title",
+                  });
+                }}
+              />
+              <TextArea
+                label={`Brief of subtask ${position}`}
+                labelHidden
+                data-control="brief"
+                value={task.brief}
+                rows={2}
+                placeholder="What the worker should do, with the files and constraints it needs. This is its whole prompt."
+                error={errorFor(taskField(index, "brief"))}
+                onChange={(event) => {
+                  dispatch({
+                    type: "task_edited",
+                    key: task.key,
+                    field: "brief",
+                    value: event.target.value,
+                  });
+                }}
+                onBlur={() => {
+                  dispatch({
+                    type: "task_left",
+                    key: task.key,
+                    field: "brief",
+                  });
+                }}
+              />
               <div className={styles.header}>
-                <h3 className={styles.heading}>Subtask {position}</h3>
                 <div className={styles.actions}>
                   <Button
                     variant="ghost"
@@ -120,33 +170,6 @@ export function SubtaskEditor({ tasks, dispatch, errorFor }: SubtaskEditorProps)
                   />
                 </div>
               </div>
-              <TextField
-                label={`Title of subtask ${position}`}
-                data-control="title"
-                value={task.title}
-                placeholder="Add pagination to the users endpoint"
-                error={errorFor(taskField(index, "title"))}
-                onChange={(event) => {
-                  dispatch({ type: "task_edited", key: task.key, field: "title", value: event.target.value });
-                }}
-                onBlur={() => {
-                  dispatch({ type: "task_left", key: task.key, field: "title" });
-                }}
-              />
-              <TextArea
-                label={`Brief of subtask ${position}`}
-                data-control="brief"
-                value={task.brief}
-                rows={4}
-                placeholder="What the worker should do, with the files and constraints it needs. This is its whole prompt."
-                error={errorFor(taskField(index, "brief"))}
-                onChange={(event) => {
-                  dispatch({ type: "task_edited", key: task.key, field: "brief", value: event.target.value });
-                }}
-                onBlur={() => {
-                  dispatch({ type: "task_left", key: task.key, field: "brief" });
-                }}
-              />
             </li>
           );
         })}
@@ -154,6 +177,7 @@ export function SubtaskEditor({ tasks, dispatch, errorFor }: SubtaskEditorProps)
       {listError === undefined ? null : <FieldError>{listError}</FieldError>}
       <div className={styles.footer}>
         <Button
+          variant="ghost"
           icon={<PlusIcon />}
           onClick={() => {
             dispatch({ type: "task_added" });

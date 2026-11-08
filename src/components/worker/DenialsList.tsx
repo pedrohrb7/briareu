@@ -3,6 +3,7 @@ import { useId } from "react";
 import type { PermissionDenial } from "../../bindings/PermissionDenial";
 import { formatNumber } from "../../lib/format";
 import { cx } from "../../ui/cx";
+import { Dot } from "../../ui/Dot";
 import styles from "./DenialsList.module.css";
 import { DENIALS_HELP, DENIALS_TITLE } from "./messages";
 
@@ -15,10 +16,10 @@ export function DenialsList({ denials }: { denials: readonly PermissionDenial[] 
   return (
     <section className={styles.denials} aria-labelledby={titleId}>
       <h3 id={titleId} className={styles.title}>
+        <Dot kind="warning" />
         {DENIALS_TITLE}
         <span className={cx(styles.count, "tabular")}>{formatNumber(denials.length)}</span>
       </h3>
-      <p className={styles.help}>{DENIALS_HELP}</p>
       <ul className={styles.list}>
         {denials.map((denial, index) => (
           // A denial has no id of its own (the call id can be missing), so its place in the list is its key.
@@ -28,6 +29,7 @@ export function DenialsList({ denials }: { denials: readonly PermissionDenial[] 
           </li>
         ))}
       </ul>
+      <p className={styles.help}>{DENIALS_HELP}</p>
     </section>
   );
 }

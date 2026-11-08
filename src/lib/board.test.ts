@@ -7,26 +7,26 @@ import { BOARD_COLUMNS, boardColumnOf, boardColumnsEqual, groupByColumn, isCance
 const ALL: WorkerState[] = ["queued", "starting", "running", "succeeded", "failed", "cancelled", "interrupted"];
 
 describe("board columns", () => {
-  it("has the five columns of the plan, in order", () => {
-    expect(BOARD_COLUMNS).toEqual(["queued", "running", "succeeded", "failed", "stopped"]);
+  it("has the four lanes of direction 2, in order", () => {
+    expect(BOARD_COLUMNS).toEqual(["queued", "running", "done", "problems"]);
   });
 
-  it("maps every state: starting joins running, cancelled and interrupted join stopped", () => {
+  it("maps every state: starting joins running, failed, cancelled and interrupted join problems", () => {
     expect(ALL.map((state) => [state, boardColumnOf(state)])).toEqual([
       ["queued", "queued"],
       ["starting", "running"],
       ["running", "running"],
-      ["succeeded", "succeeded"],
-      ["failed", "failed"],
-      ["cancelled", "stopped"],
-      ["interrupted", "stopped"],
+      ["succeeded", "done"],
+      ["failed", "problems"],
+      ["cancelled", "problems"],
+      ["interrupted", "problems"],
     ]);
   });
 
   it("shows the leader states with the visuals of the existing columns until step 18 designs them", () => {
     expect(boardColumnOf("waiting")).toBe("running");
     expect(boardColumnOf("idle")).toBe("running");
-    expect(boardColumnOf("dormant")).toBe("stopped");
+    expect(boardColumnOf("dormant")).toBe("problems");
     expect(isTicking("waiting")).toBe(true);
     expect(isTicking("idle")).toBe(true);
     expect(isTicking("dormant")).toBe(false);
@@ -42,10 +42,9 @@ describe("board columns", () => {
       worker("f", "o1", { state: "queued", position: 5 }),
     ]);
     expect(columns.running.map((w) => w.id)).toEqual(["a", "c"]);
-    expect(columns.stopped.map((w) => w.id)).toEqual(["d", "e"]);
-    expect(columns.failed.map((w) => w.id)).toEqual(["b"]);
+    expect(columns.problems.map((w) => w.id)).toEqual(["b", "d", "e"]);
     expect(columns.queued.map((w) => w.id)).toEqual(["f"]);
-    expect(columns.succeeded).toEqual([]);
+    expect(columns.done).toEqual([]);
   });
 
   it("knows which states tick and which can be cancelled (rule 17)", () => {

@@ -5,14 +5,22 @@ import { Field, type FieldProps } from "./Field";
 import styles from "./controls.module.css";
 
 interface TextAreaProps
-  extends FieldProps,
-    Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id" | "aria-invalid" | "aria-describedby"> {
+  extends FieldProps, Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id" | "aria-invalid" | "aria-describedby"> {
   font?: "sans" | "mono";
 }
 
-export function TextArea({ label, hint, error, font = "sans", className, rows = 3, ...input }: TextAreaProps) {
+export function TextArea({
+  label,
+  labelHidden,
+  hint,
+  error,
+  font = "sans",
+  className,
+  rows = 3,
+  ...input
+}: TextAreaProps) {
   return (
-    <Field label={label} hint={hint} error={error}>
+    <Field label={label} {...(labelHidden === undefined ? {} : { labelHidden })} hint={hint} error={error}>
       {(control) => (
         <textarea
           {...input}

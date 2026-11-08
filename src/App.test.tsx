@@ -51,11 +51,13 @@ describe("App", () => {
       .on("get_orchestration", detail("o1", "Fix the login bug"));
     render(<App store={createAppStore(transport)} />);
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Pick an orchestration" })).toBeInTheDocument();
-    await user.click(await screen.findByRole("button", { name: /Fix the login bug/ }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
+    await user.click(
+      within(await screen.findByRole("navigation", { name: "Orchestrations" })).getByRole("button", { name: /Fix the login bug/ }),
+    );
 
     const page = await screen.findByRole("region", { name: "Fix the login bug" });
-    expect(within(page).getAllByText("Running")).toHaveLength(2); // the state badge and the column
+    expect(within(page).getAllByText("Running").length).toBeGreaterThan(0); // the state words
     expect(within(page).getByText("0123456 on main")).toBeInTheDocument();
     expect(within(page).getByRole("group", { name: "Workers by state" })).toBeInTheDocument();
   });

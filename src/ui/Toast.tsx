@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { AlertIcon, CheckIcon, CloseIcon, InfoIcon } from "./icons";
-import { cx } from "./cx";
+import { Dot, type NoteTone } from "./Dot";
+import { CloseIcon } from "./icons";
 import { ToastContext, type ToastInput, type Toasts } from "./toastContext";
 import styles from "./Toast.module.css";
 
@@ -11,7 +11,11 @@ interface ToastEntry extends ToastInput {
   id: number;
 }
 
-const ICONS = { success: CheckIcon, error: AlertIcon, info: InfoIcon } as const;
+const DOTS: Record<ToastInput["tone"], NoteTone> = {
+  success: "success",
+  error: "danger",
+  info: "info",
+};
 
 /** Holds the toasts and shows them bottom-right (DESIGN_SYSTEM.md, Toasts). */
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -46,7 +50,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 function ToastItem({ toast, toasts }: { toast: ToastEntry; toasts: Toasts }) {
   const [paused, setPaused] = useState(false);
-  const Icon = ICONS[toast.tone];
   const persistent = toast.tone === "error";
   const { id } = toast;
 
@@ -64,7 +67,7 @@ function ToastItem({ toast, toasts }: { toast: ToastEntry; toasts: Toasts }) {
 
   return (
     <div
-      className={cx(styles.toast, styles[toast.tone])}
+      className={styles.toast}
       role={toast.tone === "error" ? "alert" : "status"}
       onMouseEnter={() => {
         setPaused(true);
@@ -80,13 +83,16 @@ function ToastItem({ toast, toasts }: { toast: ToastEntry; toasts: Toasts }) {
       }}
     >
       <span className={styles.icon}>
-        <Icon />
+        <Dot kind={DOTS[toast.tone]} />
       </span>
       <div className={styles.content}>
         <p className={styles.message}>{toast.message}</p>
         {toast.detail === undefined ? null : <p className={styles.detail}>{toast.detail}</p>}
       </div>
-      <button type="button" className={styles.dismiss} aria-label="Dismiss notification"
+      <button
+        type="button"
+        className={styles.dismiss}
+        aria-label="Dismiss notification"
         onClick={() => {
           toasts.dismiss(id);
         }}

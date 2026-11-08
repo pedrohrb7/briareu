@@ -11,6 +11,8 @@
 
 ## Backlog
 
+- [ ] Context providers: plan drafted (`docs/plans/2026-11-08-context-providers-plan.md`, Draft); answer its open questions and approve it, then write the spec. Builds on the phase 2a MCP server.
+- [ ] Worktree browser (idea, 2026-11-08): a sidebar with the file tree of a worker's worktree and of the orchestration branch, not only the changed files, with read-only file preview. Viewing only, so it stays clear of the "Code editor or IDE" non-goal (`PRD.md`). Candidate for phase 3, next to the diff review (O8); add it to the PRD when it is planned.
 - [ ] Gemini CLI adapter (phase 2b, decided 2026-11-08): verify its headless JSON output, record fixtures, map its events; split into a multi-provider plan if many providers make phase 2b too big.
 - [ ] Local profiles (PRD O31): profile picker and creation, per-profile data directory and agent CLI configuration directories (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`); plan it after phase 2a.
 - [ ] Codex adapter (phase 2b): install the Codex CLI, record fixtures, map `thread.*` / `turn.*` / `item.*` events, price tokens (Codex reports no USD cost).

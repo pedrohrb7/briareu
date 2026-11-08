@@ -1,67 +1,55 @@
 /*
- * Design tokens. This file mirrors DESIGN_SYSTEM.md exactly: change both together, then run
- * `npm run check:tokens` (it fails when the two differ or a contrast pair drops below WCAG AA).
+ * Design tokens, direction 2 ("quiet"). This file mirrors DESIGN_SYSTEM.md exactly: change both
+ * together, then run `npm run check:tokens` (it fails when the two differ or a contrast pair drops
+ * below WCAG AA). Dark is the reference theme; both follow the system setting.
  * Light values live on :root, dark values under prefers-color-scheme: dark.
  * Never hardcode a one-off value in a component: add a token here and in DESIGN_SYSTEM.md.
  */
 :root {
   color-scheme: light dark;
 
-  /* Surfaces */
-  --color-background: #f6f7f9;
+  /* Surfaces: tone separates areas, not borders */
+  --color-background: #f7f7f8;
+  --color-sidebar: #f1f1f3;
   --color-surface: #ffffff;
-  --color-surface-raised: #ffffff;
-  --color-surface-sunken: #eceef2;
-  --color-surface-hover: #f0f2f5;
+  --color-surface-raised: #e7e7eb;
+  --color-surface-strong: #dedee3;
+  --color-surface-overlay: #ffffff;
 
   /* Borders */
-  --color-border-subtle: #e1e4ea;
-  --color-border-strong: #7d8494;
+  --color-border-subtle: #e4e4e8;
+  --color-border-strong: #747987;
 
   /* Text */
-  --color-text-primary: #16181d;
-  --color-text-secondary: #4a5060;
-  --color-text-tertiary: #5f6676;
-  --color-text-disabled: #9aa1ae;
+  --color-text-primary: #16171a;
+  --color-text-secondary: #4d5059;
+  --color-text-tertiary: #5c606a;
+  --color-text-disabled: #9a9ea9;
 
-  /* Accent */
+  /* Accent: the primary action, the selection and what needs the user */
   --color-accent: #4f46e5;
   --color-accent-hover: #4338ca;
-  --color-accent-subtle: #eceeff;
+  --color-accent-subtle: #eae9f7;
   --color-text-on-accent: #ffffff;
   --color-focus-ring: #4f46e5;
 
-  /* Status */
-  --color-success: #166534;
-  --color-success-subtle: #e3f5e9;
-  --color-warning: #8a4b05;
-  --color-warning-subtle: #fdf1dc;
-  --color-danger: #b91c1c;
-  --color-danger-subtle: #fdeaea;
+  /* Status and state colors, always shown with words */
+  --color-running: #4f46e5;
   --color-info: #0b61b8;
-  --color-info-subtle: #e4f0fd;
+  --color-success: #166534;
+  --color-warning: #854d0e;
+  --color-danger: #b91c1c;
+  --color-idle: #6b7080;
 
-  /* Worker states: foreground (text, dot, icon) and subtle background */
-  --state-queued-fg: #4a5060;
-  --state-queued-bg: #eceef2;
-  --state-starting-fg: #0f6a73;
-  --state-starting-bg: #def3f4;
-  --state-running-fg: #4338ca;
-  --state-running-bg: #eceeff;
-  --state-succeeded-fg: #166534;
-  --state-succeeded-bg: #e3f5e9;
-  --state-failed-fg: #b91c1c;
-  --state-failed-bg: #fdeaea;
-  --state-cancelled-fg: #5f6676;
-  --state-cancelled-bg: #eceef2;
-  --state-interrupted-fg: #8a4b05;
-  --state-interrupted-bg: #fdf1dc;
+  /* Tints for the halo of a running dot and for added and changed lines */
+  --color-running-halo: rgb(79 70 229 / 0.16);
+  --color-added-subtle: rgb(21 128 61 / 0.08);
+  --color-changed-subtle: rgb(161 98 7 / 0.08);
 
   /* Overlay and elevation */
-  --color-scrim: rgb(15 17 21 / 0.45);
-  --shadow-sm: 0 1px 2px rgb(15 17 21 / 0.06);
-  --shadow-md: 0 4px 12px rgb(15 17 21 / 0.1), 0 1px 3px rgb(15 17 21 / 0.06);
-  --shadow-lg: 0 16px 40px rgb(15 17 21 / 0.18), 0 2px 6px rgb(15 17 21 / 0.08);
+  --color-scrim: rgb(22 23 26 / 0.45);
+  --shadow-md: 0 4px 12px rgb(22 23 26 / 0.12), 0 1px 3px rgb(22 23 26 / 0.08);
+  --shadow-lg: 0 12px 32px rgb(22 23 26 / 0.18);
 
   /* Font families (the bundled variable faces first, then the system fallback) */
   --font-sans:
@@ -72,38 +60,46 @@
     "Liberation Mono", monospace;
 
   /* Type scale, UI font */
+  --text-2xs: 11px;
+  --leading-2xs: 16px;
   --text-xs: 12px;
   --leading-xs: 16px;
   --text-sm: 13px;
-  --leading-sm: 18px;
+  --leading-sm: 20px;
   --text-md: 14px;
-  --leading-md: 20px;
-  --text-lg: 16px;
-  --leading-lg: 24px;
-  --text-xl: 20px;
-  --leading-xl: 28px;
-  --text-2xl: 24px;
-  --leading-2xl: 32px;
+  --leading-md: 22px;
+  --text-lg: 15px;
+  --leading-lg: 22px;
+  --text-xl: 17px;
+  --leading-xl: 24px;
+  --text-2xl: 22px;
+  --leading-2xl: 30px;
 
   /* Type scale, monospace */
-  --text-mono-sm: 12px;
-  --leading-mono-sm: 18px;
-  --text-mono-md: 13px;
+  --text-mono-sm: 11px;
+  --leading-mono-sm: 16px;
+  --text-mono-md: 12px;
   --leading-mono-md: 20px;
-  --text-mono-lg: 14px;
-  --leading-mono-lg: 22px;
+  --text-mono-lg: 13px;
+  --leading-mono-lg: 20px;
 
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
 
-  /* Spacing, 4px grid */
+  /* Spacing, 4px grid with half steps for dense controls */
+  --space-0: 2px;
   --space-1: 4px;
+  --space-1h: 6px;
   --space-2: 8px;
+  --space-2h: 10px;
   --space-3: 12px;
+  --space-3h: 14px;
   --space-4: 16px;
+  --space-4h: 18px;
   --space-5: 20px;
   --space-6: 24px;
+  --space-7: 28px;
   --space-8: 32px;
   --space-10: 40px;
   --space-12: 48px;
@@ -112,7 +108,9 @@
   /* Radius and borders */
   --radius-sm: 4px;
   --radius-md: 6px;
-  --radius-lg: 10px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
   --radius-full: 9999px;
   --border-width: 1px;
 
@@ -140,83 +138,74 @@
   --z-tooltip: 70;
 
   /* Layout */
-  --size-header: 44px;
-  --size-sidebar: 280px;
-  --size-worker-panel: 520px;
-  --size-card-min: 184px;
-  --size-column: 208px;
-  --gap-card: 12px;
+  --size-sidebar: 248px;
+  --size-inspector: 440px;
+  --size-lane: 220px;
+  --gap-lane: 16px;
+  --gap-card: 8px;
   --size-row-sm: 28px;
   --size-row: 40px;
-  --size-row-lg: 56px;
-  --size-row-indicator: 3px;
+  --size-row-nav: 34px;
 
   /* Controls and icons */
-  --size-control-sm: 24px;
-  --size-control: 32px;
-  --size-control-lg: 40px;
+  --size-control-sm: 26px;
+  --size-control: 30px;
+  --size-control-lg: 34px;
+  --size-control-xl: 36px;
+  --size-icon-button: 28px;
   --size-icon: 16px;
-  --size-dot: 8px;
+  --size-icon-sm: 14px;
+  --size-dot: 7px;
+  --size-dot-ring: 8px;
+  --size-switch-width: 30px;
+  --size-switch-height: 18px;
+  --size-switch-knob: 12px;
 
   /* Content */
-  --size-illustration: 112px;
-  --measure-text: 44ch;
-  --measure-dialog: 480px;
+  --measure-empty: 440px;
+  --measure-dialog: 400px;
   --measure-dialog-wide: 880px;
   --measure-toast: 360px;
-  --measure-form: 720px;
+  --measure-form: 760px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-background: #0f1115;
-    --color-surface: #161920;
-    --color-surface-raised: #1d212a;
-    --color-surface-sunken: #0b0d10;
-    --color-surface-hover: #1b1f27;
+    --color-background: #0d0e10;
+    --color-sidebar: #111215;
+    --color-surface: #16171a;
+    --color-surface-raised: #1c1d21;
+    --color-surface-strong: #232429;
+    --color-surface-overlay: #1c1d21;
 
-    --color-border-subtle: #262a33;
-    --color-border-strong: #646c7c;
+    --color-border-subtle: #24262b;
+    --color-border-strong: #6c707a;
 
-    --color-text-primary: #e6e8ec;
-    --color-text-secondary: #a3aab7;
-    --color-text-tertiary: #8a919e;
-    --color-text-disabled: #565d6a;
+    --color-text-primary: #e6e7ea;
+    --color-text-secondary: #a1a5ad;
+    --color-text-tertiary: #8a8f98;
+    --color-text-disabled: #555a64;
 
     --color-accent: #8b85ff;
     --color-accent-hover: #a09bff;
-    --color-accent-subtle: #23234a;
-    --color-text-on-accent: #0f1115;
+    --color-accent-subtle: #1c1c2d;
+    --color-text-on-accent: #0d0e10;
     --color-focus-ring: #a5a0ff;
 
-    --color-success: #4ade80;
-    --color-success-subtle: #12281c;
-    --color-warning: #fbbf24;
-    --color-warning-subtle: #2b2410;
-    --color-danger: #f87171;
-    --color-danger-subtle: #2e1618;
+    --color-running: #a09bff;
     --color-info: #60a5fa;
-    --color-info-subtle: #12223a;
+    --color-success: #4ade80;
+    --color-warning: #fbbf24;
+    --color-danger: #f87171;
+    --color-idle: #8a919e;
 
-    --state-queued-fg: #a3aab7;
-    --state-queued-bg: #232730;
-    --state-starting-fg: #2dd4bf;
-    --state-starting-bg: #0f2a2b;
-    --state-running-fg: #a09bff;
-    --state-running-bg: #23234a;
-    --state-succeeded-fg: #4ade80;
-    --state-succeeded-bg: #12281c;
-    --state-failed-fg: #f87171;
-    --state-failed-bg: #2e1618;
-    --state-cancelled-fg: #8a919e;
-    --state-cancelled-bg: #232730;
-    --state-interrupted-fg: #fbbf24;
-    --state-interrupted-bg: #2b2410;
+    --color-running-halo: rgb(160 155 255 / 0.18);
+    --color-added-subtle: rgb(74 222 128 / 0.1);
+    --color-changed-subtle: rgb(251 191 36 / 0.1);
 
-    --color-scrim: rgb(0 0 0 / 0.6);
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+    --color-scrim: rgb(8 9 10 / 0.7);
     --shadow-md: 0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
-    --shadow-lg: 0 16px 40px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.5);
+    --shadow-lg: 0 16px 40px rgb(0 0 0 / 0.6);
   }
 }
 

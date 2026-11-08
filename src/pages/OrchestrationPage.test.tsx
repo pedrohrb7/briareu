@@ -36,18 +36,18 @@ function open(transport = served()) {
 }
 
 describe("OrchestrationPage", () => {
-  it("shows the header and the board with the workers in their columns", async () => {
+  it("shows the header and the board with the workers in their lanes", async () => {
     open();
     const page = await screen.findByRole("region", { name: "Ship the feature" });
     expect(within(page).getByRole("heading", { level: 1, name: "Ship the feature" })).toBeInTheDocument();
 
     const running = within(page).getByRole("region", { name: /^Running/ });
     expect(within(running).getByRole("button", { name: "Add paging, Running" })).toBeInTheDocument();
-    expect(within(within(page).getByRole("region", { name: /^Failed/ })).getByRole("button", { name: "Fix tests, Failed" })).toBeInTheDocument();
+    expect(within(within(page).getByRole("region", { name: /^Problems/ })).getByRole("button", { name: "Fix tests, Failed" })).toBeInTheDocument();
     expect(within(within(page).getByRole("region", { name: /^Queued/ })).getByRole("button", { name: "Update docs, Queued" })).toBeInTheDocument();
   });
 
-  it("moves a card to another column as the worker changes, in place", async () => {
+  it("moves a card to another lane as the worker changes, in place", async () => {
     const { transport } = open();
     await screen.findByRole("button", { name: "Add paging, Running" });
 
@@ -58,9 +58,10 @@ describe("OrchestrationPage", () => {
       });
     });
 
-    const succeeded = await screen.findByRole("region", { name: /^Succeeded/ });
+    const succeeded = await screen.findByRole("region", { name: /^Done/ });
     expect(await within(succeeded).findByRole("button", { name: "Add paging, Succeeded" })).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: /^Running/ })).queryByRole("button")).toBeNull();
+    // The lane that emptied is gone, not shown empty.
+    expect(screen.queryByRole("region", { name: /^Running/ })).toBeNull();
   });
 
   it("shows a skeleton of the board while the workers load", async () => {

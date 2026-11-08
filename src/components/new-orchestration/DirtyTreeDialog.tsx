@@ -26,7 +26,7 @@ export function DirtyTreeDialog({ open, count, paths, onConfirm, onCancel }: Dir
       initialFocus={cancel}
       footer={
         <>
-          <Button ref={cancel} onClick={onCancel}>
+          <Button ref={cancel} variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
           <Button variant="primary" onClick={onConfirm}>
@@ -36,8 +36,7 @@ export function DirtyTreeDialog({ open, count, paths, onConfirm, onCancel }: Dir
       }
     >
       <p>
-        Workers start from the last commit, so these changes will not be in their worktrees. Your files are not
-        touched.
+        Workers start from the last commit, so these changes will not be in their worktrees. Your files are not touched.
       </p>
       <ul className={styles.paths} aria-label="Paths with uncommitted changes">
         {paths.map((path) => (

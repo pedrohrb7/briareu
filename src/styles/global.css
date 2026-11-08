@@ -46,9 +46,9 @@ body {
   background: var(--color-background);
   color: var(--color-text-primary);
   font-family: var(--font-sans);
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   font-weight: var(--weight-regular);
-  line-height: var(--leading-md);
+  line-height: var(--leading-sm);
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -57,8 +57,18 @@ body {
 h1,
 h2,
 h3,
-p {
+p,
+ul,
+ol,
+dl,
+dd {
   margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
 }
 
 button,
@@ -77,6 +87,16 @@ pre,
   font-family: var(--font-mono);
   font-size: var(--text-mono-md);
   line-height: var(--leading-mono-md);
+}
+
+/* Section label: small, uppercase, quiet. */
+.label {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 /* Text for assistive technology only (live regions, labels a sighted user gets from the layout). */

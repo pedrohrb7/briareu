@@ -4,8 +4,7 @@
   align-items: flex-start;
   gap: var(--space-1);
   min-height: var(--size-row-sm);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: var(--border-width) solid var(--color-border-subtle);
+  padding: var(--space-2) var(--space-5);
 }
 
 .head {
@@ -26,9 +25,10 @@
 .text {
   max-width: 100%;
   margin: 0;
+  color: var(--color-text-secondary);
   font-family: var(--font-mono);
-  font-size: var(--text-mono-sm);
-  line-height: var(--leading-mono-sm);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }

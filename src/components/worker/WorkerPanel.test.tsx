@@ -239,20 +239,20 @@ describe("WorkerPanel tabs", () => {
     expect(await screen.findByText("Line 1")).toBeInTheDocument();
 
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tabpanel", { name: "Changed files" })).toBeInTheDocument();
+    expect(screen.getByRole("tabpanel", { name: "Files" })).toBeInTheDocument();
     await user.keyboard("{Home}");
     expect(screen.getByRole("tab", { name: "Events" })).toHaveFocus();
   });
 
-  it("shows the placeholder in Changed files before the worker ends, and the list with a count after", async () => {
+  it("shows the placeholder in Files before the worker ends, and the list with a count after", async () => {
     const running = await panel({ state: "running", changed_files: null });
-    await running.user.click(screen.getByRole("tab", { name: "Changed files" }));
+    await running.user.click(screen.getByRole("tab", { name: "Files" }));
     expect(screen.getByText("Available when the worker ends.")).toBeInTheDocument();
     running.unmount();
 
     const ended = await panel({ state: "succeeded", changed_files: [{ path: "src/a.ts", status: "added" }, { path: "b.md", status: "modified" }] });
-    expect(screen.getByRole("tab", { name: "Changed files 2" })).toBeInTheDocument();
-    await ended.user.click(screen.getByRole("tab", { name: "Changed files 2" }));
+    expect(screen.getByRole("tab", { name: "Files 2" })).toBeInTheDocument();
+    await ended.user.click(screen.getByRole("tab", { name: "Files 2" }));
     expect(screen.getByTitle("src/a.ts")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByText("Available when the worker ends.")).toBeNull();

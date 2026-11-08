@@ -5,13 +5,14 @@ import { useAppStore, useAppStoreApi } from "../../hooks/useAppStore";
 import { isCancellable, neverStarted } from "../../lib/board";
 import { formatNumber } from "../../lib/format";
 import { ApiCallError, toApiCallError } from "../../lib/transport";
-import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { cx } from "../../ui/cx";
 import { CopyButton } from "../../ui/CopyButton";
 import { Dialog } from "../../ui/Dialog";
-import { AlertIcon, CloseIcon } from "../../ui/icons";
+import { Dot } from "../../ui/Dot";
+import { CloseIcon, StopIcon } from "../../ui/icons";
 import { Notice } from "../../ui/Notice";
-import { StateBadge } from "../../ui/StateBadge";
+import { NoteText, StateText } from "../../ui/StateText";
 import { Tabs, type TabItem } from "../../ui/Tabs";
 import { useToast } from "../../ui/toastContext";
 import { ChangedFiles } from "./ChangedFiles";
@@ -36,7 +37,9 @@ import {
   interruptedText,
   PANEL_CLOSE,
   PANEL_NOT_FOUND,
+  MODEL_LABEL,
   providerLabel,
+  PROVIDER_LABEL,
   TAB_EVENTS,
   TAB_FILES,
   TAB_LIST_LABEL,
@@ -89,9 +92,7 @@ export function WorkerPanel({ workerId, onClose }: WorkerPanelProps) {
 }
 
 function CloseButton({ onClose }: { onClose: () => void }) {
-  return (
-    <Button variant="ghost" size="sm" aria-label={PANEL_CLOSE} title={PANEL_CLOSE} icon={<CloseIcon />} onClick={onClose} />
-  );
+  return <Button variant="ghost" aria-label={PANEL_CLOSE} title={PANEL_CLOSE} icon={<CloseIcon />} onClick={onClose} />;
 }
 
 interface LoadedProps {
@@ -120,6 +121,7 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
     <>
       <div className={styles.summary}>
         <div className={styles.titleRow}>
+          <Dot kind={worker.state} />
           <h2 id={titleId} ref={title} tabIndex={-1} className={styles.title} title={worker.title}>
             {worker.title}
           </h2>
@@ -130,17 +132,10 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
         </div>
 
         <div className={styles.status}>
-          <StateBadge state={worker.state} />
-          <Badge>{providerLabel(worker.provider)}</Badge>
-          {worker.model === null ? <Badge>{DEFAULT_MODEL_LABEL}</Badge> : <Badge font="mono">{worker.model}</Badge>}
-          {worker.bypass_permissions ? (
-            <Badge tone="warning" icon={<AlertIcon />}>
-              {BYPASS_LABEL}
-            </Badge>
-          ) : null}
+          <StateText state={worker.state} />
+          {worker.bypass_permissions ? <NoteText tone="warning">{BYPASS_LABEL}</NoteText> : null}
+          <WorkerNumbers worker={worker} className={styles.numbers} />
         </div>
-
-        <WorkerNumbers worker={worker} />
 
         {failure === null ? null : (
           <Notice tone="danger" title={FAILURE_TEXT[failure.reason]}>
@@ -148,21 +143,33 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
             {exit === null || failure.message !== null ? null : <p>{exit}</p>}
           </Notice>
         )}
-        {worker.state === "interrupted" ? <Notice tone="warning" title={interruptedText(neverStarted(worker))} /> : null}
+        {worker.state === "interrupted" ? (
+          <Notice tone="warning" title={interruptedText(neverStarted(worker))} />
+        ) : null}
         {worker.hints.map((hint) => (
           <Notice key={hint.kind} tone="info">
             <p>{hintText(hint)}</p>
           </Notice>
         ))}
 
-        {worker.state === "queued" || neverStarted(worker) ? null : (
-          <dl className={styles.where}>
-            <Location label={WORKTREE_LABEL} value={worker.worktree_path} copyLabel={COPY_WORKTREE} />
-            <Location label={BRANCH_LABEL} value={worker.branch} copyLabel={COPY_BRANCH} />
-          </dl>
-        )}
-
         <DenialsList denials={worker.denials} />
+
+        <dl className={styles.kv}>
+          <div className={styles.entry}>
+            <dt>{MODEL_LABEL}</dt>
+            <dd className={styles.value}>{worker.model === null ? DEFAULT_MODEL_LABEL : worker.model}</dd>
+          </div>
+          <div className={styles.entry}>
+            <dt>{PROVIDER_LABEL}</dt>
+            <dd className={styles.value}>{providerLabel(worker.provider)}</dd>
+          </div>
+          {worker.state === "queued" || neverStarted(worker) ? null : (
+            <>
+              <Location label={WORKTREE_LABEL} value={worker.worktree_path} copyLabel={COPY_WORKTREE} />
+              <Location label={BRANCH_LABEL} value={worker.branch} copyLabel={COPY_BRANCH} />
+            </>
+          )}
+        </dl>
       </div>
 
       <Tabs label={TAB_LIST_LABEL} tabs={tabs} value={tab} onValueChange={setTab}>
@@ -176,10 +183,14 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
 
 function Location({ label, value, copyLabel }: { label: string; value: string; copyLabel: string }) {
   return (
-    <div className={styles.location}>
+    <div className={styles.entry}>
       <dt>{label}</dt>
-      <dd className={styles.value}>{value}</dd>
-      <CopyButton value={value} label={copyLabel} />
+      <dd className={cx(styles.value, styles.mono)}>
+        <span className={styles.path} title={value}>
+          {value}
+        </span>
+        <CopyButton value={value} label={copyLabel} />
+      </dd>
     </div>
   );
 }
@@ -214,7 +225,11 @@ function CancelControl({ worker }: { worker: WorkerView }) {
       if (error instanceof ApiCallError && error.error.code === "conflict") {
         toasts.push({ tone: "info", message: CANCEL_ALREADY_ENDED });
       } else {
-        toasts.push({ tone: "error", message: CANCEL_FAILED, detail: error.error.message });
+        toasts.push({
+          tone: "error",
+          message: CANCEL_FAILED,
+          detail: error.error.message,
+        });
       }
     } finally {
       setPending(false);
@@ -225,14 +240,14 @@ function CancelControl({ worker }: { worker: WorkerView }) {
   return (
     <>
       <Button
-        variant="danger"
-        size="sm"
+        variant="ghost"
+        aria-label={CANCEL_WORKER}
+        title={CANCEL_WORKER}
+        icon={<StopIcon />}
         onClick={() => {
           setAsking(true);
         }}
-      >
-        {CANCEL_WORKER}
-      </Button>
+      />
       <Dialog
         open={asking}
         title={CANCEL_DIALOG_TITLE}

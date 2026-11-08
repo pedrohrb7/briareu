@@ -4,21 +4,12 @@ import type { RawLineView } from "../../bindings/RawLineView";
 import type { WorkerView } from "../../bindings/WorkerView";
 import { useAppStore, useAppStoreApi } from "../../hooks/useAppStore";
 import { formatBytes, formatNumber } from "../../lib/format";
-import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
-import { AlertIcon } from "../../ui/icons";
+import { NoteText } from "../../ui/StateText";
 import { cx } from "../../ui/cx";
 import { previewOf } from "./entryDisplay";
 import { FullEntryDialog, type FullTarget } from "./FullEntryDialog";
-import {
-  EMPTY_RAW,
-  INVALID_UTF8,
-  LOADING_RAW,
-  RAW_ERROR,
-  RAW_LABEL,
-  rawLineNumber,
-  SHOW_FULL,
-} from "./messages";
+import { EMPTY_RAW, INVALID_UTF8, LOADING_RAW, RAW_ERROR, RAW_LABEL, rawLineNumber, SHOW_FULL } from "./messages";
 import { EmptyState, ErrorState, LoadingState } from "./PanelState";
 import styles from "./RawLines.module.css";
 import { VirtualLog } from "./VirtualLog";
@@ -37,11 +28,7 @@ function RawRow({ line, onShowFull }: { line: RawLineView; onShowFull: (line: Ra
       <div className={styles.head}>
         <span className={cx(styles.number, "tabular")}>{rawLineNumber(number)}</span>
         <span className={cx(styles.bytes, "tabular")}>{formatBytes(line.byte_len)}</span>
-        {line.valid_utf8 ? null : (
-          <Badge tone="warning" icon={<AlertIcon />}>
-            {INVALID_UTF8}
-          </Badge>
-        )}
+        {line.valid_utf8 ? null : <NoteText tone="warning">{INVALID_UTF8}</NoteText>}
       </div>
       <pre className={styles.text}>{preview.text}</pre>
       {preview.cut || line.truncated ? (
@@ -97,7 +84,11 @@ export function RawLines({ worker }: { worker: WorkerView }) {
     [lines, showFull],
   );
 
-  if (raw === undefined || lines === undefined || (lines.length === 0 && (raw.loading || (!raw.complete && raw.error === null)))) {
+  if (
+    raw === undefined ||
+    lines === undefined ||
+    (lines.length === 0 && (raw.loading || (!raw.complete && raw.error === null)))
+  ) {
     return <LoadingState label={LOADING_RAW} />;
   }
   if (lines.length === 0 && raw.error !== null) {

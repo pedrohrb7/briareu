@@ -1,7 +1,10 @@
+import { useId } from "react";
+
 import { shallowArrayEqual, useAppStore, useAppStoreApi } from "../../hooks/useAppStore";
 import { selectOrchestrationList } from "../../lib/appStore";
 import { Button } from "../../ui/Button";
-import { AlertIcon } from "../../ui/icons";
+import { cx } from "../../ui/cx";
+import { Dot } from "../../ui/Dot";
 import { Skeleton } from "../../ui/Skeleton";
 import { OrchestrationRow } from "./OrchestrationRow";
 import styles from "./OrchestrationList.module.css";
@@ -11,6 +14,7 @@ const SKELETON_ROWS = 4;
 /** The sidebar list: loading skeleton, error with retry, empty text, or the rows, newest first. */
 export function OrchestrationList() {
   const store = useAppStoreApi();
+  const headingId = useId();
   const items = useAppStore(selectOrchestrationList, shallowArrayEqual);
   const loaded = useAppStore((state) => state.loaded);
   const failed = useAppStore((state) => state.connection === "error");
@@ -21,7 +25,7 @@ export function OrchestrationList() {
     return (
       <div className={styles.message} role="alert">
         <p className={styles.problem}>
-          <AlertIcon />
+          <Dot kind="danger" />
           <span>Could not load orchestrations.</span>
         </p>
         {reason === undefined ? null : <p className={styles.reason}>{reason}</p>}
@@ -51,11 +55,19 @@ export function OrchestrationList() {
   }
 
   if (items.length === 0) {
-    return <p className={styles.empty}>Your orchestrations will appear here.</p>;
+    return (
+      <section className={styles.section}>
+        <h2 className={cx("label", styles.heading)}>Orchestrations</h2>
+        <p className={styles.empty}>Your orchestrations will appear here.</p>
+      </section>
+    );
   }
 
   return (
-    <nav aria-label="Orchestrations">
+    <nav className={styles.section} aria-labelledby={headingId}>
+      <h2 id={headingId} className={cx("label", styles.heading)}>
+        Orchestrations
+      </h2>
       <ul className={styles.list}>
         {items.map((summary) => (
           <li key={summary.id}>

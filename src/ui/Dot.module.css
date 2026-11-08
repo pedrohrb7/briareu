@@ -1,0 +1,97 @@
+.dot {
+  --dot-color: var(--color-idle);
+  display: inline-block;
+  flex: none;
+  width: var(--size-dot);
+  height: var(--size-dot);
+  border-radius: var(--radius-full);
+  background: var(--dot-color);
+}
+
+/* Rings: queued is thin, waiting is thick. */
+.queued {
+  background: transparent;
+  border: 1.5px solid var(--dot-color);
+}
+
+.waiting {
+  --dot-color: var(--color-info);
+  width: var(--size-dot-ring);
+  height: var(--size-dot-ring);
+  background: transparent;
+  border: var(--focus-ring-width) solid var(--dot-color);
+}
+
+/* Starting: a ring with a gap, turning; still, it is a broken ring. */
+.starting {
+  --dot-color: var(--color-running);
+  width: var(--size-dot-ring);
+  height: var(--size-dot-ring);
+  background: transparent;
+  border: var(--focus-ring-width) solid var(--dot-color);
+  border-inline-end-color: transparent;
+  animation: rotate var(--duration-loop) linear infinite;
+}
+
+/* Running: a solid dot in a halo that pulses. */
+.running {
+  --dot-color: var(--color-running);
+  box-shadow: 0 0 0 3px var(--color-running-halo);
+  animation: pulse calc(var(--duration-loop) * 1.6) var(--ease-standard) infinite;
+}
+
+.succeeded,
+.success {
+  --dot-color: var(--color-success);
+}
+
+/* Failed: a diamond. */
+.failed {
+  --dot-color: var(--color-danger);
+  width: var(--size-dot-ring);
+  height: var(--size-dot-ring);
+  border-radius: var(--radius-sm);
+  transform: rotate(45deg) scale(0.75);
+}
+
+/* Cancelled: a square. */
+.cancelled {
+  border-radius: var(--radius-sm);
+}
+
+/* Interrupted: two bars. */
+.interrupted {
+  --dot-color: var(--color-warning);
+  width: var(--size-dot-ring);
+  height: var(--size-dot-ring);
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--dot-color) 0 37.5%, transparent 37.5% 62.5%, var(--dot-color) 62.5% 100%);
+}
+
+.warning {
+  --dot-color: var(--color-warning);
+}
+
+.danger {
+  --dot-color: var(--color-danger);
+}
+
+.info {
+  --dot-color: var(--color-info);
+}
+
+.accent {
+  --dot-color: var(--color-accent);
+}
+
+@keyframes rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}

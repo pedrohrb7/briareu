@@ -32,17 +32,17 @@
   padding: var(--space-3);
   overflow: auto;
   border-radius: var(--radius-md);
-  background: var(--color-surface-sunken);
+  background: var(--color-background);
   color: var(--color-text-primary);
   font-family: var(--font-mono);
-  font-size: var(--text-mono-sm);
-  line-height: var(--leading-mono-sm);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
 .reason {
   font-family: var(--font-mono);
-  font-size: var(--text-mono-sm);
-  line-height: var(--leading-mono-sm);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
 }

@@ -1,13 +1,19 @@
+/* A time column and the content beside it; rows are quiet, only the label carries a tone. */
 .row {
+  display: grid;
+  grid-template-columns: calc(var(--space-12) + var(--space-1)) minmax(0, 1fr);
+  column-gap: var(--space-3);
+  padding: var(--space-2) var(--space-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.content {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1);
-  min-height: var(--size-row);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: var(--border-width) solid var(--color-border-subtle);
-  font-size: var(--text-sm);
-  line-height: var(--leading-sm);
+  min-width: 0;
 }
 
 .head {
@@ -24,14 +30,14 @@
   font-family: var(--font-mono);
   font-size: var(--text-mono-sm);
   line-height: var(--leading-mono-sm);
+  padding-top: var(--space-0);
 }
 
 .label {
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  line-height: var(--leading-xs);
-  font-weight: var(--weight-semibold);
-  text-transform: none;
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
 }
 
 .label-stderr,
@@ -46,18 +52,20 @@
 
 .headline {
   min-width: 0;
+  color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
 
 .mono {
   font-family: var(--font-mono);
-  font-size: var(--text-mono-sm);
-  line-height: var(--leading-mono-sm);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
 }
 
 .body {
   max-width: 100%;
   margin: 0;
+  color: var(--color-text-secondary);
   font-family: var(--font-sans);
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
@@ -68,8 +76,8 @@
 /* Output, commands and paths are monospace; messages stay in the UI face. */
 .body.mono {
   font-family: var(--font-mono);
-  font-size: var(--text-mono-sm);
-  line-height: var(--leading-mono-sm);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
 }
 
 .result {
@@ -88,30 +96,11 @@
 }
 
 /* Muted rows (state changes, usage, process facts) stay quiet. */
-.muted {
-  color: var(--color-text-secondary);
+.muted .headline {
+  color: var(--color-text-tertiary);
 }
 
-.stderr {
-  background: var(--color-danger-subtle);
-}
-
-.warning {
-  background: var(--color-warning-subtle);
-}
-
-.denied {
-  background: var(--color-warning-subtle);
-}
-
-.error {
-  background: var(--color-danger-subtle);
-}
-
-/* A result inside a row keeps the row's background. */
-.result.stderr,
-.result.warning,
-.result.denied,
-.result.error {
-  background: transparent;
+.stderr .body,
+.error .body {
+  color: var(--color-text-primary);
 }

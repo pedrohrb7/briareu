@@ -59,7 +59,7 @@ export function AllowlistEditor({ commands, check, errorFor, onAdd, onRemove }: 
           }
         }}
         trailing={
-          <Button icon={<PlusIcon />} onClick={add}>
+          <Button variant="secondary" icon={<PlusIcon />} onClick={add}>
             Add
           </Button>
         }

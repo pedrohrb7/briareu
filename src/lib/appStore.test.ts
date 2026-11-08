@@ -413,7 +413,7 @@ describe("board selectors and reloads", () => {
 
     const first = selectBoardColumns(store.getState(), "o1");
     expect(first.running.map((w) => w.id)).toEqual(["w1", "w2"]);
-    expect(first.failed.map((w) => w.id)).toEqual(["w3"]);
+    expect(first.problems.map((w) => w.id)).toEqual(["w3"]);
     expect(first.queued).toEqual([]);
     expect(boardColumnsEqual(first, selectBoardColumns(store.getState(), "o1"))).toBe(true);
   });

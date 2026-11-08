@@ -24,7 +24,11 @@ function needsFull(shown: EntryDisplay, entry: LogEntryView): boolean {
   return entry.truncated || (shown.body !== null && previewOf(shown.body).cut);
 }
 
-function FullButton({ shown, entry, onShowFull }: { shown: EntryDisplay; entry: LogEntryView } & Pick<EventRowProps, "onShowFull">) {
+function FullButton({
+  shown,
+  entry,
+  onShowFull,
+}: { shown: EntryDisplay; entry: LogEntryView } & Pick<EventRowProps, "onShowFull">) {
   return (
     <Button
       variant="ghost"
@@ -51,26 +55,28 @@ export const EventRow = memo(
 
     return (
       <div className={cx(styles.row, styles[shown.tone])} data-kind={shown.label}>
-        <div className={styles.head}>
-          <span className={cx(styles.time, "tabular")}>{formatClock(entry.ts)}</span>
-          <span className={cx(styles.label, styles[`label-${shown.tone}`])}>{shown.label}</span>
-          {shown.headline === null ? null : (
-            <span className={cx(styles.headline, shown.headlineMono && styles.mono)}>{shown.headline}</span>
+        <span className={cx(styles.time, "tabular")}>{formatClock(entry.ts)}</span>
+        <div className={styles.content}>
+          <div className={styles.head}>
+            <span className={cx(styles.label, styles[`label-${shown.tone}`])}>{shown.label}</span>
+            {shown.headline === null ? null : (
+              <span className={cx(styles.headline, shown.headlineMono && styles.mono)}>{shown.headline}</span>
+            )}
+          </div>
+          {body === null || shown.body === null ? null : <Body text={body.text} mono={shown.bodyMono} />}
+          {needsFull(shown, entry) ? <FullButton shown={shown} entry={entry} onShowFull={onShowFull} /> : null}
+          {result === null || resultShown === null ? null : (
+            <div className={cx(styles.result, styles[resultShown.tone])}>
+              <span className={cx(styles.label, styles[`label-${resultShown.tone}`])}>{resultShown.label}</span>
+              {resultBody === null || resultShown.body === null ? null : (
+                <Body text={resultBody.text} mono={resultShown.bodyMono} />
+              )}
+              {needsFull(resultShown, result) ? (
+                <FullButton shown={resultShown} entry={result} onShowFull={onShowFull} />
+              ) : null}
+            </div>
           )}
         </div>
-        {body === null || shown.body === null ? null : <Body text={body.text} mono={shown.bodyMono} />}
-        {needsFull(shown, entry) ? <FullButton shown={shown} entry={entry} onShowFull={onShowFull} /> : null}
-        {result === null || resultShown === null ? null : (
-          <div className={cx(styles.result, styles[resultShown.tone])}>
-            <span className={cx(styles.label, styles[`label-${resultShown.tone}`])}>{resultShown.label}</span>
-            {resultBody === null || resultShown.body === null ? null : (
-              <Body text={resultBody.text} mono={resultShown.bodyMono} />
-            )}
-            {needsFull(resultShown, result) ? (
-              <FullButton shown={resultShown} entry={result} onShowFull={onShowFull} />
-            ) : null}
-          </div>
-        )}
       </div>
     );
   },

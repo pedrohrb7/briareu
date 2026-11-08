@@ -3,18 +3,11 @@ import { memo, useId } from "react";
 import type { WorkerView } from "../../bindings/WorkerView";
 import { isTicking, neverStarted } from "../../lib/board";
 import { formatLastStep, formatPlural } from "../../lib/format";
-import { Badge } from "../../ui/Badge";
 import { cx } from "../../ui/cx";
-import { AlertIcon } from "../../ui/icons";
+import { Dot } from "../../ui/Dot";
 import { STATE_LABELS } from "../../ui/stateLabels";
-import { StateBadge } from "../../ui/StateBadge";
-import {
-  BYPASS_LABEL,
-  DEFAULT_MODEL_LABEL,
-  FAILURE_TEXT,
-  interruptedText,
-  providerLabel,
-} from "../worker/messages";
+import { NoteText, StateText } from "../../ui/StateText";
+import { BYPASS_LABEL, DEFAULT_MODEL_LABEL, FAILURE_TEXT, interruptedText, providerLabel } from "../worker/messages";
 import { WorkerNumbers } from "../worker/WorkerNumbers";
 import { DENIALS, NO_STEP_YET } from "./messages";
 import styles from "./WorkerCard.module.css";
@@ -37,7 +30,7 @@ export const WorkerCard = memo(function WorkerCard({ worker, selected, onToggle 
   return (
     <button
       type="button"
-      className={cx(styles.card, selected && styles.selected)}
+      className={cx(styles.card, worker.state === "queued" && styles.queued, selected && styles.selected)}
       data-worker-id={worker.id}
       aria-pressed={selected}
       aria-label={`${worker.title}, ${STATE_LABELS[worker.state]}`}
@@ -46,16 +39,19 @@ export const WorkerCard = memo(function WorkerCard({ worker, selected, onToggle 
         onToggle(worker.id);
       }}
     >
-      <span className={styles.title} title={worker.title}>
-        {worker.title}
+      <span className={styles.top}>
+        <Dot kind={worker.state} />
+        <span className={styles.title} title={worker.title}>
+          {worker.title}
+        </span>
       </span>
-      <span className={styles.badges}>
-        <StateBadge state={worker.state} />
-        <Badge>{providerLabel(worker.provider)}</Badge>
-        {worker.model === null ? <Badge>{DEFAULT_MODEL_LABEL}</Badge> : <Badge font="mono">{worker.model}</Badge>}
+      <span className={styles.facts}>
+        <span>{providerLabel(worker.provider)}</span>
+        <span className={styles.model}>{worker.model === null ? DEFAULT_MODEL_LABEL : worker.model}</span>
       </span>
       <span id={detailsId} className={styles.details}>
         <WorkerNumbers worker={worker} stacked />
+        <StateText state={worker.state} className={styles.state} />
         {step !== "" ? (
           <span className={styles.step} title={step}>
             {step}
@@ -64,19 +60,13 @@ export const WorkerCard = memo(function WorkerCard({ worker, selected, onToggle 
           <span className={cx(styles.step, styles.muted)}>{NO_STEP_YET}</span>
         ) : null}
         {failure === null ? null : <span className={styles.failure}>{failure}</span>}
-        {worker.state === "interrupted" ? <span className={styles.note}>{interruptedText(neverStarted(worker))}</span> : null}
+        {worker.state === "interrupted" ? (
+          <span className={styles.note}>{interruptedText(neverStarted(worker))}</span>
+        ) : null}
         {denials > 0 || worker.bypass_permissions ? (
           <span className={styles.flags}>
-            {denials > 0 ? (
-              <Badge tone="warning" icon={<AlertIcon />}>
-                {formatPlural(denials, DENIALS)}
-              </Badge>
-            ) : null}
-            {worker.bypass_permissions ? (
-              <Badge tone="warning" icon={<AlertIcon />}>
-                {BYPASS_LABEL}
-              </Badge>
-            ) : null}
+            {denials > 0 ? <NoteText tone="warning">{formatPlural(denials, DENIALS)}</NoteText> : null}
+            {worker.bypass_permissions ? <NoteText tone="warning">{BYPASS_LABEL}</NoteText> : null}
           </span>
         ) : null}
       </span>
