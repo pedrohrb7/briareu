@@ -124,6 +124,7 @@
   --duration-fast: 100ms;
   --duration-base: 160ms;
   --duration-slow: 240ms;
+  --duration-loop: 1000ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-enter: cubic-bezier(0, 0, 0.2, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
@@ -148,6 +149,7 @@
   --size-row-sm: 28px;
   --size-row: 40px;
   --size-row-lg: 56px;
+  --size-row-indicator: 3px;
 
   /* Controls and icons */
   --size-control-sm: 24px;
@@ -161,6 +163,7 @@
   --measure-text: 44ch;
   --measure-dialog: 480px;
   --measure-toast: 360px;
+  --measure-form: 720px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -222,5 +225,6 @@
     --duration-fast: 0.01ms;
     --duration-base: 0.01ms;
     --duration-slow: 0.01ms;
+    --duration-loop: 0.01ms;
   }
 }

@@ -1,0 +1,74 @@
+import { shallowArrayEqual, useAppStore, useAppStoreApi } from "../../hooks/useAppStore";
+import { selectOrchestrationList } from "../../lib/appStore";
+import { Button } from "../../ui/Button";
+import { AlertIcon } from "../../ui/icons";
+import { Skeleton } from "../../ui/Skeleton";
+import { OrchestrationRow } from "./OrchestrationRow";
+import styles from "./OrchestrationList.module.css";
+
+const SKELETON_ROWS = 4;
+
+/** The sidebar list: loading skeleton, error with retry, empty text, or the rows, newest first. */
+export function OrchestrationList() {
+  const store = useAppStoreApi();
+  const items = useAppStore(selectOrchestrationList, shallowArrayEqual);
+  const loaded = useAppStore((state) => state.loaded);
+  const failed = useAppStore((state) => state.connection === "error");
+  const reason = useAppStore((state) => state.error?.message);
+  const selectedId = useAppStore((state) => (state.view.kind === "orchestration" ? state.view.id : null));
+
+  if (!loaded && failed) {
+    return (
+      <div className={styles.message} role="alert">
+        <p className={styles.problem}>
+          <AlertIcon />
+          <span>Could not load orchestrations.</span>
+        </p>
+        {reason === undefined ? null : <p className={styles.reason}>{reason}</p>}
+        <Button
+          variant="secondary"
+          onClick={() => {
+            store.retry();
+          }}
+        >
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
+  if (!loaded) {
+    return (
+      <div className={styles.skeletons} aria-busy="true" aria-label="Loading orchestrations" role="status">
+        {Array.from({ length: SKELETON_ROWS }, (_, index) => (
+          <div className={styles.skeletonRow} key={index}>
+            <Skeleton />
+            <Skeleton className={styles.short} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (items.length === 0) {
+    return <p className={styles.empty}>Your orchestrations will appear here.</p>;
+  }
+
+  return (
+    <nav aria-label="Orchestrations">
+      <ul className={styles.list}>
+        {items.map((summary) => (
+          <li key={summary.id}>
+            <OrchestrationRow
+              summary={summary}
+              selected={summary.id === selectedId}
+              onSelect={(id) => {
+                store.selectView({ kind: "orchestration", id });
+              }}
+            />
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}

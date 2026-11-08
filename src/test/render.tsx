@@ -1,0 +1,41 @@
+// Renders screens against a store on a FakeTransport, inside the providers the app uses.
+
+import { render } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
+
+import type { OrchestrationDetail } from "../bindings/OrchestrationDetail";
+import type { RepoPreflight } from "../bindings/RepoPreflight";
+import { AppStoreProvider } from "../hooks/AppStoreProvider";
+import { createAppStore } from "../lib/appStore";
+import { ToastProvider } from "../ui/Toast";
+import { FakeTransport } from "./fakeTransport";
+import { summary } from "./fixtures";
+
+export const cleanRepository: RepoPreflight = {
+  repo_root: "/work/app",
+  head_commit: "0123456789abcdef0123456789abcdef01234567",
+  head_ref: "main",
+  dirty_count: 0,
+  dirty_paths: [],
+};
+
+export function detail(id: string, goal = "goal"): OrchestrationDetail {
+  return { cursor: 5, summary: summary(id, { goal }), tasks: [], workers: [] };
+}
+
+/** A transport that has loaded an empty list; tests add what they need with `on`. */
+export function readyTransport(): FakeTransport {
+  return new FakeTransport().on("list_orchestrations", { cursor: 0, items: [] });
+}
+
+export function renderWithStore(ui: ReactElement, transport: FakeTransport = readyTransport()) {
+  const store = createAppStore(transport, { backoff: () => 20 });
+  const user = userEvent.setup();
+  const result = render(
+    <ToastProvider>
+      <AppStoreProvider store={store}>{ui}</AppStoreProvider>
+    </ToastProvider>,
+  );
+  return { ...result, store, transport, user };
+}

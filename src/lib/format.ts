@@ -4,6 +4,7 @@
 
 import type { LastStep } from "../bindings/LastStep";
 import type { TokenUsage } from "../bindings/TokenUsage";
+import type { WorkerCounts } from "../bindings/WorkerCounts";
 import type { Totals } from "../bindings/Totals";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -133,4 +134,11 @@ export function formatRelative(ms: number, now: number): string {
   }
   const days = Math.round(hours / 24);
   return days <= 30 ? `${String(days)} d ago` : formatAbsolute(ms);
+}
+
+const COUNT_ORDER = ["running", "starting", "queued", "succeeded", "failed", "cancelled", "interrupted"] as const;
+
+/** The states that have workers with their counts, most active first. The words are the caller's. */
+export function workerCountParts(counts: WorkerCounts): { state: (typeof COUNT_ORDER)[number]; count: number }[] {
+  return COUNT_ORDER.filter((state) => counts[state] > 0).map((state) => ({ state, count: counts[state] }));
 }

@@ -1,0 +1,7 @@
+/* Static on purpose: no shimmer, so there is nothing to switch off under reduced motion. */
+.skeleton {
+  display: block;
+  height: var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+}

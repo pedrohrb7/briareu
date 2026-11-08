@@ -1,0 +1,38 @@
+.banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.banner > svg {
+  flex: none;
+}
+
+.error {
+  background: var(--color-danger-subtle);
+  color: var(--color-danger);
+}
+
+.info {
+  background: var(--color-info-subtle);
+  color: var(--color-info);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.reason {
+  /* Same color as the banner text: its pair with the subtle background is the one that is measured. */
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-sm);
+  line-height: var(--leading-mono-sm);
+  overflow-wrap: anywhere;
+}

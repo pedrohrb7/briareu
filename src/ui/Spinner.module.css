@@ -1,0 +1,26 @@
+.spinner {
+  flex: none;
+  width: var(--size-icon);
+  height: var(--size-icon);
+  animation: spin var(--duration-loop) linear infinite;
+}
+
+.track,
+.arc {
+  stroke: currentColor;
+  stroke-width: var(--focus-ring-width);
+}
+
+.track {
+  opacity: 0.25;
+}
+
+.arc {
+  stroke-linecap: round;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

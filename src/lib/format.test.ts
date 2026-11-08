@@ -13,6 +13,7 @@ import {
   formatTotalCost,
   formatTotalTokens,
   formatUsd,
+  workerCountParts,
   formatWorkerCost,
   oneLine,
   shortSha,
@@ -106,5 +107,21 @@ describe("text", () => {
     expect(formatLastStep({ kind: "command", command: "npm test" })).toBe("$ npm test");
     expect(formatLastStep({ kind: "tool_call", tool: "Read", target: "a.ts" })).toBe("Read a.ts");
     expect(formatLastStep({ kind: "tool_call", tool: "Glob", target: "" })).toBe("Glob");
+  });
+});
+
+describe("workerCountParts", () => {
+  const none = { queued: 0, starting: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 };
+
+  it("lists only the states that have workers, most active first", () => {
+    expect(workerCountParts({ ...none, failed: 1, running: 2, succeeded: 3 })).toEqual([
+      { state: "running", count: 2 },
+      { state: "succeeded", count: 3 },
+      { state: "failed", count: 1 },
+    ]);
+  });
+
+  it("is empty when there are no workers", () => {
+    expect(workerCountParts(none)).toEqual([]);
   });
 });
