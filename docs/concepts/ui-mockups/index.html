@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screens - Orquestra prototype</title>
+<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/proto.css">
+</head>
+<body data-page="index" data-title="Orquestra prototype">
+<div class="q page">
+  <main class="idx">
+    <header class="col" style="gap: 14px; align-items: flex-start;">
+      <span class="row" style="gap: 10px;"><span class="mark" aria-hidden="true">O</span><h1 style="font-size: 22px; line-height: 30px; font-weight: 600; letter-spacing: -0.01em;">Orquestra prototype</h1></span>
+      <p class="t2" style="max-width: 620px;">Direction 2, adopted 2026-11-08: the visual reference for the desktop app. Every screen is 1440 by 900, dark or light, with real links between them. Screens marked proposal are not planned yet.</p>
+      <a class="btn primary" href="screens/home.html" style="height: 34px; padding: 0 18px;">Start the prototype</a>
+    </header>
+    <section class="col" style="gap: 2px;" aria-labelledby="gleader-flow">
+      <h2 class="label" id="gleader-flow" style="padding: 0 12px;">Leader flow</h2>
+      <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">A leader agent plans, workers run in worktrees, you approve and review.</p>
+      <a class="idx-row" href="screens/new.html"><span class="mono t3">01</span><span class="name">New orchestration</span><span class="t2">Goal, repository, who splits the work, model and limits.</span><span></span></a>
+      <a class="idx-row" href="screens/plan.html"><span class="mono t3">02</span><span class="name">Plan review</span><span class="t2">Edit the leader's subtasks, then approve the plan.</span><span></span></a>
+      <a class="idx-row" href="screens/running.html"><span class="mono t3">03</span><span class="name">Running</span><span class="t2">Graph with a question from a worker and a message to the leader.</span><span></span></a>
+      <a class="idx-row" href="screens/board.html"><span class="mono t3">04</span><span class="name">Board</span><span class="t2">The same run as lanes, with the worker inspector open.</span><span></span></a>
+      <a class="idx-row" href="screens/activity.html"><span class="mono t3">05</span><span class="name">Activity</span><span class="t2">Leader turns, plans, questions, messages, acceptances and checks in one timeline.</span><span></span></a>
+      <a class="idx-row" href="screens/replan.html"><span class="mono t3">06</span><span class="name">Replan review</span><span class="t2">The leader proposes a change after your message.</span><span></span></a>
+      <a class="idx-row" href="screens/summary.html"><span class="mono t3">07</span><span class="name">Final summary</span><span class="t2">What each subtask did, the checks and the changed files.</span><span></span></a>
+      <a class="idx-row" href="screens/completed.html"><span class="mono t3">08</span><span class="name">Completed</span><span class="t2">Merge into main, or copy the git command.</span><span></span></a>
+    </section>
+    <section class="col" style="gap: 2px;" aria-labelledby="gmanual-flow">
+      <h2 class="label" id="gmanual-flow" style="padding: 0 12px;">Manual flow</h2>
+      <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">You write the subtasks. No leader, no graph, nothing merged. The reference for restyling phase 1.</p>
+      <a class="idx-row" href="screens/new-manual.html"><span class="mono t3">09</span><span class="name">New orchestration, manual</span><span class="t2">Subtasks editor, model, parallel limit, commands, permissions.</span><span></span></a>
+      <a class="idx-row" href="screens/manual.html"><span class="mono t3">10</span><span class="name">Manual orchestration</span><span class="t2">Board with the worker inspector on a denied command.</span><span></span></a>
+    </section>
+    <section class="col" style="gap: 2px;" aria-labelledby="gapp">
+      <h2 class="label" id="gapp" style="padding: 0 12px;">App</h2>
+      <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">Everything outside one orchestration.</p>
+      <a class="idx-row" href="screens/home.html"><span class="mono t3">11</span><span class="name">Home</span><span class="t2">Needs you across orchestrations, start, recent, usage, agent status.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/home-empty.html"><span class="mono t3">12</span><span class="name">Home, first run</span><span class="t2">No orchestrations yet, with a check for git and Claude Code.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/usage.html"><span class="mono t3">13</span><span class="name">Usage</span><span class="t2">Cost and tokens by period, day, model and orchestration. Estimates.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/settings.html"><span class="mono t3">14</span><span class="name">Settings: General</span><span class="t2">Theme, language, notifications and About.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/settings-agents.html"><span class="mono t3">15</span><span class="name">Settings: Agents</span><span class="t2">Detected CLIs and defaults for new orchestrations.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/settings-storage.html"><span class="mono t3">16</span><span class="name">Settings: Storage</span><span class="t2">Data directory, sizes and worktrees kept.</span><span class="tag">Proposal</span></a>
+    </section>
+    <section class="col" style="gap: 2px;" aria-labelledby="gstates-and-dialogs">
+      <h2 class="label" id="gstates-and-dialogs" style="padding: 0 12px;">States and dialogs</h2>
+      <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">Other things that need the user, and the confirmations.</p>
+      <a class="idx-row" href="screens/states.html"><span class="mono t3">17</span><span class="name">Needs you: other states</span><span class="t2">Leader stopped, interrupted, questions, notification, messages.</span><span></span></a>
+      <a class="idx-row" href="screens/dialogs.html"><span class="mono t3">18</span><span class="name">Confirmations</span><span class="t2">Quit while workers run, cancel a worker, dirty working tree, cancel an orchestration.</span><span></span></a>
+    </section>
+  </main>
+</div>
+<script src="assets/proto.js"></script>
+</body>
+</html>

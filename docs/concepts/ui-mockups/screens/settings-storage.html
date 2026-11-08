@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings: Storage - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Settings: Storage">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="settings" data-workers="3" ></aside>
+  <main class="main" style="flex-direction: row;">
+    <nav class="subnav" aria-label="Settings">
+      <h1 class="title">Settings</h1>
+      <a class="nav-item" href="settings.html">General</a>
+      <a class="nav-item" href="settings-agents.html">Agents</a>
+      <a class="nav-item sel" href="settings-storage.html" aria-current="page">Storage</a>
+    </nav>
+    <div class="pane">
+      <div class="pane-in">
+        <section class="pane-sec" aria-labelledby="s-data">
+          <h2 class="label" id="s-data">On disk</h2>
+          <div class="group">
+            <div class="srow">
+              <div class="grow col"><span class="sname">Data directory</span><span class="sdesc mono">/home/user/.local/share/orquestra</span></div>
+              <button class="btn sm" type="button">Open folder</button>
+            </div>
+            <div class="srow"><div class="grow col"><span class="sname">Database</span><span class="sdesc mono">orquestra.db</span></div><span class="mono t2">4.2 MB</span></div>
+            <div class="srow"><div class="grow col"><span class="sname">Logs</span><span class="sdesc mono">logs/</span></div><span class="mono t2">1.8 MB</span></div>
+          </div>
+        </section>
+
+        <section class="pane-sec" aria-labelledby="s-wt">
+          <h2 class="label" id="s-wt">Worktrees kept <span class="tag">Proposal</span><span class="grow"></span><span class="t3 num" style="text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px;">4 worktrees &middot; 212 MB</span></h2>
+          <div class="group">
+            <div class="srow">
+              <div class="grow col"><span class="sname">Add a CSV export to the sales report</span><span class="sdesc">1 worktree &middot; completed today &middot; <span class="st warn" style="display: inline;">not merged</span></span></div>
+              <span class="mono t2">38 MB</span>
+              <button class="btn sm" type="button" aria-label="Remove the worktrees of Add a CSV export to the sales report">Remove</button>
+            </div>
+            <div class="srow">
+              <div class="grow col"><span class="sname">Fix the flaky login test</span><span class="sdesc">1 worktree &middot; merged yesterday</span></div>
+              <span class="mono t2">41 MB</span>
+              <button class="btn sm" type="button" aria-label="Remove the worktrees of Fix the flaky login test">Remove</button>
+            </div>
+            <div class="srow">
+              <div class="grow col"><span class="sname">Update the changelog script</span><span class="sdesc">1 worktree &middot; merged 4 days ago</span></div>
+              <span class="mono t2">58 MB</span>
+              <button class="btn sm" type="button" aria-label="Remove the worktrees of Update the changelog script">Remove</button>
+            </div>
+            <div class="srow">
+              <div class="grow col"><span class="sname">Migrate date helpers</span><span class="sdesc">1 worktree &middot; merged 6 days ago</span></div>
+              <span class="mono t2">75 MB</span>
+              <button class="btn sm" type="button" aria-label="Remove the worktrees of Migrate date helpers">Remove</button>
+            </div>
+          </div>
+          <div class="row" style="padding: 4px 2px 0;">
+            <button class="btn" type="button">Clean up merged: 3 worktrees, 174 MB</button>
+            <span class="hint">Cleanup is manual today: remove the folders yourself.</span>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

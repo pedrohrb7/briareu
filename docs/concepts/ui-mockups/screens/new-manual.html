@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New orchestration, manual - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+<style>
+.sub-row { display: grid; grid-template-columns: 20px 220px minmax(0, 1fr) 90px; gap: 10px; align-items: start; }
+</style>
+</head>
+<body data-title="New orchestration, manual">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div style="flex: 1; min-height: 0; overflow: hidden; display: flex; justify-content: center; padding: 32px 24px 0;">
+      <form class="col" style="width: 760px; gap: 18px;" aria-labelledby="new-h">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit and nothing is merged.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name">Name</label>
+            <input id="name" class="input filled" value="Rename the config keys">
+          </div>
+          <div class="field">
+            <label for="repo">Repository</label>
+            <input id="repo" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Config loader" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename db_url to database_url and api_key to apiKey in src/config/load.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="YAML fixtures" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in fixtures/*.yml. Keep the comments and the key order.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the keys in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Env variables" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename DB_URL and API_KEY in .env.example and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 12px;">
+          <div class="field">
+            <label for="model">Model</label>
+            <input id="model" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc">Parallel</label>
+            <input id="conc" class="input filled num" value="2">
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start;">
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+          <div class="row" style="gap: 10px; padding-top: 22px; align-items: flex-start;">
+            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="perm-l" style="margin-top: 1px;"></button>
+            <span class="col"><span id="perm-l">Let workers skip permission prompts</span><span class="hint">Inside their worktrees only.</span></span>
+          </div>
+        </div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <a class="btn primary" href="manual.html" style="height: 34px; padding: 0 18px;">Start 4 workers</a>
+      </div>
+    </footer>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

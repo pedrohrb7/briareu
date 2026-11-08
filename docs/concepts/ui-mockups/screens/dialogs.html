@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confirmations - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Confirmations">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q sheet">
+  <div class="col" style="gap: 4px; margin-bottom: 24px;">
+    <h1 class="title">Confirmations</h1>
+    <p class="t3">One question, the safe choice first, the risky one named by what it does.</p>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px;">
+      <div class="variant">
+        <span class="label">Quit while workers run</span>
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-modal="false" aria-labelledby="d1-t" aria-describedby="d1-d">
+            <h2 id="d1-t">Quit Orquestra?</h2>
+            <div id="d1-d" class="col" style="gap: 10px;"><p class="t2">3 workers are running. Quitting stops them. Their work so far stays on their branches, and Resume brings the leader back next time.</p></div>
+            <div class="dialog-actions"><button class="btn ghost" type="button">Keep running</button><button class="btn danger" type="button">Quit and stop workers</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="variant">
+        <span class="label">Cancel a worker</span>
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-modal="false" aria-labelledby="d2-t" aria-describedby="d2-d">
+            <h2 id="d2-t">Stop Export button?</h2>
+            <div id="d2-d" class="col" style="gap: 10px;"><p class="t2">s3 is waiting for your answer. Stopping ends this attempt. Its work so far stays on its branch, and the leader proposes what to do next.</p></div>
+            <div class="dialog-actions"><button class="btn ghost" type="button">Keep it</button><button class="btn danger" type="button">Stop worker</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="variant">
+        <span class="label">Start with a dirty working tree</span>
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-modal="false" aria-labelledby="d3-t" aria-describedby="d3-d">
+            <h2 id="d3-t">main has uncommitted changes</h2>
+            <div id="d3-d" class="col" style="gap: 10px;"><div class="mono-box">src/app.ts &middot; notes.md</div><p class="t2">Workers start from the last commit, 4f2a91c, so these changes are not included. Commit or stash them first if the work should build on them.</p></div>
+            <div class="dialog-actions"><button class="btn ghost" type="button">Cancel</button><button class="btn" type="button">Check again</button><button class="btn primary" type="button">Start anyway</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="variant">
+        <span class="label">Cancel an orchestration</span>
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-modal="false" aria-labelledby="d4-t" aria-describedby="d4-d">
+            <h2 id="d4-t">Cancel "Add a CSV export to the sales report"?</h2>
+            <div id="d4-d" class="col" style="gap: 10px;"><p class="t2">The leader and 2 workers stop and their worktrees are removed. The branches keep the work done so far. This cannot be undone.</p><label class="row" style="gap: 8px;"><input type="checkbox"><span>Delete the branches too</span></label></div>
+            <div class="dialog-actions"><button class="btn ghost" type="button">Keep going</button><button class="btn danger" type="button">Cancel orchestration</button></div>
+          </div>
+        </div>
+      </div>
+  </div>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

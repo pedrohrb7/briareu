@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings: General - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Settings: General">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="settings" data-workers="3" ></aside>
+  <main class="main" style="flex-direction: row;">
+    <nav class="subnav" aria-label="Settings">
+      <h1 class="title">Settings</h1>
+      <a class="nav-item sel" href="settings.html" aria-current="page">General</a>
+      <a class="nav-item" href="settings-agents.html">Agents</a>
+      <a class="nav-item" href="settings-storage.html">Storage</a>
+    </nav>
+    <div class="pane">
+      <div class="pane-in">
+        <section class="pane-sec" aria-labelledby="g-app">
+          <h2 class="label" id="g-app">Appearance</h2>
+          <div class="group">
+            <div class="srow">
+              <div class="grow col"><span class="sname" id="theme-l">Theme</span><span class="sdesc">Follows your system. It is dark right now.</span></div>
+              <div class="sctl"><span class="tag">Proposal</span>
+                <div class="seg" role="group" aria-labelledby="theme-l"><button type="button" aria-pressed="true">System</button><button type="button" aria-pressed="false">Light</button><button type="button" aria-pressed="false">Dark</button></div>
+              </div>
+            </div>
+            <div class="srow">
+              <div class="grow col"><label class="sname" for="lang">Language</label><span class="sdesc">Brazilian Portuguese, Spanish and French come later.</span></div>
+              <div class="sctl"><select id="lang" class="input filled" style="width: 200px;"><option>English</option><option disabled>Portuguese (Brazil), later</option><option disabled>Spanish, later</option><option disabled>French, later</option></select></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="pane-sec" aria-labelledby="g-not">
+          <h2 class="label" id="g-not">Notifications</h2>
+          <div class="group">
+            <div class="srow">
+              <div class="grow col"><span class="sname" id="notif-l">Tell me when something needs me</span><span class="sdesc">A plan to approve, a question, a result to review, a stopped leader. The window also asks for attention.</span></div>
+              <div class="sctl"><button class="switch on" type="button" role="switch" aria-checked="true" aria-labelledby="notif-l"></button></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="pane-sec" aria-labelledby="g-about">
+          <h2 class="label" id="g-about">About</h2>
+          <div class="group">
+            <div class="srow"><span class="grow sname">Orquestra</span><span class="mono t2">0.1.0 pre-alpha</span></div>
+            <div class="srow"><span class="grow sname">Telemetry</span><span class="t2">None</span></div>
+            <div class="srow"><p class="t2">Everything stays on this computer, except what each agent CLI sends to its own provider.</p></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

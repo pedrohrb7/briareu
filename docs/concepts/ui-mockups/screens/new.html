@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New orchestration - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="New orchestration">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
+
+  <main class="main">
+    <div style="flex: 1; min-height: 0; overflow: hidden; display: flex; justify-content: center; padding: 40px 24px 0;">
+      <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h" class="title">New orchestration</h1>
+          <p class="t3">Describe what you want done. Nothing runs until you approve a plan.</p>
+        </div>
+
+        <div class="field">
+          <label for="goal">Goal</label>
+          <textarea id="goal" class="input filled" rows="3" style="font-size: 14px; line-height: 22px;">Add a CSV export to the sales report. It should follow the active filters, and the existing tests must stay green.</textarea>
+        </div>
+
+        <div class="field">
+          <label for="repo">Repository</label>
+          <div class="row">
+            <input id="repo" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+            <button class="btn" type="button">Browse</button>
+          </div>
+          <span class="st ok" style="font-size: 12px;"><span class="dot ok"></span>main, clean working tree</span>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </button>
+            <a class="tile" href="new-manual.html">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </a>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 200px minmax(0, 1fr) 110px; gap: 12px;">
+          <div class="field">
+            <label for="leader">Leader</label>
+            <select id="leader" class="input filled"><option>Claude Code</option><option disabled>Codex (not installed)</option></select>
+          </div>
+          <div class="field">
+            <label for="model">Model</label>
+            <input id="model" class="input filled mono" value="claude-opus-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc">Parallel</label>
+            <input id="conc" class="input filled num" value="4">
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Commands workers may run</span>
+          <div class="row" style="flex-wrap: wrap; gap: 6px;">
+            <span class="chip mono">npm test</span>
+            <span class="chip mono">npm run lint</span>
+            <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+          </div>
+        </div>
+
+        <label class="row" style="gap: 10px; cursor: pointer;">
+          <span class="switch" aria-hidden="true"></span>
+          <span class="col"><span>Let workers skip permission prompts</span><span class="hint">Inside their worktrees only, never the leader.</span></span>
+        </label>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 640px; justify-content: flex-end; gap: 12px;">
+        <span class="t3" style="font-size: 12px;">The leader reads the repository first</span>
+        <a class="btn primary" href="plan.html" style="height: 34px; padding: 0 18px;">Start</a>
+      </div>
+    </footer>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

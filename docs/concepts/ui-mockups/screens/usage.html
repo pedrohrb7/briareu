@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Usage - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Usage">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="usage" data-workers="3" ></aside>
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 10px;"><h1 class="title">Usage</h1><span class="tag">Proposal</span></div>
+        <p class="meta"><span>Nov 2 to Nov 8</span><span class="sep">&middot;</span><span>stays on this computer</span></p>
+      </div>
+      <div class="seg" role="group" aria-label="Period">
+        <button type="button" aria-pressed="true">7 days</button>
+        <button type="button" aria-pressed="false">30 days</button>
+        <button type="button" aria-pressed="false">All</button>
+      </div>
+    </header>
+
+    <div style="flex: 1; min-height: 0; overflow: hidden; padding: 8px 24px 0; display: flex; flex-direction: column; gap: 24px;">
+      <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;">
+        <div class="stat"><span class="label">Cost</span><span class="big">$6.60 <span class="t3" style="font-size: 12px; font-weight: 400;">est.</span></span></div>
+        <div class="stat"><span class="label">Tokens</span><span class="big">4.8M</span></div>
+        <div class="stat"><span class="label">Orchestrations</span><span class="big">5</span></div>
+        <div class="stat"><span class="label">Workers started</span><span class="big">19</span></div>
+      </div>
+
+      <section class="col" style="gap: 12px;" aria-labelledby="day-h">
+        <h2 id="day-h" class="label" style="padding: 0 2px;">By day <span class="t3" style="text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px;">cost, estimated</span></h2>
+        <div class="bars" style="gap: 20px; padding: 0 12px;"><div class="bar-col"><span class="mono t3" style="font-size: 11px;">$0.84</span><span class="bar" style="height: 57px;" title="Mon: $0.84, 612k tokens"></span><span class="t3" style="font-size: 12px;">Mon</span></div><div class="bar-col"><span class="mono t3" style="font-size: 11px;">$1.12</span><span class="bar" style="height: 76px;" title="Tue: $1.12, 801k tokens"></span><span class="t3" style="font-size: 12px;">Tue</span></div><div class="bar-col"><span class="mono t3" style="font-size: 11px;">$0</span><span class="bar" style="height: 2px;" title="Wed: $0, 0 tokens"></span><span class="t3" style="font-size: 12px;">Wed</span></div><div class="bar-col"><span class="mono t3" style="font-size: 11px;">$1.46</span><span class="bar" style="height: 99px;" title="Thu: $1.46, 1.0M tokens"></span><span class="t3" style="font-size: 12px;">Thu</span></div><div class="bar-col"><span class="mono t3" style="font-size: 11px;">$1.65</span><span class="bar" style="height: 112px;" title="Fri: $1.65, 1.2M tokens"></span><span class="t3" style="font-size: 12px;">Fri</span></div><div class="bar-col"><span class="mono t3" style="font-size: 11px;">$0.38</span><span class="bar" style="height: 26px;" title="Sat: $0.38, 262k tokens"></span><span class="t3" style="font-size: 12px;">Sat</span></div><div class="bar-col"><span class="mono t3" style="font-size: 11px;">$1.15</span><span class="bar now" style="height: 78px;" title="Sun: $1.15, 905k tokens"></span><span class="t3" style="font-size: 12px;">Sun (today)</span></div></div>
+      </section>
+
+      <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px;">
+        <section class="col" aria-labelledby="model-h">
+          <h2 id="model-h" class="label" style="padding: 0 2px 6px;">By model</h2>
+          <div class="trow" style="grid-template-columns: minmax(0, 1fr) 64px 64px;"><div class="col" style="gap: 6px; min-width: 0;"><span class="mono ell">claude-sonnet-5-5</span><span class="share" aria-hidden="true"><i style="width: 46%;"></i></span></div><span class="num" style="text-align: right;">$3.02</span><span class="num t3" style="text-align: right;">2.2M</span></div><div class="trow" style="grid-template-columns: minmax(0, 1fr) 64px 64px;"><div class="col" style="gap: 6px; min-width: 0;"><span class="mono ell">claude-opus-5-5</span><span class="share" aria-hidden="true"><i style="width: 35%;"></i></span></div><span class="num" style="text-align: right;">$2.31</span><span class="num t3" style="text-align: right;">1.0M</span></div><div class="trow" style="grid-template-columns: minmax(0, 1fr) 64px 64px;"><div class="col" style="gap: 6px; min-width: 0;"><span class="mono ell">claude-haiku-5-5</span><span class="share" aria-hidden="true"><i style="width: 19%;"></i></span></div><span class="num" style="text-align: right;">$1.27</span><span class="num t3" style="text-align: right;">1.6M</span></div>
+        </section>
+        <section class="col" aria-labelledby="orch-h">
+          <h2 id="orch-h" class="label" style="padding: 0 2px 6px;">By orchestration</h2>
+          <div class="trow" style="grid-template-columns: minmax(0, 1fr) 64px 64px;"><div class="col" style="gap: 6px; min-width: 0;"><span class=" ell">Fix the flaky login test</span><span class="share" aria-hidden="true"><i style="width: 30%;"></i></span></div><span class="num" style="text-align: right;">$1.98</span><span class="num t3" style="text-align: right;">1.4M</span></div><div class="trow" style="grid-template-columns: minmax(0, 1fr) 64px 64px;"><div class="col" style="gap: 6px; min-width: 0;"><span class=" ell">Update the changelog script</span><span class="share" aria-hidden="true"><i style="width: 28%;"></i></span></div><span class="num" style="text-align: right;">$1.84</span><span class="num t3" style="text-align: right;">1.3M</span></div><div class="trow" style="grid-template-columns: minmax(0, 1fr) 64px 64px;"><div class="col" style="gap: 6px; min-width: 0;"><span class=" ell">Migrate date helpers</span><span class="share" aria-hidden="true"><i style="width: 25%;"></i></span></div><span class="num" style="text-align: right;">$1.63</span><span class="num t3" style="text-align: right;">1.2M</span></div><div class="trow" style="grid-template-columns: minmax(0, 1fr) 64px 64px;"><div class="col" style="gap: 6px; min-width: 0;"><span class=" ell">Rename the config keys</span><span class="share" aria-hidden="true"><i style="width: 11%;"></i></span></div><span class="num" style="text-align: right;">$0.72</span><span class="num t3" style="text-align: right;">514k</span></div><div class="trow" style="grid-template-columns: minmax(0, 1fr) 64px 64px;"><div class="col" style="gap: 6px; min-width: 0;"><span class=" ell">Add a CSV export to the sales report</span><span class="share" aria-hidden="true"><i style="width: 6%;"></i></span></div><span class="num" style="text-align: right;">$0.43</span><span class="num t3" style="text-align: right;">391k</span></div>
+        </section>
+      </div>
+    </div>
+    <footer class="row t3" style="flex: none; padding: 12px 24px 16px; font-size: 12px;">
+      Cost is estimated from tokens and each model's list price. Subscriptions are not billed per token. Computed here from each CLI's own reports; nothing is sent anywhere.
+    </footer>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

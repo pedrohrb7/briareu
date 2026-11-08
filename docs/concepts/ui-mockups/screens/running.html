@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Running: graph, question, message - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Running: graph, question, message">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="leader" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st run"><span class="dot run"></span>Running</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">orquestra/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>plan v2</span></p>
+      </div>
+      <div class="tally">
+        <span><b class="num">$0.43</b> spent</span>
+        <span><b class="num">391k</b> tokens</span>
+        <a class="ib" href="activity.html" aria-label="Leader activity"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h3l2-5 3 10 2-5h3"></path></svg></a>
+        <button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button>
+      </div>
+    </header>
+
+    <section class="inbox" aria-label="Needs you">
+      <div class="inbox-head">
+        <span class="dot accent"></span>
+        <span class="t2"><span style="color: var(--text); font-weight: 500;">Export button</span> asks, through the leader</span>
+        <span class="grow"></span>
+        <span class="t3" style="font-size: 12px;">waiting 3 min</span>
+      </div>
+      <p class="quote">Should the export include archived sales? The report hides them unless "Show archived" is on.</p>
+      <p class="t2">Leader suggests: follow the active filters, so archived rows only when "Show archived" is on. <button class="link" type="button">Use suggestion</button></p>
+      <div class="row">
+        <input class="input" placeholder="Your answer" aria-label="Your answer">
+        <button class="btn primary" type="button">Send</button>
+      </div>
+    </section>
+
+    <div class="views">
+      <a class="view" href="running.html" aria-current="page">Graph</a>
+      <a class="view" href="board.html">Board</a>
+      <a class="view" href="activity.html">Activity</a>
+      <span class="grow"></span>
+      <span class="t3" style="font-size: 12px;">1 accepted &middot; 1 running &middot; 1 waiting &middot; 1 blocked</span>
+    </div>
+
+    <div class="graph" aria-label="Delegation graph">
+      <svg aria-hidden="true">
+        <defs><marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" style="fill: var(--text-3);"></path></marker></defs>
+        <path d="M240 255 C272 255, 272 185, 304 185" fill="none" style="stroke: var(--text-3); stroke-width: 1.2; stroke-dasharray: 3 4; opacity: 0.6;"></path>
+        <path d="M240 255 C272 255, 272 335, 304 335" fill="none" style="stroke: var(--text-3); stroke-width: 1.2; stroke-dasharray: 3 4; opacity: 0.6;"></path>
+        <path d="M520 185 L582 185" fill="none" marker-end="url(#arr)" style="stroke: var(--text-3); stroke-width: 1.2; opacity: 0.8;"></path>
+        <path d="M800 185 L862 185" fill="none" marker-end="url(#arr)" style="stroke: var(--text-3); stroke-width: 1.2; opacity: 0.8;"></path>
+        <path d="M470 148 C470 106, 900 106, 900 146" fill="none" marker-end="url(#arr)" style="stroke: var(--text-3); stroke-width: 1.2; opacity: 0.8;"></path>
+      </svg>
+
+      <button class="node" type="button" style="left: 24px; top: 220px;" aria-label="Leader, idle">
+        <span class="row"><span class="dot idle"></span><span class="node-title">Leader</span></span>
+        <span class="node-sub"><span>claude code</span><span>&middot;</span><span class="mono">opus-5-5</span></span>
+        <span class="node-sub"><span>idle</span><span>&middot;</span><span class="num">$0.22</span></span>
+      </button>
+
+      <button class="node" type="button" style="left: 304px; top: 148px;" aria-label="s1 Export endpoint, accepted">
+        <span class="row"><span class="dot ok"></span><span class="node-title grow ell">Export endpoint</span><span class="t3 mono">s1</span></span>
+        <span class="node-sub num"><span class="mono">sonnet</span><span>&middot;</span><span>4m 02s</span><span>&middot;</span><span>$0.16</span></span>
+        <span class="st ok">accepted <span class="mono t3">4c1e0b2</span></span>
+      </button>
+
+      <button class="node" type="button" style="left: 304px; top: 298px;" aria-label="s2 CSV formatter, running">
+        <span class="row"><span class="dot run"></span><span class="node-title grow ell">CSV formatter</span><span class="t3 mono">s2</span></span>
+        <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>2m 14s</span><span>&middot;</span><span>$0.03</span></span>
+        <span class="st run mono ell">npm test -- csv</span>
+      </button>
+
+      <a class="node sel" href="board.html" style="left: 584px; top: 148px;" aria-label="s3 Export button, waiting for your answer">
+        <span class="row"><span class="dot wait"></span><span class="node-title grow ell">Export button</span><span class="t3 mono">s3</span></span>
+        <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>1m 40s</span><span>&middot;</span><span>$0.01</span></span>
+        <span class="st wait">waiting for your answer</span>
+      </a>
+
+      <button class="node dim" type="button" style="left: 864px; top: 148px;" aria-label="s4 Endpoint tests, blocked by s3">
+        <span class="row"><span class="dot idle"></span><span class="node-title grow ell">Endpoint tests</span><span class="t3 mono">s4</span></span>
+        <span class="node-sub"><span class="mono">haiku</span></span>
+        <span class="st">blocked by s3</span>
+      </button>
+    </div>
+
+    <form class="composer" aria-label="Message the leader">
+      <input placeholder="Message the leader" aria-label="Message the leader">
+      <a class="ib" href="replan.html" aria-label="Send to the leader" style="background: var(--surface-2);"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"></path></svg></a>
+    </form>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

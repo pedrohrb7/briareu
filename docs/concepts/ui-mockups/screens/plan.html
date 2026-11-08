@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan review - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+<style>
+.plan-grid { grid-template-columns: 24px minmax(0, 1fr) 150px 150px 56px; }
+</style>
+</head>
+<body data-title="Plan review">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="leader" data-leader-dot="accent" data-leader-count="1" data-leader-href="plan.html" data-workers="2"></aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st" style="color: var(--accent);"><span class="dot accent"></span>Plan to approve</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">orquestra/add-csv-export-to-the-sales-report-1a2b3c4d</span></p>
+      </div>
+      <div class="tally">
+        <span><b class="num">$0.18</b> spent</span>
+        <span><b class="num">48k</b> tokens</span>
+        <a class="ib" href="activity.html" aria-label="Leader activity"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h3l2-5 3 10 2-5h3"></path></svg></a>
+        <button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button>
+      </div>
+    </header>
+
+    <div style="flex: 1; min-height: 0; overflow: hidden; padding: 8px 24px 0; display: flex; justify-content: center;">
+      <section class="col" style="width: 920px; gap: 16px;" aria-labelledby="plan-h">
+        <div class="col" style="gap: 6px;">
+          <div class="row">
+            <h2 id="plan-h" style="font-size: 15px; font-weight: 600;">The leader's plan</h2>
+            <span class="t3" style="font-size: 12px;">version 1 &middot; 2 min ago</span>
+          </div>
+          <p class="t2" style="font-size: 13px; line-height: 21px; max-width: 760px;">The report already filters with SalesQuery, so the endpoint reuses it. The CSV writing runs in parallel with the endpoint. The button needs the endpoint's route, and the tests cover both. Haiku is enough for the smaller pieces.</p>
+        </div>
+
+        <div class="col">
+          <div class="list-row plan-grid label" style="border-top: 0; padding-top: 0; padding-bottom: 8px;"><span></span><span>Subtask</span><span>Model</span><span>Runs</span><span></span></div>
+
+          <div class="list-row plan-grid">
+            <span class="t3 mono" style="padding-top: 1px;">1</span>
+            <div class="col" style="gap: 4px; min-width: 0;"><span style="font-size: 14px; font-weight: 500;">Export endpoint</span><span class="brief">Add GET /api/reports/sales/export that returns the report under the current filters as CSV (UTF-8, header row, RFC 4180 quoting). Reuse SalesQuery. Check with npm test.</span></div>
+            <span><span class="chip mono">sonnet-5-5</span></span>
+            <span class="t3">at once</span>
+            <span class="row-actions"><button class="ib" type="button" aria-label="Edit subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"></path></svg></button><button class="ib" type="button" aria-label="More actions for subtask 1"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button></span>
+          </div>
+
+          <div class="list-row plan-grid">
+            <span class="t3 mono" style="padding-top: 1px;">2</span>
+            <div class="col" style="gap: 4px; min-width: 0;"><span style="font-size: 14px; font-weight: 500;">CSV formatter</span><span class="brief">Create src/server/csv.ts with toCsvRows(rows, columns): quoting, escaping, ISO dates, decimals with a dot. Unit tests in csv.test.ts.</span></div>
+            <span><span class="chip mono">haiku-5-5</span></span>
+            <span class="t3">at once</span>
+            <span class="row-actions"><button class="ib" type="button" aria-label="Edit subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"></path></svg></button><button class="ib" type="button" aria-label="More actions for subtask 2"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button></span>
+          </div>
+
+          <div class="list-row plan-grid" style="background: var(--surface); border-radius: 10px; border-top-color: transparent; padding: 14px 12px; margin: 4px -8px;">
+            <span class="t3 mono" style="padding-top: 7px;">3</span>
+            <div class="col" style="gap: 8px; min-width: 0;">
+              <input class="input" value="Export button" aria-label="Title of subtask 3" style="font-size: 14px; font-weight: 500;">
+              <textarea class="input" rows="2" aria-label="Brief of subtask 3">Add an "Export CSV" button to the report toolbar that calls the endpoint with the active filters and downloads the file. Disable it while it loads.</textarea>
+            </div>
+            <input class="input mono" value="claude-haiku-5-5" aria-label="Model of subtask 3" style="font-size: 12px;">
+            <div class="col" style="gap: 6px;">
+              <span class="chip">after 1 Export endpoint</span>
+              <button class="link" type="button" style="text-align: left; font-size: 12px;">Add a dependency</button>
+            </div>
+            <span class="row-actions"><button class="btn sm" type="button">Done</button></span>
+          </div>
+
+          <div class="list-row plan-grid">
+            <span class="t3 mono" style="padding-top: 1px;">4</span>
+            <div class="col" style="gap: 4px; min-width: 0;"><span style="font-size: 14px; font-weight: 500;">Endpoint tests</span><span class="brief">Integration tests for the export endpoint: filters, empty result, commas and quotes in names.</span></div>
+            <span><span class="chip mono">haiku-5-5</span></span>
+            <span class="t2">after 1, 3</span>
+            <span class="row-actions"><button class="ib" type="button" aria-label="Edit subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z"></path></svg></button><button class="ib" type="button" aria-label="More actions for subtask 4"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button></span>
+          </div>
+          <div class="list-row" style="grid-template-columns: 1fr; padding-left: 40px;">
+            <button class="link" type="button" style="justify-self: start;">+ Add subtask</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="row" style="flex: none; padding: 14px 24px; gap: 8px;">
+      <button class="btn ghost" type="button" style="color: var(--st-fail);">Cancel orchestration</button>
+      <span class="grow t3" style="text-align: right; font-size: 12px;">1 edit, saved as version 2 when you approve</span>
+      <button class="btn" type="button">Send feedback</button>
+      <a class="btn primary" href="running.html">Approve plan</a>
+    </footer>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

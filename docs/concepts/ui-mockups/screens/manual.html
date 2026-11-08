@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manual orchestration: board and worker - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Manual orchestration: board and worker">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="manual" data-workers="3" ></aside>
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Rename the config keys</h1>
+          <span class="st run"><span class="dot run"></span>Running</span><span class="chip">manual</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&middot;</span><span>every worker starts from the base commit</span><span class="sep">&middot;</span><span>nothing is merged</span></p>
+      </div>
+      <div class="tally">
+        <span><b class="num">$0.72</b> spent</span>
+        <span><b class="num">514k</b> tokens</span>
+        <button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button>
+      </div>
+    </header>
+
+
+    <div class="row" style="flex: 1; min-height: 0; align-items: stretch; gap: 0; margin-top: 8px;">
+      <div class="col grow">
+        <div class="views">
+          <button class="view" type="button" aria-pressed="true">Board</button>
+          <span class="grow"></span>
+          <span class="t3" style="font-size: 12px;">2 at a time &middot; 1 queued &middot; 2 running &middot; 1 finished</span>
+        </div>
+        <div class="board" style="grid-template-columns: repeat(3, 220px);">
+          <section class="lane" aria-label="Queued">
+            <h2 class="label" style="padding: 4px 2px;">Queued <span class="num" style="margin-left: 4px;">1</span></h2>
+            <button class="card" type="button" style="opacity: 0.7;" aria-label="m4 Env variables, queued">
+              <span class="row"><span class="dot idle"></span><span class="grow ell" style="font-weight: 500;">Env variables</span><span class="t3 mono">m4</span></span>
+              <span class="node-sub"><span class="mono">haiku</span></span>
+              <span class="st">queued, 2 at a time</span>
+            </button>
+          </section>
+          <section class="lane" aria-label="Running">
+            <h2 class="label" style="padding: 4px 2px;">Running <span class="num" style="margin-left: 4px;">2</span></h2>
+            <button class="card sel" type="button" aria-pressed="true" aria-label="m2 YAML fixtures, denied a command">
+              <span class="row"><span class="dot warn"></span><span class="grow ell" style="font-weight: 500;">YAML fixtures</span><span class="t3 mono">m2</span></span>
+              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>4m 40s</span><span>&middot;</span><span>$0.21</span></span>
+              <span class="st warn">denied a command</span>
+            </button>
+            <button class="card" type="button" aria-label="m3 Docs examples, running">
+              <span class="row"><span class="dot run"></span><span class="grow ell" style="font-weight: 500;">Docs examples</span><span class="t3 mono">m3</span></span>
+              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>2m 05s</span><span>&middot;</span><span>$0.13</span></span>
+              <span class="st run mono ell">npm test</span>
+            </button>
+          </section>
+          <section class="lane" aria-label="Finished">
+            <h2 class="label" style="padding: 4px 2px;">Finished <span class="num" style="margin-left: 4px;">1</span></h2>
+            <button class="card" type="button" aria-label="m1 Config loader, finished, not merged">
+              <span class="row"><span class="dot ok"></span><span class="grow ell" style="font-weight: 500;">Config loader</span><span class="t3 mono">m1</span></span>
+              <span class="node-sub num"><span class="mono">sonnet</span><span>&middot;</span><span>3m 12s</span><span>&middot;</span><span>$0.38</span></span>
+              <span class="st ok">finished <span class="t3">not merged</span></span>
+            </button>
+          </section>
+        </div>
+      </div>
+
+      <aside class="inspector" aria-labelledby="ins-title">
+        <div class="col" style="gap: 14px; padding: 18px 20px 14px;">
+          <div class="row">
+            <span class="dot warn"></span>
+            <h2 id="ins-title" class="grow ell" style="font-size: 15px; font-weight: 600;">YAML fixtures</h2>
+            <span class="t3 mono">m2</span>
+            <button class="ib" type="button" aria-label="Stop this worker"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"></rect></svg></button>
+            <button class="ib" type="button" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg></button>
+          </div>
+          <div class="col" style="gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--surface);">
+            <span class="st warn">denied a command &middot; 1 min ago</span>
+            <div class="cmd" style="background: var(--bg);"><span class="grow ell">sed -i 's/db_url/database_url/g' fixtures/*.yml</span></div>
+            <p class="t2">sed is not on this orchestration's list (<span class="mono">npm test</span>, <span class="mono">npm run lint</span>), so it was denied and the worker went on without it. The list cannot change while workers run; add <span class="mono">sed</span> to it for your next run.</p>
+          </div>
+          <dl class="kv">
+            <dt>Model</dt><dd class="mono">claude-haiku-5-5</dd>
+            <dt>Attempt</dt><dd class="num">1</dd>
+            <dt>Started from</dt><dd><span class="mono">4f2a91c</span><span class="t3">the base commit</span></dd>
+            <dt>Branch</dt><dd><span class="mono ell">orquestra/9e8d7c6b/update-the-yaml-fixtures</span><button class="ib" type="button" aria-label="Copy branch name" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd>
+          </dl>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Worker details">
+          <button class="tab" role="tab" aria-selected="true" type="button">Events</button>
+          <button class="tab" role="tab" aria-selected="false" type="button">Raw</button>
+          <button class="tab" role="tab" aria-selected="false" type="button">Files</button>
+        </div>
+        <div class="col" style="padding: 8px 0; gap: 2px;">
+          <div class="ev"><span class="time">13:51:02</span><span class="t2">I will find every place the old keys appear.</span></div>
+          <div class="ev"><span class="time">13:51:03</span><span class="mono t2">grep -rn "db_url" fixtures/</span></div>
+          <div class="ev"><span class="time">13:51:20</span><span class="mono t2">read fixtures/staging.yml</span></div>
+          <div class="ev"><span class="time">13:52:11</span><span class="col" style="gap: 2px;"><span class="st warn">denied</span><span class="mono t2 ell">sed -i 's/db_url/database_url/g' fixtures/*.yml</span></span></div>
+          <div class="ev"><span class="time">13:52:12</span><span class="t2">That command is not allowed. I will edit the files one by one.</span></div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

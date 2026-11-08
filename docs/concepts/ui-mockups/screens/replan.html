@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replan review - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+<style>
+.plan-grid { grid-template-columns: 28px minmax(0, 1fr) 130px 120px 120px; }
+</style>
+</head>
+<body data-title="Replan review">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="leader" data-leader-dot="accent" data-leader-count="1" data-leader-href="replan.html" data-workers="3"></aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st" style="color: var(--accent);"><span class="dot accent"></span>Replan to approve</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">orquestra/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>at 9d03aa7</span></p>
+      </div>
+      <div class="tally"><span><b class="num">$0.51</b> spent</span></div>
+    </header>
+
+    <div style="flex: 1; min-height: 0; overflow: hidden; padding: 8px 24px 0; display: flex; justify-content: center;">
+      <section class="col" style="width: 920px; gap: 16px;" aria-labelledby="re-h">
+        <div class="col" style="gap: 10px;">
+          <div class="row">
+            <h2 id="re-h" style="font-size: 15px; font-weight: 600;">The leader proposes a change</h2>
+            <span class="t3" style="font-size: 12px;">version 3 &middot; 1 changed &middot; 1 added</span>
+          </div>
+          <p class="t2"><span class="t3">You, 4 min ago:</span> keep the export button out of the mobile toolbar.</p>
+          <p class="t2">s3 is running with the old brief, so it has to change: approving restarts it from the current branch, which already has s1 and s2. s5 adds the README section.</p>
+        </div>
+
+        <div class="col">
+          <div class="list-row plan-grid label" style="border-top: 0; padding-top: 0; padding-bottom: 8px;"><span></span><span>Subtask</span><span>Model</span><span>Runs</span><span>Change</span></div>
+
+          <div class="list-row plan-grid t3">
+            <span class="mono">s1</span><span>Export endpoint</span><span class="mono">sonnet-5-5</span><span>at once</span><span class="st ok">accepted</span>
+          </div>
+          <div class="list-row plan-grid t3">
+            <span class="mono">s2</span><span>CSV formatter</span><span class="mono">haiku-5-5</span><span>at once</span><span class="st ok">accepted</span>
+          </div>
+          <div class="list-row plan-grid row-chg" style="padding: 14px 12px; margin: 4px -8px;">
+            <span class="mono t3">s3</span>
+            <div class="col" style="gap: 6px; min-width: 0;">
+              <span style="font-size: 14px; font-weight: 500;">Export button</span>
+              <span class="t2" style="line-height: 21px;">Add an "Export CSV" button to the report toolbar that calls the endpoint with the active filters and downloads the file. Disable it while it loads. <span class="hl-add" style="color: var(--text);">Hide it below 640 px wide; the mobile toolbar keeps its current actions.</span></span>
+              <span class="st warn">running now, approving restarts it as attempt 2</span>
+            </div>
+            <span class="mono t2">haiku-5-5</span>
+            <span class="t2">after s1</span>
+            <span class="st warn">brief changed</span>
+          </div>
+          <div class="list-row plan-grid t3">
+            <span class="mono">s4</span><span class="t2">Endpoint tests</span><span class="mono">haiku-5-5</span><span>after s1, s3</span><span>unchanged</span>
+          </div>
+          <div class="list-row plan-grid row-add" style="padding: 14px 12px; margin: 4px -8px;">
+            <span class="mono t3">new</span>
+            <div class="col" style="gap: 6px; min-width: 0;">
+              <span style="font-size: 14px; font-weight: 500;">README section</span>
+              <span class="t2">Document the CSV export in README.md under "Reports": the button, the endpoint, the columns and how filters apply.</span>
+            </div>
+            <span class="mono t2">haiku-5-5</span>
+            <span class="t2">after s3</span>
+            <span class="st ok">added</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="row" style="flex: none; padding: 14px 24px; gap: 8px;">
+      <span class="grow t3" style="font-size: 12px;">Work this change does not touch keeps running while you decide.</span>
+      <button class="btn" type="button">Send feedback</button>
+      <a class="btn primary" href="summary.html">Approve change</a>
+    </footer>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

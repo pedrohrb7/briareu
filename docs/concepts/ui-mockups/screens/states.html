@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Needs you: other states - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Needs you: other states">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q sheet">
+  <div class="col" style="gap: 4px; margin-bottom: 24px;">
+    <h1 class="title">Needs you: other states</h1>
+    <p class="t3">Same place as the question in Running: under the title, one item at a time.</p>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px;">
+    <div class="col" style="gap: 24px;">
+      <div class="variant">
+        <span class="label">Leader stopped</span>
+        <div class="inbox" style="margin: 0;">
+          <div class="inbox-head"><span class="dot fail"></span><span style="font-weight: 500;">The leader stopped</span></div>
+          <p class="t2">Claude Code is probably not signed in. Run claude in a terminal once and sign in. Running workers continue; nothing new starts until the leader is back.</p>
+          <div class="row"><button class="btn primary" type="button">Restart leader</button><button class="btn ghost" type="button">Leader activity</button></div>
+        </div>
+      </div>
+      <div class="variant">
+        <span class="label">Interrupted when the app closed</span>
+        <div class="inbox" style="margin: 0;">
+          <div class="inbox-head"><span class="dot warn"></span><span style="font-weight: 500;">Interrupted</span><span class="t3">s2 and s3 were running</span></div>
+          <p class="t2">Their work so far stays on their branches. Resume brings the leader back to propose running them again; nothing starts until you approve.</p>
+          <div class="row"><button class="btn primary" type="button">Resume</button><button class="btn ghost" type="button" style="color: var(--st-fail);">Cancel orchestration</button></div>
+        </div>
+      </div>
+      <div class="variant">
+        <span class="label">The leader asks before planning</span>
+        <div class="inbox" style="margin: 0;">
+          <div class="inbox-head"><span class="dot accent"></span><span class="t2"><span style="color: var(--text); font-weight: 500;">The leader</span> asks</span></div>
+          <p class="quote">Should the export use the column labels shown on screen or the database field names?</p>
+          <p class="t2">Suggests: the labels on screen, since the file is for people. <button class="link" type="button">Use suggestion</button></p>
+          <div class="row"><input class="input" placeholder="Your answer" aria-label="Your answer"><button class="btn primary" type="button">Send</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col" style="gap: 24px;">
+      <div class="variant">
+        <span class="label">Several items at once</span>
+        <div class="col" style="gap: 6px;">
+          <div class="inbox" style="margin: 0; flex-direction: row; align-items: center; padding: 10px 12px 10px 16px;"><span class="dot accent"></span><span class="grow ell t2"><span style="color: var(--text); font-weight: 500;">Change to approve</span> &middot; s3 changed, 1 added</span><button class="btn sm primary" type="button">Review</button></div>
+          <div class="inbox" style="margin: 0; flex-direction: row; align-items: center; padding: 10px 12px 10px 16px;"><span class="dot wait"></span><span class="grow ell t2"><span style="color: var(--text); font-weight: 500;">Export button</span> asks about archived sales</span><span class="t3" style="font-size: 12px;">6 min</span><button class="btn sm" type="button">Answer</button></div>
+          <div class="inbox" style="margin: 0; flex-direction: row; align-items: center; padding: 10px 12px 10px 16px;"><span class="dot wait"></span><span class="grow ell t2"><span style="color: var(--text); font-weight: 500;">Endpoint tests</span> asks about a test database</span><span class="t3" style="font-size: 12px;">1 min</span><button class="btn sm" type="button">Answer</button></div>
+        </div>
+        <p class="hint">Order: leader stopped or interrupted, then plans, then questions oldest first, then the summary.</p>
+      </div>
+      <div class="variant">
+        <span class="label">Leader paused while a plan waits</span>
+        <div class="row t3" style="gap: 8px;"><span class="dot idle" style="border-style: dashed;"></span><span>The leader is paused and wakes up when you approve or send feedback.</span></div>
+      </div>
+      <div class="variant">
+        <span class="label">System notification, window not focused</span>
+        <div class="row" style="align-items: flex-start; gap: 12px; padding: 12px; border-radius: 12px; background: #1d1e22; color: #e6e7ea; width: 340px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);">
+          <span class="mark" style="width: 28px; height: 28px; border-radius: 8px; font-size: 13px;">O</span>
+          <span class="col" style="gap: 2px; min-width: 0;"><span style="font-weight: 600;">Plan to approve</span><span class="ell" style="color: #a1a5ad; font-size: 12px;">Add a CSV export to the sales report</span></span>
+        </div>
+        <p class="hint">The window also asks for attention, which is what reaches you over SSH with X11 forwarding.</p>
+      </div>
+      <div class="variant">
+        <span class="label">Messages to the leader</span>
+        <div class="col" style="gap: 10px;">
+          <div class="col" style="gap: 2px;"><span>Keep the export button out of the mobile toolbar.</span><span class="st ok" style="font-size: 11px;">read 13:41 &middot; led to change v3</span></div>
+          <div class="col" style="gap: 2px;"><span>The CSV must open in Excel without an import dialog.</span><span class="st warn" style="font-size: 11px;">waiting, the leader is stopped</span></div>
+          <form class="composer" style="margin: 0;" aria-label="Message the leader"><input placeholder="Message the leader" aria-label="Message the leader"><button class="ib" type="submit" aria-label="Send" style="background: var(--surface-2);"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"></path></svg></button></form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>

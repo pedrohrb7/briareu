@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Activity - Orquestra prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Activity">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q">
+  <aside class="side" data-sidebar data-selected="leader" data-workers="3" data-leader-href="running.html"></aside>
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st run"><span class="dot run"></span>Running</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">orquestra/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>plan v2</span></p>
+      </div>
+      <div class="tally">
+        <span><b class="num">$0.43</b> spent</span>
+        <span><b class="num">391k</b> tokens</span>
+        <a class="ib" href="activity.html" aria-label="Leader activity" aria-current="page"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h3l2-5 3 10 2-5h3"></path></svg></a>
+        <button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button>
+      </div>
+    </header>
+
+    <div class="inbox" style="flex-direction: row; align-items: center; padding: 10px 12px 10px 16px;" aria-label="Needs you">
+      <span class="dot accent"></span>
+      <span class="grow ell t2"><span style="color: var(--text); font-weight: 500;">Export button</span> asks: should the export include archived sales?</span>
+      <a class="btn sm primary" href="running.html">Answer</a>
+    </div>
+
+    <div class="views">
+      <a class="view" href="running.html">Graph</a>
+      <a class="view" href="board.html">Board</a>
+      <a class="view" href="activity.html" aria-current="page">Activity</a>
+    </div>
+    <div class="filters" role="group" aria-label="Filter the timeline">
+      <button class="view" type="button" aria-pressed="true">All</button><button class="view" type="button" aria-pressed="false">Leader</button><button class="view" type="button" aria-pressed="false">Plans</button><button class="view" type="button" aria-pressed="false">Questions</button><button class="view" type="button" aria-pressed="false">Messages</button><button class="view" type="button" aria-pressed="false">Checks</button><button class="view" type="button" aria-pressed="false">Workers</button>
+      <span class="grow"></span>
+      <span class="row t2" style="font-size: 12px; gap: 8px;">Tool calls <button class="switch on" type="button" role="switch" aria-checked="true" aria-label="Show tool calls"></button></span>
+    </div>
+    <section style="flex: 1; min-height: 0; overflow: hidden; padding: 4px 24px 0 8px;" aria-label="Activity, newest first">
+        <div class="act hl" data-kind="question">
+          <span class="time">13:32</span>
+          <span class="rail"><span class="dot accent"></span></span>
+          <div class="act-body" style="background: var(--surface); border-radius: 10px; padding: 8px 12px 10px; margin: 2px 0 8px;">
+            <div class="act-head"><span class="who" style="color: var(--accent);">The leader asked you</span><span class="st wait">waiting 3 min</span></div>
+            <p class="quote" style="font-size: 13px;">Should the export include archived sales? The report hides them unless "Show archived" is on.</p><p class="t2">Suggests: follow the active filters. <a class="link" href="running.html">Answer</a></p>
+          </div>
+        </div>
+        <div class="act" data-kind="leader">
+          <span class="time">13:32</span>
+          <span class="rail"><span class="dot idle"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">Leader</span><span class="t2">forwarded the question from s3</span><span class="cost">$0.01 &middot; 2k tokens</span></div>
+            <div class="tools"><span class="tool ell">read src/client/SalesReport.tsx</span><span class="tool ell">grep "showArchived" src/</span></div>
+          </div>
+        </div>
+        <div class="act" data-kind="question">
+          <span class="time">13:32</span>
+          <span class="rail"><span class="dot wait"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">s3 Export button</span><span class="t2">asked the leader</span></div>
+            <p class="act-text">Should the export include archived sales?</p>
+          </div>
+        </div>
+        <div class="act" data-kind="worker">
+          <span class="time">13:30</span>
+          <span class="rail"><span class="dot idle"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">s3 Export button</span><span class="t2">started after s1, from 4c1e0b2</span><span class="mono t3" style="font-size: 12px;">haiku</span></div>
+            
+          </div>
+        </div>
+        <div class="act" data-kind="acceptance">
+          <span class="time">13:30</span>
+          <span class="rail"><span class="dot ok"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">Leader</span><span class="t2">accepted s1 Export endpoint</span><span class="mono t3" style="font-size: 12px;">4c1e0b2</span><span class="cost">$0.02 &middot; 4k tokens</span></div>
+            <div class="tools"><span class="tool ell">git diff 4f2a91c..4c1e0b2</span><span class="tool ell">run npm test</span></div>
+          </div>
+        </div>
+        <div class="act" data-kind="check">
+          <span class="time">13:30</span>
+          <span class="rail"><span class="dot ok"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">Check</span><span class="mono">npm test</span><span class="t2">passed on the s1 branch</span><span class="cost">12.4 s</span></div>
+            
+          </div>
+        </div>
+        <div class="act" data-kind="leader">
+          <span class="time">13:28</span>
+          <span class="rail"><span class="dot idle"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">Leader</span><span class="t2">passed your message on to s1 and s2</span><span class="cost">$0.01 &middot; 1k tokens</span></div>
+            <div class="tools"><span class="tool ell">send s1 "Reuse SalesQuery"</span><span class="tool ell">send s2 "No query layer needed"</span></div>
+          </div>
+        </div>
+        <div class="act" data-kind="message">
+          <span class="time">13:28</span>
+          <span class="rail"><span class="dot idle"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">You</span><span class="t2">messaged the leader</span></div>
+            <p>Use the existing SalesQuery, do not add a new query layer.</p><span class="st ok" style="font-size: 11px;">read 13:28</span>
+          </div>
+        </div>
+        <div class="act" data-kind="worker">
+          <span class="time">13:26</span>
+          <span class="rail"><span class="dot idle"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">Leader</span><span class="t2">started s1 Export endpoint and s2 CSV formatter</span></div>
+            <p class="act-text">Both from main@4f2a91c, at once. s3 and s4 wait for s1.</p>
+          </div>
+        </div>
+        <div class="act" data-kind="plan">
+          <span class="time">13:25</span>
+          <span class="rail"><span class="dot accent"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">You</span><span class="t2">edited the brief of s3 and approved plan v2</span></div>
+            
+          </div>
+        </div>
+        <div class="act" data-kind="plan">
+          <span class="time">13:21</span>
+          <span class="rail"><span class="dot accent"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">Leader</span><span class="t2">proposed plan v1</span><a class="link" href="plan.html" style="font-size: 12px;">Open plan</a><span class="cost">$0.09 &middot; 27k tokens</span></div>
+            <p class="act-text">4 subtasks: Export endpoint, CSV formatter, Export button, Endpoint tests.</p>
+          </div>
+        </div>
+        <div class="act" data-kind="leader">
+          <span class="time">13:20</span>
+          <span class="rail"><span class="dot idle"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">Leader</span><span class="t2">read the repository</span><span class="cost">$0.09 &middot; 21k tokens</span></div>
+            <div class="tools"><span class="tool ell">read src/server/reports.ts</span><span class="tool ell">grep "SalesQuery" src/</span><span class="tool ell">read src/client/SalesReport.tsx</span><span class="tool ell">read package.json</span><span class="tool ell">ls tests/</span></div>
+          </div>
+        </div>
+        <div class="act" data-kind="start">
+          <span class="time">13:20</span>
+          <span class="rail"><span class="dot idle"></span></span>
+          <div class="act-body">
+            <div class="act-head"><span class="who">You</span><span class="t2">started the orchestration</span></div>
+            <p class="act-text">Add a CSV export to the sales report. It should follow the active filters, and the existing tests must stay green.</p>
+          </div>
+        </div>
+    </section>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+</body>
+</html>
