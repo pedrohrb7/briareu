@@ -5,18 +5,29 @@ import type { RepoPreflight } from "../bindings/RepoPreflight";
 import { AllowlistEditor } from "../components/new-orchestration/AllowlistEditor";
 import { DirtyTreeDialog } from "../components/new-orchestration/DirtyTreeDialog";
 import { RepositoryField } from "../components/new-orchestration/RepositoryField";
+import { LeaderField } from "../components/new-orchestration/LeaderField";
+import { ModeChoice } from "../components/new-orchestration/ModeChoice";
 import { SubtaskEditor } from "../components/new-orchestration/SubtaskEditor";
 import { useAppStore, useAppStoreApi } from "../hooks/useAppStore";
 import { useRepositoryPreflight } from "../hooks/useRepositoryPreflight";
 import { describeError } from "../components/new-orchestration/messages";
-import { formReducer, initialForm, toNewOrchestration } from "../lib/newOrchestrationForm";
+import {
+  defaultLeader,
+  formReducer,
+  initialForm,
+  leaderModelShown,
+  toNewLeaderOrchestration,
+  toNewOrchestration,
+} from "../lib/newOrchestrationForm";
 import { formatNumber } from "../lib/format";
 import { toApiCallError } from "../lib/transport";
-import { DEFAULT_LIMITS, errorsByField, validateNewOrchestration } from "../lib/validation";
+import type { LeaderOption } from "../bindings/LeaderOption";
+import { DEFAULT_LIMITS, errorsByField, validateNewLeaderOrchestration, validateNewOrchestration } from "../lib/validation";
 import { Button } from "../ui/Button";
 import { TextArea } from "../ui/TextArea";
 import { TextField } from "../ui/TextField";
-import { Notice } from "../ui/Notice";
+import { cx } from "../ui/cx";
+import { Switch } from "../ui/Switch";
 import { useToast } from "../ui/toastContext";
 import styles from "./NewOrchestrationPage.module.css";
 
@@ -28,33 +39,65 @@ interface DirtyConfirmation {
   paths: readonly string[];
 }
 
+const NO_LEADERS: readonly LeaderOption[] = [];
+
 const dirtyOf = (repository: RepoPreflight): DirtyConfirmation => ({
   count: repository.dirty_count,
   paths: repository.dirty_paths,
 });
 
-/** The form that creates an orchestration (rules 1, 2, 4, 5, 8, 9, 9a). `preflightDelayMs` is for tests. */
+/** The start button's words: the manual form says how many workers it starts. */
+function startLabel(mode: "leader" | "manual", subtasks: number): string {
+  if (mode === "leader" || subtasks === 0) {
+    return "Start";
+  }
+  return subtasks === 1 ? "Start 1 worker" : `Start ${formatNumber(subtasks)} workers`;
+}
+
+/**
+ * The form that creates an orchestration, with a leader or by hand (plan rules 1 to 3; business
+ * rules 1, 2, 4, 5, 8, 9, 9a of phase 1). `preflightDelayMs` is for tests.
+ */
 export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: { preflightDelayMs?: number }) {
   const store = useAppStoreApi();
   const toast = useToast();
   const limits = useAppStore((state) => state.appInfo?.limits) ?? DEFAULT_LIMITS;
+  const leaders = useAppStore((state) => state.appInfo?.leaders) ?? NO_LEADERS;
+  const lastLeader = useAppStore((state) => state.appInfo?.last_leader) ?? null;
   const [form, dispatch] = useReducer(formReducer, DEFAULT_LIMITS, initialForm);
   const preflight = useRepositoryPreflight(form.repoPath, preflightDelayMs);
   const [submitting, setSubmitting] = useState(false);
   const submittingNow = useRef(false);
   const [dirty, setDirty] = useState<DirtyConfirmation | null>(null);
 
+  const leaderMode = form.mode === "leader";
+  const provider = form.leaderProvider ?? defaultLeader(leaders, lastLeader);
+  const leaderModel = leaderModelShown(form, provider, lastLeader);
+  const chosenLeader = leaders.find((option) => option.provider === provider);
+  const leaderCanLead = chosenLeader?.installed === true && chosenLeader.supports_tools;
+
   // --- Validation: the client's checks, shown once a field is left or holds something wrong ---
 
   const request = useMemo(() => toNewOrchestration(form, false), [form]);
-  const problems = useMemo(() => errorsByField(validateNewOrchestration(request, limits)), [request, limits]);
+  const leaderRequest = useMemo(
+    () => toNewLeaderOrchestration(form, { provider, model: leaderModel }, false),
+    [form, provider, leaderModel],
+  );
+  const problems = useMemo(
+    () =>
+      errorsByField(
+        leaderMode ? validateNewLeaderOrchestration(leaderRequest, limits) : validateNewOrchestration(request, limits),
+      ),
+    [leaderMode, leaderRequest, request, limits],
+  );
 
   function visibleError(field: string, shown: boolean): string | undefined {
     const message = (shown ? problems.get(field) : undefined) ?? form.serverErrors.get(field);
-    return message === undefined ? undefined : describeError(field, message);
+    return message === undefined ? undefined : describeError(field, message, form.mode);
   }
 
-  const goalError = visibleError("goal", form.goalTouched || form.goal.trim() !== "");
+  const goalShown = leaderMode ? form.goalTouched || form.goal.trim() !== "" : form.nameTouched || form.name.trim() !== "";
+  const goalError = visibleError("goal", goalShown);
   const repoClientError = visibleError("repo_path", form.repoTouched || form.repoPath.trim() !== "");
   const repoRefusal = form.repoRefusal === null ? undefined : form.repoRefusal.message;
   const errorFor = (field: string): string | undefined => {
@@ -74,12 +117,15 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
   const allProblems = [...problems.keys()];
   const needs: string[] = [];
   if (problems.has("goal")) {
-    needs.push("Add a goal.");
+    needs.push(leaderMode ? "Add a goal." : "Add a name.");
   }
   if (preflight.status !== "ok" || problems.has("repo_path")) {
     needs.push("Choose a repository that git accepts.");
   }
-  if (allProblems.some((field) => field === "tasks" || field.startsWith("tasks["))) {
+  if (leaderMode && !leaderCanLead) {
+    needs.push("Choose a leader that is installed.");
+  }
+  if (!leaderMode && allProblems.some((field) => field === "tasks" || field.startsWith("tasks["))) {
     needs.push("Give every subtask a unique title and a brief.");
   }
   if (allProblems.some((field) => !["goal", "repo_path", "tasks"].includes(field) && !field.startsWith("tasks["))) {
@@ -96,7 +142,9 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
     submittingNow.current = true;
     setSubmitting(true);
     try {
-      const detail = await store.createOrchestration(toNewOrchestration(form, confirmDirty));
+      const detail = leaderMode
+        ? await store.createLeaderOrchestration({ ...leaderRequest, confirm_dirty: confirmDirty })
+        : await store.createOrchestration(toNewOrchestration(form, confirmDirty));
       store.selectView({ kind: "orchestration", id: detail.summary.id });
     } catch (raw) {
       handleFailure(toApiCallError(raw).error);
@@ -138,6 +186,13 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
         if (error.fields.length === 0) {
           toast.push({ tone: "error", message: error.message });
         }
+        return;
+      case "leader_unavailable":
+        toast.push({
+          tone: "error",
+          message: "The leader could not be started.",
+          detail: error.message,
+        });
         return;
       default:
         toast.push({
@@ -185,166 +240,222 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
 
   const checkCommand = (candidate: string): string | undefined => {
     const index = form.allowedCommands.length;
+    const candidates = [...form.allowedCommands, candidate];
     const found = errorsByField(
-      validateNewOrchestration(
-        {
-          ...request,
-          allowed_commands: [...request.allowed_commands, candidate],
-        },
-        limits,
-      ),
+      leaderMode
+        ? validateNewLeaderOrchestration({ ...leaderRequest, allowed_commands: candidates }, limits)
+        : validateNewOrchestration({ ...request, allowed_commands: candidates }, limits),
     ).get(`allowed_commands[${String(index)}]`);
     return found === undefined ? undefined : describeError(`allowed_commands[${String(index)}]`, found);
   };
 
-  const { min, max } = limits.concurrency;
+  const parallel = (
+    <TextField
+      label="Parallel"
+      font="numeric"
+      inputMode="numeric"
+      value={form.concurrency}
+      placeholder={String(limits.concurrency.default)}
+      autoComplete="off"
+      error={visibleError("concurrency", true)}
+      onChange={(event) => {
+        dispatch({ type: "concurrency", value: event.target.value });
+      }}
+    />
+  );
+
+  const repository = (
+    <RepositoryField
+      variant={form.mode}
+      value={form.repoPath}
+      onChange={(value) => {
+        dispatch({ type: "repo", value });
+      }}
+      onBlur={() => {
+        dispatch({ type: "repo_left" });
+      }}
+      onBrowse={browse}
+      preflight={preflight}
+      error={repoClientError ?? repoRefusal}
+    />
+  );
+
+  const commands = (
+    <AllowlistEditor
+      commands={form.allowedCommands}
+      check={checkCommand}
+      errorFor={(index) => visibleError(`allowed_commands[${String(index)}]`, true)}
+      onAdd={(value) => {
+        dispatch({ type: "command_added", value });
+      }}
+      onRemove={(index) => {
+        dispatch({ type: "command_removed", index });
+      }}
+    />
+  );
+
+  const modeChoice = (
+    <ModeChoice
+      mode={form.mode}
+      onChange={(mode) => {
+        dispatch({ type: "mode", value: mode });
+      }}
+    />
+  );
 
   return (
     <div className={styles.page}>
-      <form
-        className={styles.form}
-        onSubmit={onSubmit}
-        onKeyDown={onKeyDown}
-        noValidate
-        aria-labelledby="new-title"
-        aria-busy={submitting}
-      >
-        <h1 id="new-title" className={styles.title}>
-          New orchestration
-        </h1>
-
-        <fieldset className={styles.fieldset} disabled={submitting}>
-          <legend className={styles.srOnly}>Orchestration details</legend>
-
-          <section className={styles.section}>
-            <TextArea
-              label="Goal"
-              hint="What the workers should achieve together."
-              value={form.goal}
-              rows={2}
-              placeholder="Make the API paginate its list endpoints"
-              error={goalError}
-              onChange={(event) => {
-                dispatch({ type: "goal", value: event.target.value });
-              }}
-              onBlur={() => {
-                dispatch({ type: "goal_left" });
-              }}
-            />
-          </section>
-
-          <section className={styles.section}>
-            <RepositoryField
-              value={form.repoPath}
-              onChange={(value) => {
-                dispatch({ type: "repo", value });
-              }}
-              onBlur={() => {
-                dispatch({ type: "repo_left" });
-              }}
-              onBrowse={browse}
-              preflight={preflight}
-              error={repoClientError ?? repoRefusal}
-            />
-          </section>
-
-          <section className={styles.section}>
-            <h2 className={styles.sectionTitle}>Subtasks</h2>
-            <p className={styles.help}>
-              Each subtask runs as one worker in its own worktree, in the order written once the limit below is reached.
+      <div className={cx(styles.scroll, leaderMode && styles.leaderScroll)}>
+        <form
+          id="new-orchestration"
+          className={cx(styles.form, leaderMode && styles.leaderForm)}
+          onSubmit={onSubmit}
+          onKeyDown={onKeyDown}
+          noValidate
+          aria-labelledby="new-title"
+          aria-busy={submitting}
+        >
+          <div className={styles.heading}>
+            <h1 id="new-title" className={styles.title}>
+              New orchestration
+            </h1>
+            <p className={styles.subtitle}>
+              {leaderMode
+                ? "Describe what you want done. Nothing runs until you approve a plan."
+                : "You write the subtasks. Every worker starts from the base commit and nothing is merged."}
             </p>
-            <SubtaskEditor tasks={form.tasks} dispatch={dispatch} errorFor={errorFor} />
-          </section>
+          </div>
 
-          <section className={styles.section}>
-            <h2 className={styles.sectionTitle}>Run settings</h2>
-            <div className={styles.settings}>
-              <TextField
-                label="Model (optional)"
-                font="mono"
-                value={form.model}
-                placeholder="the CLI's default"
-                spellCheck={false}
-                autoComplete="off"
-                error={visibleError("model", true)}
-                onChange={(event) => {
-                  dispatch({ type: "model", value: event.target.value });
-                }}
-              />
-              <TextField
-                label="Workers at once"
-                type="number"
-                inputMode="numeric"
-                min={min}
-                max={max}
-                value={form.concurrency}
-                placeholder={String(limits.concurrency.default)}
-                hint={`${formatNumber(min)} to ${formatNumber(max)}. The rest wait their turn.`}
-                error={visibleError("concurrency", true)}
-                onChange={(event) => {
-                  dispatch({ type: "concurrency", value: event.target.value });
-                }}
-              />
-            </div>
-          </section>
-
-          <section className={styles.section}>
-            <h2 className={styles.sectionTitle}>Permissions</h2>
-            <AllowlistEditor
-              commands={form.allowedCommands}
-              check={checkCommand}
-              errorFor={(index) => visibleError(`allowed_commands[${String(index)}]`, true)}
-              onAdd={(value) => {
-                dispatch({ type: "command_added", value });
-              }}
-              onRemove={(index) => {
-                dispatch({ type: "command_removed", index });
-              }}
-            />
-            <div className={styles.bypass}>
-              <label className={styles.check}>
-                <input
-                  type="checkbox"
-                  className={styles.switch}
-                  checked={form.bypassPermissions}
+          <fieldset className={styles.fieldset} disabled={submitting}>
+            {leaderMode ? (
+              <>
+                <TextArea
+                  label="Goal"
+                  font="large"
+                  value={form.goal}
+                  rows={3}
+                  placeholder="Add a CSV export to the sales report"
+                  error={goalError}
                   onChange={(event) => {
-                    dispatch({ type: "bypass", value: event.target.checked });
+                    dispatch({ type: "goal", value: event.target.value });
+                  }}
+                  onBlur={() => {
+                    dispatch({ type: "goal_left" });
                   }}
                 />
-                <span>Bypass permissions</span>
-              </label>
-              <Notice tone="warning">
-                Workers will run any command and edit any file without asking, and the allowlist is ignored. Use it only
-                for a repository you can restore. It is marked on the orchestration and on every card.
-              </Notice>
-            </div>
-          </section>
-        </fieldset>
+                {repository}
+                {modeChoice}
+                <div className={styles.leaderRow}>
+                  <LeaderField
+                    leaders={leaders}
+                    provider={provider}
+                    model={leaderModel}
+                    providerError={visibleError("leader.provider", true)}
+                    modelError={visibleError("leader.model", true)}
+                    onProvider={(value) => {
+                      dispatch({ type: "leader_provider", value });
+                    }}
+                    onModel={(value) => {
+                      dispatch({ type: "leader_model", value });
+                    }}
+                  />
+                  {parallel}
+                </div>
+                {commands}
+                <Switch
+                  label="Let workers skip permission prompts"
+                  hint="Inside their worktrees only, never the leader."
+                  checked={form.bypassPermissions}
+                  onChange={(value) => {
+                    dispatch({ type: "bypass", value });
+                  }}
+                />
+              </>
+            ) : (
+              <>
+                <div className={styles.pair}>
+                  <TextField
+                    label="Name"
+                    value={form.name}
+                    placeholder="Rename the config keys"
+                    error={goalError}
+                    onChange={(event) => {
+                      dispatch({ type: "name", value: event.target.value });
+                    }}
+                    onBlur={() => {
+                      dispatch({ type: "name_left" });
+                    }}
+                  />
+                  {repository}
+                </div>
+                {modeChoice}
+                <SubtaskEditor tasks={form.tasks} dispatch={dispatch} errorFor={errorFor} />
+                <div className={styles.modelRow}>
+                  <TextField
+                    label="Model"
+                    font="mono"
+                    value={form.model}
+                    placeholder="the CLI's default"
+                    spellCheck={false}
+                    autoComplete="off"
+                    error={visibleError("model", true)}
+                    onChange={(event) => {
+                      dispatch({ type: "model", value: event.target.value });
+                    }}
+                  />
+                  {parallel}
+                </div>
+                <div className={styles.permissions}>
+                  {commands}
+                  <div className={styles.permissionsSwitch}>
+                    <Switch
+                      align="top"
+                      label="Let workers skip permission prompts"
+                      hint="Inside their worktrees only."
+                      checked={form.bypassPermissions}
+                      onChange={(value) => {
+                        dispatch({ type: "bypass", value });
+                      }}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+          </fieldset>
+        </form>
+      </div>
 
-        <div className={styles.footer}>
-          <p className={styles.needs} id="start-needs">
+      <footer className={styles.footer}>
+        <div className={cx(styles.footerIn, !leaderMode && styles.footerManual)}>
+          <p className="visually-hidden" id="start-needs">
             {canStart ? "Ready to start." : needs.join(" ")}
           </p>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              store.selectView({ kind: "home" });
-            }}
-          >
-            Cancel
-          </Button>
+          {leaderMode ? (
+            <span className={styles.footnote}>The leader reads the repository first</span>
+          ) : (
+            <Button
+              variant="ghost"
+              onClick={() => {
+                dispatch({ type: "mode", value: "leader" });
+              }}
+            >
+              Cancel
+            </Button>
+          )}
           <Button
             type="submit"
+            form="new-orchestration"
             variant="primary"
             size="lg"
+            className={styles.start}
             pending={submitting}
             disabled={!canStart}
             aria-describedby="start-needs"
           >
-            {submitting ? "Starting..." : "Start"}
+            {submitting ? "Starting..." : startLabel(form.mode, form.tasks.length)}
           </Button>
         </div>
-      </form>
+      </footer>
 
       <DirtyTreeDialog
         open={dirty !== null}

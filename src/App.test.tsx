@@ -37,7 +37,7 @@ describe("App", () => {
     await user.click(await screen.findByRole("button", { name: "Start your first orchestration" }));
     expect(screen.getByRole("heading", { level: 1, name: "New orchestration" })).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Home" }));
     expect(await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "New orchestration" }));

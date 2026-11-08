@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { DEFAULT_LIMITS } from "./validation";
 import {
+  defaultLeader,
   formReducer,
   initialForm,
+  leaderModelShown,
+  toNewLeaderOrchestration,
   toNewOrchestration,
   type FormAction,
   type FormState,
@@ -60,7 +63,7 @@ describe("toNewOrchestration", () => {
   it("trims, sends null for the defaults and carries the flags", () => {
     let form = run(
       start(),
-      { type: "goal", value: "  do it  " },
+      { type: "name", value: "  do it  " },
       { type: "repo", value: " /repo " },
       { type: "task_edited", key: 1, field: "title", value: " one " },
       { type: "task_edited", key: 1, field: "brief", value: "the brief" },
@@ -81,5 +84,65 @@ describe("toNewOrchestration", () => {
       bypass_permissions: true,
       confirm_dirty: true,
     });
+  });
+});
+
+describe("the leader form", () => {
+  const claude = { provider: "claude_code", label: "Claude Code", installed: true, supports_tools: true };
+  const codex = { provider: "codex", label: "Codex", installed: false, supports_tools: false };
+
+  it("starts with a leader and clears the core's errors when the mode changes", () => {
+    expect(start().mode).toBe("leader");
+    const form = run(
+      start(),
+      { type: "server_rejected", fields: [{ field: "goal", message: "m" }], repoRefusal: null },
+      { type: "mode", value: "manual" },
+    );
+    expect(form.mode).toBe("manual");
+    expect(form.serverErrors.size).toBe(0);
+  });
+
+  it("keeps the goal of the leader form and the name of the manual form apart", () => {
+    const form = run(start(), { type: "goal", value: "g" }, { type: "name", value: "n" });
+    expect(toNewOrchestration(form, false).goal).toBe("n");
+    expect(toNewLeaderOrchestration(form, { provider: "claude_code" }, false).goal).toBe("g");
+  });
+
+  it("builds the request: trimmed, no subtasks, the leader's model apart", () => {
+    const form = run(
+      start(),
+      { type: "goal", value: " goal " },
+      { type: "repo", value: " /repo " },
+      { type: "concurrency", value: " 3 " },
+      { type: "command_added", value: " npm test " },
+      { type: "bypass", value: true },
+    );
+    expect(toNewLeaderOrchestration(form, { provider: "claude_code", model: " opus " }, true)).toEqual({
+      goal: "goal",
+      repo_path: "/repo",
+      leader: { provider: "claude_code", model: "opus" },
+      concurrency: 3,
+      allowed_commands: ["npm test"],
+      bypass_permissions: true,
+      confirm_dirty: true,
+    });
+    expect(toNewLeaderOrchestration(form, { provider: "claude_code", model: "  " }, false).leader.model).toBeNull();
+  });
+
+  it("picks the previous leader if it can still lead, else the first that can, else the first listed", () => {
+    expect(defaultLeader([codex, claude], { provider: "claude_code", model: null })).toBe("claude_code");
+    expect(defaultLeader([codex, claude], { provider: "codex", model: null })).toBe("claude_code");
+    expect(defaultLeader([codex, claude], null)).toBe("claude_code");
+    expect(defaultLeader([codex], null)).toBe("codex");
+    expect(defaultLeader([], null)).toBe("");
+  });
+
+  it("prefills the model only for the previous leader, and never over what the user typed", () => {
+    const last = { provider: "claude_code", model: "opus" };
+    expect(leaderModelShown(start(), "claude_code", last)).toBe("opus");
+    expect(leaderModelShown(start(), "codex", last)).toBe("");
+    expect(leaderModelShown(start(), "claude_code", { provider: "claude_code" })).toBe("");
+    const typed = run(start(), { type: "leader_model", value: "" });
+    expect(leaderModelShown(typed, "claude_code", last)).toBe("");
   });
 });

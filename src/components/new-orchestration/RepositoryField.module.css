@@ -1,60 +1,16 @@
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.status:empty {
-  display: none;
-}
-
-.checking {
+.status {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1h);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   line-height: var(--leading-sm);
 }
 
-/* What the check found: quiet rows on the page, no frame. */
-.summary {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0);
-  margin: 0;
-  padding: var(--space-1h) var(--space-3);
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-  font-size: var(--text-xs);
-  line-height: var(--leading-sm);
+.ok {
+  color: var(--color-success);
 }
 
-.item {
-  display: flex;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.item dt {
-  flex: none;
-  width: calc(var(--space-16) + var(--space-8));
-  color: var(--color-text-tertiary);
-}
-
-.item dd {
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.dirty {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
+.warn {
   color: var(--color-warning);
-}
-
-.dirty > :first-child {
-  margin-block-start: calc((var(--leading-sm) - var(--size-dot)) / 2);
 }

@@ -1,16 +1,18 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
+import type { RepoPreflight } from "../../bindings/RepoPreflight";
 import type { Preflight } from "../../hooks/useRepositoryPreflight";
-import { describeRefusal } from "./messages";
 import { formatNumber, shortSha } from "../../lib/format";
 import { Button } from "../../ui/Button";
 import { Dot } from "../../ui/Dot";
-import { Spinner } from "../../ui/Spinner";
 import { TextField } from "../../ui/TextField";
 import { cx } from "../../ui/cx";
+import { describeRefusal } from "./messages";
 import styles from "./RepositoryField.module.css";
 
 interface RepositoryFieldProps {
+  /** `leader` has a Browse button and a line saying what the check found; `manual` is the bare field. */
+  variant: "leader" | "manual";
   value: string;
   onChange: (value: string) => void;
   onBlur: () => void;
@@ -21,27 +23,28 @@ interface RepositoryFieldProps {
   error: string | undefined;
 }
 
-/** The repository path, a Browse button, and what a check of that path found (rules 2 and 4). */
-export function RepositoryField({ value, onChange, onBlur, onBrowse, preflight, error }: RepositoryFieldProps) {
+/** The repository path and, in the leader form, a Browse button and the result of its check (rules 2 and 4). */
+export function RepositoryField({ variant, value, onChange, onBlur, onBrowse, preflight, error }: RepositoryFieldProps) {
   const [browsing, setBrowsing] = useState(false);
   const refusal = preflight.status === "refused" ? describeRefusal(preflight.error) : undefined;
+  const found = variant === "leader" ? foundLine(preflight) : undefined;
 
   return (
-    <div className={styles.field}>
-      <TextField
-        label="Repository"
-        font="mono"
-        value={value}
-        placeholder="/home/you/projects/app"
-        spellCheck={false}
-        autoComplete="off"
-        hint={preflight.status === "idle" ? "A folder inside a git repository with at least one commit." : undefined}
-        error={error ?? refusal}
-        onChange={(event) => {
-          onChange(event.target.value);
-        }}
-        onBlur={onBlur}
-        trailing={
+    <TextField
+      label="Repository"
+      font="mono"
+      value={value}
+      placeholder="/home/you/projects/app"
+      spellCheck={false}
+      autoComplete="off"
+      note={error === undefined && refusal === undefined ? found : undefined}
+      error={error ?? refusal}
+      onChange={(event) => {
+        onChange(event.target.value);
+      }}
+      onBlur={onBlur}
+      trailing={
+        variant === "leader" ? (
           <Button
             pending={browsing}
             onClick={() => {
@@ -51,55 +54,39 @@ export function RepositoryField({ value, onChange, onBlur, onBrowse, preflight, 
               });
             }}
           >
-            Browse...
+            Browse
           </Button>
-        }
-      />
-      <div className={styles.status} role="status">
-        {preflight.status === "checking" ? (
-          <p className={styles.checking}>
-            <Spinner /> Checking repository...
-          </p>
-        ) : null}
-        {preflight.status === "ok" ? <RepositorySummary repository={preflight.repository} /> : null}
-      </div>
-    </div>
+        ) : undefined
+      }
+    />
   );
 }
 
-function RepositorySummary({ repository }: { repository: Extract<Preflight, { status: "ok" }>["repository"] }) {
+/** One quiet line under the field: the branch and whether the working tree is clean. */
+function foundLine(preflight: Preflight): ReactNode {
+  if (preflight.status === "checking") {
+    return <span className={styles.status}>Checking the repository...</span>;
+  }
+  if (preflight.status !== "ok") {
+    return undefined;
+  }
+  const { repository } = preflight;
   const dirty = repository.dirty_count > 0;
   return (
-    <dl className={styles.summary}>
-      <div className={styles.item}>
-        <dt>Repository root</dt>
-        <dd className="mono" title={repository.repo_root}>
-          {repository.repo_root}
-        </dd>
-      </div>
-      <div className={styles.item}>
-        <dt>HEAD</dt>
-        <dd className="mono">
-          {repository.head_ref === null
-            ? `${shortSha(repository.head_commit)} (detached)`
-            : `${shortSha(repository.head_commit)} on ${repository.head_ref}`}
-        </dd>
-      </div>
-      <div className={styles.item}>
-        <dt>Working tree</dt>
-        {dirty ? (
-          <dd className={cx(styles.dirty, "tabular")}>
-            <Dot kind="warning" />
-            <span>
-              {repository.dirty_count === 1
-                ? "1 uncommitted change. Workers start from HEAD, without it."
-                : `${formatNumber(repository.dirty_count)} uncommitted changes. Workers start from HEAD, without them.`}
-            </span>
-          </dd>
-        ) : (
-          <dd>Clean</dd>
-        )}
-      </div>
-    </dl>
+    <span className={cx(styles.status, dirty ? styles.warn : styles.ok)} role="status">
+      <Dot kind={dirty ? "warning" : "success"} />
+      {describeFound(repository)}
+    </span>
   );
+}
+
+function describeFound(repository: RepoPreflight): string {
+  const place =
+    repository.head_ref === null ? `detached at ${shortSha(repository.head_commit)}` : repository.head_ref;
+  if (repository.dirty_count === 0) {
+    return `${place}, clean working tree`;
+  }
+  return repository.dirty_count === 1
+    ? `${place}, 1 uncommitted change`
+    : `${place}, ${formatNumber(repository.dirty_count)} uncommitted changes`;
 }

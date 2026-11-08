@@ -9,8 +9,9 @@ const FIELD_LABELS: readonly (readonly [RegExp, string])[] = [
   [/^repo_path$/, "Repository"],
   [/^tasks\[\d+\]\.title$/, "Title"],
   [/^tasks\[\d+\]\.brief$/, "Brief"],
-  [/^concurrency$/, "Concurrency"],
-  [/^model$/, "Model"],
+  [/^concurrency$/, "Parallel"],
+  [/^(leader\.)?model$/, "Model"],
+  [/^leader\.provider$/, "Leader"],
   [/^allowed_commands\[\d+\]$/, "Command"],
   [/^allowed_commands$/, "Allowlist"],
 ];
@@ -19,11 +20,11 @@ const FIELD_LABELS: readonly (readonly [RegExp, string])[] = [
  * Words a field error for people: the core's messages read as "<field> <message>", and its
  * `tasks[2]` paths become "subtask 3".
  */
-export function describeError(field: string, message: string): string {
+export function describeError(field: string, message: string, mode: "leader" | "manual" = "leader"): string {
   if (field === "tasks") {
     return message.startsWith("needs at least") ? "Add at least one subtask." : `Subtasks ${message}`;
   }
-  const label = FIELD_LABELS.find(([pattern]) => pattern.test(field))?.[1] ?? "Value";
+  const label = field === "goal" && mode === "manual" ? "Name" : (FIELD_LABELS.find(([pattern]) => pattern.test(field))?.[1] ?? "Value");
   const text = message.replace(/tasks\[(\d+)\]/g, (_, index: string) => `subtask ${String(Number(index) + 1)}`);
   return `${label} ${text}`;
 }

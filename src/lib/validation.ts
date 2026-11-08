@@ -4,6 +4,7 @@
 
 import type { FieldError } from "../bindings/FieldError";
 import type { Limits } from "../bindings/Limits";
+import type { NewLeaderOrchestration } from "../bindings/NewLeaderOrchestration";
 import type { NewOrchestration } from "../bindings/NewOrchestration";
 import type { PlanInput } from "../bindings/PlanInput";
 import type { PlanSubtaskView } from "../bindings/PlanSubtaskView";
@@ -34,49 +35,32 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
 /** Characters as the core counts them (code points, not UTF-16 units). */
 const length = (text: string): number => Array.from(text).length;
 
-/** Every problem with `input`, in field order; empty when acceptable. Repository checks are the core's. */
-export function validateNewOrchestration(
-  input: NewOrchestration,
-  limits: Limits = DEFAULT_LIMITS,
-): FieldError[] {
-  const errors: FieldError[] = [];
-  const add = (field: string, message: string): void => {
-    errors.push({ field, message });
-  };
-  const text = (field: string, value: string, max: number): void => {
-    if (value.trim() === "") {
-      add(field, "must not be empty");
-    } else if (length(value) > max) {
-      add(field, `must be at most ${String(max)} characters`);
-    }
-  };
-
-  text("goal", input.goal, limits.goal_max);
+/** The checks of the goal and the repository, which both forms ask first. */
+function checkIdentity(
+  input: { goal: string; repo_path: string },
+  limits: Limits,
+  add: Add,
+): void {
+  if (input.goal.trim() === "") {
+    add("goal", "must not be empty");
+  } else if (length(input.goal) > limits.goal_max) {
+    add("goal", `must be at most ${String(limits.goal_max)} characters`);
+  }
   if (input.repo_path.trim() === "") {
     add("repo_path", "must not be empty");
   }
+}
 
-  if (input.tasks.length === 0) {
-    add("tasks", "needs at least one task");
-  } else if (input.tasks.length > limits.tasks_max) {
-    add("tasks", `has ${String(input.tasks.length)} tasks, at most ${String(limits.tasks_max)} are allowed`);
-  }
-  const firstWithTitle = new Map<string, number>();
-  input.tasks.forEach((task, index) => {
-    const field = `tasks[${String(index)}].title`;
-    text(field, task.title, limits.title_max);
-    const title = task.title.trim();
-    if (title !== "") {
-      const first = firstWithTitle.get(title);
-      if (first === undefined) {
-        firstWithTitle.set(title, index);
-      } else {
-        add(field, `is the same as the title of tasks[${String(first)}]; titles must be unique`);
-      }
-    }
-    text(`tasks[${String(index)}].brief`, task.brief, limits.brief_max);
-  });
-
+/** The checks of the settings both forms share: parallel limit, model, allowlist. */
+function checkSettings(
+  input: {
+    concurrency?: number | null | undefined;
+    model?: string | null | undefined;
+    allowed_commands: readonly string[];
+  },
+  limits: Limits,
+  add: Add,
+): void {
   const { concurrency } = input;
   if (concurrency != null) {
     const { min, max } = limits.concurrency;
@@ -114,7 +98,75 @@ export function validateNewOrchestration(
       accepted.add(trimmed);
     }
   });
+}
 
+/** Every problem with `input`, in field order; empty when acceptable. Repository checks are the core's. */
+export function validateNewOrchestration(
+  input: NewOrchestration,
+  limits: Limits = DEFAULT_LIMITS,
+): FieldError[] {
+  const errors: FieldError[] = [];
+  const add: Add = (field, message) => {
+    errors.push({ field, message });
+  };
+  checkIdentity(input, limits, add);
+
+  if (input.tasks.length === 0) {
+    add("tasks", "needs at least one task");
+  } else if (input.tasks.length > limits.tasks_max) {
+    add("tasks", `has ${String(input.tasks.length)} tasks, at most ${String(limits.tasks_max)} are allowed`);
+  }
+  const firstWithTitle = new Map<string, number>();
+  input.tasks.forEach((task, index) => {
+    const field = `tasks[${String(index)}].title`;
+    if (task.title.trim() === "") {
+      add(field, "must not be empty");
+    } else if (length(task.title) > limits.title_max) {
+      add(field, `must be at most ${String(limits.title_max)} characters`);
+    }
+    const title = task.title.trim();
+    if (title !== "") {
+      const first = firstWithTitle.get(title);
+      if (first === undefined) {
+        firstWithTitle.set(title, index);
+      } else {
+        add(field, `is the same as the title of tasks[${String(first)}]; titles must be unique`);
+      }
+    }
+    const brief = `tasks[${String(index)}].brief`;
+    if (task.brief.trim() === "") {
+      add(brief, "must not be empty");
+    } else if (length(task.brief) > limits.brief_max) {
+      add(brief, `must be at most ${String(limits.brief_max)} characters`);
+    }
+  });
+  checkSettings(input, limits, add);
+
+  return errors;
+}
+
+/** Every problem with a leader orchestration's input (the leader's model is checked like a worker model). */
+export function validateNewLeaderOrchestration(
+  input: NewLeaderOrchestration,
+  limits: Limits = DEFAULT_LIMITS,
+): FieldError[] {
+  const errors: FieldError[] = [];
+  const add: Add = (field, message) => {
+    errors.push({ field, message });
+  };
+  checkIdentity(input, limits, add);
+  checkSettings(input, limits, add);
+  if (input.leader.provider.trim() === "") {
+    add("leader.provider", "must not be empty");
+  }
+  const model = input.leader.model;
+  if (model != null) {
+    if (model.trim() === "") {
+      add("leader.model", "must not be empty when set");
+    } else if (length(model) > limits.model_max) {
+      add("leader.model", `must be at most ${String(limits.model_max)} characters`);
+    }
+  }
   return errors;
 }
 

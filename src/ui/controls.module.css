@@ -1,9 +1,10 @@
-/* Shared look of single-line and multi-line inputs (DESIGN_SYSTEM.md, Fields). */
+/* Shared look of single-line and multi-line inputs (DESIGN_SYSTEM.md, Fields): the prototype's
+   filled field, with a transparent border that turns red when invalid. */
 .control {
   width: 100%;
   min-width: 0;
   padding: 0 var(--space-3);
-  border: var(--border-width) solid var(--color-border-strong);
+  border: var(--border-width) solid transparent;
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   color: var(--color-text-primary);
@@ -18,7 +19,7 @@
 .textarea {
   display: block;
   padding-block: var(--space-2);
-  resize: vertical;
+  resize: none;
 }
 
 .mono {
@@ -27,16 +28,18 @@
   line-height: var(--leading-mono-lg);
 }
 
+/* The goal is prose the user reads back, so it is set larger than other fields. */
+.large {
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}
+
 .control::placeholder {
   color: var(--color-text-tertiary);
-}
-
-.control:hover {
-  border-color: var(--color-text-tertiary);
-}
-
-.control:focus {
-  border-color: var(--color-accent);
 }
 
 .control[aria-invalid="true"] {

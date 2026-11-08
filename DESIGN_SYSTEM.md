@@ -42,7 +42,7 @@ One ramp. From the page outward: `background`, `sidebar`, `surface`, `surface-ra
 | Token | Light | Dark | Usage |
 | --- | --- | --- | --- |
 | `--color-border-subtle` | `#e4e4e8` | `#24262b` | Hairlines between list rows and under the tab bar (decorative, never the only cue) |
-| `--color-border-strong` | `#747987` | `#6c707a` | Border of a field, checkbox or switch (3:1, so a control is findable) |
+| `--color-border-strong` | `#747987` | `#6c707a` | Rule beside command output (3:1) |
 
 A card or tile that is selected gets a `--border-width` border in `--color-accent` (every card has a transparent one, so nothing shifts).
 
@@ -180,6 +180,7 @@ A 4px grid with half steps (2px) for dense controls. Every margin, padding and g
 | `--space-4` | `16px` | Section gap, dialog gap, lane gap |
 | `--space-4h` | `18px` | Top padding of a page title |
 | `--space-5` | `20px` | Dialog padding, inspector side padding |
+| `--space-5h` | `22px` | Gap between the fields of the leader form |
 | `--space-6` | `24px` | Page side padding |
 | `--space-7` | `28px` | Gap between blocks of the empty state |
 | `--space-8` | `32px` | Form top padding |
@@ -238,7 +239,19 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoint
 | `--measure-dialog` | `400px` | Dialog width |
 | `--measure-dialog-wide` | `880px` | Wide dialog (the full text of a log entry); never wider than the window |
 | `--measure-toast` | `360px` | Toast width |
-| `--measure-form` | `760px` | Width of the form column |
+| `--measure-form` | `760px` | Width of the form column (the manual form) |
+| `--measure-form-compact` | `640px` | Width of the form column of the leader form |
+
+Fixed columns of the new-orchestration forms:
+
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--size-col-leader` | `200px` | Leader select |
+| `--size-col-parallel` | `110px` | Parallel field of the leader form |
+| `--size-col-parallel-wide` | `120px` | Parallel field of the manual form |
+| `--size-col-index` | `20px` | Number of a subtask row |
+| `--size-col-title` | `220px` | Title of a subtask row |
+| `--size-col-actions` | `90px` | Move and remove buttons of a subtask row |
 
 ## Radius and borders
 
@@ -292,7 +305,7 @@ Motion explains a change (something entered, something selected); it never decor
 
 ## Components
 
-Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Dialog`, `Notice`, `CopyButton`, `TextField`, `TextArea`, `Toast`, `Skeleton`, `Spinner`) live in `src/ui/` with a CSS module each. They take explicit variants (`variant="primary"`), not boolean flags, and compose through `children`. Anything that knows about workers, orchestrations or events lives in `components/<feature>/`.
+Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Dialog`, `Notice`, `CopyButton`, `TextField`, `TextArea`, `Select`, `Switch`, `LinkButton`, `Toast`, `Skeleton`, `Spinner`) live in `src/ui/` with a CSS module each. They take explicit variants (`variant="primary"`), not boolean flags, and compose through `children`. Anything that knows about workers, orchestrations or events lives in `components/<feature>/`.
 
 ### Buttons
 
@@ -310,9 +323,9 @@ Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Dialog`, `Notice`,
 ### Fields
 
 - Label above (`--text-xs`, `--weight-medium`, secondary), linked with `for`/`id`. A placeholder is an example, never the label.
-- Field: `--size-control-lg` high, `--color-surface` fill, `--border-width` solid `--color-border-strong`, `--radius-lg`, `--space-3` side padding. Paths, models and commands use `--font-mono` at `--text-mono-lg`.
-- Hover: border `--color-text-tertiary`. Focus: border `--color-accent` plus the ring. Invalid: border `--color-danger`, `aria-invalid`, the message below in `--color-danger` with an icon, linked with `aria-describedby`. Hints are `--text-xs` tertiary and used sparingly.
-- A boolean is a switch: a checkbox drawn as a `--size-switch-width` track, labelled, with the state announced as a checkbox.
+- Field (the prototype's `.input.filled`): `--size-control-lg` high, `--color-surface` fill, a transparent `--border-width` border, `--radius-lg`, `--space-3` side padding. Paths, models and commands use `--font-mono` at `--text-mono-lg`.
+- Focus: the ring only. Invalid: border `--color-danger`, `aria-invalid`, the message below in `--color-danger` with an icon, linked with `aria-describedby`. Hints are `--text-xs` tertiary and used sparingly.
+- A boolean is a switch: a checkbox (`role="switch"`) drawn as a `--size-switch-width` track, labelled, with the hint linked as its description.
 
 ### Chips and tags
 
@@ -386,11 +399,10 @@ Every interactive element shows `:focus-visible`: `--focus-ring-width` solid `--
 
 ## Differences from the prototype
 
-- Field borders use `--color-border-strong` (3:1) where the prototype uses the hairline color, so a field is findable by its outline.
 - The board has four lanes (Queued, Running, Done, Problems) and no "Finished" lane; the prototype's manual board shows three because nothing had failed.
 - Sidebar rows carry a second quiet line (state words, worker counts) and the cost, where the prototype shows a dot, the title and one count.
 - The inspector docks from 1200px and overlays below it; the prototype is drawn at 1440px.
-- The prototype's Usage, Settings, profiles and "Who splits the work" tiles are proposals or phase 2a screens and are not built here.
+- The prototype's Usage, Settings and profiles screens are proposals and are not built here.
 - Dark tints for statuses are opaque tone steps instead of translucent overlays wherever a contrast pair has to be measured.
 
 ## Contrast

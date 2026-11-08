@@ -1,9 +1,9 @@
 import { useState } from "react";
 
-import { Button } from "../../ui/Button";
-import { FieldError } from "../../ui/Field";
-import { CloseIcon, PlusIcon } from "../../ui/icons";
-import { TextField } from "../../ui/TextField";
+import { FieldError, FieldGroup } from "../../ui/Field";
+import { CloseIcon } from "../../ui/icons";
+import { LinkButton } from "../../ui/LinkButton";
+import { cx } from "../../ui/cx";
 import styles from "./AllowlistEditor.module.css";
 
 interface AllowlistEditorProps {
@@ -16,8 +16,13 @@ interface AllowlistEditorProps {
   onRemove: (index: number) => void;
 }
 
-/** Rule 9a: command prefixes workers may run without asking, each added or removed as a unit. */
+/**
+ * Rule 9a: command prefixes workers may run without asking, drawn as chips with "+ Add" after
+ * them. "+ Add" opens a small field in the row (Enter adds, Escape closes); a chip shows its
+ * remove button on hover and focus.
+ */
 export function AllowlistEditor({ commands, check, errorFor, onAdd, onRemove }: AllowlistEditorProps) {
+  const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState<string | undefined>(undefined);
 
@@ -37,61 +42,83 @@ export function AllowlistEditor({ commands, check, errorFor, onAdd, onRemove }: 
     setProblem(undefined);
   }
 
+  function close(): void {
+    setAdding(false);
+    setDraft("");
+    setProblem(undefined);
+  }
+
+  const entryErrors = commands.flatMap((_, index) => errorFor(index) ?? []);
+
   return (
-    <div className={styles.editor}>
-      <TextField
-        label="Allowed command"
-        font="mono"
-        value={draft}
-        placeholder="npm test"
-        spellCheck={false}
-        autoComplete="off"
-        hint="Workers may run commands that start with an entry without asking. Read-only commands such as git status need none."
-        error={problem}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          setProblem(undefined);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") {
-            event.preventDefault();
-            add();
-          }
-        }}
-        trailing={
-          <Button variant="secondary" icon={<PlusIcon />} onClick={add}>
-            Add
-          </Button>
-        }
-      />
-      {commands.length === 0 ? (
-        <p className={styles.empty}>No commands allowed yet.</p>
-      ) : (
-        <ul className={styles.list} aria-label="Allowed commands">
-          {commands.map((command, index) => {
-            const error = errorFor(index);
-            return (
-              <li key={command} className={styles.entry}>
-                <div className={styles.row}>
-                  <code className={styles.command} title={command}>
-                    {command}
-                  </code>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Remove ${command}`}
-                    icon={<CloseIcon />}
-                    onClick={() => {
-                      onRemove(index);
-                    }}
-                  />
-                </div>
-                {error === undefined ? null : <FieldError>{error}</FieldError>}
-              </li>
-            );
-          })}
-        </ul>
+    <FieldGroup label="Commands workers may run">
+      <div className={styles.list}>
+        {commands.map((command, index) => (
+          <span
+            key={command}
+            className={cx(styles.chip, errorFor(index) !== undefined && styles.invalid)}
+            title={command}
+          >
+            <span className={styles.command}>{command}</span>
+            <button
+              type="button"
+              className={styles.remove}
+              aria-label={`Remove ${command}`}
+              onClick={() => {
+                onRemove(index);
+              }}
+            >
+              <CloseIcon />
+            </button>
+          </span>
+        ))}
+        {adding ? (
+          <input
+            className={styles.draft}
+            aria-label="New command"
+            aria-invalid={problem === undefined ? undefined : true}
+            value={draft}
+            placeholder="npm test"
+            spellCheck={false}
+            autoComplete="off"
+            autoFocus
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setProblem(undefined);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                add();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                close();
+              }
+            }}
+            onBlur={() => {
+              if (draft.trim() === "") {
+                close();
+              }
+            }}
+          />
+        ) : (
+          <LinkButton
+            onClick={() => {
+              setAdding(true);
+            }}
+          >
+            + Add
+          </LinkButton>
+        )}
+      </div>
+      {problem === undefined && entryErrors.length === 0 ? null : (
+        <div className={styles.errors}>
+          {problem === undefined ? null : <FieldError>{problem}</FieldError>}
+          {entryErrors.map((message) => (
+            <FieldError key={message}>{message}</FieldError>
+          ))}
+        </div>
       )}
-    </div>
+    </FieldGroup>
   );
 }

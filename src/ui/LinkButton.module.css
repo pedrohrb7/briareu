@@ -1,0 +1,15 @@
+.link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -3,8 +3,9 @@ import { useLayoutEffect, useRef, useState, type Dispatch, type KeyboardEvent } 
 import { formatNumber } from "../../lib/format";
 import { taskField, type DraftTask, type FormAction } from "../../lib/newOrchestrationForm";
 import { Button } from "../../ui/Button";
-import { FieldError } from "../../ui/Field";
-import { ArrowDownIcon, ArrowUpIcon, CloseIcon, PlusIcon } from "../../ui/icons";
+import { FieldError, FieldGroup } from "../../ui/Field";
+import { MoveDownIcon, MoveUpIcon, TrashIcon } from "../../ui/icons";
+import { LinkButton } from "../../ui/LinkButton";
 import { TextArea } from "../../ui/TextArea";
 import { TextField } from "../../ui/TextField";
 import styles from "./SubtaskEditor.module.css";
@@ -71,125 +72,103 @@ export function SubtaskEditor({ tasks, dispatch, errorFor }: SubtaskEditorProps)
   const listError = errorFor("tasks");
 
   return (
-    <div className={styles.editor} ref={root}>
-      <ol className={styles.list}>
-        {tasks.map((task, index) => {
-          const position = String(index + 1);
-          return (
-            <li
-              key={task.key}
-              className={styles.task}
-              data-task-key={task.key}
-              onKeyDown={(event) => {
-                onKeyDown(event, task, index);
-              }}
-            >
-              <span className={styles.index} aria-hidden="true">
-                {position}
-              </span>
-              <h3 className="visually-hidden">Subtask {position}</h3>
-              <TextField
-                label={`Title of subtask ${position}`}
-                labelHidden
-                data-control="title"
-                value={task.title}
-                placeholder="Add pagination to the users endpoint"
-                error={errorFor(taskField(index, "title"))}
-                onChange={(event) => {
-                  dispatch({
-                    type: "task_edited",
-                    key: task.key,
-                    field: "title",
-                    value: event.target.value,
-                  });
+    <FieldGroup label="Subtasks">
+      <div className={styles.editor} ref={root}>
+        <ol className={styles.list}>
+          {tasks.map((task, index) => {
+            const position = String(index + 1);
+            return (
+              <li
+                key={task.key}
+                className={styles.task}
+                data-task-key={task.key}
+                onKeyDown={(event) => {
+                  onKeyDown(event, task, index);
                 }}
-                onBlur={() => {
-                  dispatch({
-                    type: "task_left",
-                    key: task.key,
-                    field: "title",
-                  });
-                }}
-              />
-              <TextArea
-                label={`Brief of subtask ${position}`}
-                labelHidden
-                data-control="brief"
-                value={task.brief}
-                rows={2}
-                placeholder="What the worker should do, with the files and constraints it needs. This is its whole prompt."
-                error={errorFor(taskField(index, "brief"))}
-                onChange={(event) => {
-                  dispatch({
-                    type: "task_edited",
-                    key: task.key,
-                    field: "brief",
-                    value: event.target.value,
-                  });
-                }}
-                onBlur={() => {
-                  dispatch({
-                    type: "task_left",
-                    key: task.key,
-                    field: "brief",
-                  });
-                }}
-              />
-              <div className={styles.header}>
+              >
+                <span className={styles.index} aria-hidden="true">
+                  {position}
+                </span>
+                <TextField
+                  label={`Title of subtask ${position}`}
+                  labelHidden
+                  data-control="title"
+                  value={task.title}
+                  placeholder="Add pagination to the users endpoint"
+                  error={errorFor(taskField(index, "title"))}
+                  className={styles.title}
+                  onChange={(event) => {
+                    dispatch({ type: "task_edited", key: task.key, field: "title", value: event.target.value });
+                  }}
+                  onBlur={() => {
+                    dispatch({ type: "task_left", key: task.key, field: "title" });
+                  }}
+                />
+                <TextArea
+                  label={`Brief of subtask ${position}`}
+                  labelHidden
+                  data-control="brief"
+                  value={task.brief}
+                  rows={2}
+                  placeholder="What the worker should do, with the files and constraints it needs. This is its whole prompt."
+                  error={errorFor(taskField(index, "brief"))}
+                  onChange={(event) => {
+                    dispatch({ type: "task_edited", key: task.key, field: "brief", value: event.target.value });
+                  }}
+                  onBlur={() => {
+                    dispatch({ type: "task_left", key: task.key, field: "brief" });
+                  }}
+                />
                 <div className={styles.actions}>
                   <Button
                     variant="ghost"
-                    size="sm"
+                    className={styles.move}
                     data-control="up"
                     aria-label={`Move subtask ${position} up`}
                     disabled={index === 0}
-                    icon={<ArrowUpIcon />}
+                    icon={<MoveUpIcon />}
                     onClick={() => {
                       move(task, index, -1, "up");
                     }}
                   />
                   <Button
                     variant="ghost"
-                    size="sm"
+                    className={styles.move}
                     data-control="down"
                     aria-label={`Move subtask ${position} down`}
                     disabled={index === tasks.length - 1}
-                    icon={<ArrowDownIcon />}
+                    icon={<MoveDownIcon />}
                     onClick={() => {
                       move(task, index, 1, "down");
                     }}
                   />
                   <Button
                     variant="ghost"
-                    size="sm"
+                    className={styles.move}
                     aria-label={`Remove subtask ${position}`}
-                    icon={<CloseIcon />}
+                    icon={<TrashIcon />}
                     onClick={() => {
                       dispatch({ type: "task_removed", key: task.key });
                     }}
                   />
                 </div>
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-      {listError === undefined ? null : <FieldError>{listError}</FieldError>}
-      <div className={styles.footer}>
-        <Button
-          variant="ghost"
-          icon={<PlusIcon />}
+              </li>
+            );
+          })}
+        </ol>
+        {listError === undefined ? null : <FieldError>{listError}</FieldError>}
+        <LinkButton
+          className={styles.add}
           onClick={() => {
             dispatch({ type: "task_added" });
           }}
         >
-          Add subtask
-        </Button>
-        <p className={styles.tip}>Tip: Alt+Up or Alt+Down moves the subtask you are editing.</p>
+          + Add subtask
+        </LinkButton>
+        <p className={styles.srOnly} role="status">
+          {announcement}
+        </p>
       </div>
-      <p className={styles.srOnly} role="status">
-        {announcement}
-      </p>
-    </div>
+    </FieldGroup>
   );
 }

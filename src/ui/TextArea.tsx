@@ -6,7 +6,8 @@ import styles from "./controls.module.css";
 
 interface TextAreaProps
   extends FieldProps, Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id" | "aria-invalid" | "aria-describedby"> {
-  font?: "sans" | "mono";
+  /** `large` for prose the user reads back, such as the goal. */
+  font?: "sans" | "mono" | "large";
 }
 
 export function TextArea({
@@ -26,7 +27,7 @@ export function TextArea({
           {...input}
           {...control}
           rows={rows}
-          className={cx(styles.control, styles.textarea, font === "mono" && styles.mono, className)}
+          className={cx(styles.control, styles.textarea, font === "mono" && styles.mono, font === "large" && styles.large, className)}
         />
       )}
     </Field>

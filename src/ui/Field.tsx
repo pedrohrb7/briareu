@@ -9,6 +9,8 @@ export interface FieldProps {
   labelHidden?: boolean;
   /** Helper text under the field. */
   hint?: ReactNode;
+  /** A line under the field that brings its own look (a result of checking the value), outside the hint's paragraph. */
+  note?: ReactNode;
   /** The validation message; the field is invalid while it is set. */
   error?: string | undefined;
 }
@@ -25,7 +27,7 @@ export interface ControlProps {
 }
 
 /** Label above a control, with helper text and an error message below, linked for assistive tech. */
-export function Field({ label, labelHidden = false, hint, error, children }: FieldFrameProps) {
+export function Field({ label, labelHidden = false, hint, note, error, children }: FieldFrameProps) {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
@@ -47,6 +49,7 @@ export function Field({ label, labelHidden = false, hint, error, children }: Fie
           {hint}
         </p>
       )}
+      {note}
       {error === undefined ? null : <FieldError id={errorId}>{error}</FieldError>}
     </div>
   );
@@ -59,5 +62,18 @@ export function FieldError({ id, children }: { id?: string; children: ReactNode 
       <AlertIcon />
       <span>{children}</span>
     </p>
+  );
+}
+
+/** A labelled group of controls that has no single input for the label to point at. */
+export function FieldGroup({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <div className={styles.field} role="group" aria-labelledby={id}>
+      <span id={id} className={styles.label}>
+        {label}
+      </span>
+      {children}
+    </div>
   );
 }

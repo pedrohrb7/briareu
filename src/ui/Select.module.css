@@ -1,0 +1,13 @@
+/* The chevron is two gradients, placed as the prototype places them. */
+.select {
+  padding-inline-end: 30px;
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--color-text-tertiary) 50%),
+    linear-gradient(135deg, var(--color-text-tertiary) 50%, transparent 50%);
+  background-position:
+    calc(100% - 17px) 14px,
+    calc(100% - 12px) 14px;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}

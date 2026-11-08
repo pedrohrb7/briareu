@@ -4,8 +4,14 @@
 
 import type { ApiError } from "../bindings/ApiError";
 import type { FieldError } from "../bindings/FieldError";
+import type { LeaderChoice } from "../bindings/LeaderChoice";
+import type { LeaderOption } from "../bindings/LeaderOption";
 import type { Limits } from "../bindings/Limits";
+import type { NewLeaderOrchestration } from "../bindings/NewLeaderOrchestration";
 import type { NewOrchestration } from "../bindings/NewOrchestration";
+
+/** Who splits the work: a leader agent (the default) or the user, who writes the subtasks. */
+export type Mode = "leader" | "manual";
 
 export interface DraftTask {
   /** Identity of the row while the user edits and reorders; never sent. */
@@ -18,8 +24,17 @@ export interface DraftTask {
 }
 
 export interface FormState {
+  mode: Mode;
+  /** The leader form's goal. */
   goal: string;
   goalTouched: boolean;
+  /** The manual form's name (it becomes the orchestration's goal). */
+  name: string;
+  nameTouched: boolean;
+  /** The leader CLI the user picked; null until they pick one (the form then shows the default). */
+  leaderProvider: string | null;
+  /** The leader's model as typed; null until the user types (the form then shows the prefill). */
+  leaderModel: string | null;
   repoPath: string;
   repoTouched: boolean;
   tasks: readonly DraftTask[];
@@ -36,8 +51,13 @@ export interface FormState {
 }
 
 export type FormAction =
+  | { type: "mode"; value: Mode }
   | { type: "goal"; value: string }
   | { type: "goal_left" }
+  | { type: "name"; value: string }
+  | { type: "name_left" }
+  | { type: "leader_provider"; value: string }
+  | { type: "leader_model"; value: string }
   | { type: "repo"; value: string }
   | { type: "repo_left" }
   | { type: "task_added" }
@@ -58,8 +78,13 @@ function newTask(key: number): DraftTask {
 
 export function initialForm(limits: Limits): FormState {
   return {
+    mode: "leader",
     goal: "",
     goalTouched: false,
+    name: "",
+    nameTouched: false,
+    leaderProvider: null,
+    leaderModel: null,
     repoPath: "",
     repoTouched: false,
     tasks: [newTask(1)],
@@ -83,10 +108,24 @@ function without(errors: ReadonlyMap<string, string>, ...prefixes: string[]): Re
 
 export function formReducer(state: FormState, action: FormAction): FormState {
   switch (action.type) {
+    case "mode":
+      return { ...state, mode: action.value, serverErrors: new Map() };
     case "goal":
       return { ...state, goal: action.value, serverErrors: without(state.serverErrors, "goal") };
     case "goal_left":
       return { ...state, goalTouched: true };
+    case "name":
+      return { ...state, name: action.value, serverErrors: without(state.serverErrors, "goal") };
+    case "name_left":
+      return { ...state, nameTouched: true };
+    case "leader_provider":
+      return {
+        ...state,
+        leaderProvider: action.value,
+        serverErrors: without(state.serverErrors, "leader"),
+      };
+    case "leader_model":
+      return { ...state, leaderModel: action.value, serverErrors: without(state.serverErrors, "leader.model") };
     case "repo":
       return {
         ...state,
@@ -166,12 +205,12 @@ export function formReducer(state: FormState, action: FormAction): FormState {
   }
 }
 
-/** The request for the core. Text is trimmed where the core compares trimmed (rule 5). */
+/** The manual request for the core. Text is trimmed where the core compares trimmed (rule 5). */
 export function toNewOrchestration(state: FormState, confirmDirty: boolean): NewOrchestration {
   const concurrency = state.concurrency.trim();
   const model = state.model.trim();
   return {
-    goal: state.goal.trim(),
+    goal: state.name.trim(),
     repo_path: state.repoPath.trim(),
     tasks: state.tasks.map((task) => ({ title: task.title.trim(), brief: task.brief })),
     concurrency: concurrency === "" ? null : Number(concurrency),
@@ -185,3 +224,40 @@ export function toNewOrchestration(state: FormState, confirmDirty: boolean): New
 /** The field path of subtask `index`'s `field`, as validation and the core name it. */
 export const taskField = (index: number, field: "title" | "brief"): string =>
   `tasks[${String(index)}].${field}`;
+
+/**
+ * The leader the form shows before the user picks one (rule 3): the previous orchestration's if
+ * it can still lead, else the first CLI that can, else the first listed.
+ */
+export function defaultLeader(leaders: readonly LeaderOption[], last: LeaderChoice | null): string {
+  const canLead = (option: LeaderOption): boolean => option.installed && option.supports_tools;
+  const previous = leaders.find((option) => option.provider === last?.provider && canLead(option));
+  return previous?.provider ?? leaders.find(canLead)?.provider ?? leaders[0]?.provider ?? "";
+}
+
+/** The leader's model the form shows: what the user typed, else the previous run's for the same CLI. */
+export function leaderModelShown(state: FormState, provider: string, last: LeaderChoice | null): string {
+  if (state.leaderModel !== null) {
+    return state.leaderModel;
+  }
+  return last?.provider === provider ? (last.model ?? "") : "";
+}
+
+/** The leader request for the core: no subtasks, the leader's model apart from the workers'. */
+export function toNewLeaderOrchestration(
+  state: FormState,
+  leader: LeaderChoice,
+  confirmDirty: boolean,
+): NewLeaderOrchestration {
+  const concurrency = state.concurrency.trim();
+  const model = leader.model?.trim() ?? "";
+  return {
+    goal: state.goal.trim(),
+    repo_path: state.repoPath.trim(),
+    leader: { provider: leader.provider, model: model === "" ? null : model },
+    concurrency: concurrency === "" ? null : Number(concurrency),
+    allowed_commands: state.allowedCommands.map((command) => command.trim()),
+    bypass_permissions: state.bypassPermissions,
+    confirm_dirty: confirmDirty,
+  };
+}

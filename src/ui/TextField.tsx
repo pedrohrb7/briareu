@@ -7,8 +7,8 @@ import rowStyles from "./TextField.module.css";
 
 interface TextFieldProps
   extends FieldProps, Omit<InputHTMLAttributes<HTMLInputElement>, "id" | "aria-invalid" | "aria-describedby"> {
-  /** `mono` for paths, branches and commands. */
-  font?: "sans" | "mono";
+  /** `mono` for paths, branches and commands; `numeric` for a number drawn as text. */
+  font?: "sans" | "mono" | "numeric";
   /** A control beside the input, such as a Browse button. */
   trailing?: ReactNode;
 }
@@ -17,6 +17,7 @@ export function TextField({
   label,
   labelHidden,
   hint,
+  note,
   error,
   font = "sans",
   trailing,
@@ -24,13 +25,13 @@ export function TextField({
   ...input
 }: TextFieldProps) {
   return (
-    <Field label={label} {...(labelHidden === undefined ? {} : { labelHidden })} hint={hint} error={error}>
+    <Field label={label} {...(labelHidden === undefined ? {} : { labelHidden })} hint={hint} note={note} error={error}>
       {(control) => {
         const field = (
           <input
             {...input}
             {...control}
-            className={cx(styles.control, styles.input, font === "mono" && styles.mono, className)}
+            className={cx(styles.control, styles.input, font === "mono" && styles.mono, font === "numeric" && styles.numeric, className)}
           />
         );
         return trailing === undefined ? (

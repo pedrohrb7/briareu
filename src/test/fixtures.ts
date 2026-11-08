@@ -1,5 +1,6 @@
 // Builders for the generated API types, shared by the tests of the store and of the screens.
 
+import type { AppInfo } from "../bindings/AppInfo";
 import type { CheckView } from "../bindings/CheckView";
 import type { LeaderMessageView } from "../bindings/LeaderMessageView";
 import type { LogBatch } from "../bindings/LogBatch";
@@ -12,6 +13,7 @@ import type { RawLineView } from "../bindings/RawLineView";
 import type { ReviewSummaryView } from "../bindings/ReviewSummaryView";
 import type { SubtaskView } from "../bindings/SubtaskView";
 import type { Totals } from "../bindings/Totals";
+import { DEFAULT_LIMITS } from "../lib/validation";
 import type { WorkerView } from "../bindings/WorkerView";
 
 export const zeroUsage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
@@ -318,4 +320,22 @@ export function leaderWorker(id: string, orchestrationId: string, overrides: Par
     state: "idle",
     ...overrides,
   });
+}
+
+// --- App info ----------------------------------------------------------------------------------
+
+/** What `app_info` answers: Claude Code installed, Codex listed but not installed, no previous leader. */
+export function appInfo(overrides: Partial<AppInfo> = {}): AppInfo {
+  return {
+    version: "0.0.0",
+    host: { os: "linux", hostname: "test", data_dir: "/data", worktrees_dir: "/data/worktrees" },
+    limits: DEFAULT_LIMITS,
+    tools: { git_version: "git version 2.50.0", claude_found: true },
+    leaders: [
+      { provider: "claude_code", label: "Claude Code", installed: true, supports_tools: true },
+      { provider: "codex", label: "Codex", installed: false, supports_tools: false },
+    ],
+    last_leader: null,
+    ...overrides,
+  };
 }

@@ -10,10 +10,10 @@
   gap: var(--space-2);
 }
 
-/* Number, title, brief and the row's actions; the labels are for assistive technology only. */
+/* Number, title, brief and the row's buttons; the labels of the fields are for assistive technology. */
 .task {
   display: grid;
-  grid-template-columns: var(--space-5) minmax(0, 1fr) minmax(0, 2fr) auto;
+  grid-template-columns: var(--size-col-index) var(--size-col-title) minmax(0, 1fr) var(--size-col-actions);
   align-items: start;
   gap: var(--space-2h);
 }
@@ -26,13 +26,8 @@
   line-height: var(--leading-mono-md);
 }
 
-.task input {
+.title {
   font-weight: var(--weight-medium);
-}
-
-.header {
-  display: flex;
-  justify-content: flex-end;
 }
 
 .actions {
@@ -40,17 +35,22 @@
   align-items: flex-start;
 }
 
-.footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
+.move {
+  color: var(--color-text-secondary);
 }
 
-.tip {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  line-height: var(--leading-sm);
+.move:hover:not(:disabled) {
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+
+.move:disabled {
+  opacity: 0.35;
+}
+
+.add {
+  align-self: flex-start;
+  padding-top: var(--space-0);
 }
 
 .srOnly {

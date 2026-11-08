@@ -116,3 +116,29 @@ export function HomeIcon(props: SVGProps<SVGSVGElement>) {
     </Svg>
   );
 }
+
+/** Move up, as the prototype draws it. */
+export function MoveUpIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <path d="M4 9.5L8 5.5l4 4" />
+    </Svg>
+  );
+}
+
+/** Move down, as the prototype draws it. */
+export function MoveDownIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <path d="M4 6.5l4 4 4-4" />
+    </Svg>
+  );
+}
+
+export function TrashIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg strokeWidth="1.4" {...props}>
+      <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5" />
+    </Svg>
+  );
+}

@@ -98,6 +98,7 @@
   --space-4: 16px;
   --space-4h: 18px;
   --space-5: 20px;
+  --space-5h: 22px;
   --space-6: 24px;
   --space-7: 28px;
   --space-8: 32px;
@@ -167,6 +168,15 @@
   --measure-dialog-wide: 880px;
   --measure-toast: 360px;
   --measure-form: 760px;
+  --measure-form-compact: 640px;
+
+  /* Fixed columns of the new-orchestration forms */
+  --size-col-leader: 200px;
+  --size-col-parallel: 110px;
+  --size-col-parallel-wide: 120px;
+  --size-col-index: 20px;
+  --size-col-title: 220px;
+  --size-col-actions: 90px;
 }
 
 @media (prefers-color-scheme: dark) {

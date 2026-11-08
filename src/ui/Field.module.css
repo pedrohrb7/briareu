@@ -15,7 +15,7 @@
 .hint {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+  line-height: var(--leading-sm);
 }
 
 .error {

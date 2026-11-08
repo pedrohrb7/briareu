@@ -1,139 +1,113 @@
+/* The page as the prototype draws it: a scrolling column, centred, and a footer under it. */
 .page {
-  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.scroll {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  min-height: 0;
+  padding: var(--space-8) var(--space-6) 0;
+  overflow-y: auto;
+}
+
+.scroll.leaderScroll {
+  padding-top: var(--space-10);
 }
 
 .form {
   display: flex;
   flex-direction: column;
-  max-width: var(--measure-form);
-  min-height: 100%;
-  margin: 0 auto;
-  padding: var(--space-8) var(--space-6) 0;
+  gap: var(--space-4h);
+  width: min(100%, var(--measure-form));
+  min-width: 0;
+  /* Space under the last field when the form scrolls. */
+  padding-bottom: var(--space-4);
+}
+
+.leaderForm {
+  gap: var(--space-5h);
+  width: min(100%, var(--measure-form-compact));
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
 .title {
-  margin-bottom: var(--space-4h);
   font-size: var(--text-xl);
   line-height: var(--leading-xl);
   font-weight: var(--weight-semibold);
   letter-spacing: -0.01em;
 }
 
-.fieldset {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4h);
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.sectionTitle {
-  color: var(--color-text-secondary);
-  font-size: var(--text-xs);
-  line-height: var(--leading-sm);
-  font-weight: var(--weight-medium);
-}
-
-.help {
+.subtitle {
   color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  line-height: var(--leading-sm);
 }
 
-.settings {
+.fieldset {
+  display: contents;
+}
+
+.pair {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
 
-.bypass {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2h);
+.leaderRow {
+  display: grid;
+  grid-template-columns: var(--size-col-leader) minmax(0, 1fr) var(--size-col-parallel);
+  gap: var(--space-3);
 }
 
-.check {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2h);
+.modelRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--size-col-parallel-wide);
+  gap: var(--space-3);
 }
 
-/* A checkbox drawn as a switch: it is still a checkbox for assistive technology. */
-.switch {
-  position: relative;
-  flex: none;
-  width: var(--size-switch-width);
-  height: var(--size-switch-height);
-  margin: 0;
-  border: var(--border-width) solid var(--color-border-strong);
-  border-radius: var(--radius-full);
-  background: var(--color-surface-strong);
-  appearance: none;
-  cursor: pointer;
-  transition: background-color var(--duration-fast) var(--ease-standard);
+.permissions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+  align-items: start;
 }
 
-.switch::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: calc((var(--size-switch-height) - var(--size-switch-knob)) / 2 - var(--border-width));
-  width: var(--size-switch-knob);
-  height: var(--size-switch-knob);
-  border-radius: var(--radius-full);
-  background: var(--color-text-secondary);
-  transform: translateY(-50%);
-  transition: left var(--duration-fast) var(--ease-standard);
-}
-
-.switch:checked {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-}
-
-.switch:checked::after {
-  left: calc(
-    var(--size-switch-width) - var(--size-switch-knob) - (var(--size-switch-height) - var(--size-switch-knob)) / 2 -
-      var(--border-width)
-  );
-  background: var(--color-text-on-accent);
+.permissionsSwitch {
+  padding-top: var(--space-5h);
 }
 
 .footer {
-  position: sticky;
-  bottom: 0;
-  z-index: var(--z-sticky);
+  display: flex;
+  flex: none;
+  justify-content: center;
+  padding: var(--space-4) var(--space-6) var(--space-5);
+}
+
+.footerIn {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-3);
-  margin-top: var(--space-6);
-  padding: var(--space-4) 0 var(--space-5);
-  background: var(--color-background);
+  width: min(100%, var(--measure-form-compact));
 }
 
-.needs {
-  flex: 1;
+.footerManual {
+  width: min(100%, var(--measure-form));
+}
+
+.footnote {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   line-height: var(--leading-sm);
 }
 
-.srOnly {
-  position: absolute;
-  width: var(--border-width);
-  height: var(--border-width);
-  margin: calc(var(--border-width) * -1);
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+.start {
+  padding: 0 var(--space-4h);
 }

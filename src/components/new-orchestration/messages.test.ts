@@ -5,6 +5,9 @@ import { describeError, describeRefusal } from "./messages";
 describe("wording", () => {
   it("puts the field in front of the core's message and numbers subtasks from 1", () => {
     expect(describeError("goal", "must not be empty")).toBe("Goal must not be empty");
+    expect(describeError("goal", "must not be empty", "manual")).toBe("Name must not be empty");
+    expect(describeError("concurrency", "must be between 1 and 8")).toBe("Parallel must be between 1 and 8");
+    expect(describeError("leader.model", "contains a control character")).toBe("Model contains a control character");
     expect(describeError("tasks[1].title", "is the same as the title of tasks[0]; titles must be unique")).toBe(
       "Title is the same as the title of subtask 1; titles must be unique",
     );
