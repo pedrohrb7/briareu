@@ -12,3 +12,4 @@ Planned refactors that aren't urgent bugs but are worth doing deliberately, one 
 
 | Entry | Status |
 | --- | --- |
+| [Update the lint tooling past the minimatch advisory](2026-11-07-minimatch-advisory-in-lint-tooling.md) | Proposed |

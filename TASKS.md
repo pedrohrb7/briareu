@@ -6,8 +6,7 @@
 
 ## Up next
 
-- [ ] Implement phase 1 in the 17 steps of `docs/specs/2026-11-07-phase-1-workers-design.md` (Implementation order). Next: the design system (`DESIGN_SYSTEM.md` and `src/styles/tokens.css`), then step 12, the frontend bridge and store.
-- [ ] Before step 13: fill `DESIGN_SYSTEM.md` with the `design-system` skill and align `src/styles/tokens.css` (provisional today). Decide whether to bundle a UI font: `system-ui` resolves to Cantarell in WebKitGTK and to DejaVu Sans in Chromium on the same machine, and to other fonts on macOS and Windows. A bundled font ships as local files in the app, never from a font CDN (offline principle).
+- [ ] Implement phase 1 in the 17 steps of `docs/specs/2026-11-07-phase-1-workers-design.md` (Implementation order). Next: step 12, the frontend bridge and store.
 - [ ] Push the repository to GitHub so CI runs.
 
 ## Backlog
@@ -24,6 +23,7 @@
 - [x] Idea validation: technical feasibility and market review (2026-11-07) - `docs/concepts/agent-cli-contracts.md`, `docs/concepts/market-landscape.md`.
 - [x] Project scaffold (2026-11-07): Cargo workspace, Claude Code adapter tested on recorded streams, `orquestra replay` CLI, React shell, Tauri shell, CI.
 - [x] Phase 1 blockers resolved (2026-11-07): command allowlist per orchestration, `ts-rs` + `src/lib/bridge.ts`, `rusqlite` bundled with a single writer (`OPEN_QUESTIONS.md`, Resolved).
+- [x] Design system (2026-11-07): `DESIGN_SYSTEM.md` filled and mirrored in `src/styles/tokens.css` (semantic colors, seven worker states with glyph plus label, type, spacing, layout, motion, component conventions), WCAG AA contrast measured in both themes by `npm run check:tokens`, Inter and JetBrains Mono bundled locally (about 89 kB); checked in the real WebView.
 - [x] Phase 1, step 11 (2026-11-07): Tauri transport (`api_call`, `api_subscribe` over a Channel, `api_unsubscribe`, `pick_directory` from Rust), per-command capabilities, data dir shared with the CLI, logs with daily rotation, quit confirmation when workers run, a clear dialog when the data dir is in use; checked in the real app under Xvfb.
 - [x] Phase 1, step 10 (2026-11-07): real Claude Code run of the spec's headless scenario passed; price table filled from the official page and checked against real costs; not-logged-in output recorded and the log-in hint fixed with error categories; CLI terminal output escapes control characters; a step 8 test race fixed.
 - [x] Phase 1, step 9 (2026-11-07): headless CLI `orquestra run`, `list`, `show`, `log` over the public API (human and `--json` output, Ctrl-C to interrupted with exit 130, distinct exit codes, short ids for `show`, data dir resolution); restart after a SIGKILL of `run` recovers and removes the orphan agent; review fix: totals flag tokens and cost estimates separately. 386 tests stable, no leaked processes.
