@@ -88,16 +88,6 @@
   - A flag that opts out of bare mode, if one ships.
 - **Leaning:** track Claude Code release notes; decide when the change is announced.
 
-### How does the leader's MCP server reach the running app?
-
-- **Status:** open, decide in the phase 2a spec
-- **Owner:** Pedro
-- **Context:** the leader is a separate process that must call into the orchestrator inside the app.
-- **Options:**
-  - Streamable HTTP MCP endpoint inside the app, bound to 127.0.0.1 with a per-run token, passed to the leader with `--mcp-config`.
-  - stdio sidecar binary that forwards to the app over a local socket.
-- **Leaning:** HTTP inside the app: one process, no sidecar to ship.
-
 ### Show a real terminal (PTY) per worker, or only the event stream?
 
 - **Status:** open
@@ -133,6 +123,13 @@
   - Apache-2.0 (explicit patent grant).
 
 ## Resolved
+
+### How does the leader's MCP server reach the running app?
+
+- **Decision:** a Streamable HTTP MCP endpoint inside the core (not in `src-tauri`), built with `rmcp` and `axum`, bound to 127.0.0.1 on a port the OS chooses, with one bearer token per agent run, passed to each agent through a generated `--mcp-config` file.
+- **Date:** 2026-11-08
+- **Rationale:** one process and nothing extra to ship; living in the core lets the headless CLI and the phase 2.5 service host leaders unchanged; Claude Code's HTTP MCP config with a header was verified with the isolation flags. Rejected: a stdio sidecar binary forwarding over a local socket (one more binary, and the token problem moves to the socket).
+- **Promoted to:** `docs/specs/2026-11-08-phase-2a-leader-design.md` (section 4).
 
 ### Phase 2a product decisions
 

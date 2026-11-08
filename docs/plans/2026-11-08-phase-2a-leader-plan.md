@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-08
 - **Status:** Approved (2026-11-08)
-- **Related spec:** [`docs/specs/2026-11-08-phase-2a-leader-design.md`](../specs/2026-11-08-phase-2a-leader-design.md) (Draft)
+- **Related spec:** [`docs/specs/2026-11-08-phase-2a-leader-design.md`](../specs/2026-11-08-phase-2a-leader-design.md) (approved 2026-11-08)
 
 ## Goal
 
@@ -20,6 +20,15 @@ Phase 2 of `PRD.md` was split on 2026-11-08 into **2a** (this plan: the whole le
 6. The user can send the leader a message at any time, for information they forgot to give (decided at approval).
 
 It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers, worktrees, the event log, the board and the worker panel stay as they are. The leader is a client of the orchestrator like the UI (`PRD.md`, Positioning): it acts only through Orquestra's tools, so every decision is recorded and visible.
+
+**Addendum 2026-11-08 (spec approval):** decisions that refine the rules below, from the spec's open questions, accepted by the user:
+
+- Rule 25: a replan that changes a running subtask cancels its worker on approval and runs the subtask again with the new definition.
+- Rule 28a: a message reaches the leader at once, even in the middle of a turn (after its current step), not only after the turn.
+- Rule 38: when the app closes while the leader is idle and nothing else runs (for example a plan waits for approval), the leader is `dormant`, not `interrupted`: no Resume is shown, and it starts again by itself when the user's next decision has to reach it.
+- Rule 17 and acceptances: Orquestra's own commits skip the repository's hooks; the merge into the user's branch (rule 39) runs them. Orquestra's commits use the repository's configured identity, or `Orquestra <orquestra@localhost>` when none is set.
+- Rule 31: each check command has a 30 minute limit, and results cannot be accepted while a check runs.
+- The user keeps the phase 1 Cancel on workers in leader mode; the leader is told.
 
 ## Scope
 

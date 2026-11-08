@@ -2,11 +2,10 @@
 
 ## In progress
 
-- [ ] Nothing in progress.
+- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Next: step 1, contract checks and fixtures.
 
 ## Up next
 
-- [ ] Approve the phase 2a spec (written 2026-11-08, Draft, pending approval: `docs/specs/2026-11-08-phase-2a-leader-design.md`; plan `docs/plans/2026-11-08-phase-2a-leader-plan.md`).
 - [ ] Run a real orchestration in the desktop app (phase 1 validation so far: the app starts and runs over SSH).
 - [ ] Push the repository to GitHub so CI runs.
 

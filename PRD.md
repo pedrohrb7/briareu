@@ -150,7 +150,7 @@ Changes from the original draft: O16 is new (the log is the foundation of every 
 | Phase | Contents | Plan | Spec | Status |
 | --- | --- | --- | --- | --- |
 | 1 - Workers | O1-O5, O16, O17 | `docs/plans/2026-11-07-phase-1-workers-plan.md` | `docs/specs/2026-11-07-phase-1-workers-design.md` | Implemented 2026-11-08 |
-| 2a - Leader | O6, O7, O26, O27, O28 (Claude Code only) | `docs/plans/2026-11-08-phase-2a-leader-plan.md` | not written yet | Plan approved |
+| 2a - Leader | O6, O7, O26, O27, O28 (Claude Code only) | `docs/plans/2026-11-08-phase-2a-leader-plan.md` | `docs/specs/2026-11-08-phase-2a-leader-design.md` | In progress (spec approved 2026-11-08) |
 | 2b - More agents | O23, O29, Codex adapter | not written yet | not written yet | Not started |
 | 2.5 - Service and clients | O18, O20, O21, O22 (TUI before web) | not written yet | not written yet | Not started |
 | 3 - Control | O8-O14, O24 | not written yet | not written yet | Not started |

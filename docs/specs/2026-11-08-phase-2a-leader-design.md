@@ -1,7 +1,7 @@
 # Phase 2a - Leader with Claude Code: technical design
 
 - **Date:** 2026-11-08
-- **Status:** Draft
+- **Status:** Approved (2026-11-08)
 - **Related plan:** [`docs/plans/2026-11-08-phase-2a-leader-plan.md`](../plans/2026-11-08-phase-2a-leader-plan.md)
 
 ## Summary
@@ -795,7 +795,7 @@ Each task is one PR with `cargo fmt`, clippy and tests green.
 19. **Plan review and replan diff.** Stack: frontend-react. Files: `src/components/plan/`. Depends on: 18. Done when: component tests pass; plan approve, edit and reject work against the fake agent.
 20. **Questions, final summary, merge, restart and resume, sidebar marker.** Stack: frontend-react. Files: `src/components/leader/{QuestionCard,SummaryReview,MergeAction,CleanupResult}.tsx`, `src/components/orchestrations/OrchestrationRow.tsx`. Depends on: 18. Done when: component tests pass; the flows work against the fake agent.
 21. **Graph.** Stack: frontend-react. Files: `src/components/graph/`. Depends on: 18. Done when: component tests pass; a ten-subtask graph updates live without moving nodes, in both themes.
-22. **Example, docs and end-to-end check.** Stack: frontend-react. Files: `examples/leader-feature/` (README, `lead.json`, seed script), `docs/concepts/architecture.md` (leader section and tools as built, MCP transport), `OPEN_QUESTIONS.md` (MCP transport to Resolved), `PRD.md` phase table, `README.md`, `TASKS.md`, bugs found in `docs/backlog/`. Depends on: 14, 15, 17, 19, 20, 21. Done when: the full Verification passes, including the manual desktop scenario.
+22. **Example, docs and end-to-end check.** Stack: frontend-react. Files: `examples/leader-feature/` (README, `lead.json`, seed script), `docs/concepts/architecture.md` (leader section and tools as built, MCP transport), `PRD.md` phase table, `README.md`, `TASKS.md`, bugs found in `docs/backlog/`. Depends on: 14, 15, 17, 19, 20, 21. Done when: the full Verification passes, including the manual desktop scenario.
 
 ## Verification
 
@@ -839,6 +839,8 @@ Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
 
 ## Open questions
 
+**Decided at approval (2026-11-08):** the user accepted every recommendation below (1 to 6 and 8), the new dependencies (`rmcp`, `axum`, `getrandom` and `shlex` in the core, `ureq` in the fake agent) and the `examples/` folder. Question 7 stays technical and is settled in step 1. The MCP transport (9) moved to `OPEN_QUESTIONS.md`, Resolved, at approval. The plan records the product changes in its addendum.
+
 1. **A replan that changes a running subtask** (product, rule 25 covers removal only): recommendation: on approval, cancel its worker and run it again with the new definition. Alternatives: let it finish and run again after; forbid changing a running subtask.
 2. **Rule 38 versus the edge case "the app closes while a plan or a replan waits for approval"** (product): the design marks an idle leader with nothing else active as `dormant` instead of `interrupted`, shows no Resume, and starts the leader again by itself when the user's next decision must reach it. Recommendation: accept; it is the only reading that makes "after a restart it still waits" and "nothing becomes interrupted except a leader turn in progress" both true.
 3. **Git hooks for Orquestra's commits** (product): recommendation: `--no-verify` for leftover commits and accept merges (mechanical commits; checks are the verification), normal hooks for the merge into the user's branch.
@@ -847,4 +849,4 @@ Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
 6. **User cancel in leader mode** (product): the phase 1 Cancel in the worker panel stays, and the leader is told so it can propose a replan. Recommendation: keep.
 7. **Absolute cap on a blocking MCP call** (technical, verified in step 1): if Claude Code aborts a call after some total duration despite progress, `ask_leader` returns before the cap and asks the worker to call again with the question ref.
 8. **Rule 28a timing** (product): the plan says the leader receives a message "at once if it is idle, or right after its current turn"; the verified stream-json behavior folds a message into the running turn after its current step, which is sooner. Recommendation: deliver at once in every case. The alternative (hold messages until the turn's `result`) is also buildable.
-9. **`OPEN_QUESTIONS.md`, MCP transport:** decided in section 4; step 22 moves it to Resolved once this spec is approved.
+9. **`OPEN_QUESTIONS.md`, MCP transport:** decided in section 4; moved to Resolved at approval.
