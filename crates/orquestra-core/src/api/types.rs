@@ -116,9 +116,12 @@ pub struct Totals {
     pub usage: TokenUsage,
     /// The sum of the known worker costs; `None` when no worker has a cost.
     pub cost_usd: Option<f64>,
-    /// Some worker that ran still has estimated numbers (usage or cost not yet replaced by the
-    /// provider's totals).
-    pub is_estimate: bool,
+    /// Some worker that ran has token counts the provider has not confirmed: still running, or
+    /// ended without a result, so `usage` holds the live numbers.
+    pub usage_is_estimate: bool,
+    /// Some cost included in `cost_usd` is a live estimate, not the provider's final cost. A
+    /// worker without any cost does not make the total an estimate; see `cost_partial`.
+    pub cost_is_estimate: bool,
     /// Some worker that ran has no cost at all, so `cost_usd` is a lower bound.
     pub cost_partial: bool,
 }

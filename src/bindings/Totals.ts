@@ -10,10 +10,15 @@ export type Totals = { usage: TokenUsage,
  */
 cost_usd: number | null, 
 /**
- * Some worker that ran still has estimated numbers (usage or cost not yet replaced by the
- * provider's totals).
+ * Some worker that ran has token counts the provider has not confirmed: still running, or
+ * ended without a result, so `usage` holds the live numbers.
  */
-is_estimate: boolean, 
+usage_is_estimate: boolean, 
+/**
+ * Some cost included in `cost_usd` is a live estimate, not the provider's final cost. A
+ * worker without any cost does not make the total an estimate; see `cost_partial`.
+ */
+cost_is_estimate: boolean, 
 /**
  * Some worker that ran has no cost at all, so `cost_usd` is a lower bound.
  */

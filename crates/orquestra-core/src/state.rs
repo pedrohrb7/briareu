@@ -60,6 +60,15 @@ pub enum StateReason {
     Interrupt(InterruptReason),
 }
 
+impl std::fmt::Display for StateReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failure(reason) => reason.fmt(f),
+            Self::Interrupt(reason) => reason.fmt(f),
+        }
+    }
+}
+
 /// Why the orchestrator stopped a worker that was still active. Set once per worker.
 ///
 /// The three reasons end in three different states, which `classify_exit` decides.
@@ -214,7 +223,7 @@ impl WorkerState {
     }
 
     /// No transition leaves a final state in phase 1.
-    pub(crate) const fn is_final(self) -> bool {
+    pub const fn is_final(self) -> bool {
         !self.is_active()
     }
 
@@ -310,6 +319,20 @@ mod tests {
         let active: Vec<_> = WorkerState::ALL.iter().filter(|s| s.is_active()).collect();
 
         assert_eq!(active, [&Queued, &Starting, &Running]);
+    }
+
+    #[test]
+    fn display_is_the_wire_text() {
+        for &state in WorkerState::ALL {
+            let wire = serde_json::to_value(state).unwrap();
+            assert_eq!(wire, state.to_string());
+            assert_eq!(state.is_final(), !state.is_active());
+        }
+        let failure = StateReason::Failure(WorkerFailureReason::ExitNonzero);
+        let interrupt = StateReason::Interrupt(InterruptReason::AppClosed);
+        assert_eq!(failure.to_string(), "exit_nonzero");
+        assert_eq!(interrupt.to_string(), "app_closed");
+        assert_eq!(serde_json::to_value(interrupt).unwrap(), "app_closed");
     }
 
     #[test]

@@ -61,7 +61,11 @@ async fn two_workers_run_to_success_through_the_api() {
     let expected_cost = fixture_cost("write_edit.jsonl") + fixture_cost("bash_tool.jsonl");
     let streamed = latest_summary.unwrap();
     assert_eq!(streamed.totals.cost_usd, Some(expected_cost));
-    assert!(!streamed.totals.is_estimate && !streamed.totals.cost_partial);
+    assert!(
+        !streamed.totals.usage_is_estimate
+            && !streamed.totals.cost_is_estimate
+            && !streamed.totals.cost_partial
+    );
     assert_eq!(streamed.worker_counts.succeeded, 2);
 
     // Snapshots agree with the stream.
@@ -179,4 +183,33 @@ async fn repo_missing_is_computed_on_every_read() {
     core.shutdown().await;
     drop(data);
     drop(repo);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_without_a_result_makes_tokens_an_estimate_and_cost_partial_not_estimated() {
+    // One worker finishes with the provider's totals, one fails before any result. The cost
+    // total is the exact final cost of the first (a lower bound overall), not an estimate; only
+    // the token counts include unconfirmed numbers.
+    let env = Env::new().await;
+    let created = env
+        .create(
+            vec![
+                fixture_task("shell", "bash_tool.jsonl"),
+                api_support::scenario_task("broken", &serde_json::json!({ "exit_code": 3 })),
+            ],
+            2,
+        )
+        .await;
+
+    let detail = api_support::wait_finished(&env.core, created.summary.id).await;
+
+    let totals = detail.summary.totals;
+    assert_eq!(totals.cost_usd, Some(fixture_cost("bash_tool.jsonl")));
+    assert!(totals.cost_partial, "the failed worker has no cost");
+    assert!(!totals.cost_is_estimate, "every included cost is final");
+    assert!(
+        totals.usage_is_estimate,
+        "the failed worker's tokens are unconfirmed"
+    );
+    env.shutdown().await;
 }

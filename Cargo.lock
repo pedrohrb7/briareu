@@ -2292,8 +2292,14 @@ name = "orquestra-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "dirs",
+ "nix",
  "orquestra-core",
+ "serde",
  "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

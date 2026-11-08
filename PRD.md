@@ -25,6 +25,12 @@ The space is crowded (Alethe, Orchestrator.inc, Bernstein, Agor, and first-party
 
 The primary goal remains learning multi-agent patterns and daily personal use, not a commercial product.
 
+## Principles
+
+- **Independent.** Orquestra depends on no external service to work: no Orquestra servers, no accounts, no hosted API, no content fetched at run time. Everything it does (orchestrating, recording, showing, replaying) works with the network off. The only traffic is what each agent CLI sends to its own model provider.
+- **Offline-capable orchestration.** Agents backed by local models must be first-class, so a whole orchestration can run with no internet. Cloud agents (Claude Code, Codex with hosted models) are one option among others, not a requirement.
+- **Simple installation.** One installer per OS for the desktop app, or one self-contained binary for a server or a terminal-only machine. No Docker, no Node runtime, no database server, no separate service to set up. The only prerequisites are git and the agent CLIs the user wants to orchestrate (plus the system WebView on Linux, which the Linux packages declare).
+
 ## Target users
 
 The primary user is the author: a developer learning to build agents who already uses Claude Code daily.
@@ -42,14 +48,15 @@ The primary user is the author: a developer learning to build agents who already
 3. Live views over the log: delegation graph, board of worker cards and timeline, with status, tokens, cost and diff per worker.
 4. Provider-agnostic: each CLI plugs in through an adapter that launches the process and translates its JSON output into canonical events.
 5. Human in control: approve the plan, pause, cancel, reassign, and accept or reject each diff.
-6. Local or remote: the same desktop app runs orchestrations on the local machine or on the user's own servers (for example a VPS with Claude Code installed), where workers keep running while the laptop is closed.
+6. Local or remote: orchestrations run on the local machine or on the user's own servers (for example a VPS with Claude Code installed), where workers keep running while the laptop is closed.
+7. Any interface: the desktop app, a terminal UI (TUI) and a web UI are all clients of the same core service, so the same orchestration can be watched and controlled from any of them, even at the same time, and closing an interface never stops the workers.
 
 ## Non-goals
 
 - Full terminal, project and layout manager (Alethe's focus).
 - Code editor or IDE.
 - Managing the CLIs' MCP servers and skills.
-- Cloud sync, accounts or multi-user use. Remote mode means the user's own servers reached over their own SSH access, not a hosted service.
+- Cloud sync, accounts or multi-user use. Remote mode means the user's own servers reached over their own SSH access, not a hosted service. The web UI serves the same single user, on loopback, through an SSH tunnel when remote.
 - Observing sessions that run outside the app (phase 4 at the earliest).
 - A commercial product, hosted service or telemetry.
 
@@ -64,6 +71,8 @@ The primary user is the author: a developer learning to build agents who already
 | Providers as worker | Claude Code + Codex |
 | Own use | 10 real tasks orchestrated, >= 50% of diffs accepted |
 | Replay fidelity | A finished orchestration replays to the same board, graph and totals as when it ran live |
+| Offline | With the network off, an orchestration of local-model workers runs end to end, and every feature of Orquestra itself works |
+| Installation | One installer (desktop) or one binary (server, terminal), no other setup step besides installing git and an agent CLI |
 
 ## Key user flows
 
@@ -123,17 +132,22 @@ Requirements, prioritized. Phases are each usable on their own: first workers wi
 | O14 | History and replay of past orchestrations | P1 | 3 |
 | O15 | Import Claude Code sessions run outside the app (JSONL transcripts) | P2 | 4 |
 | O17 | Core API independent of the transport: commands plus an event stream that resumes from a sequence number; the UI uses nothing else | P0 | 1 |
-| O18 | Remote hosts: run the core as a daemon on a server (`orquestra serve`) and connect the desktop app to it over SSH; switch between local and remote hosts | P1 | 2.5 |
+| O18 | Remote hosts: run the core as a service on a server (`orquestra serve`) and connect any interface to it over SSH; switch between local and remote hosts | P1 | 2.5 |
+| O20 | The core always runs as a service, locally too; the desktop app starts or attaches to the local service, and several interfaces can attach to one service at the same time | P1 | 2.5 |
+| O21 | Terminal UI (TUI): board, worker panel, event stream and controls in the terminal, as a client of the core service, usable over SSH and tmux | P1 | 2.5 |
+| O22 | Web UI: the React interface in a browser, served by the core service on loopback with a token, reached through an SSH tunnel when remote | P2 | 2.5 |
+| O23 | Offline orchestration: at least one supported worker and leader agent runs on local models with no internet (which CLI is an open question) | P1 | 2 |
+| O24 | Simple installation: desktop installers per OS that work offline and contain everything (the core service included), a single self-contained `orquestra` binary for servers and terminals (CLI, TUI, service, embedded web UI), and a first-run check that reports missing git or agent CLIs | P1 | 3 |
 | O19 | See and manage Claude Code sessions running on a host outside Orquestra (local or remote) | P2 | 4 |
 
-Changes from the original draft: O16 is new (the log is the foundation of every view), and O14 moved from phase 4 to phase 3 because replay reads the same log the timeline does. O17 to O19 were added on 2026-11-07 for remote mode: phase 1 lays the transport-independent API (O17) so the remote phase adds a transport instead of a rewrite.
+Changes from the original draft: O16 is new (the log is the foundation of every view), and O14 moved from phase 4 to phase 3 because replay reads the same log the timeline does. O17 to O19 were added on 2026-11-07 for remote mode: phase 1 lays the transport-independent API (O17) so the remote phase adds a transport instead of a rewrite. O20 to O22 were added the same day for multiple interfaces: every interface is a client of one core service, which turns phase 2.5 into "Service and clients" (TUI first, web right after). O23 and O24 were added the same day with the Principles section: independence, offline orchestration and simple installation.
 
 | Phase | Contents | Plan | Spec |
 | --- | --- | --- | --- |
 | 1 - Workers | O1-O5, O16, O17 | `docs/plans/2026-11-07-phase-1-workers-plan.md` | `docs/specs/2026-11-07-phase-1-workers-design.md` |
-| 2 - Leader | O6, O7, Codex adapter | not written yet | not written yet |
-| 2.5 - Remote | O18 | not written yet | not written yet |
-| 3 - Control | O8-O14 | not written yet | not written yet |
+| 2 - Leader | O6, O7, O23, Codex adapter | not written yet | not written yet |
+| 2.5 - Service and clients | O18, O20, O21, O22 (TUI before web) | not written yet | not written yet |
+| 3 - Control | O8-O14, O24 | not written yet | not written yet |
 | 4 - Ecosystem | O15, O19, adapter plugins | not written yet | not written yet |
 
 Starting without a leader is deliberate: phase 1 forces solving the hardest parts (launching CLIs, reading the stream, isolating worktrees, showing everything live), and the phase 2 leader becomes just another client of the orchestrator. Each phase should ship with an example task in `examples/` for its orchestration pattern. Dates stay open, at the pace of a personal project.

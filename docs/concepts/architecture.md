@@ -101,23 +101,28 @@ The leader is an agent CLI (Claude Code by default) connected to Orquestra's MCP
 
 The transport is an open question (`OPEN_QUESTIONS.md`); the leaning is a Streamable HTTP endpoint inside the app on 127.0.0.1 with a per-run token, passed to the leader with `--mcp-config`. The same server can later answer worker permission prompts through `--permission-prompt-tool`.
 
-## Remote mode (phase 2.5)
+## Service and clients (phase 2.5)
 
-Decided 2026-11-07: the same core can run on the user's server.
+Decided 2026-11-07: the core runs as a service (`orquestra serve`), locally and on the user's servers, and every interface is a client of it: the desktop app, a terminal UI (TUI), a web UI and the CLI. Phase 1 still runs the core inside the desktop app; phase 2.5 moves it into the service without changing the API.
 
 ```
-laptop                                   server (VPS)
-+------------------+   SSH (user keys)   +-------------------------------+
-| desktop app (UI) | <-----------------> | orquestra serve (daemon)      |
-|  local core      |                     |  orchestrator, runner, SQLite |
-+------------------+                     |  worktrees, worker CLIs       |
-                                         +-------------------------------+
+laptop                                          server (VPS), or the laptop itself
++----------------------+                        +------------------------------------+
+| desktop app (Tauri)  |--+                     | orquestra serve (core service)     |
++----------------------+  |  Unix socket        |   orchestrator, runner, SQLite,    |
+| TUI (terminal)       |--+-- (local) --------->|   worktrees, worker CLIs           |
++----------------------+  |  or SSH relay       |                                    |
+| CLI                  |--+  (remote)           |   loopback web server (token) -----+--> web UI
++----------------------+                        +------------------------------------+     (browser,
+                                                                                         SSH tunnel)
 ```
 
-- **The core API is the seam.** Clients use only commands and an event stream that resumes from a sequence number (PRD O17, built in phase 1). Locally the transport is in-process through Tauri; remotely it is a wire protocol over SSH (open question in `OPEN_QUESTIONS.md`).
-- **Host-local things stay on their host:** repository paths, the data directory, worktrees, CLIs and their credentials. A remote orchestration points at a repository on the server, so pickers and paths in the UI are per host.
-- **Reconnecting is catching up:** the app resubscribes from the last sequence number it saw and receives everything that happened while it was away.
-- **No exposed ports:** the daemon is reachable only through SSH.
+- **The core API is the seam.** Every interface uses only commands and an event stream that resumes from a sequence number (PRD O17, built in phase 1 step 8). The messages are the `orquestra_core::api` types; how they travel (JSON-RPC over the socket or the SSH relay, WebSocket for the browser) is an open question in `OPEN_QUESTIONS.md`.
+- **Many clients, one service.** The data directory admits one process (its lock), and that process is the service, so the desktop app, a TUI and a browser can follow the same run at the same time. Closing an interface detaches it; the workers keep running.
+- **Host-local things stay on their host:** repository paths, the data directory, worktrees, CLIs and their credentials. A remote orchestration points at a repository on the server, so pickers and paths in an interface are per host.
+- **Reconnecting is catching up:** a client resubscribes from the last sequence number it saw and receives everything that happened while it was away.
+- **No exposed ports:** the service listens on a Unix socket; the optional web server binds to loopback with a per-start token; remote access goes through SSH only.
+- **The interfaces:** the desktop app (React in Tauri, phase 1); the TUI (Rust, same binary as the CLI, the first new client); the web UI (the same React code in a browser, through a WebSocket implementation of the `Transport` interface of `src/lib/bridge.ts`, right after the TUI).
 
 ## Data model (target)
 

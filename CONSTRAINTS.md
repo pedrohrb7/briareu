@@ -12,9 +12,11 @@
 - Every type that crosses the Tauri bridge is generated with `ts-rs` into committed files that are never edited by hand. The frontend calls Tauri only through `src/lib/bridge.ts`.
 - Local state lives in SQLite through `rusqlite` with the bundled SQLite, written by a single writer thread, in WAL mode.
 - The leader agent acts only through Orquestra's MCP tools. It never launches processes itself.
-- The UI and every other client reach the core only through its transport-independent API (commands plus an event stream resumable by sequence number). In-process shortcuts would break remote mode.
+- Every interface (desktop, TUI, web, CLI) reaches the core only through its transport-independent API (commands plus an event stream resumable by sequence number). In-process shortcuts would break remote mode and multi-client use.
 - Performance floors: worker event to screen < 300 ms, >= 8 concurrent workers without UI lag, idle memory < 150 MB.
 - Platforms: Linux, macOS and Windows. Development happens on Void Linux.
+- No network dependency of Orquestra's own: no call to any external service for any feature, no assets from a CDN (fonts, scripts and styles are bundled; the CSP already blocks remote content), no download at first run. The leader and the workers are agents behind adapters, so local-model agents can fill either role.
+- Installation is one installer per OS or one self-contained binary. The desktop app starts what it needs (from phase 2.5, the core service) by itself, without admin rights or a separate setup. Runtime prerequisites are limited to git and the agent CLIs (and the system WebView on Linux).
 
 ## Business
 
@@ -28,7 +30,7 @@
 - The app never stores API keys or provider credentials; they stay in each CLI.
 - Permission-skipping modes (`bypassPermissions` in Claude Code, `--sandbox danger-full-access` in Codex) require an explicit opt-in per orchestration and only ever apply inside worktrees.
 - Tauri capabilities allow the frontend only the commands it needs (`src-tauri/capabilities/`).
-- A remote daemon never listens on a network interface. It is reachable only through the user's own SSH access, and it runs with that user's permissions.
+- The core service never listens on a non-loopback interface. Native clients reach it through a Unix socket (named pipe on Windows), remote ones only through the user's own SSH access. The optional web server binds to loopback only, requires a token created at each start and checks the request origin; from another machine it is reached through an SSH tunnel. The service runs with the user's permissions.
 
 ## Explicitly not a constraint
 

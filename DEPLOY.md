@@ -13,7 +13,7 @@ Orquestra is a desktop app. Nothing is deployed to servers; "shipping" means pro
 
 | Workflow | Job | Runs | When |
 |---|---|---|---|
-| `core.yml` | `quality` | `cargo fmt --check`, clippy and tests for `orquestra-core` and `orquestra-cli` | PRs and pushes to `main` touching `crates/`, `Cargo.*` or the workflow |
+| `core.yml` | `quality` | `cargo fmt --check`, clippy and tests for `orquestra-core`, `orquestra-cli` and the test-only `orquestra-fake-agent`, then a check that `src/bindings/` matches the Rust types | PRs and pushes to `main` touching `crates/`, `src/bindings/`, `Cargo.*`, `.cargo/config.toml` or the workflow |
 | `desktop.yml` | `frontend` | `npm run lint`, `typecheck`, `test`, `build` | PRs and pushes to `main` touching the frontend, the shell, the core or the workflow |
 | `desktop.yml` | `shell` | On Ubuntu: Tauri system libraries, `cargo fmt --check`, frontend build, clippy, and `tauri build --no-bundle` (the real release configuration, without installers) | same |
 
@@ -21,7 +21,9 @@ No artifacts are uploaded and nothing is published.
 
 ## Distributing a release
 
-Not set up. When it is: a tag-triggered workflow running `tauri build` on Linux, macOS and Windows runners, with installers attached to a GitHub release. Code signing (macOS notarization, Windows signing) and the updater plugin are decisions for that time.
+Not set up. When it is: a tag-triggered workflow running `tauri build` on Linux, macOS and Windows runners, with installers attached to a GitHub release, plus a self-contained `orquestra` binary per platform for servers and terminals. Code signing (macOS notarization, Windows signing) and the updater plugin are decisions for that time.
+
+Requirements from the principles in `PRD.md`: every installer works offline (on Windows that means embedding the WebView2 runtime), nothing is downloaded at first run, and an update check, if one is ever added, is optional and never blocks the app. Open details are in `OPEN_QUESTIONS.md` ("How are the installers built so they install offline?").
 
 ## Secrets and config
 

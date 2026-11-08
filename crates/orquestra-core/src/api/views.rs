@@ -208,7 +208,8 @@ pub(crate) fn summary(
     let mut counts = WorkerCounts::default();
     let mut usage = TokenUsage::default();
     let mut cost: Option<f64> = None;
-    let mut is_estimate = false;
+    let mut usage_is_estimate = false;
+    let mut cost_is_estimate = false;
     let mut cost_partial = false;
     let mut last_event_id = row.last_event_id;
     for worker in workers {
@@ -224,7 +225,8 @@ pub(crate) fn summary(
         // A worker that never ran has nothing to estimate and nothing missing.
         if worker.started_at.is_some() {
             cost_partial |= worker.cost_usd.is_none();
-            is_estimate |= !worker.usage_final || (worker.cost_usd.is_some() && !worker.cost_final);
+            usage_is_estimate |= !worker.usage_final;
+            cost_is_estimate |= worker.cost_usd.is_some() && !worker.cost_final;
         }
     }
     OrchestrationSummary {
@@ -251,7 +253,8 @@ pub(crate) fn summary(
         totals: Totals {
             usage,
             cost_usd: cost,
-            is_estimate,
+            usage_is_estimate,
+            cost_is_estimate,
             cost_partial,
         },
         last_event_id,

@@ -191,7 +191,8 @@ async fn response_json_shape_is_method_and_result() {
         summary["totals"]["cost_usd"],
         fixture_cost("bash_tool.jsonl")
     );
-    assert_eq!(summary["totals"]["is_estimate"], false);
+    assert_eq!(summary["totals"]["usage_is_estimate"], false);
+    assert_eq!(summary["totals"]["cost_is_estimate"], false);
     let worker = &result["workers"][0];
     assert_eq!(worker["state"], "succeeded");
     assert_eq!(worker["title"], "a");

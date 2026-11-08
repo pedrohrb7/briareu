@@ -2,27 +2,69 @@
 
 ## Open
 
-### Which wire protocol connects the desktop app to a remote daemon?
+### Which wire protocol connects the interfaces to the core service?
 
 - **Status:** open, decide before phase 2.5
 - **Owner:** Pedro
-- **Context:** in remote mode the core runs as `orquestra serve` on the server and the app connects over SSH (resolved below). Phase 1 defines the transport-independent API; this question is only about how its messages travel.
+- **Context:** the core always runs as a service (`orquestra serve`), locally and remotely, and every interface is a client (resolved below). The messages are the `orquestra_core::api` types (`ApiRequest`, `ApiResponse`, `StreamMessage`); this question is only about how they travel. Native clients (desktop, TUI, CLI) can use a byte stream; a browser can only use HTTP and WebSocket.
 - **Options:**
-  - JSON-RPC over the stdin/stdout of `ssh <host> orquestra attach`, a small bridge to the daemon's Unix socket. Uses the user's SSH config as is (jump hosts, agents), like git over SSH.
-  - JSON-RPC over a Unix socket forwarded with `ssh -L` (stream-local forwarding), which some servers disable.
-  - WebSocket on the server's localhost, forwarded with `ssh -L`.
-- **Leaning:** the `ssh <host> orquestra attach` stdio bridge.
+  - Native clients: JSON-RPC over the service's Unix socket locally, and over the stdin/stdout of `ssh <host> orquestra attach` (a small relay into the remote socket) remotely. Uses the user's SSH config as is (jump hosts, agents), like git over SSH.
+  - Native clients: JSON-RPC over a Unix socket forwarded with `ssh -L` (stream-local forwarding), which some servers disable.
+  - Browser: the same JSON messages over a WebSocket on the service's loopback web server; remotely through `ssh -L`.
+- **Leaning:** JSON-RPC over the Unix socket and the `ssh <host> orquestra attach` relay for native clients, and the same messages over WebSocket for the browser, so there is one message format and two framings.
 
-### How is the remote daemon started, kept alive and kept compatible with the app?
+### How is the core service started, kept alive and kept compatible with its clients?
 
 - **Status:** open, decide before phase 2.5
 - **Owner:** Pedro
-- **Context:** workers must survive the laptop disconnecting, so the daemon outlives SSH sessions. The app and the daemon can be different versions.
+- **Context:** workers must survive the laptop disconnecting and the interfaces closing, so the service outlives every client, locally (the desktop app starts or attaches to it) and remotely (it outlives SSH sessions). Clients and the service can be different versions.
 - **Options:**
   - A user service (systemd user unit, runit) installed by a command such as `orquestra serve --install`.
   - Started on demand by `orquestra attach` and detached.
   - A protocol version handshake on connect, refusing incompatible versions with a clear message.
-- **Leaning:** start on demand plus an optional user service, and a version handshake from day one.
+- **Leaning:** start on demand plus an optional user service, and a version handshake from day one. Locally the desktop app starts the service itself (same binary, no admin rights, nothing to install separately), per the installation principle.
+
+### How does the web UI authenticate, and how is it served?
+
+- **Status:** open, decide before the web client (phase 2.5, after the TUI)
+- **Owner:** Pedro
+- **Context:** a browser cannot use the Unix socket or SSH, so the service runs a small web server on loopback. On a shared machine other local users can reach a loopback port, so a token is needed.
+- **Options:**
+  - A random token created at each service start, printed by `orquestra web` as a URL to open (`http://127.0.0.1:<port>/#token=...`), sent on every request; the server also checks `Origin` and `Host`.
+  - The built frontend embedded in the service binary versus served from the installed app's files.
+- **Leaning:** per-start token in the URL fragment, origin and host checks, and the frontend embedded in the binary so the service is self-contained on a server.
+
+### What do several clients on one service need from the core?
+
+- **Status:** open, decide before phase 2.5
+- **Owner:** Pedro
+- **Context:** the event log and cursors already let any number of clients see the same state. Commands from two clients can race (two cancels of one worker already resolve to one success and one conflict).
+- **Options:**
+  - Record which client issued each command (client name in the log entry), for the worker panel and the replay.
+  - Nothing beyond what the core already does.
+- **Leaning:** record the client name on commands; no locking between clients.
+
+### Which agent CLI makes offline orchestration possible?
+
+- **Status:** open, decide before phase 2
+- **Owner:** Pedro
+- **Context:** the principles (`PRD.md`) require orchestrations that run with no internet, so at least one supported agent must work with local models (for example through Ollama or LM Studio) and offer a non-interactive mode with a machine-readable stream, like `claude -p --output-format stream-json`. Not researched yet.
+- **Options:**
+  - Codex CLI with its local-model mode (`--oss`), which phase 2 adds anyway as a cloud worker; to verify with `codex exec --json`.
+  - Another open agent CLI that supports local models (candidates to evaluate: OpenCode, aider, Goose and similar).
+  - Claude Code pointed at a local model server through its base URL setting; to verify, and only if tool use works well enough.
+- **Leaning:** research the candidates (headless JSON output, tool use quality with local models, license, maintenance) before writing the phase 2 plan; prefer the Codex adapter if its local mode passes, since it is built in phase 2 anyway.
+
+### How are the installers built so they install offline?
+
+- **Status:** open, decide before the first release (O24)
+- **Owner:** Pedro
+- **Context:** the installation principle asks for one installer that works without internet. Tauri's Windows installer can either download the WebView2 runtime (bootstrapper, needs internet on machines without it) or embed it (offline installer, about 130 MB larger). Linux packages depend on the system WebKitGTK. Servers want one binary.
+- **Options:**
+  - Windows: offline installer embedding WebView2, or bootstrapper plus a separate offline build.
+  - Linux: `.deb` and `.rpm` declaring the WebKitGTK dependency, plus an AppImage.
+  - Servers and terminals: a statically linked `orquestra` binary (musl on Linux) with the web UI embedded, published next to the installers.
+- **Leaning:** offline Windows installer, `.deb`, `.rpm` and AppImage, and a static `orquestra` binary per platform.
 
 ### Should the leader be a CLI (Claude Code + MCP) or a direct model API call?
 
@@ -32,7 +74,7 @@
 - **Options:**
   - Claude Code with Orquestra's MCP server.
   - Direct Messages API call with tool use.
-- **Leaning:** CLI, unless the `--bare` change below forces API keys anyway.
+- **Leaning:** CLI through the same adapters as the workers, so any agent can lead, a local-model one included. The independence principle (`PRD.md`, Principles) rules out a leader that only works with a hosted API; a direct call would at least have to support a local model server.
 
 ### How will Claude Code workers authenticate if `--bare` becomes the default for `-p`?
 
@@ -90,6 +132,13 @@
   - Apache-2.0 (explicit patent grant).
 
 ## Resolved
+
+### Which interfaces control an orchestration, and where does the core run?
+
+- **Decision:** three interfaces, all clients of the same core API: the desktop app, a terminal UI (TUI) and a web UI. The core always runs as a service (`orquestra serve`), locally too: the desktop app starts or attaches to the local service, several interfaces can attach to one service at the same time, and closing an interface never stops the workers. This lands in phase 2.5, renamed "Service and clients", with the TUI as the first new client and the web UI right after it. Phase 1 stays as specified (the desktop app runs the core in-process).
+- **Date:** 2026-11-07
+- **Rationale:** the data directory admits one process at a time (its lock), so two interfaces can only follow the same run through a shared service; the transport-independent API of phase 1 already makes every interface a client. The TUI fits the user's daily setup (SSH and tmux into a machine without a display). Rejected: the desktop app embedding the core with a service only for remote use (a TUI and the desktop could not follow the same local run, and closing the app would interrupt the workers).
+- **Promoted to:** `PRD.md` (goal 7, O20 to O22), `CONSTRAINTS.md`, `docs/concepts/architecture.md`. Supersedes, from phase 2.5 on, the phase 1 rule that closing the app interrupts running workers: with a service, closing an interface only detaches it.
 
 ### Phase 1 product details left open by the spec
 

@@ -1,19 +1,43 @@
 //! `orquestra`: headless entry point to the Orquestra core.
+//!
+//! Wiring only: argument parsing, the runtime, and the exit code. Each command lives in
+//! `commands/` and reaches the core through `orquestra_core::api`.
 
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+mod commands;
+mod data_dir;
+mod entry;
+mod error;
+mod format;
+mod progress;
+mod render;
+mod session;
+mod signals;
+
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand, ValueEnum};
-use orquestra_core::adapter::AgentAdapter;
-use orquestra_core::adapter::claude_code::ClaudeCodeAdapter;
+use clap::{Args, Parser, Subcommand};
 
+use commands::replay::ProviderArg;
+use commands::run::RunArgs;
+use error::{CliError, EXIT_INTERNAL};
+
+/// Exit codes: 0 every worker succeeded; 1 a worker did not succeed; 2 invalid input, repository
+/// error, unconfirmed dirty working tree or unknown id; 3 the data directory is in use by another
+/// Orquestra process; 4 the data directory cannot be opened or the core failed; 130 interrupted.
 #[derive(Parser)]
-#[command(name = "orquestra", version, about)]
+#[command(name = "orquestra", version, about, verbatim_doc_comment)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Args)]
+struct DataDirArg {
+    /// The data directory. Default: $ORQUESTRA_DATA_DIR, else the desktop app's folder
+    /// (`dev.orquestra.desktop` under the local data directory).
+    #[arg(long, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -26,67 +50,111 @@ enum Command {
         /// The recorded stream file.
         file: PathBuf,
     },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum ProviderArg {
-    ClaudeCode,
-}
-
-impl ProviderArg {
-    fn adapter(self) -> Box<dyn AgentAdapter> {
-        match self {
-            Self::ClaudeCode => Box::new(ClaudeCodeAdapter::new()),
-        }
-    }
+    /// Create an orchestration from a JSON file and follow it until every worker is final.
+    /// Ctrl-C stops the workers (they end interrupted) and exits with 130.
+    Run {
+        /// The orchestration as JSON (goal, repo_path, tasks, ...).
+        file: PathBuf,
+        /// Start even when the repository has uncommitted changes.
+        #[arg(long)]
+        yes: bool,
+        /// Print one stream message as JSON per line on stdout, and nothing else.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        data: DataDirArg,
+        /// The agent program to launch instead of `claude`.
+        #[arg(long, value_name = "PROGRAM")]
+        claude_program: Option<String>,
+    },
+    /// List the recorded orchestrations, newest first.
+    List {
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        data: DataDirArg,
+    },
+    /// Show one orchestration with its workers, totals, branches, changed files and denials.
+    Show {
+        /// The orchestration id, or the 8-character short id `list` prints.
+        id: String,
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        data: DataDirArg,
+    },
+    /// Print every log entry of a worker in full.
+    Log {
+        /// The worker id (`show` lists them).
+        worker_id: String,
+        /// Print the raw stdout lines of the agent instead of the parsed entries.
+        #[arg(long)]
+        raw: bool,
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        data: DataDirArg,
+    },
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let result = match cli.command {
-        Command::Replay { provider, file } => replay(provider.adapter().as_ref(), &file),
-    };
-    match result {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
-        Err(error) => {
-            eprintln!("orquestra: {error}");
-            ExitCode::FAILURE
-        }
+    match Cli::parse().command {
+        Command::Replay { provider, file } => commands::replay::execute(provider, &file),
+        command => run_with_core(command),
     }
 }
 
-/// Returns whether every line parsed.
-fn replay(adapter: &dyn AgentAdapter, file: &Path) -> io::Result<bool> {
-    let mut reader = BufReader::new(File::open(file)?);
-    let mut parser = adapter.parser();
-    let mut stdout = io::stdout().lock();
-    let mut all_parsed = true;
-    let mut bytes = Vec::new();
-
-    for number in 1.. {
-        bytes.clear();
-        if reader.read_until(b'\n', &mut bytes)? == 0 {
-            break;
+/// Builds the runtime the core's workers run on and runs one command on it.
+fn run_with_core(command: Command) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("orquestra: cannot start the async runtime: {error}");
+            return ExitCode::from(EXIT_INTERNAL);
         }
-        let Ok(line) = std::str::from_utf8(&bytes) else {
-            all_parsed = false;
-            eprintln!("{}:{number}: line is not valid UTF-8", file.display());
-            continue;
-        };
-        let line = line.trim_end_matches(['\n', '\r']);
-        match parser.parse_line(line) {
-            Ok(events) => {
-                for event in events {
-                    serde_json::to_writer(&mut stdout, &event)?;
-                    writeln!(stdout)?;
-                }
-            }
-            Err(error) => {
-                all_parsed = false;
-                eprintln!("{}:{number}: {error}", file.display());
-            }
+    };
+    match runtime.block_on(execute(command)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => error.into_exit_code(),
+    }
+}
+
+async fn execute(command: Command) -> Result<(), CliError> {
+    match command {
+        Command::Replay { .. } => Err(CliError::Internal("replay does not use the core".into())),
+        Command::Run {
+            file,
+            yes,
+            json,
+            data,
+            claude_program,
+        } => {
+            let data_dir = data_dir::resolve(data.data_dir)?;
+            commands::run::execute(RunArgs {
+                file,
+                yes,
+                json,
+                data_dir,
+                claude_program,
+            })
+            .await
+        }
+        Command::List { json, data } => {
+            commands::list::execute(&data_dir::resolve(data.data_dir)?, json).await
+        }
+        Command::Show { id, json, data } => {
+            commands::show::execute(&data_dir::resolve(data.data_dir)?, &id, json).await
+        }
+        Command::Log {
+            worker_id,
+            raw,
+            json,
+            data,
+        } => {
+            commands::log::execute(&data_dir::resolve(data.data_dir)?, &worker_id, raw, json).await
         }
     }
-    Ok(all_parsed)
 }

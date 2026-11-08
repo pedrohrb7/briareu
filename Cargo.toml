@@ -22,6 +22,8 @@ publish = false
 [workspace.dependencies]
 orquestra-core = { path = "crates/orquestra-core" }
 clap = { version = "4.6.7", features = ["derive"] }
+# The CLI resolves the default data directory the way the desktop app does (spec 3.1).
+dirs = "7.0.0"
 # 0.40.x, not 0.41: rusqlite_migration 2.6.0 depends on rusqlite ^0.40 and two rusqlite majors cannot link sqlite3 twice.
 # bundled: the app ships its own SQLite; backup: online copy before migrations (spec 3.6);
 # fallible_uint: u64 columns (ids, timestamps), range-checked on read and write.
