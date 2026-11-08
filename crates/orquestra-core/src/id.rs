@@ -96,12 +96,10 @@ id_type!(
 );
 
 id_type!(
-    unused
     /// One question asked to the leader or the user (phase 2a).
     QuestionId
 );
 id_type!(
-    unused
     /// One message Orquestra queued for the leader (phase 2a).
     InboxId
 );

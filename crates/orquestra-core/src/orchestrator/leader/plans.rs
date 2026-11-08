@@ -33,7 +33,7 @@ use crate::store::writer::apply::RowChange;
 /// The longest feedback a rejection carries.
 const FEEDBACK_MAX: usize = 20_000;
 
-fn body_of(row: &PlanVersionRow) -> Res<PlanBody> {
+pub(super) fn body_of(row: &PlanVersionRow) -> Res<PlanBody> {
     PlanBody::from_json(&row.plan).map_err(|error| {
         OrchestratorError::Task(format!(
             "plan version {} cannot be read: {error}",
@@ -44,7 +44,7 @@ fn body_of(row: &PlanVersionRow) -> Res<PlanBody> {
 
 impl Conductor {
     /// The approved plan, if any.
-    fn current_body(&self) -> Res<Option<PlanBody>> {
+    pub(super) fn current_body(&self) -> Res<Option<PlanBody>> {
         let Some(version) = self.model.orchestration.current_plan_version else {
             return Ok(None);
         };
@@ -328,6 +328,13 @@ impl Conductor {
         }));
 
         changes.extend(self.task_changes(approved_version, &body));
+        // Spec 5.3: the workers of removed and changed subtasks are cancelled by the replan.
+        let stops = current
+            .as_ref()
+            .map(|c| self.replan_stops(&c.plan, &body))
+            .unwrap_or_default();
+        changes.extend(stops.changes);
+        entries.extend(stops.entries);
         let phase_changes = self.model.phase() != OrchestrationPhase::Running;
         changes.push(RowChange::PatchOrchestration(OrchestrationPatch {
             phase: phase_changes.then_some(OrchestrationPhase::Running),
@@ -349,6 +356,7 @@ impl Conductor {
         changes.extend(self.notice_changes(&[notice]));
 
         self.apply(entries, changes).await?;
+        self.cancel_workers(&stops.workers).await;
         self.after_change().await;
         Ok(())
     }

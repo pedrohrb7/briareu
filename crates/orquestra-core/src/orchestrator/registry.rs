@@ -137,6 +137,11 @@ impl Registry {
             .and_then(|entry| entry.commands.clone())
     }
 
+    /// Registers the slot of a worker started after its orchestration (leader mode).
+    pub(super) fn insert_worker(&mut self, slot: Arc<WorkerSlot>) {
+        self.workers.insert(slot.worker_id, slot);
+    }
+
     pub(super) fn slot(&self, id: WorkerId) -> Option<Arc<WorkerSlot>> {
         self.workers.get(&id).cloned()
     }

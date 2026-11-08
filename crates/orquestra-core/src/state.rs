@@ -117,13 +117,6 @@ pub(crate) enum StopReason {
     Shutdown,
     /// Like `Shutdown`, but an idle leader ends `dormant`; a leader that is mid-turn (and any
     /// worker) still ends `interrupted(app_closed)`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "phase 2a step 6: the runner handles it; the conductor (step 9) is the first to send it"
-        )
-    )]
     Suspend,
 }
 

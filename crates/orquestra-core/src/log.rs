@@ -210,6 +210,34 @@ pub enum OrchestratorRecord {
         branch: String,
         outcome: String,
     },
+    /// A worker was queued for a subtask (spec 5.2). Not in the spec's table: inserting the
+    /// worker row needs an entry of its own.
+    WorkerQueued {
+        #[serde(rename = "ref")]
+        reference: String,
+        attempt: u32,
+        /// The orchestration branch tip the worker's branch starts from (rule 16).
+        base_commit: String,
+    },
+    /// Orquestra asked a worker to stop and recorded why (rules 22, 25, 36 and the user's cancel
+    /// in a leader orchestration). Not in the spec's table: the worker row is patched first.
+    WorkerCancelRequested {
+        /// `user`, `leader`, `replan` or `orchestration`.
+        by: String,
+        message: Option<String>,
+    },
+    /// A notice about a worker was queued for the leader (rules 19, 21, 22). Written in the
+    /// worker's log, because queueing the notice changes the inbox and every change needs an
+    /// entry.
+    LeaderNotified {
+        notice_kind: String,
+        inbox_id: InboxId,
+    },
+    /// Dispatch stopped starting workers and says why (spec 5.2: `orchestration_branch_changed`).
+    DispatchHalted {
+        reason: String,
+        message: String,
+    },
 }
 
 impl OrchestratorRecord {
@@ -240,6 +268,10 @@ impl OrchestratorRecord {
             Self::ToolRefused { .. } => "tool_refused",
             Self::CleanupFinished { .. } => "cleanup_finished",
             Self::MergeIntoBase { .. } => "merge_into_base",
+            Self::WorkerQueued { .. } => "worker_queued",
+            Self::WorkerCancelRequested { .. } => "worker_cancel_requested",
+            Self::LeaderNotified { .. } => "leader_notified",
+            Self::DispatchHalted { .. } => "dispatch_halted",
         }
     }
 }

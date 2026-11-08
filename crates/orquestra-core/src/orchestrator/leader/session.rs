@@ -368,6 +368,8 @@ impl Conductor {
         if let Err(error) = self.refresh().await {
             tracing::warn!(%error, "could not re-read the orchestration after a leader signal");
         }
+        // The leader is alive (again): a restart reopens the gate of rule 37.
+        self.dispatch().await;
     }
 
     pub(super) async fn on_leader_ended(&mut self, run: u32, outcome: WorkerOutcome) {

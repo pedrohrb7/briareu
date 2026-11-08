@@ -13,13 +13,6 @@
 //! The flow is [`validate`] (all errors at once, field paths like
 //! `subtasks[2].depends_on[0]`), then [`assign_refs`] to get the [`PlanBody`] that is stored as
 //! JSON in `plan_versions.plan`, then [`diff`] against `based_on` when a client asks to see it.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 4: the conductor (steps 9 and 10) and the API (step 12) are the first callers"
-    )
-)]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

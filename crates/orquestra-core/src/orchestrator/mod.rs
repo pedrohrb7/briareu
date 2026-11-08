@@ -869,6 +869,27 @@ impl Orchestrator {
     pub(crate) async fn cancel(&self, worker_id: WorkerId) -> Result<WorkerRow, OrchestratorError> {
         let inner = &self.inner;
         inner.ensure_running()?;
+        // In a leader orchestration the conductor cancels, records who and tells the leader.
+        if let Some(row) = inner.worker_row(worker_id).await?
+            && row.task_id.is_some()
+        {
+            let orchestration_id = row.orchestration_id;
+            let mode = inner
+                .read(move |conn| read::orchestration(conn, orchestration_id))
+                .await?
+                .map(|o| o.mode);
+            if mode == Some(crate::store::rows::OrchestrationMode::Leader) {
+                self.user_command(
+                    orchestration_id,
+                    leader::UserCommand::CancelWorker { worker_id },
+                )
+                .await?;
+                return inner
+                    .worker_row(worker_id)
+                    .await?
+                    .ok_or(OrchestratorError::WorkerNotFound(worker_id));
+            }
+        }
         let slot = inner.registry().slot(worker_id);
 
         if let Some(slot) = &slot

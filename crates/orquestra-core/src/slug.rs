@@ -131,10 +131,6 @@ pub(crate) fn orchestration_worktree(data_dir: &Path, orchestration: &Orchestrat
 
 /// The name of the `attempt`-th run of a subtask: the plain `name` for the first, `<name>.<n>`
 /// after. Slugs only contain `[a-z0-9-]`, so a suffixed name is never another slug.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "phase 2a step 4: used by the attempt helpers")
-)]
 fn attempt_name(slug: &str, attempt: u32) -> String {
     if attempt <= 1 {
         slug.to_owned()
@@ -145,25 +141,11 @@ fn attempt_name(slug: &str, attempt: u32) -> String {
 
 /// The branch of one attempt of a subtask: `orquestra/<short id>/<slug>` for attempt 1 (the
 /// phase 1 scheme), `orquestra/<short id>/<slug>.<n>` after.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 4: the conductor (steps 9 and 10) is the first caller"
-    )
-)]
 pub(crate) fn attempt_branch(orchestration: &OrchestrationId, slug: &str, attempt: u32) -> String {
     branch_name(orchestration, &attempt_name(slug, attempt))
 }
 
 /// The worktree of one attempt of a subtask, named like [`attempt_branch`].
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 4: the conductor (steps 9 and 10) is the first caller"
-    )
-)]
 pub(crate) fn attempt_worktree(
     data_dir: &Path,
     orchestration: &OrchestrationId,

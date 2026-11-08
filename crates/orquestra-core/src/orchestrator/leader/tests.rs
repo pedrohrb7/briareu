@@ -20,7 +20,7 @@ use crate::log::{LogEntry, RunnerRecord};
 use crate::orchestrator::{Orchestrator, OrchestratorConfig};
 use crate::runner::Timing;
 use crate::state::WorkerFailureReason;
-use crate::store::rows::{OrchestrationMode, Party, PlanStatus, QuestionState, WorkerInsert};
+use crate::store::rows::{OrchestrationMode, Party, PlanStatus, QuestionState};
 use crate::store::{CommittedBatch, StoreConfig};
 use crate::support::fake_agent::fake_agent;
 use crate::support::repo::{TempRepo, temp_repo};
@@ -300,11 +300,26 @@ fn call_error(tool: &str, arguments: Value) -> Value {
     json!({"call": {"tool": tool, "arguments": arguments, "expect": "error"}})
 }
 
+/// Two subtasks whose workers hang until they are stopped.
 fn two_subtasks() -> Value {
     json!([
-        {"key": "a", "title": "Add model", "brief": "Add the model."},
-        {"key": "b", "title": "Add API", "brief": "Add the API.", "depends_on": ["a"]}
+        {"key": "a", "title": "Add model", "brief": scripted("Add the model.", json!({"hang": true}))},
+        {"key": "b", "title": "Add API", "brief": scripted("Add the API.", json!({"hang": true})), "depends_on": ["a"]}
     ])
+}
+
+/// A subtask brief that carries the fake worker's scenario in a fenced block.
+fn scripted(text: &str, scenario: Value) -> String {
+    format!("{text}\n```fake-agent-scenario\n{scenario}\n```")
+}
+
+/// A worker that writes `file` with `content`, commits, ends its turn and exits.
+fn writes(file: &str, content: &str) -> Value {
+    json!({
+        "write_files": [{"path": file, "content": content}],
+        "commit": true,
+        "steps": [{"say": {"text": "done"}}, end_turn()],
+    })
 }
 
 fn propose(subtasks: Value) -> Value {
@@ -565,8 +580,15 @@ async fn approving_writes_the_tasks_the_phase_and_tells_the_leader() {
         read::plan_versions(&h.conn, id).expect("plans")[0].status,
         PlanStatus::Approved
     );
-    // Nothing was dispatched (step 10).
-    assert!(read::workers_of(&h.conn, id).expect("workers").len() == 1);
+    // Dispatch started the first subtask only (its brief is no scenario, so it fails at once);
+    // the second depends on it.
+    let workers = read::workers_of(&h.conn, id).expect("workers");
+    assert!(
+        workers
+            .iter()
+            .filter(|w| w.role == WorkerRole::Worker)
+            .all(|w| w.task_id == Some(tasks[0].id))
+    );
     // The leader was told, in order, and every row has its entry.
     let texts = leader_input_texts(&h.records(id));
     assert_eq!(texts.len(), 1);
@@ -804,7 +826,7 @@ async fn tools_of_later_steps_answer_that_they_are_not_available_yet() {
     let mut h = Harness::new().await;
     let id = h
         .create(leader(vec![
-            call_error("accept_result", json!({"subtask": "s1"})),
+            call_error("submit_summary", json!({"subtasks": [{"subtask": "s1", "summary": "x"}], "known_issues": "none", "recommendation": "merge"})),
             call_error("run_checks", json!({"commands": ["npm test"]})),
             end_turn(),
         ]))
@@ -822,7 +844,7 @@ async fn tools_of_later_steps_answer_that_they_are_not_available_yet() {
             _ => None,
         })
         .collect();
-    assert_eq!(refused, vec!["accept_result", "run_checks"]);
+    assert_eq!(refused, vec!["submit_summary", "run_checks"]);
     h.finish().await;
 }
 
@@ -1195,7 +1217,6 @@ async fn resuming_lists_the_subtasks_whose_workers_were_interrupted() {
                 end_turn(),
                 wait_for("plan_approved"),
                 end_turn(),
-                json!({"exit": {"code": 1}}),
             ],
             vec![wait_for("restarted"), end_turn()],
         ))
@@ -1206,56 +1227,18 @@ async fn resuming_lists_the_subtasks_whose_workers_were_interrupted() {
         .approve_plan(id, version, None)
         .await
         .expect("approved");
-    h.wait_leader(id, WorkerState::Failed).await;
-
-    // A worker of the first subtask that the app closing interrupted (step 10 starts them).
-    let task = read::tasks(&h.conn, id).expect("tasks").remove(0);
-    let worker = WorkerInsert {
-        id: WorkerId::new(),
-        orchestration_id: id,
-        task_id: Some(task.id),
-        role: WorkerRole::Worker,
-        provider: "claude_code".to_owned(),
-        model: None,
-        branch: format!("orquestra/{}/{}", id.short(), task.slug),
-        worktree_path: "/nonexistent".to_owned(),
-        created_at: 1,
-        attempt: 1,
-        base_commit: None,
-    };
-    let worker_id = worker.id;
-    let leader_id = h.leader(id).id;
-    h.orch()
-        .inner
-        .send(WriteMsg::Apply(ChangeSet {
-            orchestration_id: id,
-            entries: vec![entry(
-                leader_id,
-                OrchestratorRecord::StageChanged {
-                    phase: "running".to_owned(),
-                },
-            )],
-            changes: vec![
-                RowChange::InsertWorker(worker),
-                RowChange::TransitionWorker {
-                    id: worker_id,
-                    to: WorkerState::Interrupted,
-                    reason: None,
-                    message: None,
-                    patch: crate::store::rows::WorkerPatch::default(),
-                },
-            ],
-            ack: None,
-        }))
-        .await
-        .expect("sent");
-    h.wait("the interrupted worker", move |conn| {
-        read::worker(conn, worker_id)
-            .expect("query")
-            .is_some_and(|w| w.state == WorkerState::Interrupted)
+    h.wait("the first worker to run", move |conn| {
+        read::workers_of(conn, id)
+            .expect("workers")
+            .iter()
+            .any(|w| w.role == WorkerRole::Worker && w.state == WorkerState::Running)
     })
     .await;
+    h.wait_idle_and_settled(id).await;
 
+    // The app closes: the worker and the leader are interrupted.
+    h.reopen().await;
+    assert_eq!(h.leader(id).state, WorkerState::Interrupted);
     h.orch().restart_leader(id).await.expect("resumed");
     h.wait_idle_and_settled(id).await;
     let texts = leader_input_texts(&h.records(id));
@@ -1265,8 +1248,10 @@ async fn resuming_lists_the_subtasks_whose_workers_were_interrupted() {
         .expect("restarted");
     assert!(restarted.contains("s1"), "{restarted}");
     assert!(restarted.contains("Add model"), "{restarted}");
-    // Nothing started on its own (rule 38).
-    assert_eq!(read::workers_of(&h.conn, id).expect("workers").len(), 2);
+    // Nothing started on its own (rule 38): only the interrupted attempt exists.
+    let workers = read::workers_of(&h.conn, id).expect("workers");
+    assert_eq!(workers.len(), 2);
+    assert_eq!(workers[1].state, WorkerState::Interrupted);
     h.finish().await;
 }
 
@@ -1381,3 +1366,5 @@ async fn commands_for_unknown_or_manual_orchestrations_are_refused() {
     ));
     h.finish().await;
 }
+
+mod workers;

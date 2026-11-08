@@ -105,7 +105,7 @@ impl Conductor {
     }
 
     /// Stops these workers with `Cancel`. A worker that never started is settled directly.
-    async fn cancel_workers(&self, workers: &[crate::id::WorkerId]) {
+    pub(super) async fn cancel_workers(&self, workers: &[crate::id::WorkerId]) {
         for id in workers {
             let slot = self.inner.registry().slot(*id);
             let Some(slot) = slot else { continue };

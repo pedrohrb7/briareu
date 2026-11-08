@@ -545,6 +545,22 @@ pub(crate) fn worker_log_page(
     .collect()
 }
 
+/// The newest `limit` entries of one `kind` in a worker's log, newest first (the final message
+/// of a run, the end of its error output).
+pub(crate) fn latest_entries_of_kind(
+    conn: &Connection,
+    worker_id: WorkerId,
+    kind: &str,
+    limit: u32,
+) -> rusqlite::Result<Vec<LogEntry>> {
+    conn.prepare_cached(&format!(
+        "SELECT {EVENT_COLUMNS} FROM events WHERE worker_id = ?1 AND kind = ?2 \
+         ORDER BY seq DESC LIMIT ?3"
+    ))?
+    .query_map(params![worker_id, kind, limit], entry_from_row)?
+    .collect()
+}
+
 /// A page of a worker's raw stdout lines: `line_seq > after_line_seq`, ascending.
 pub(crate) fn raw_lines_page(
     conn: &Connection,

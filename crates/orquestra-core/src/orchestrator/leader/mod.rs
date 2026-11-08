@@ -23,19 +23,20 @@
 //!   after a restart (5.5).
 //! - [`plans`]: `propose_plan`, the user's approval with edits, rejection, applying an approved
 //!   plan to the task rows (5.3).
-//! - [`questions`]: `ask_user`, the user's answers, closing questions (the worker side,
-//!   `ask_leader` and `answer_worker`, is step 10).
-//! - [`tools`]: routes the leader's MCP tool calls to the handlers and answers them.
-//! - [`dispatch`]: the seam where step 10 starts workers.
+//! - [`questions`]: `ask_user`, `ask_leader` (the worker waits for the answer), `answer_worker`,
+//!   the user's answers, closing questions.
+//! - [`tools`]: routes the MCP tool calls to the handlers and answers them.
+//! - [`dispatch`]: the ready set and the worker starts (5.2), worker endings and their notices,
+//!   cancelling workers.
+//! - [`accept`]: `accept_result` (merge into the orchestration branch, 6.3) and `read_result`.
 //! - [`plan`] and [`prompts`]: the pure parts (plan types, validation, diff; the texts).
 //!
 //! # Seams left for the next steps
 //!
-//! - Step 10: [`Conductor::dispatch`] (ready subtasks, starts), `ask_leader`/`answer_worker`,
-//!   `accept_result`, `read_result`, `cancel_worker` (the tools answer "not available yet"), the
-//!   cancel of the active worker of a changed or removed subtask when a replan is approved
-//!   (`plans.rs`), and `WorkerEnded` notices.
-//! - Step 11: `run_checks`, `submit_summary`, the review phases, cleanup, merge into base.
+//! - Step 11: `run_checks` and `submit_summary` (the tools answer "not available yet"; a running
+//!   check already blocks `accept_result`), the review phases after `reviewing` (accepting the
+//!   last subtask already moves the phase there and queues `all_accepted`), cleanup, merge into
+//!   base.
 
 #![cfg_attr(
     not(test),
@@ -45,6 +46,7 @@
     )
 )]
 
+mod accept;
 mod control;
 mod create;
 mod dispatch;
@@ -58,10 +60,12 @@ mod session;
 mod tests;
 mod tools;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
@@ -70,7 +74,7 @@ use self::plan::PlanInput;
 use self::session::Session;
 use super::registry::OrchestrationEntry;
 use super::{FieldError, Inner, Orchestrator, OrchestratorError, describe};
-use crate::id::{OrchestrationId, WorkerId};
+use crate::id::{OrchestrationId, QuestionId, TaskId, WorkerId};
 use crate::log::{EntryBody, OrchestratorRecord};
 use crate::mcp::ToolCall;
 use crate::runner::{LeaderSignal, WorkerOutcome};
@@ -142,6 +146,8 @@ pub(crate) enum UserCommand {
     Cancel,
     /// Start a failed or interrupted leader again (rules 37, 38).
     RestartLeader,
+    /// The user cancels one worker (open question 6): the leader is told.
+    CancelWorker { worker_id: WorkerId },
 }
 
 /// Everything a conductor reacts to.
@@ -157,6 +163,12 @@ pub(crate) enum ConductorCommand {
     LeaderEnded { run: u32, outcome: WorkerOutcome },
     /// The repository watcher found the repository gone.
     RepoGone,
+    /// The `ask_leader` call of a waiting worker was cancelled (the client cancelled, the run
+    /// ended or the server is shutting down), so nobody waits for the answer any more.
+    AskCancelled {
+        worker_id: WorkerId,
+        question_id: QuestionId,
+    },
 }
 
 /// The conductor's in-memory copy of its orchestration, re-read after every write.
@@ -229,6 +241,34 @@ impl Model {
         }
     }
 
+    /// The task with this ref in the current plan (not removed).
+    pub(super) fn task_by_ref(&self, reference: &str) -> Option<&TaskRow> {
+        self.tasks
+            .iter()
+            .find(|t| t.removed_in_version.is_none() && t.reference.as_deref() == Some(reference))
+    }
+
+    /// The newest attempt of a task.
+    pub(super) fn latest_attempt(&self, task: TaskId) -> Option<&WorkerRow> {
+        self.workers
+            .iter()
+            .filter(|w| w.task_id == Some(task))
+            .max_by_key(|w| w.attempt)
+    }
+
+    /// The task a worker runs.
+    pub(super) fn task_of(&self, worker: &WorkerRow) -> Option<&TaskRow> {
+        self.tasks.iter().find(|t| Some(t.id) == worker.task_id)
+    }
+
+    /// A subtask as a notice names it.
+    pub(super) fn subtask_ref(task: &TaskRow) -> prompts::SubtaskRef {
+        prompts::SubtaskRef {
+            reference: task.reference.clone().unwrap_or_default(),
+            title: task.title.clone(),
+        }
+    }
+
     /// Whether any subtask worker or check is still active.
     pub(super) fn has_active_work(&self) -> bool {
         self.workers.iter().any(|worker| worker.state.is_active())
@@ -253,6 +293,14 @@ pub(super) struct Conductor {
     session: Option<Session>,
     /// Shutdown began: no new work, the leader is being stopped.
     halting: bool,
+    /// The worker runs this conductor started; it ends when they all have.
+    worker_tasks: JoinSet<WorkerOutcome>,
+    /// Which worker each task of `worker_tasks` runs.
+    task_workers: HashMap<tokio::task::Id, WorkerId>,
+    /// The `ask_leader` calls that wait for an answer, by worker.
+    asks: HashMap<WorkerId, questions::PendingAsk>,
+    /// Dispatch stopped because the orchestration branch moved (reported once per change).
+    branch_alert: bool,
 }
 
 /// What a conductor does first.
@@ -326,6 +374,10 @@ pub(super) fn spawn_conductor(
         model,
         session: None,
         halting: false,
+        worker_tasks: JoinSet::new(),
+        task_workers: HashMap::new(),
+        asks: HashMap::new(),
+        branch_alert: false,
     };
     let span = tracing::info_span!("conductor", orchestration_id = %id);
     let task = inner.runtime.spawn(conductor.run(start).instrument(span));
@@ -401,6 +453,9 @@ impl Conductor {
             tokio::select! {
                 biased;
                 () = halt.cancelled(), if !self.halting => self.begin_halt().await,
+                joined = self.worker_tasks.join_next_with_id(), if !self.worker_tasks.is_empty() => {
+                    self.on_worker_task(joined).await;
+                }
                 command = self.rx.recv() => match command {
                     Some(command) => self.handle(command).await,
                     None => break,
@@ -414,6 +469,7 @@ impl Conductor {
     /// process and no active work.
     fn finished(&self) -> bool {
         self.session.is_none()
+            && self.worker_tasks.is_empty()
             && (self.halting || self.model.is_terminal())
             && !self.model.has_active_work()
     }
@@ -434,6 +490,10 @@ impl Conductor {
                 self.on_leader_ended(run, outcome).await;
             }
             ConductorCommand::RepoGone => self.on_repo_gone(),
+            ConductorCommand::AskCancelled {
+                worker_id,
+                question_id,
+            } => self.on_ask_cancelled(worker_id, question_id).await,
         }
     }
 
@@ -452,6 +512,7 @@ impl Conductor {
             UserCommand::SendMessage { text } => self.send_message(text).await,
             UserCommand::Cancel => self.cancel_orchestration().await,
             UserCommand::RestartLeader => self.restart_leader().await,
+            UserCommand::CancelWorker { worker_id } => self.user_cancel_worker(worker_id).await,
         }
     }
 
@@ -589,7 +650,11 @@ impl Orchestrator {
 
     /// Sends a user command to the orchestration's conductor (created lazily after a restart)
     /// and waits for the answer.
-    async fn user_command(&self, id: OrchestrationId, command: UserCommand) -> Res<()> {
+    pub(in crate::orchestrator) async fn user_command(
+        &self,
+        id: OrchestrationId,
+        command: UserCommand,
+    ) -> Res<()> {
         let inner = &self.inner;
         inner.ensure_running()?;
         // A conductor that ends between the lookup and the send is replaced once.

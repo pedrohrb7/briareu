@@ -1,6 +1,9 @@
-//! The leader's MCP tool calls (spec 4): validated by the MCP layer, handled here, serialized
-//! with everything else the conductor does. Tools that belong to later steps answer "not
-//! available yet" so the leader can carry on without them.
+//! The MCP tool calls (spec 4): validated by the MCP layer, handled here, serialized with
+//! everything else the conductor does. Tools that belong to later steps answer "not available
+//! yet" so the leader can carry on without them.
+//!
+//! `ask_leader` is the one call that does not answer at once: the conductor keeps its reply
+//! until the leader answers the question (see [`questions`](super::questions)).
 
 use serde_json::{Value, json};
 
@@ -8,7 +11,7 @@ use super::Conductor;
 use crate::log::OrchestratorRecord;
 use crate::mcp::ToolCall;
 use crate::mcp::auth::Caller;
-use crate::mcp::tools::{GetStatusArgs, ToolRefused, ToolRequest};
+use crate::mcp::tools::{GetStatusArgs, ToolRefused, ToolReply, ToolRequest};
 use crate::orchestrator::OrchestratorError;
 use crate::store::rows::QuestionState;
 
@@ -36,17 +39,57 @@ impl Conductor {
             request,
             tool_use_id,
             reply,
-            cancel: _,
+            cancel,
         } = call;
         let tool = request.name();
         if let Err(error) = self.refresh().await {
             tracing::warn!(%error, "could not re-read the orchestration for a tool call");
         }
-        let outcome = self.run_tool(caller, request, tool_use_id).await;
-        let answer = match outcome {
+
+        // The worker's question is the one call that is answered later.
+        if let (Caller::Worker { worker_id, .. }, ToolRequest::AskLeader(args)) =
+            (&caller, &request)
+        {
+            match self.ask_leader(*worker_id, args.clone(), tool_use_id).await {
+                Ok(question_id) => {
+                    self.register_ask(*worker_id, question_id, reply, cancel);
+                    self.after_change().await;
+                }
+                Err(failure) => {
+                    let answer = self.failure_reply(caller, tool, failure).await;
+                    let _ = reply.send(answer);
+                }
+            }
+            return;
+        }
+
+        let changes_work = matches!(
+            request,
+            ToolRequest::AnswerWorker(_)
+                | ToolRequest::AcceptResult(_)
+                | ToolRequest::CancelWorker(_)
+        );
+        let answer = match self.run_tool(caller, request, tool_use_id).await {
             Ok(value) => Ok(value),
-            Err(ToolFailure::Logged(message)) => Err(ToolRefused(message)),
-            Err(ToolFailure::Refused(message)) => {
+            Err(failure) => self.failure_reply(caller, tool, failure).await,
+        };
+        // The handler may have given up (a cancelled call).
+        let _ = reply.send(answer);
+        if changes_work {
+            self.after_change().await;
+        }
+    }
+
+    /// The reply for a failed call, with the entry the failure needs.
+    async fn failure_reply(
+        &mut self,
+        caller: Caller,
+        tool: &'static str,
+        failure: ToolFailure,
+    ) -> ToolReply {
+        match failure {
+            ToolFailure::Logged(message) => Err(ToolRefused(message)),
+            ToolFailure::Refused(message) => {
                 let entry = crate::orchestrator::leader::entry(
                     caller.worker_id(),
                     OrchestratorRecord::ToolRefused {
@@ -59,16 +102,14 @@ impl Conductor {
                 }
                 Err(ToolRefused(message))
             }
-            Err(ToolFailure::Internal(error)) => {
+            ToolFailure::Internal(error) => {
                 tracing::error!(%error, tool, "a tool call failed inside Orquestra");
                 Err(ToolRefused(
                     "Orquestra could not handle this call because of an internal error; try again"
                         .to_owned(),
                 ))
             }
-        };
-        // The handler may have given up (a cancelled call).
-        let _ = reply.send(answer);
+        }
     }
 
     async fn run_tool(
@@ -87,15 +128,20 @@ impl Conductor {
                 }
             }
             Caller::Worker { .. } => {
-                return Err(ToolFailure::Refused(
-                    "worker questions are not available yet".to_owned(),
-                ));
+                return Err(ToolFailure::Refused(format!(
+                    "`{}` is not a tool of workers",
+                    request.name()
+                )));
             }
         }
         match request {
             ToolRequest::GetStatus(args) => Ok(self.status(&args)),
             ToolRequest::ProposePlan(args) => self.propose_plan(args).await,
             ToolRequest::AskUser(args) => self.ask_user(args, tool_use_id).await,
+            ToolRequest::AnswerWorker(args) => self.answer_worker(args).await,
+            ToolRequest::ReadResult(args) => self.read_result(args).await,
+            ToolRequest::AcceptResult(args) => self.accept_result(args).await,
+            ToolRequest::CancelWorker(args) => self.leader_cancel_worker(args).await,
             other => Err(ToolFailure::Refused(format!(
                 "`{}` is not available yet in this version of Orquestra",
                 other.name()

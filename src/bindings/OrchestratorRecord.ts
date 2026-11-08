@@ -18,4 +18,12 @@ export type OrchestratorRecord = { "kind": "stage_changed", phase: string, } | {
 /**
  * The tail of the output, at most 1 MiB.
  */
-output: string, output_truncated: boolean, } | { "kind": "summary_submitted", summary_id: SummaryId, } | { "kind": "review_decided", summary_id: SummaryId, approved: boolean, feedback: string | null, } | { "kind": "tool_refused", tool: string, message: string, } | { "kind": "cleanup_finished", report: JsonValue, } | { "kind": "merge_into_base", branch: string, outcome: string, };
+output: string, output_truncated: boolean, } | { "kind": "summary_submitted", summary_id: SummaryId, } | { "kind": "review_decided", summary_id: SummaryId, approved: boolean, feedback: string | null, } | { "kind": "tool_refused", tool: string, message: string, } | { "kind": "cleanup_finished", report: JsonValue, } | { "kind": "merge_into_base", branch: string, outcome: string, } | { "kind": "worker_queued", ref: string, attempt: number, 
+/**
+ * The orchestration branch tip the worker's branch starts from (rule 16).
+ */
+base_commit: string, } | { "kind": "worker_cancel_requested", 
+/**
+ * `user`, `leader`, `replan` or `orchestration`.
+ */
+by: string, message: string | null, } | { "kind": "leader_notified", notice_kind: string, inbox_id: InboxId, } | { "kind": "dispatch_halted", reason: string, message: string, };
