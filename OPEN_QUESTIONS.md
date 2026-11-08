@@ -66,6 +66,17 @@
   - Servers and terminals: a statically linked `orquestra` binary (musl on Linux) with the web UI embedded, published next to the installers.
 - **Leaning:** offline Windows installer, `.deb`, `.rpm` and AppImage, and a static `orquestra` binary per platform.
 
+### How is the interface translated (PRD O25)?
+
+- **Status:** open, decide when O25 is scheduled (after phase 1)
+- **Owner:** Pedro
+- **Context:** the desktop and web UI will offer English, Brazilian Portuguese, Spanish and French. Phase 1 ships English only, with copy written to be externalized later (whole-sentence strings, explicit plurals, formatting through `src/lib/format.ts`, no copy in store or lib logic).
+- **Options:**
+  - A small typed module: English as the source of truth, the other languages typed against it so a missing key fails the TypeScript build; plurals through `Intl.PluralRules`; numbers, dates and costs through `Intl` with the active locale. No dependency, works offline.
+  - A library (i18next with react-i18next, or FormatJS with ICU messages): more features, more weight.
+  - Default language from the system, a manual choice kept per client (the web UI and the desktop app each remember their own); the CLI stays English; native dialogs written by the Rust shell follow the UI's language; field errors from the core get a code so the UI can show them translated.
+- **Leaning:** the typed module, system default with a manual choice, CLI in English.
+
 ### Should the leader be a CLI (Claude Code + MCP) or a direct model API call?
 
 - **Status:** open, decide before phase 2
