@@ -1,0 +1,7 @@
+[orquestra restarted #7]
+You were started again. An earlier attempt to start you failed because the agent CLI was not found on this computer, so you did not run then. That failure did not interrupt any subtask. Orquestra recorded: cannot start `claude`
+While you were stopped nothing started and no result was accepted. Workers that were running may have finished; their results follow as messages.
+These subtasks had running workers that were interrupted:
+- s2 "Add UI"
+Nothing starts again on its own. Propose a replan with rerun for the ones that should run again.
+Call get_status to see where things stand. Messages that were not handled yet follow.

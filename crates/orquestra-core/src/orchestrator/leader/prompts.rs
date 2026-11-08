@@ -200,7 +200,7 @@ pub(crate) fn worker_brief(brief: &str, rerun: Option<&PreviousAttempt<'_>>) -> 
 pub(crate) fn worker_footer(rerun: Option<&PreviousAttempt<'_>>) -> String {
     let mut lines = vec![
         "Notes from Orquestra, not part of the subtask above:".to_owned(),
-        "- You work in your own git worktree, on your own branch, started from the latest state of the feature branch. Commit your work on your branch if you like; whatever you leave uncommitted when you finish is committed for you.".to_owned(),
+        "- You work in your own git worktree, on your own branch, started from the latest state of the feature branch. You do not need to run git add or git commit, and git may not be allowed: whatever you leave in the worktree when you finish is committed for you.".to_owned(),
         "- Do not merge, rebase, push or change any other branch. Orquestra merges your result once the leader accepts it.".to_owned(),
         "- If you need a decision that affects other subtasks, or the subtask is unclear in a way that could make your work wrong, call the ask_leader tool with your question instead of guessing. You wait for the answer while other workers continue. Do not ask about what you can decide yourself or find in the repository.".to_owned(),
         "- Finish with a short message saying what you did and anything the leader should know.".to_owned(),
@@ -826,6 +826,18 @@ fn check_finished(check_ref: &str, results: &[CheckCommandResult]) -> Vec<String
 
 fn restarted(cause: &RestartCause, interrupted: &[SubtaskRef]) -> Vec<String> {
     let mut lines = vec![match cause {
+        RestartCause::Failed { reason, message } if is_start_failure(*reason) => {
+            // The leader never ran during that attempt, so it did not stop for this reason, and
+            // nothing was interrupted by it.
+            let mut text = format!(
+                "You were started again. An earlier attempt to start you failed because {}, so you did not run then. That failure did not interrupt any subtask.",
+                failure_text(*reason)
+            );
+            if let Some(message) = message.as_deref().filter(|m| !m.trim().is_empty()) {
+                text.push_str(&format!(" Orquestra recorded: {}", one_line(message)));
+            }
+            text
+        }
         RestartCause::Failed { reason, message } => {
             let mut text = format!(
                 "You were stopped and have been started again. You stopped because {}.",
@@ -858,6 +870,19 @@ fn restarted(cause: &RestartCause, interrupted: &[SubtaskRef]) -> Vec<String> {
 /// Collapse whitespace so a command or message fits on one line.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The reasons that mean the process never started.
+fn is_start_failure(reason: WorkerFailureReason) -> bool {
+    matches!(
+        reason,
+        WorkerFailureReason::CliNotFound
+            | WorkerFailureReason::SpawnFailed
+            | WorkerFailureReason::WorktreeExists
+            | WorkerFailureReason::BranchExists
+            | WorkerFailureReason::WorktreeFailed
+            | WorkerFailureReason::RepoMissing
+    )
 }
 
 /// A sentence fragment for a failure reason.
@@ -1269,6 +1294,16 @@ mod tests {
                         message: Some("Credit balance is too low".to_owned()),
                     },
                     interrupted: vec![],
+                },
+            ),
+            (
+                "notice_restarted_start_failed",
+                LeaderNotice::Restarted {
+                    cause: RestartCause::Failed {
+                        reason: WorkerFailureReason::CliNotFound,
+                        message: Some("cannot start `claude`".to_owned()),
+                    },
+                    interrupted: vec![sref("s2", "Add UI")],
                 },
             ),
             (

@@ -2,7 +2,7 @@
 
 ## In progress
 
-- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done: steps 1-12. Running: step 13 (CLI). Then 13-15, the new step 15b (visual refresh to direction 2, adopted 2026-11-08), and 16-22.
+- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done: steps 1-14 (step 14: real-run check passed with haiku for about $0.31). Next: 15, then 15b (visual refresh to direction 2) and 16-22. Then 13-15, the new step 15b (visual refresh to direction 2, adopted 2026-11-08), and 16-22.
 
 ## Up next
 

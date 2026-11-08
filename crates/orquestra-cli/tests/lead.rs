@@ -938,6 +938,47 @@ fn ctrl_c_interrupts_the_leader_and_resume_lists_the_interrupted_subtasks() {
     assert_eq!(again.proc.wait_exit(), 1, "{}", again.proc.dump());
 }
 
+/// Found in the real run (step 14): a leader that could not start printed the failure but not
+/// the install hint that `show` prints.
+#[test]
+fn a_leader_that_cannot_start_says_how_to_install_the_agent_cli() {
+    let env = Env::new();
+    let wrapper = state_wrapper(env.files.path());
+    let scenario = leader(vec![
+        propose(&json!([sub(
+            "a",
+            "Hang around",
+            &json!({"hang": true}),
+            &[]
+        )])),
+        end_turn(),
+        wait_for("plan_approved"),
+        end_turn(),
+    ]);
+    let file = env.lead_file(&scenario, &json!({}));
+    let mut client = Json::attach(env.lead_with_program(&file, &["--json"], &wrapper));
+    client.wait_until("plan v1", |c| c.pending_plan() == Some(1));
+    client.approve_plan(1);
+    client.wait_until("a running worker", |c| {
+        c.workers.values().any(|w| {
+            w.role == WorkerRole::Worker && w.state == WorkerState::Running && w.pid.is_some()
+        })
+    });
+    let pids: Vec<u32> = client.workers.values().filter_map(|w| w.pid).collect();
+    client.proc.agents.extend(pids);
+    client.proc.signal(Signal::SIGINT);
+    assert_eq!(client.proc.wait_exit(), 130, "{}", client.proc.dump());
+    let short = env.only_orchestration().summary.short_id;
+
+    let mut resume = env.resume(&short, &[], Path::new("/nonexistent/claude"));
+    resume.expect("Needs you: the leader was interrupted");
+    resume.send("restart");
+    resume.expect("Needs you: the leader stopped (cli_not_found");
+    resume.expect("Hint: install the agent CLI, or pass --claude-program with its path");
+    resume.send("quit");
+    assert_eq!(resume.wait_exit(), 0, "{}", resume.dump());
+}
+
 #[test]
 fn resume_refuses_manual_orchestrations_and_unknown_ids() {
     let env = Env::new();
@@ -990,8 +1031,10 @@ fn show_and_log_render_leader_data_with_control_characters_escaped() {
             "ask_user",
             json!({"question": format!("Really{ESC}]52;c;AAAA\u{7}?"), "context": "ctx\r\nline"}),
         ),
-        end_turn(),
-        wait_for("never"),
+        // Never end the turn: the leader is mid-turn when stdin closes, so the shutdown always
+        // leaves it `interrupted`. Ending the turn raced the delivery of the `tell` below (folded
+        // into the first turn, the leader ended idle and became `dormant`).
+        json!("hang"),
     ]);
     let file = env.lead_file(&scenario, &json!({}));
     let mut lead = env.lead(&file, &[]);

@@ -261,13 +261,16 @@ impl Conductor {
             )
             .await?;
 
+        // The subtask's own model wins; else the workers' model of the orchestration; else the
+        // CLI's default.
+        let model = task.model.clone().or_else(|| orchestration.model.clone());
         let insert = WorkerInsert {
             id: worker_id,
             orchestration_id: self.id,
             task_id: Some(task.id),
             role: crate::state::WorkerRole::Worker,
             provider: task.provider.clone(),
-            model: task.model.clone(),
+            model: model.clone(),
             branch: branch.clone(),
             worktree_path: worktree.display().to_string(),
             created_at: unix_millis(),
@@ -304,7 +307,7 @@ impl Conductor {
         }
 
         let mut request = LaunchRequest::new(brief, &worktree);
-        request.model.clone_from(&task.model);
+        request.model = model;
         request.permission_mode = match orchestration.permission_mode {
             PermissionMode::AcceptEdits => adapter::PermissionMode::AcceptEdits,
             PermissionMode::BypassPermissions => adapter::PermissionMode::BypassPermissions,

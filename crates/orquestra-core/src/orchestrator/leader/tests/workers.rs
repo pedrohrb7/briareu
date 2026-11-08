@@ -145,6 +145,53 @@ async fn dispatch_follows_plan_order_dependencies_and_the_concurrency_limit() {
     h.finish().await;
 }
 
+/// Found in the real run (step 14): the workers' model of the orchestration was ignored and the
+/// CLI's default (a far more expensive model) ran every subtask.
+#[tokio::test(flavor = "multi_thread")]
+async fn workers_use_the_orchestration_model_unless_the_subtask_names_its_own() {
+    let mut h = Harness::new().await;
+    let mut own = sub("b", "Second", &hang(), &[]);
+    own["model"] = json!("subtask-model");
+    let subtasks = json!([sub("a", "First", &hang(), &[]), own]);
+    let id = h
+        .create_with(planning(subtasks, vec![]), |input| {
+            input.model = Some("workers-model".to_owned());
+        })
+        .await;
+    approve_pending(&mut h, id).await;
+    h.wait("two workers to run", move |conn| {
+        read::workers_of(conn, id)
+            .expect("workers")
+            .iter()
+            .filter(|w| w.role == WorkerRole::Worker && w.state == WorkerState::Running)
+            .count()
+            == 2
+    })
+    .await;
+    let model_of = |reference: &str| latest(&h.conn, id, reference).expect("the worker").model;
+    assert_eq!(model_of("s1").as_deref(), Some("workers-model"));
+    assert_eq!(model_of("s2").as_deref(), Some("subtask-model"));
+    let spawned: Vec<Vec<String>> = h
+        .log(id)
+        .into_iter()
+        .filter_map(|e| match e.body {
+            EntryBody::Runner {
+                record: RunnerRecord::Spawned { args, .. },
+            } => Some(args),
+            _ => None,
+        })
+        .collect();
+    for model in ["workers-model", "subtask-model"] {
+        assert!(
+            spawned
+                .iter()
+                .any(|args| args.contains(&format!("--model={model}"))),
+            "{model}: {spawned:?}"
+        );
+    }
+    h.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_branch_changed_by_hand_stops_dispatch() {
     let mut h = Harness::new().await;

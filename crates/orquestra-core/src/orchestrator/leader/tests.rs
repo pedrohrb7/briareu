@@ -1073,6 +1073,57 @@ async fn an_error_result_fails_the_leader_and_it_can_be_restarted() {
     h.finish().await;
 }
 
+/// Found in the real run (step 14): after a restart that failed because the agent CLI was
+/// missing, the notice of the next restart must name that last cause, not the first one.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_restarted_notice_names_the_last_failure_after_failed_restarts() {
+    let mut h = Harness::new().await;
+    let state = h.state_dir();
+    let id = h
+        .create(resumable(
+            &state,
+            vec![json!({"end_turn": {"is_error": true}})],
+            vec![wait_for("restarted"), end_turn()],
+        ))
+        .await;
+    h.wait_leader(id, WorkerState::Failed).await;
+
+    // The agent program disappears: two restarts fail to start it.
+    let wrapper = h.data.path().join("fake-leader.sh");
+    let hidden = h.data.path().join("fake-leader.hidden");
+    std::fs::rename(&wrapper, &hidden).expect("hide the program");
+    for _ in 0..2 {
+        h.orch()
+            .restart_leader(id)
+            .await
+            .expect("restart is accepted");
+        h.wait("the leader to fail to start", move |conn| {
+            let leader = leader_of(conn, id);
+            leader.state == WorkerState::Failed
+                && leader.failure.as_ref().map(|f| f.reason)
+                    == Some(WorkerFailureReason::CliNotFound)
+        })
+        .await;
+    }
+
+    std::fs::rename(&hidden, &wrapper).expect("restore the program");
+    h.orch().restart_leader(id).await.expect("restarted");
+    h.wait_leader(id, WorkerState::Idle).await;
+    let texts = leader_input_texts(&h.records(id));
+    let restarted = texts
+        .iter()
+        .rev()
+        .find(|t| t.contains("[orquestra restarted"))
+        .expect("a restarted notice");
+    assert!(
+        restarted
+            .contains("An earlier attempt to start you failed because the agent CLI was not found"),
+        "{restarted}"
+    );
+    assert!(!restarted.contains("You stopped because"), "{restarted}");
+    h.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn restart_is_refused_unless_the_leader_is_failed_or_interrupted() {
     let mut h = Harness::new().await;

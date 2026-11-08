@@ -406,6 +406,17 @@ impl Model {
             head.push_str(&format!(" ({})", format::failure(failure)));
         }
         let mut block = vec![head];
+        // The advice that goes with the failure, for example how to install the agent CLI.
+        if action == LeaderAction::Restart
+            && let Some(leader) = self.leader()
+        {
+            block.extend(
+                leader
+                    .hints
+                    .iter()
+                    .map(|hint| format!("  Hint: {}", format::hint(hint))),
+            );
+        }
         let interrupted: Vec<String> = self
             .sorted_subtasks()
             .into_iter()
