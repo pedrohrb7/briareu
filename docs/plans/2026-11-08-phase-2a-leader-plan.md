@@ -30,6 +30,11 @@ It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers,
 - Rule 31: each check command has a 30 minute limit, and results cannot be accepted while a check runs.
 - The user keeps the phase 1 Cancel on workers in leader mode; the leader is told.
 
+**Addendum 2026-11-08 (design review of the phase 2a mockups):** two additions accepted by the user:
+
+- **Suggested answers (rules 27 and 28):** when the leader passes a question on to the user, or asks one, it may attach a suggested answer. The question card offers "Use the leader's suggestion", which fills the answer box; the user still sends it.
+- **Notifications (moved into scope):** when something new needs the user (a plan or replan to review, a question, the final summary, the leader stopped, an interrupted orchestration) and the app window is not focused, the app shows a system notification and asks for the window's attention (taskbar highlight). Clicking the notification opens the orchestration. Notifications never steal focus. Over SSH with X11 forwarding only the attention request reaches the user's screen, since system notifications go to the remote machine's session.
+
 ## Scope
 
 **In scope:**
@@ -46,7 +51,7 @@ It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers,
 - The live graph (PRD O7) next to the board.
 - An example task for this pattern in `examples/`.
 
-**Out of scope:** Codex, local-model agents and other CLIs as leader or worker (phase 2b); a side-by-side diff viewer, pause, reassign and rerun controls for the user (phase 3, O8 and O9); budgets with automatic stop (phase 3, O10); timeline and replay (phase 3, O11 and O14); playbooks (phase 3, O12); desktop notifications; the orchestration branch in manual mode.
+**Out of scope:** Codex, local-model agents and other CLIs as leader or worker (phase 2b); a side-by-side diff viewer, pause, reassign and rerun controls for the user (phase 3, O8 and O9); budgets with automatic stop (phase 3, O10); timeline and replay (phase 3, O11 and O14); playbooks (phase 3, O12); the orchestration branch in manual mode. (Desktop notifications were moved into scope on 2026-11-08, see the design review addendum.)
 
 ## Business rules
 
