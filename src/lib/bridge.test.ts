@@ -125,3 +125,14 @@ describe("pickDirectory", () => {
     expect(await tauriTransport.pickDirectory()).toBeNull();
   });
 });
+
+describe("notifyUser", () => {
+  it("invokes notify_user with the texts", async () => {
+    tauri.invoke.mockResolvedValueOnce(null);
+    await tauriTransport.notifyUser("Plan ready", "Review it");
+    expect(tauri.invoke).toHaveBeenCalledWith("notify_user", {
+      title: "Plan ready",
+      body: "Review it",
+    });
+  });
+});

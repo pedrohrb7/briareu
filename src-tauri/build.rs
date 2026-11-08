@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
     "api_subscribe",
     "api_unsubscribe",
     "pick_directory",
+    "notify_user",
 ];
 
 fn main() {

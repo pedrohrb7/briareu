@@ -31,6 +31,12 @@ export interface Transport {
   ): Promise<() => Promise<void>>;
   /** Host-local folder picker; `null` when cancelled. */
   pickDirectory(): Promise<string | null>;
+  /**
+   * Asks the host to draw the user's attention: a system notification and an attention request
+   * on the window, never a focus change. Best effort: resolves even when the host has no
+   * notification service.
+   */
+  notifyUser(title: string, body: string): Promise<void>;
 }
 
 /** A failed call, carrying the typed error of the core. */

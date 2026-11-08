@@ -1,5 +1,5 @@
 // The only module that imports @tauri-apps/* (enforced by ESLint). It implements `Transport`
-// on the four Tauri commands of spec 8; everything above it is transport-independent.
+// on the Tauri commands of spec 8; everything above it is transport-independent.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 
@@ -62,5 +62,9 @@ export const tauriTransport: Transport = {
 
   async pickDirectory() {
     return (await invokeTyped<string | null>("pick_directory")) ?? null;
+  },
+
+  async notifyUser(title, body) {
+    await invokeTyped<null>("notify_user", { title, body });
   },
 };

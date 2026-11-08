@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use orquestra_core::api::{ApiError, ApiErrorCode, Orquestra};
+use orquestra_core::api::{ApiError, ApiErrorCode, Orquestra, WorkerState};
 use tokio::sync::{RwLock, RwLockReadGuard};
 
 use crate::subscriptions::Subscriptions;
@@ -33,17 +33,20 @@ impl Desktop {
             .map_err(|_| core_unavailable())
     }
 
-    /// Workers that are queued, starting or running, summed over every orchestration.
-    pub async fn active_workers(&self) -> Result<u32, ApiError> {
+    /// What a quit would stop: the leaders and the workers that are queued, starting or
+    /// running, over every orchestration.
+    pub async fn running(&self) -> Result<Running, ApiError> {
         let list = self.core().await?.list_orchestrations().await?;
-        Ok(list
-            .items
-            .iter()
-            .map(|summary| {
-                let counts = summary.worker_counts;
-                counts.queued + counts.starting + counts.running
-            })
-            .sum())
+        let mut running = Running::default();
+        for summary in &list.items {
+            let counts = summary.worker_counts;
+            running.workers += counts.queued + counts.starting + counts.running;
+            running.leader |= summary
+                .leader
+                .as_ref()
+                .is_some_and(|leader| leader_has_process(leader.state));
+        }
+        Ok(running)
     }
 
     /// Ends the subscriptions and shuts the core down: workers end `interrupted` and the data
@@ -68,6 +71,32 @@ impl Desktop {
     }
 }
 
+/// What is running, as far as a quit is concerned.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Running {
+    /// At least one leader has a live process (a `dormant` leader has none).
+    pub leader: bool,
+    pub workers: u32,
+}
+
+impl Running {
+    pub fn is_idle(self) -> bool {
+        !self.leader && self.workers == 0
+    }
+}
+
+/// Whether a leader in `state` has a process that a quit would stop.
+fn leader_has_process(state: WorkerState) -> bool {
+    matches!(
+        state,
+        WorkerState::Queued
+            | WorkerState::Starting
+            | WorkerState::Running
+            | WorkerState::Waiting
+            | WorkerState::Idle
+    )
+}
+
 fn core_unavailable() -> ApiError {
     ApiError {
         code: ApiErrorCode::ShuttingDown,
@@ -88,13 +117,43 @@ mod tests {
             let error = desktop.core().await.err().expect("no core");
             assert_eq!(error.code, ApiErrorCode::ShuttingDown);
             assert_eq!(
-                desktop.active_workers().await.unwrap_err().code,
+                desktop.running().await.unwrap_err().code,
                 ApiErrorCode::ShuttingDown
             );
             // Shutting down twice, or without a core, is fine.
             desktop.shutdown().await;
             desktop.shutdown().await;
         });
+    }
+
+    #[test]
+    fn a_leader_counts_while_it_has_a_process() {
+        for state in [
+            WorkerState::Queued,
+            WorkerState::Starting,
+            WorkerState::Running,
+            WorkerState::Waiting,
+            WorkerState::Idle,
+        ] {
+            assert!(leader_has_process(state), "{state:?}");
+        }
+        for state in [
+            WorkerState::Dormant,
+            WorkerState::Succeeded,
+            WorkerState::Failed,
+            WorkerState::Cancelled,
+            WorkerState::Interrupted,
+        ] {
+            assert!(!leader_has_process(state), "{state:?}");
+        }
+        assert!(Running::default().is_idle());
+        assert!(
+            !Running {
+                leader: true,
+                workers: 0
+            }
+            .is_idle()
+        );
     }
 
     #[test]

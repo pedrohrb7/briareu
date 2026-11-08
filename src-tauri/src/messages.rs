@@ -34,11 +34,14 @@ pub fn open_failed(data_dir: &Path, error: &OpenError, log_file_hint: &str) -> S
     }
 }
 
-/// The confirmation shown when quitting would stop `active` workers.
-pub fn quit_prompt(active: u32) -> String {
-    match active {
-        1 => "1 worker is running. Quit and stop it?".to_owned(),
-        n => format!("{n} workers are running. Quit and stop them?"),
+/// The confirmation shown when quitting would stop the leader (`leader`) and `workers` workers.
+pub fn quit_prompt(leader: bool, workers: u32) -> String {
+    match (leader, workers) {
+        (true, 0) => "The leader is running. Quit and stop it?".to_owned(),
+        (true, 1) => "The leader and 1 worker are running. Quit and stop them?".to_owned(),
+        (true, n) => format!("The leader and {n} workers are running. Quit and stop them?"),
+        (false, 1) => "1 worker is running. Quit and stop it?".to_owned(),
+        (false, n) => format!("{n} workers are running. Quit and stop them?"),
     }
 }
 
@@ -54,8 +57,30 @@ mod tests {
 
     #[test]
     fn the_quit_prompt_names_how_many_workers_run() {
-        assert_eq!(quit_prompt(2), "2 workers are running. Quit and stop them?");
-        assert_eq!(quit_prompt(1), "1 worker is running. Quit and stop it?");
+        assert_eq!(
+            quit_prompt(false, 2),
+            "2 workers are running. Quit and stop them?"
+        );
+        assert_eq!(
+            quit_prompt(false, 1),
+            "1 worker is running. Quit and stop it?"
+        );
+    }
+
+    #[test]
+    fn the_quit_prompt_counts_a_running_leader_with_the_workers() {
+        assert_eq!(
+            quit_prompt(true, 0),
+            "The leader is running. Quit and stop it?"
+        );
+        assert_eq!(
+            quit_prompt(true, 1),
+            "The leader and 1 worker are running. Quit and stop them?"
+        );
+        assert_eq!(
+            quit_prompt(true, 2),
+            "The leader and 2 workers are running. Quit and stop them?"
+        );
     }
 
     #[test]

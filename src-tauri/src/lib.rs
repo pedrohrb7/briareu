@@ -40,11 +40,13 @@ pub fn run() -> Result<i32, StartError> {
     }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             commands::api_call,
             commands::api_subscribe,
             commands::api_unsubscribe,
             commands::pick_directory,
+            commands::notify_user,
         ])
         .setup(|app| {
             #[cfg(unix)]
@@ -252,9 +254,9 @@ impl Signals {
 
 /// Whether the user may quit: no active worker, or they confirmed stopping them.
 async fn quit_allowed(app: &AppHandle, desktop: &Desktop) -> bool {
-    let prompt = match desktop.active_workers().await {
-        Ok(0) => return true,
-        Ok(active) => messages::quit_prompt(active),
+    let prompt = match desktop.running().await {
+        Ok(running) if running.is_idle() => return true,
+        Ok(running) => messages::quit_prompt(running.leader, running.workers),
         // No core means nothing to stop.
         Err(error) if error.code == orquestra_core::api::ApiErrorCode::ShuttingDown => {
             return true;

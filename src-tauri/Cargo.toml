@@ -16,6 +16,7 @@ orquestra-core.workspace = true
 serde.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
+tauri-plugin-notification.workspace = true
 thiserror.workspace = true
 # sync: the RwLock around the core and the oneshot channels of the dialogs. signal: SIGTERM,
 # SIGINT and SIGHUP stop the workers before the app exits, as a normal quit does.

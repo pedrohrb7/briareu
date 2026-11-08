@@ -27,12 +27,14 @@ export interface FakeSubscription {
 }
 
 export class FakeTransport implements Transport {
-  /** Everything that happened, in order: `call:<method>`, `subscribe`, `unsubscribe`, `pick`. */
+  /** Everything that happened, in order: `call:<method>`, `subscribe`, `unsubscribe`, `pick`, `notify`. */
   readonly log: string[] = [];
   /** The requests of every call, in order. */
   readonly calls: RequestOf<Method>[] = [];
   readonly subscriptions: FakeSubscription[] = [];
   directory: string | null = null;
+  /** The notifications asked for, in order. */
+  readonly notifications: { title: string; body: string }[] = [];
 
   private readonly handlers = new Map<Method, unknown>();
   private held: (() => void)[] | null = null;
@@ -129,5 +131,11 @@ export class FakeTransport implements Transport {
   pickDirectory(): Promise<string | null> {
     this.log.push("pick");
     return Promise.resolve(this.directory);
+  }
+
+  notifyUser(title: string, body: string): Promise<void> {
+    this.log.push("notify");
+    this.notifications.push({ title, body });
+    return Promise.resolve();
   }
 }
