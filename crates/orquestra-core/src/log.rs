@@ -144,6 +144,11 @@ pub enum OrchestratorRecord {
         question_id: QuestionId,
         reason: String,
     },
+    /// The leader finished a turn after these inbox rows were written to it (spec 5.5). Not in
+    /// the spec's table: settling changes the rows, so the change needs an entry.
+    InboxSettled {
+        inbox_ids: Vec<InboxId>,
+    },
     /// The user sent a message to the leader (rule 28a).
     MessageReceived {
         inbox_id: InboxId,
@@ -221,6 +226,7 @@ impl OrchestratorRecord {
             Self::QuestionAsked { .. } => "question_asked",
             Self::QuestionAnswered { .. } => "question_answered",
             Self::QuestionClosed { .. } => "question_closed",
+            Self::InboxSettled { .. } => "inbox_settled",
             Self::MessageReceived { .. } => "message_received",
             Self::ResultAccepted { .. } => "result_accepted",
             Self::MergeConflict { .. } => "merge_conflict",

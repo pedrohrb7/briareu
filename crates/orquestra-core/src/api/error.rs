@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::git::GitError;
-use crate::orchestrator::{FieldError, OrchestratorError};
+use crate::orchestrator::{FieldError, LeaderError, OrchestratorError};
 use crate::store::writer::WriteError;
 
 /// Why a call failed, as a stable machine-readable code.
@@ -144,6 +144,18 @@ pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
         E::Write(WriteError::InvalidTransition(_)) => {
             ApiError::new(ApiErrorCode::Conflict, message)
         }
+        // Interim mapping until step 12 gives the leader refusals their own codes.
+        E::Leader(leader) => match leader {
+            LeaderError::InvalidPlan(fields) | LeaderError::InvalidInput(fields) => ApiError {
+                fields,
+                ..ApiError::new(ApiErrorCode::InvalidInput, message)
+            },
+            LeaderError::NotFound(_)
+            | LeaderError::NotLeaderOrchestration(_)
+            | LeaderError::QuestionNotFound(_) => ApiError::not_found(message),
+            LeaderError::Mcp(_) => ApiError::internal(message),
+            _ => ApiError::new(ApiErrorCode::Conflict, message),
+        },
         E::ShutDown => ApiError::new(
             ApiErrorCode::ShuttingDown,
             "the core is shutting down or already shut down",

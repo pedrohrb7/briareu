@@ -1346,13 +1346,6 @@ impl Drop for McpConfigFile {
 
 /// Deletes the MCP configuration files (`*.mcp.json`) a crash left in `run_dir`, which the
 /// application does at startup. A missing directory is fine. Returns how many were removed.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 6: the conductor's startup (step 9) is the first to sweep"
-    )
-)]
 pub(crate) async fn sweep_mcp_configs(run_dir: &Path) -> io::Result<usize> {
     let mut entries = match tokio::fs::read_dir(run_dir).await {
         Ok(entries) => entries,

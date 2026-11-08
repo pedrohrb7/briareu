@@ -7,9 +7,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::leader::ConductorCommand;
 use crate::id::{OrchestrationId, WorkerId};
 use crate::runner::StopSignal;
 
@@ -77,6 +79,10 @@ pub(super) struct OrchestrationEntry {
     pub(super) done: CancellationToken,
     pub(super) dispatcher: Option<JoinHandle<()>>,
     pub(super) watcher: Option<JoinHandle<()>>,
+    /// The mailbox of the conductor of a leader orchestration (`None` in manual mode).
+    pub(super) commands: Option<mpsc::Sender<ConductorCommand>>,
+    /// The conductor task of a leader orchestration, joined by shutdown.
+    pub(super) conductor: Option<JoinHandle<()>>,
 }
 
 #[derive(Debug, Default)]
@@ -101,6 +107,34 @@ impl Registry {
         }
         self.orchestrations.insert(id, entry);
         lock
+    }
+
+    /// The mutex that serializes git mutations in `root`, created when no orchestration of that
+    /// repository registered one yet. Call [`Self::prune_repo_lock`] if the orchestration then
+    /// fails to register.
+    pub(super) fn repo_lock(&mut self, root: &std::path::Path) -> Arc<tokio::sync::Mutex<()>> {
+        Arc::clone(self.repo_locks.entry(root.to_path_buf()).or_default())
+    }
+
+    /// Drops the mutex of `root` when no orchestration uses the repository.
+    pub(super) fn prune_repo_lock(&mut self, root: &std::path::Path) {
+        if !self
+            .orchestrations
+            .values()
+            .any(|entry| entry.repo_root == root)
+        {
+            self.repo_locks.remove(root);
+        }
+    }
+
+    /// The mailbox of the conductor of `id`, when one is running.
+    pub(super) fn commands_of(
+        &self,
+        id: OrchestrationId,
+    ) -> Option<mpsc::Sender<ConductorCommand>> {
+        self.orchestrations
+            .get(&id)
+            .and_then(|entry| entry.commands.clone())
     }
 
     pub(super) fn slot(&self, id: WorkerId) -> Option<Arc<WorkerSlot>> {

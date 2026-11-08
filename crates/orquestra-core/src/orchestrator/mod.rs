@@ -55,6 +55,13 @@ use tracing::Instrument;
 use ts_rs::TS;
 
 pub(crate) use self::dispatch::repo_present_blocking;
+#[allow(
+    unused_imports,
+    reason = "phase 2a step 12: the API wraps the conductor commands"
+)]
+pub(crate) use self::leader::{
+    CreatedLeaderOrchestration, LeaderError, NewLeaderOrchestration, UserCommand,
+};
 pub(crate) use self::recovery::RecoveryReport;
 use self::registry::{OrchestrationEntry, Registry, WorkerSlot};
 use crate::adapter::AgentAdapter;
@@ -258,6 +265,9 @@ pub(crate) enum OrchestratorError {
     /// The orchestrator (or its store) is shutting down or gone.
     #[error("the orchestrator is shut down")]
     ShutDown,
+    /// A decision about an orchestration with a leader was refused.
+    #[error(transparent)]
+    Leader(#[from] LeaderError),
     /// A background task could not be joined.
     #[error("a background task failed: {0}")]
     Task(String),
@@ -321,6 +331,10 @@ struct Inner {
     registry: Mutex<Registry>,
     shutting_down: AtomicBool,
     recovery: RecoveryReport,
+    /// The MCP server of the leaders, started when the first one needs it (phase 2a, spec 4).
+    mcp: tokio::sync::Mutex<Option<crate::mcp::McpServer>>,
+    /// Serializes the lazy creation of conductors, so two commands never create two.
+    conductor_gate: tokio::sync::Mutex<()>,
 }
 
 impl Drop for Inner {
@@ -491,6 +505,7 @@ impl Inner {
                 watcher.abort();
             }
             dispatchers.extend(entry.dispatcher.take());
+            dispatchers.extend(entry.conductor.take());
         }
         for slot in registry.slots() {
             slot.stop.stop(StopReason::Shutdown);
@@ -554,7 +569,14 @@ impl Orchestrator {
             registry: Mutex::new(Registry::default()),
             shutting_down: AtomicBool::new(false),
             recovery: RecoveryReport::default(),
+            mcp: tokio::sync::Mutex::new(None),
+            conductor_gate: tokio::sync::Mutex::new(()),
         };
+        // Configuration files of runs a crash left behind hold dead tokens (spec 3.1).
+        let run_dir = inner.config.data_dir.join("run");
+        if let Err(error) = crate::runner::sweep_mcp_configs(&run_dir).await {
+            tracing::warn!(%error, "could not remove leftover MCP configuration files");
+        }
         // If recovery fails, `inner` drops here and the store with it, releasing the lock.
         inner.recovery = recovery::recover(&inner).await?;
         Ok(Self {
@@ -791,6 +813,8 @@ impl Orchestrator {
                     done: done.clone(),
                     dispatcher: None,
                     watcher: None,
+                    commands: None,
+                    conductor: None,
                 },
                 &slots,
             )
@@ -946,6 +970,12 @@ impl Orchestrator {
             for slot in &slots {
                 registry.remove_worker(slot.worker_id);
             }
+        }
+
+        // The agents are stopped: the MCP server goes last (spec 4).
+        let mcp = inner.mcp.lock().await.take();
+        if let Some(mcp) = mcp {
+            mcp.shutdown().await;
         }
 
         let store = inner.store().take();
