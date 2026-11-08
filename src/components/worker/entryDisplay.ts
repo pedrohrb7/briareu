@@ -133,12 +133,11 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
           : record.reason === "app_closed"
             ? INTERRUPTED_TEXT
             : FAILURE_TEXT[record.reason];
-      // "Now failed. The process exited with an error (the agent exited with code 3)."
-      const sentence = reason === null ? null : record.message === null ? reason : `${reason.replace(/\.$/, "")} (${record.message}).`;
+      // "Now failed. The process exited with an error." with the core's detail (an exit code, or the
+      // agent's own error, which can be several sentences) on its own line below.
       return display("State", "muted", {
-        headline: [`Now ${STATE_LABELS[record.state].toLowerCase()}.`, sentence ?? record.message]
-          .filter((part) => part !== null)
-          .join(" "),
+        headline: [`Now ${STATE_LABELS[record.state].toLowerCase()}.`, reason].filter((part) => part !== null).join(" "),
+        body: record.message,
       });
     }
     case "spawned":

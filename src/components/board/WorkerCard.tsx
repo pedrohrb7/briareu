@@ -1,7 +1,7 @@
 import { memo, useId } from "react";
 
 import type { WorkerView } from "../../bindings/WorkerView";
-import { isTicking } from "../../lib/board";
+import { isTicking, neverStarted } from "../../lib/board";
 import { formatLastStep, formatPlural } from "../../lib/format";
 import { Badge } from "../../ui/Badge";
 import { cx } from "../../ui/cx";
@@ -12,7 +12,7 @@ import {
   BYPASS_LABEL,
   DEFAULT_MODEL_LABEL,
   FAILURE_TEXT,
-  INTERRUPTED_TEXT,
+  interruptedText,
   providerLabel,
 } from "../worker/messages";
 import { WorkerNumbers } from "../worker/WorkerNumbers";
@@ -55,7 +55,7 @@ export const WorkerCard = memo(function WorkerCard({ worker, selected, onToggle 
         {worker.model === null ? <Badge>{DEFAULT_MODEL_LABEL}</Badge> : <Badge font="mono">{worker.model}</Badge>}
       </span>
       <span id={detailsId} className={styles.details}>
-        <WorkerNumbers worker={worker} />
+        <WorkerNumbers worker={worker} stacked />
         {step !== "" ? (
           <span className={styles.step} title={step}>
             {step}
@@ -64,7 +64,7 @@ export const WorkerCard = memo(function WorkerCard({ worker, selected, onToggle 
           <span className={cx(styles.step, styles.muted)}>{NO_STEP_YET}</span>
         ) : null}
         {failure === null ? null : <span className={styles.failure}>{failure}</span>}
-        {worker.state === "interrupted" ? <span className={styles.note}>{INTERRUPTED_TEXT}</span> : null}
+        {worker.state === "interrupted" ? <span className={styles.note}>{interruptedText(neverStarted(worker))}</span> : null}
         {denials > 0 || worker.bypass_permissions ? (
           <span className={styles.flags}>
             {denials > 0 ? (

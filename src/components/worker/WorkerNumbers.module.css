@@ -6,3 +6,24 @@
   font-size: var(--text-sm);
   line-height: var(--leading-sm);
 }
+
+/* Two fixed lines: elapsed and cost (both short) on the first, tokens on the second. */
+.stacked {
+  display: grid;
+  grid-template-columns: auto 1fr;
+}
+
+.stacked .elapsed {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.stacked .cost {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.stacked .tokens {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}

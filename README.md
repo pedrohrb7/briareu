@@ -2,7 +2,7 @@
 
 Local-first desktop app for observable multi-agent coding: a leader agent splits a task, worker agents (Claude Code, Codex, other CLIs) run the parts in parallel in isolated git worktrees, and the UI shows who is doing what, what it costs and what changed, live and replayable from one event log.
 
-**Status:** pre-alpha. The scaffold is in place (Claude Code adapter, headless replay CLI, empty desktop window); phase 1 is planned in `docs/plans/2026-11-07-phase-1-workers-plan.md`. Product context: `PRD.md`.
+**Status:** pre-alpha. Phase 1 is built: you write the subtasks of a goal by hand, Orquestra runs each one as a Claude Code worker in its own git worktree (up to 8 at once), and the desktop app shows every worker live on a board, with its events, raw output, tokens, cost, denied commands and changed files. The same runs work headless with the `orquestra` CLI. The automatic leader comes in phase 2. Plan: `docs/plans/2026-11-07-phase-1-workers-plan.md`; product context: `PRD.md`.
 
 ## Stack
 
@@ -39,6 +39,8 @@ npm run tauri dev
 Opens the desktop window with hot reload of the frontend. `npm run dev` serves only the frontend at `http://localhost:1420`, without the Rust side.
 
 On Linux the window needs a graphical session (X11 or Wayland). Over SSH, connect with X11 forwarding (`ssh -Y`, with `X11Forwarding yes` in the server's `sshd_config` and an X server on your client); without a display the app exits with `no graphical display found`. A shell inside a tmux server started without a display does not get one either.
+
+In the app: **New orchestration**, pick a git repository (it needs at least one commit), write the goal and one subtask per worker (title and brief), optionally a model (for example `claude-haiku-5-5`), the concurrency and the commands workers may run (for example `npm test`), then **Start**. Click a card to open the worker panel. Quitting while workers run asks first, and stops them; so do Ctrl-C in the terminal and SIGTERM. Workers stopped this way, or by a crash, end `interrupted` and are not resumed.
 
 Headless, to see how an adapter reads a recorded worker stream:
 
@@ -93,6 +95,28 @@ Exit codes:
 | 4 | The data directory cannot be opened, or an internal error |
 | 130 | `run` was interrupted by Ctrl-C or SIGTERM |
 
+## Worktrees and cleanup
+
+Every worker runs in `<data dir>/worktrees/<short id>/<task slug>/` on its own branch `orquestra/<short id>/<task slug>`, created from the orchestration's base commit. Your checked-out branch, index and working tree are never touched. Phase 1 never deletes worktrees or branches, whatever the worker's state, so you can inspect, diff and merge the work yourself (the worker panel and `orquestra show` print both). To remove them:
+
+```
+git -C /path/to/repo worktree remove <data dir>/worktrees/<short id>/<task slug>   # one worktree
+git -C /path/to/repo branch -D orquestra/<short id>/<task slug>                    # its branch
+git -C /path/to/repo worktree prune                                                # after deleting worktree folders by hand
+```
+
+## Known limitations (phase 1)
+
+- Claude Code is the only agent CLI; workers get hand-written subtasks (no leader yet).
+- Commands a worker needs beyond file edits must be in the orchestration's allowlist; anything else is denied and listed (live approval comes in phase 2). Bypassing permissions is an explicit, flagged opt-in.
+- A stopped or interrupted worker is not resumed; start a new orchestration to rerun it.
+- Worktrees and branches are kept until you remove them (above).
+- Submodules are not initialized in worktrees. The repository's `post-checkout` hook runs during `git worktree add`, as it would for you.
+- Live tokens and cost are estimates (marked `est.`) until the worker ends; the final numbers come from Claude Code. A model missing from the price table shows no live cost.
+- One process per data directory: the app and a headless `orquestra run` need different data directories to run at the same time.
+- If the app is killed outright (SIGKILL, power loss), its workers keep running until they finish or until the next start, which stops leftover processes on Linux and marks the workers `interrupted`. Other platforms are not built or tested yet.
+- English only; Portuguese, Spanish and French come later (PRD O25).
+
 ## Testing
 
 ```
@@ -116,11 +140,11 @@ Produces installers for the current platform under `target/release/bundle/`. See
 ## Layout
 
 ```
-crates/orquestra-core/   canonical events, adapters (Claude Code), later orchestrator, git, store, MCP
+crates/orquestra-core/   canonical events, adapters (Claude Code), store, git, runner, orchestrator, API; later MCP
 crates/orquestra-cli/    `orquestra` binary: headless runs, list/show/log, replay of recorded streams
 crates/orquestra-fake-agent/  test-only stand-in for an agent CLI (replays recorded streams)
 src-tauri/               Tauri shell: window, commands, event bridge
-src/                     React app
+src/                     React app: orchestrations list, new orchestration form, board, worker panel
 docs/                    concepts, plans, specs, backlog, quality
 ```
 

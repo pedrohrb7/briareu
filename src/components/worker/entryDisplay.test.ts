@@ -93,13 +93,17 @@ describe("displayEntry, agent events", () => {
 describe("displayEntry, runner records", () => {
   it("reads state changes with the reason in words", () => {
     expect(runner({ kind: "state_changed", state: "running", reason: null, message: null }).headline).toBe("Now running.");
-    expect(runner({ kind: "state_changed", state: "failed", reason: "exit_nonzero", message: "exited with code 3" }).headline).toBe(
-      "Now failed. The process exited with an error (exited with code 3).",
+    const failed = runner({ kind: "state_changed", state: "failed", reason: "exit_nonzero", message: "exited with code 3" });
+    expect(failed.body).toBe("exited with code 3");
+    expect(failed.headline).toBe(
+      "Now failed. The process exited with an error.",
     );
     expect(runner({ kind: "state_changed", state: "interrupted", reason: "app_closed", message: null }).headline).toBe(
       "Now interrupted. The app closed before this worker finished.",
     );
-    expect(runner({ kind: "state_changed", state: "failed", reason: null, message: "plain" }).headline).toBe("Now failed. plain");
+    const plain = runner({ kind: "state_changed", state: "failed", reason: null, message: "plain" });
+    expect(plain.headline).toBe("Now failed.");
+    expect(plain.body).toBe("plain");
   });
 
   it("reads process facts", () => {

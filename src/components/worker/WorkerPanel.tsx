@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import type { WorkerView } from "../../bindings/WorkerView";
 import { useAppStore, useAppStoreApi } from "../../hooks/useAppStore";
-import { isCancellable } from "../../lib/board";
+import { isCancellable, neverStarted } from "../../lib/board";
 import { formatNumber } from "../../lib/format";
 import { ApiCallError, toApiCallError } from "../../lib/transport";
 import { Badge } from "../../ui/Badge";
@@ -33,7 +33,7 @@ import {
   exitText,
   FAILURE_TEXT,
   hintText,
-  INTERRUPTED_TEXT,
+  interruptedText,
   PANEL_CLOSE,
   PANEL_NOT_FOUND,
   providerLabel,
@@ -123,7 +123,10 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
           <h2 id={titleId} ref={title} tabIndex={-1} className={styles.title} title={worker.title}>
             {worker.title}
           </h2>
-          <CloseButton onClose={onClose} />
+          <div className={styles.actions}>
+            <CancelControl worker={worker} />
+            <CloseButton onClose={onClose} />
+          </div>
         </div>
 
         <div className={styles.status}>
@@ -135,7 +138,6 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
               {BYPASS_LABEL}
             </Badge>
           ) : null}
-          <CancelControl worker={worker} />
         </div>
 
         <WorkerNumbers worker={worker} />
@@ -146,17 +148,19 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
             {exit === null || failure.message !== null ? null : <p>{exit}</p>}
           </Notice>
         )}
-        {worker.state === "interrupted" ? <Notice tone="warning" title={INTERRUPTED_TEXT} /> : null}
+        {worker.state === "interrupted" ? <Notice tone="warning" title={interruptedText(neverStarted(worker))} /> : null}
         {worker.hints.map((hint) => (
           <Notice key={hint.kind} tone="info">
             <p>{hintText(hint)}</p>
           </Notice>
         ))}
 
-        <dl className={styles.where}>
-          <Location label={WORKTREE_LABEL} value={worker.worktree_path} copyLabel={COPY_WORKTREE} />
-          <Location label={BRANCH_LABEL} value={worker.branch} copyLabel={COPY_BRANCH} />
-        </dl>
+        {worker.state === "queued" || neverStarted(worker) ? null : (
+          <dl className={styles.where}>
+            <Location label={WORKTREE_LABEL} value={worker.worktree_path} copyLabel={COPY_WORKTREE} />
+            <Location label={BRANCH_LABEL} value={worker.branch} copyLabel={COPY_BRANCH} />
+          </dl>
+        )}
 
         <DenialsList denials={worker.denials} />
       </div>
@@ -223,7 +227,6 @@ function CancelControl({ worker }: { worker: WorkerView }) {
       <Button
         variant="danger"
         size="sm"
-        className={styles.cancel}
         onClick={() => {
           setAsking(true);
         }}

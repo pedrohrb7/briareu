@@ -35,6 +35,14 @@ export const INTERRUPTED_TEXT = "The app closed before this worker finished.";
 
 /** A queued worker has no time, tokens or cost yet. */
 export const WAITING_FOR_SLOT = "Waiting for a free slot.";
+/** A worker cancelled while it waited: it never ran, so it has no time, tokens, cost or worktree. */
+export const CANCELLED_BEFORE_START = "Cancelled before it started.";
+export const INTERRUPTED_BEFORE_START = "The app closed before this worker started.";
+
+/** Why an interrupted worker stopped: before or after its process started. */
+export function interruptedText(neverStarted: boolean): string {
+  return neverStarted ? INTERRUPTED_BEFORE_START : INTERRUPTED_TEXT;
+}
 /** A worker that ended or runs with nothing reported (it failed before its first message). */
 export const NO_USAGE = "No usage reported";
 
@@ -45,7 +53,7 @@ export function hintText(hint: WorkerHint): string {
     case "install_cli":
       return "Install Claude Code and make sure the claude command is on your PATH, then run the task again.";
     case "log_in":
-      return "Claude Code is not signed in. Run claude in a terminal once and sign in, then run the task again.";
+      return "Claude Code stopped before its session started, which usually means it is not signed in. Run claude in a terminal once and sign in, then run the task again. If it is signed in, the stderr lines in Events say what went wrong.";
     case "may_still_be_running":
       return `A process from an earlier run may still be running (process id ${String(hint.pid)}). Check your system's process list before starting it again.`;
   }

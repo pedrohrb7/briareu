@@ -31,6 +31,15 @@ export function isTicking(state: WorkerState): boolean {
   return state === "starting" || state === "running";
 }
 
+/**
+ * Cancelled, or interrupted by the app closing, while queued: no process, no worktree, no numbers.
+ * `started_at` is set once the process runs, so a worker stopped in the instant between `starting`
+ * and its process starting looks the same; its worktree, if one was made, is still empty.
+ */
+export function neverStarted(worker: WorkerView): boolean {
+  return (worker.state === "cancelled" || worker.state === "interrupted") && worker.started_at === null;
+}
+
 /** Rule 17: a worker can be cancelled until it ends. */
 export function isCancellable(state: WorkerState): boolean {
   return state === "queued" || isTicking(state);

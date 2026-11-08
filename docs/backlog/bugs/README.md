@@ -12,3 +12,4 @@ Confirmed bugs that need fixing, one file per bug.
 
 | Entry | Severity | Status |
 | --- | --- | --- |
+| [The CLI reports an error when its output is piped into a command that stops reading](2026-11-08-cli-broken-pipe-error.md) | low | Open |

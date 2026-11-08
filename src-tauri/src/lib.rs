@@ -47,6 +47,8 @@ pub fn run() -> Result<i32, StartError> {
             commands::pick_directory,
         ])
         .setup(|app| {
+            #[cfg(unix)]
+            watch_signals(app.handle().clone());
             setup(app);
             Ok(())
         })
@@ -171,6 +173,81 @@ fn confirm_then_quit(app: AppHandle) {
             app.exit(0);
         }
     });
+}
+
+/// SIGTERM, SIGINT and SIGHUP (a `kill`, Ctrl-C in the terminal that started the app, the end of
+/// the session) would otherwise end the process without `RunEvent::Exit`, leaving the workers
+/// running in their own process groups. They take the quit path without the confirmation: the
+/// workers are stopped (they end `interrupted`), then the app exits with 128 plus the signal
+/// number. A second signal while the workers stop exits at once.
+#[cfg(unix)]
+fn watch_signals(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut signals = Signals::new();
+        let first = signals.next().await;
+        let code = 128 + first;
+        tracing::info!(signal = first, "signal received: stopping the workers");
+        let stop = async {
+            if let Some(desktop) = app.try_state::<Desktop>() {
+                desktop.shutdown().await;
+            }
+        };
+        tokio::select! {
+            () = stop => app.exit(code),
+            again = signals.next() => {
+                tracing::warn!(signal = again, "second signal: exiting at once");
+                std::process::exit(code);
+            }
+        }
+    });
+}
+
+/// The watched signals. One that cannot be watched is logged and never fires.
+#[cfg(unix)]
+struct Signals {
+    terminate: Option<tokio::signal::unix::Signal>,
+    interrupt: Option<tokio::signal::unix::Signal>,
+    hangup: Option<tokio::signal::unix::Signal>,
+}
+
+#[cfg(unix)]
+impl Signals {
+    fn new() -> Self {
+        use tokio::signal::unix::SignalKind;
+        Self {
+            terminate: Self::watch(SignalKind::terminate()),
+            interrupt: Self::watch(SignalKind::interrupt()),
+            hangup: Self::watch(SignalKind::hangup()),
+        }
+    }
+
+    fn watch(kind: tokio::signal::unix::SignalKind) -> Option<tokio::signal::unix::Signal> {
+        tokio::signal::unix::signal(kind)
+            .inspect_err(|error| {
+                tracing::warn!(%error, signal = kind.as_raw_value(), "cannot watch a signal");
+            })
+            .ok()
+    }
+
+    /// The raw number of the next signal received.
+    async fn next(&mut self) -> i32 {
+        use tokio::signal::unix::SignalKind;
+        tokio::select! {
+            Some(()) = Self::recv(self.terminate.as_mut()) => SignalKind::terminate().as_raw_value(),
+            Some(()) = Self::recv(self.interrupt.as_mut()) => SignalKind::interrupt().as_raw_value(),
+            Some(()) = Self::recv(self.hangup.as_mut()) => SignalKind::hangup().as_raw_value(),
+            // Every stream ended: the runtime is shutting down, nothing more will arrive.
+            else => std::future::pending().await,
+        }
+    }
+
+    /// Pending forever for a signal that is not watched.
+    async fn recv(signal: Option<&mut tokio::signal::unix::Signal>) -> Option<()> {
+        match signal {
+            Some(signal) => signal.recv().await,
+            None => std::future::pending().await,
+        }
+    }
 }
 
 /// Whether the user may quit: no active worker, or they confirmed stopping them.

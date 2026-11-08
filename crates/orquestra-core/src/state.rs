@@ -164,10 +164,18 @@ pub(crate) fn classify_exit(
         );
     }
     if exit.code != Some(0) {
-        let message = exit.code.map_or_else(
-            || "the agent did not exit normally".to_owned(),
-            |code| format!("the agent exited with code {code}"),
-        );
+        // The agent's own error (an unknown model, an API error) says more than the exit code,
+        // which the log keeps anyway.
+        let reported = result
+            .filter(|result| result.is_error)
+            .and_then(|result| result.text.clone())
+            .filter(|text| !text.trim().is_empty());
+        let message = reported.unwrap_or_else(|| {
+            exit.code.map_or_else(
+                || "the agent did not exit normally".to_owned(),
+                |code| format!("the agent exited with code {code}"),
+            )
+        });
         return failed(WorkerFailureReason::ExitNonzero, message);
     }
     match result {
@@ -444,6 +452,25 @@ mod tests {
             without.message.as_deref(),
             Some("the agent exited with code 3")
         );
+        // The agent's own error explains the failure better than the code.
+        assert_eq!(with_error.message.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn a_nonzero_exit_keeps_the_code_without_a_usable_error_text() {
+        let exit = ExitInfo {
+            code: Some(1),
+            signal: None,
+        };
+        for result in [
+            result(true, None),
+            result(true, Some("  ")),
+            result(false, Some("all done")),
+        ] {
+            let got = classify_exit(None, exit, Some(&result), true);
+
+            assert_eq!(got.message.as_deref(), Some("the agent exited with code 1"));
+        }
     }
 
     #[test]

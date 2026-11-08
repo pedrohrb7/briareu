@@ -6,6 +6,7 @@
 - `crates/orquestra-core` must not depend on Tauri. The desktop shell (`src-tauri/`) only wires windows, commands and the event bridge.
 - Workers are non-interactive CLI processes launched only through an adapter (`AgentAdapter`). Adding a CLI never touches the orchestrator or the UI.
 - Every worker runs in its own git worktree on its own branch, never in the user's branch or working tree.
+- Every process that runs workers (the desktop app, `orquestra run`, later the service) stops them on every way it can end that can be caught: a confirmed quit, Ctrl-C, SIGTERM, SIGHUP. A worker never outlives its process silently; after an uncatchable end (SIGKILL, power loss) the next start stops leftovers and marks them `interrupted`.
 - Every stdout line of every worker is stored raw before it is parsed. Canonical events reference it, so runs can be re-parsed after an adapter fix.
 - Claude Code workers always launch with `--setting-sources project`, `--strict-mcp-config`, an explicit `--tools` allowlist and an explicit `--permission-mode`. Without them, the user's global hooks, plugins, MCP servers and orchestration tools run inside workers (verified 2026-11-07).
 - Commands a worker may run beyond its edit permissions come only from the orchestration's allowlist (Claude Code `--allowedTools` rules). Anything else that would prompt is denied, never silently approved.

@@ -143,13 +143,13 @@ Requirements, prioritized. Phases are each usable on their own: first workers wi
 
 Changes from the original draft: O16 is new (the log is the foundation of every view), and O14 moved from phase 4 to phase 3 because replay reads the same log the timeline does. O17 to O19 were added on 2026-11-07 for remote mode: phase 1 lays the transport-independent API (O17) so the remote phase adds a transport instead of a rewrite. O20 to O22 were added the same day for multiple interfaces: every interface is a client of one core service, which turns phase 2.5 into "Service and clients" (TUI first, web right after). O23 and O24 were added the same day with the Principles section: independence, offline orchestration and simple installation. O25 (interface languages) was added the same day for a phase after phase 1; phase 1 ships English copy written so it can be translated later.
 
-| Phase | Contents | Plan | Spec |
-| --- | --- | --- | --- |
-| 1 - Workers | O1-O5, O16, O17 | `docs/plans/2026-11-07-phase-1-workers-plan.md` | `docs/specs/2026-11-07-phase-1-workers-design.md` |
-| 2 - Leader | O6, O7, O23, Codex adapter | not written yet | not written yet |
-| 2.5 - Service and clients | O18, O20, O21, O22 (TUI before web) | not written yet | not written yet |
-| 3 - Control | O8-O14, O24 | not written yet | not written yet |
-| 4 - Ecosystem | O15, O19, adapter plugins | not written yet | not written yet |
+| Phase | Contents | Plan | Spec | Status |
+| --- | --- | --- | --- | --- |
+| 1 - Workers | O1-O5, O16, O17 | `docs/plans/2026-11-07-phase-1-workers-plan.md` | `docs/specs/2026-11-07-phase-1-workers-design.md` | Implemented 2026-11-08 |
+| 2 - Leader | O6, O7, O23, Codex adapter | not written yet | not written yet | Not started |
+| 2.5 - Service and clients | O18, O20, O21, O22 (TUI before web) | not written yet | not written yet | Not started |
+| 3 - Control | O8-O14, O24 | not written yet | not written yet | Not started |
+| 4 - Ecosystem | O15, O19, adapter plugins | not written yet | not written yet | Not started |
 
 Starting without a leader is deliberate: phase 1 forces solving the hardest parts (launching CLIs, reading the stream, isolating worktrees, showing everything live), and the phase 2 leader becomes just another client of the orchestrator. Each phase should ship with an example task in `examples/` for its orchestration pattern. Dates stay open, at the pace of a personal project.
 

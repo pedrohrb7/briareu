@@ -8,18 +8,19 @@ How Orquestra fits together. What exists today is marked **built**; the rest is 
 +--------------------------------------------------------------+
 | Desktop app (one process)                                    |
 |                                                              |
-|  React UI (src/)  <-- Tauri events / commands -->  Tauri     |
-|   graph, board,                                    shell     |
-|   timeline, review                               (src-tauri/)|
+|  React UI (src/)  <-- Tauri channel / commands -->  Tauri    |
+|   board, worker panel [built]                       shell    |
+|   graph, timeline, review                     (src-tauri/)   |
 |                                                      |       |
 |                         orquestra-core (crates/)     v       |
 |   +------------------------------------------------------+   |
-|   | orchestrator: orchestrations, tasks, queue, budgets  |   |
-|   | runner: spawns workers, reads stdout/stderr          |   |
+|   | api: commands + resumable event stream       [built] |   |
+|   | orchestrator: orchestrations, tasks, queue   [built] |   |
+|   | runner: spawns workers, reads stdout/stderr  [built] |   |
 |   | adapters: launch spec + line parser per CLI  [built] |   |
-|   | event log: raw lines + canonical events (SQLite)     |   |
-|   | git: worktrees, diffs, merges                        |   |
-|   | mcp: leader tools (plan_tasks, dispatch_worker, ...) |   |
+|   | event log: raw lines + log entries (SQLite)  [built] |   |
+|   | git: worktrees, changed files [built]; merges        |   |
+|   | budgets; mcp: leader tools (plan_tasks, ...)         |   |
 |   +------------------------------------------------------+   |
 +-----------|-------------------------------|------------------+
             | spawn, stdin brief            | MCP (leader only)
@@ -32,9 +33,10 @@ The orchestrator is the only place where state changes. The UI (through Tauri co
 
 ## Crates
 
-- **`orquestra-core`** (**built**: events, adapter trait, Claude Code adapter). No Tauri dependency, so it builds and tests anywhere, including CI runners without WebKit.
-- **`orquestra-cli`** (**built**: `orquestra replay`). Headless entry point. Today it replays recorded streams through an adapter; later it runs orchestrations without the UI, which is also how the core gets end-to-end tests.
-- **`src-tauri`** (**built**: empty window). Window setup, Tauri commands that call the core, and a bridge that forwards core events to the UI in batches.
+- **`orquestra-core`** (**built** in phase 1: events, adapter trait, Claude Code adapter, store, git, runner, orchestrator, price table, and the public API `orquestra_core::api`). No Tauri dependency, so it builds and tests anywhere, including CI runners without WebKit. Everything but `api` is `pub(crate)`.
+- **`orquestra-cli`** (**built**: `orquestra run`, `list`, `show`, `log`, `replay`). Headless entry point on the same API and data directory as the app; also how the core gets end-to-end tests.
+- **`orquestra-fake-agent`** (**built**, tests only, never shipped). Stands in for an agent CLI: replays recorded streams with delays, hangs, exits with a code, writes files, prints long or invalid lines.
+- **`src-tauri`** (**built**). Window setup, four Tauri commands (`api_call`, `api_subscribe`, `api_unsubscribe`, `pick_directory`) that call the core API, the quit confirmation, and a clean shutdown on quit and on SIGTERM, SIGINT and SIGHUP.
 
 ## Event log
 
@@ -44,7 +46,7 @@ The log is the product: every view, total and replay is computed from it.
 2. The worker's adapter parser turns the line into zero or more **canonical events** (`AgentEvent`, see `crates/orquestra-core/src/event.rs`). Each event references the raw line it came from.
 3. A line that fails to parse is stored as a parse error with the raw line. It never stops the run. Since raw lines are kept, a run can be re-parsed after the adapter is fixed.
 4. The runner adds lifecycle records that adapters cannot see: spawned (pid), stderr output, exit code, cancellation.
-5. Events go to the UI in batches (about every 16 ms) to keep up with 8 parallel streams.
+5. Entries go to the UI through one subscription that catches up from a cursor, then follows live; the writer commits in batches (about every 16 ms) and the store applies updates once per frame, which keeps up with 8 parallel streams.
 
 Canonical event kinds (**built**): `session_started`, `message`, `tool_call`, `command`, `tool_result`, `file_changed`, `usage`, `permission_denied`, `error`, `completed`. `completed` carries the run's `permission_denials` (tool, summary, input). Three rules matter for consumers:
 
@@ -52,32 +54,39 @@ Canonical event kinds (**built**): `session_started`, `message`, `tool_call`, `c
 - **`permission_denied` is the live signal, `completed.permission_denials` the record.** Both describe the same denials; count them from one or the other, never both.
 - **`file_changed` is a hint.** A shell command can write files without any structured trace (verified: `printf ... > hello.txt` produced no file event). The worktree's git status is the source of truth for what changed.
 
-Planned envelope stored around each event:
+Each canonical event and each runner record is stored as one log entry (**built**, `crates/orquestra-core/src/log.rs`):
 
 ```rust
-struct LoggedEvent {
-    orchestration_id: Uuid,
-    worker_id: Uuid,
-    seq: u64,          // per worker, monotonic
-    raw_line_seq: u64, // the raw line this event came from
-    ts: DateTime<Utc>,
-    event: AgentEvent,
+struct LogEntry {
+    id: u64,                   // global cursor: commit order, never reused
+    orchestration_id: OrchestrationId,
+    worker_id: WorkerId,
+    seq: u64,                  // per worker, 1-based, gapless
+    ts: u64,                   // Unix milliseconds
+    raw_line_seq: Option<u64>, // the raw stdout line it came from, if any
+    body: EntryBody,           // Agent { event: AgentEvent } | Runner { record: RunnerRecord }
 }
 ```
 
+Runner records cover what adapters cannot see: `state_changed`, `spawned`, `stderr`, `parse_error`, `cancel_requested`, `exited`, `changed_files`, `changed_files_error`, `orphan_terminated`, `orphan_unverified`, `internal_error`. Every change to a row the UI shows (orchestration, worker) is written together with a log entry, so following the log from a cursor is enough to stay current. Entries larger than 16 KiB reach the UI cut, with `truncated` set; `get_log_entry` and `get_raw_line` return the full content.
+
 ## Storage
 
-SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every platform runs the same SQLite version.
+SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every platform runs the same SQLite version (**built**).
 
+- **Tables:** `orchestrations`, `tasks`, `workers`, `raw_lines` (exact bytes, stored before parsing) and `events` (the log entries). Schema in `crates/orquestra-core/src/store/migrations/`.
 - **One writer.** A dedicated thread owns the only write connection. The runner and orchestrator send it records over a channel; it commits them in batched transactions (about every 16 ms), which keeps up with 8 streams without one transaction per line.
 - **Many readers.** Views and replay read through separate connections; WAL mode lets them read while the writer commits.
-- **Migrations** with `rusqlite_migration`, embedded in the binary and applied at startup.
+- **Migrations** with `rusqlite_migration`, embedded in the binary and applied at startup, after a backup of the database.
+- **One process per data directory**, enforced with a lock file; a second app or CLI on the same directory gets a clear "in use" error.
+- **Recovery at startup:** workers left `starting` or `running` by a crash become `interrupted`; on Linux a leftover process whose working directory is the worker's worktree is stopped.
 
 ## Bridge to the UI
 
 - Every Rust type that crosses the Tauri bridge derives `ts_rs::TS`, and `ts-rs` writes the matching TypeScript into `src/bindings/`. Those files are committed and never edited by hand; CI regenerates them and fails on any difference.
 - `u64` fields become `number`: JSON carries them as numbers, while `ts-rs` would otherwise declare `bigint`. Set once for every type with `TS_RS_LARGE_INT = "number"` in `.cargo/config.toml`, next to `TS_RS_EXPORT_DIR = "src/bindings"` (**built**).
-- `src/lib/bridge.ts` is the only frontend module that calls `invoke` or `listen`, and it types both with the generated types. Commands are the Tauri commands in `src-tauri/`; events are the batched log records.
+- `src/lib/bridge.ts` is the only frontend module that imports `@tauri-apps/*` (enforced by ESLint): it implements the `Transport` interface of `src/lib/transport.ts` with `invoke` and a Tauri `Channel`, typed with the generated types. Everything else talks to the app store (`src/lib/appStore.ts`), which receives the transport by injection, so tests use a fake one and the phase 2.5 web UI can use a WebSocket one (**built**).
+- The API has ten methods (`app_info`, `preflight_repository`, `create_orchestration`, `list_orchestrations`, `get_orchestration`, `get_worker_log`, `get_log_entry`, `get_raw_lines`, `get_raw_line`, `cancel_worker`) and one subscription that catches up from a cursor and then follows live (**built**).
 
 ## Workers
 
@@ -85,7 +94,8 @@ SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every
 - The adapter builds the launch (`LaunchSpec`: program, args, working directory, stdin). The brief goes on stdin.
 - Claude Code workers are isolated from the user's global configuration: `--setting-sources project`, `--strict-mcp-config`, `--tools Read,Edit,Write,Glob,Grep,Bash`, an explicit `--permission-mode`, and `--permission-prompts none` (anything that would prompt is denied and listed in the result). Rationale and verification: `agent-cli-contracts.md`.
 - Commands beyond edits come from the orchestration's allowlist, passed as `--allowedTools` rules (phase 1). Live approval from the UI through `--permission-prompt-tool` comes with the MCP server (phase 2).
-- Cancellation is generic (terminate, then kill after a grace period), so adapters do not implement it.
+- Cancellation is generic (terminate the process group, then kill it after a grace period), so adapters do not implement it. Quitting the app, Ctrl-C in the CLI and SIGTERM to either stop every worker the same way; they end `interrupted` (**built**).
+- What changed is computed from git after the worker ends (the worktree's status against the base commit), not from the agent's file events (**built**).
 
 ## Leader (phase 2)
 
@@ -125,6 +135,8 @@ laptop                                          server (VPS), or the laptop itse
 - **The interfaces:** the desktop app (React in Tauri, phase 1); the TUI (Rust, same binary as the CLI, the first new client); the web UI (the same React code in a browser, through a WebSocket implementation of the `Transport` interface of `src/lib/bridge.ts`, right after the TUI).
 
 ## Data model (target)
+
+The phase 1 schema that is built is in the phase 1 spec, section 3 (`docs/specs/2026-11-07-phase-1-workers-design.md`). The target below adds playbooks, budgets and dependencies:
 
 ```rust
 struct Orchestration { id: Uuid, repo_path: PathBuf, base_commit: String, goal: String,

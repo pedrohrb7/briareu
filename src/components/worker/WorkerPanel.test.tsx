@@ -42,6 +42,29 @@ describe("WorkerPanel header", () => {
     expect(screen.getByText("$0.5000")).toBeInTheDocument();
   });
 
+  it("shows the worktree and branch of a worker that ran, and neither for one that never started", async () => {
+    const { unmount } = await panel({ state: "succeeded", worktree_path: "/data/worktrees/ab/add-paging", branch: "orquestra/ab/add-paging" });
+    expect(screen.getByText("/data/worktrees/ab/add-paging")).toBeInTheDocument();
+    expect(screen.getByText("orquestra/ab/add-paging")).toBeInTheDocument();
+    unmount();
+    await panel({ state: "queued", started_at: null, worktree_path: "/data/worktrees/ab/add-paging" });
+    expect(screen.queryByText("Worktree")).not.toBeInTheDocument();
+    expect(screen.queryByText("/data/worktrees/ab/add-paging")).not.toBeInTheDocument();
+  });
+
+  it("says a worker cancelled while queued never started, without a worktree or empty numbers", async () => {
+    await panel({ state: "cancelled", started_at: null, ended_at: 5_000, worktree_path: "/data/worktrees/ab/add-paging" });
+    expect(screen.getByText("Cancelled before it started.")).toBeInTheDocument();
+    expect(screen.queryByText("No usage reported")).not.toBeInTheDocument();
+    expect(screen.queryByText("Worktree")).not.toBeInTheDocument();
+  });
+
+  it("hides the worktree of a worker interrupted while queued", async () => {
+    await panel({ state: "interrupted", started_at: null, ended_at: null, worktree_path: "/data/worktrees/ab/add-paging" });
+    expect(screen.getByText("The app closed before this worker started.")).toBeInTheDocument();
+    expect(screen.queryByText("Worktree")).not.toBeInTheDocument();
+  });
+
   it("closes with the close button", async () => {
     const { user, onClose } = await panel();
     await user.click(screen.getByRole("button", { name: "Close worker panel" }));
@@ -57,7 +80,7 @@ describe("WorkerPanel header", () => {
     });
     expect(screen.getByText("The process exited with an error.")).toBeInTheDocument();
     expect(screen.getByText("Exit code 3")).toBeInTheDocument();
-    expect(screen.getByText(/Claude Code is not signed in/)).toBeInTheDocument();
+    expect(screen.getByText(/usually means it is not signed in/)).toBeInTheDocument();
   });
 
   it("shows the core's own message instead of the exit code when it has one", async () => {

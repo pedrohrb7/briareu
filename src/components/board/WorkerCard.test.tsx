@@ -82,6 +82,18 @@ describe("WorkerCard", () => {
     expect(within(button).getByText("The app closed before this worker finished.")).toBeInTheDocument();
   });
 
+  it("says a worker cancelled while queued never started", () => {
+    const { button } = card({ state: "cancelled", started_at: null, ended_at: 1_000_006 });
+    expect(within(button).getByText("Cancelled before it started.")).toBeInTheDocument();
+    expect(within(button).queryByText("No usage reported")).not.toBeInTheDocument();
+  });
+
+  it("says a worker interrupted while queued never started", () => {
+    const { button } = card({ state: "interrupted", started_at: null, ended_at: null });
+    expect(within(button).getByText("The app closed before this worker started.")).toBeInTheDocument();
+    expect(within(button).queryByText("No usage reported")).not.toBeInTheDocument();
+  });
+
   it("shows a queued worker as waiting, and a worker with no usage reported as such", () => {
     expect(within(card({ state: "queued", started_at: null }).button).getByText("Waiting for a free slot.")).toBeInTheDocument();
     const { button } = card({ state: "failed", ended_at: 1_000_006, failure: { reason: "exit_nonzero", message: null } });
