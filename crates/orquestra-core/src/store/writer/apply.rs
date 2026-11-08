@@ -438,8 +438,8 @@ impl Writer {
         self.conn.execute(
             "INSERT INTO questions (id, orchestration_id, ref, asked_by_worker_id, addressed_to, \
                forwards_question_id, question, context, tool_use_id, state, answer, answered_by, \
-               close_reason, created_at, answered_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+               close_reason, created_at, answered_at, suggestion) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 row.id,
                 row.orchestration_id,
@@ -456,6 +456,7 @@ impl Writer {
                 row.close_reason,
                 row.created_at,
                 row.answered_at,
+                row.suggestion,
             ],
         )?;
         batch.note_question(row.id);

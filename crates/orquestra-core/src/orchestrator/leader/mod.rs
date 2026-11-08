@@ -31,12 +31,9 @@
 //! - [`accept`]: `accept_result` (merge into the orchestration branch, 6.3) and `read_result`.
 //! - [`plan`] and [`prompts`]: the pure parts (plan types, validation, diff; the texts).
 //!
-//! # Seams left for the next steps
-//!
-//! - Step 11: `run_checks` and `submit_summary` (the tools answer "not available yet"; a running
-//!   check already blocks `accept_result`), the review phases after `reviewing` (accepting the
-//!   last subtask already moves the phase there and queues `all_accepted`), cleanup, merge into
-//!   base.
+//! - [`checks`]: allowlist matching and the check runs (6.4).
+//! - [`review`]: the summary, approval, requested changes, clean-up and the merge into the user's
+//!   branch (6.5, 6.6).
 
 #![cfg_attr(
     not(test),
@@ -47,6 +44,7 @@
 )]
 
 mod accept;
+mod checks;
 mod control;
 mod create;
 mod dispatch;
@@ -55,6 +53,7 @@ pub(crate) mod plan;
 mod plans;
 pub(crate) mod prompts;
 mod questions;
+pub(crate) mod review;
 mod session;
 #[cfg(all(test, unix))]
 mod tests;
@@ -74,7 +73,7 @@ use self::plan::PlanInput;
 use self::session::Session;
 use super::registry::OrchestrationEntry;
 use super::{FieldError, Inner, Orchestrator, OrchestratorError, describe};
-use crate::id::{OrchestrationId, QuestionId, TaskId, WorkerId};
+use crate::id::{CheckId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
 use crate::log::{EntryBody, OrchestratorRecord};
 use crate::mcp::ToolCall;
 use crate::runner::{LeaderSignal, WorkerOutcome};
@@ -82,7 +81,7 @@ use crate::state::{StopReason, WorkerRole, WorkerState};
 use crate::store::read;
 use crate::store::rows::{
     CheckRow, CheckState, InboxRow, OrchestrationPhase, OrchestrationRow, PlanVersionRow,
-    QuestionRow, TaskRow, WorkerRow,
+    QuestionRow, SummaryRow, TaskRow, WorkerRow,
 };
 use crate::store::writer::WriteMsg;
 use crate::store::writer::apply::{ChangeSet, NewEntry, RowChange};
@@ -126,6 +125,19 @@ pub(crate) enum LeaderError {
     PathExists(std::path::PathBuf),
     #[error("cannot start the MCP server: {0}")]
     Mcp(String),
+    /// The summary decision needs the phase `awaiting_review` (rule 33).
+    #[error("the orchestration is {0}, not waiting for a review")]
+    NotAwaitingReview(&'static str),
+    #[error("summary {0} not found")]
+    SummaryNotFound(String),
+    #[error("summary {0} is not waiting for a decision")]
+    SummaryNotPending(String),
+    /// The merge into the user's branch is not available (rule 39); nothing changed.
+    #[error("cannot merge into the user's branch: {0}")]
+    MergeBlocked(review::MergeBlocker),
+    /// git refused the merge; nothing changed.
+    #[error("git refused the merge: {0}")]
+    MergeFailed(String),
 }
 
 /// What the user asks of a conductor (spec 7 wraps these in step 12).
@@ -148,6 +160,13 @@ pub(crate) enum UserCommand {
     RestartLeader,
     /// The user cancels one worker (open question 6): the leader is told.
     CancelWorker { worker_id: WorkerId },
+    /// Approve the final summary (rules 33, 35).
+    ApproveResult { summary_id: SummaryId },
+    /// Ask the leader for changes after its summary (rules 33, 34).
+    RequestChanges {
+        summary_id: SummaryId,
+        feedback: String,
+    },
 }
 
 /// Everything a conductor reacts to.
@@ -169,6 +188,14 @@ pub(crate) enum ConductorCommand {
         worker_id: WorkerId,
         question_id: QuestionId,
     },
+    /// One command of the running check ended (spec 6.4).
+    CheckCommandDone {
+        check_id: CheckId,
+        index: u32,
+        result: prompts::CheckCommandResult,
+    },
+    /// The clean-up after the approval ended (rule 35).
+    CleanupDone(review::CleanupReport),
 }
 
 /// The conductor's in-memory copy of its orchestration, re-read after every write.
@@ -183,6 +210,7 @@ pub(super) struct Model {
     pub(super) questions: Vec<QuestionRow>,
     pub(super) checks: Vec<CheckRow>,
     pub(super) inbox: Vec<InboxRow>,
+    pub(super) summaries: Vec<SummaryRow>,
 }
 
 impl Model {
@@ -198,10 +226,11 @@ impl Model {
                     read::questions(conn, id)?,
                     read::checks(conn, id)?,
                     read::inbox(conn, id)?,
+                    read::summaries(conn, id)?,
                 ))
             })
             .await?;
-        let (orchestration, workers, tasks, plans, questions, checks, inbox) = rows;
+        let (orchestration, workers, tasks, plans, questions, checks, inbox, summaries) = rows;
         let orchestration = orchestration.ok_or(LeaderError::NotFound(id))?;
         let (leaders, workers): (Vec<_>, Vec<_>) = workers
             .into_iter()
@@ -219,6 +248,7 @@ impl Model {
             questions,
             checks,
             inbox,
+            summaries,
         })
     }
 
@@ -301,6 +331,10 @@ pub(super) struct Conductor {
     asks: HashMap<WorkerId, questions::PendingAsk>,
     /// Dispatch stopped because the orchestration branch moved (reported once per change).
     branch_alert: bool,
+    /// The check being run, if any (one at a time, rule 31).
+    check: Option<checks::RunningCheck>,
+    /// The clean-up after the approval.
+    cleanup: review::CleanupState,
 }
 
 /// What a conductor does first.
@@ -378,6 +412,8 @@ pub(super) fn spawn_conductor(
         task_workers: HashMap::new(),
         asks: HashMap::new(),
         branch_alert: false,
+        check: None,
+        cleanup: review::CleanupState::Idle,
     };
     let span = tracing::info_span!("conductor", orchestration_id = %id);
     let task = inner.runtime.spawn(conductor.run(start).instrument(span));
@@ -461,6 +497,7 @@ impl Conductor {
                     None => break,
                 },
             }
+            self.maybe_start_cleanup();
         }
         tracing::debug!("the conductor ended");
     }
@@ -470,6 +507,8 @@ impl Conductor {
     fn finished(&self) -> bool {
         self.session.is_none()
             && self.worker_tasks.is_empty()
+            && self.check.is_none()
+            && self.cleanup == review::CleanupState::Idle
             && (self.halting || self.model.is_terminal())
             && !self.model.has_active_work()
     }
@@ -494,6 +533,12 @@ impl Conductor {
                 worker_id,
                 question_id,
             } => self.on_ask_cancelled(worker_id, question_id).await,
+            ConductorCommand::CheckCommandDone {
+                check_id,
+                index,
+                result,
+            } => self.on_check_command(check_id, index, result).await,
+            ConductorCommand::CleanupDone(report) => self.on_cleanup_done(report).await,
         }
     }
 
@@ -513,6 +558,11 @@ impl Conductor {
             UserCommand::Cancel => self.cancel_orchestration().await,
             UserCommand::RestartLeader => self.restart_leader().await,
             UserCommand::CancelWorker { worker_id } => self.user_cancel_worker(worker_id).await,
+            UserCommand::ApproveResult { summary_id } => self.approve_result(summary_id).await,
+            UserCommand::RequestChanges {
+                summary_id,
+                feedback,
+            } => self.request_changes(summary_id, feedback).await,
         }
     }
 
@@ -560,6 +610,7 @@ impl Conductor {
 
     /// What follows every change that may unblock the leader or the workers.
     pub(super) async fn after_change(&mut self) {
+        self.start_review_if_done().await;
         if !self.resume_if_dormant().await {
             self.deliver_pending().await;
         }
@@ -579,6 +630,7 @@ impl Conductor {
         } else {
             StopReason::Shutdown
         };
+        self.stop_check(CheckState::Interrupted).await;
         self.stop_leader(reason);
     }
 

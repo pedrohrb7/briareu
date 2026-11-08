@@ -436,6 +436,8 @@ pub(crate) struct QuestionRow {
     pub(crate) question: String,
     /// Why it is asked (rule 28).
     pub(crate) context: Option<String>,
+    /// The answer the leader proposes (a question to the user only).
+    pub(crate) suggestion: Option<String>,
     /// The MCP tool call this question blocks, `_meta["claudecode/toolUseId"]`.
     pub(crate) tool_use_id: Option<String>,
     pub(crate) state: QuestionState,

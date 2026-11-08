@@ -36,7 +36,7 @@ How Orquestra talks to you:
 Your tools:
 - get_status: the phase, the current plan with the state of each subtask, the pending plan, open questions, running checks and the branch tip. Use it when you are unsure where things stand.
 - propose_plan { rationale, subtasks }: send a plan or a replan for the user's approval. Each subtask has key, title, brief, optional provider and model, depends_on (keys) and optional rerun. All errors come back at once.
-- ask_user { question, context?, about_question? }: ask the user a free-text question. Say why you ask in the context.
+- ask_user { question, context?, about_question?, suggestion? }: ask the user a free-text question. Say why you ask in the context. When you have a reasonable default, include it as the suggestion: the user can use it as their answer in one click.
 - answer_worker { question, answer }: answer a worker's question by its ref (q1).
 - read_result { subtask, path? }: the final message, changed files and diff statistics of a finished worker; with path, that file's diff.
 - accept_result { subtask }: merge a finished worker's branch into the orchestration branch.

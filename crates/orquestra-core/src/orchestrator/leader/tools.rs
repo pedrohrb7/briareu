@@ -1,6 +1,5 @@
 //! The MCP tool calls (spec 4): validated by the MCP layer, handled here, serialized with
-//! everything else the conductor does. Tools that belong to later steps answer "not available
-//! yet" so the leader can carry on without them.
+//! everything else the conductor does.
 //!
 //! `ask_leader` is the one call that does not answer at once: the conductor keeps its reply
 //! until the leader answers the question (see [`questions`](super::questions)).
@@ -68,6 +67,8 @@ impl Conductor {
             ToolRequest::AnswerWorker(_)
                 | ToolRequest::AcceptResult(_)
                 | ToolRequest::CancelWorker(_)
+                | ToolRequest::RunChecks(_)
+                | ToolRequest::SubmitSummary(_)
         );
         let answer = match self.run_tool(caller, request, tool_use_id).await {
             Ok(value) => Ok(value),
@@ -142,10 +143,11 @@ impl Conductor {
             ToolRequest::ReadResult(args) => self.read_result(args).await,
             ToolRequest::AcceptResult(args) => self.accept_result(args).await,
             ToolRequest::CancelWorker(args) => self.leader_cancel_worker(args).await,
-            other => Err(ToolFailure::Refused(format!(
-                "`{}` is not available yet in this version of Orquestra",
-                other.name()
-            ))),
+            ToolRequest::RunChecks(args) => self.run_checks(args).await,
+            ToolRequest::SubmitSummary(args) => self.submit_summary(args).await,
+            ToolRequest::AskLeader(_) => Err(ToolFailure::Refused(
+                "`ask_leader` is a tool of workers".to_owned(),
+            )),
         }
     }
 
@@ -197,8 +199,16 @@ impl Conductor {
                     "ref": q.reference,
                     "addressed_to": q.addressed_to.as_str(),
                     "question": q.question,
+                    "suggestion": q.suggestion,
                 })
             })
+            .collect();
+        let running_checks: Vec<Value> = self
+            .model
+            .checks
+            .iter()
+            .filter(|check| check.state == crate::store::rows::CheckState::Running)
+            .map(|check| json!({ "ref": check.reference, "commands": check.commands }))
             .collect();
         json!({
             "phase": self.model.phase().as_str(),
@@ -210,7 +220,7 @@ impl Conductor {
             "pending_plan_version": orchestration.pending_plan_version,
             "plan": plan,
             "open_questions": questions,
-            "running_checks": [],
+            "running_checks": running_checks,
         })
     }
 }

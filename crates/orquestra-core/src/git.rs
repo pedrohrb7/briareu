@@ -21,7 +21,7 @@ use crate::log::{ChangedFile, ChangedFileStatus};
 
 /// Variables that select which repository git operates on. They are removed from every child so
 /// a git hook (or wrapper) that runs Orquestra cannot redirect its calls to another repository.
-const REPOSITORY_ENV: [&str; 8] = [
+pub(crate) const REPOSITORY_ENV: [&str; 8] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
@@ -392,23 +392,7 @@ impl Git {
             )
             .await?;
 
-        let mut files = Vec::new();
-        let mut fields = nul_fields(&tracked.stdout)?.into_iter();
-        while let Some(letter) = fields.next() {
-            let status = match letter.as_str() {
-                "A" => ChangedFileStatus::Added,
-                "M" => ChangedFileStatus::Modified,
-                "D" => ChangedFileStatus::Deleted,
-                "T" => ChangedFileStatus::TypeChanged,
-                other => {
-                    return Err(tracked.unexpected(format!("unknown status letter {other:?}")));
-                }
-            };
-            let path = fields
-                .next()
-                .ok_or_else(|| tracked.unexpected("status letter without a path"))?;
-            files.push(ChangedFile { path, status });
-        }
+        let mut files = parse_name_status(&tracked)?;
         for path in nul_fields(&untracked.stdout)? {
             files.push(ChangedFile {
                 path,
@@ -419,6 +403,28 @@ impl Git {
         files.dedup_by(|a, b| a.path == b.path);
         Ok(files)
     }
+}
+
+/// Parses `git diff --name-status -z --no-renames` output.
+fn parse_name_status(output: &Output) -> Result<Vec<ChangedFile>, GitError> {
+    let mut files = Vec::new();
+    let mut fields = nul_fields(&output.stdout)?.into_iter();
+    while let Some(letter) = fields.next() {
+        let status = match letter.as_str() {
+            "A" => ChangedFileStatus::Added,
+            "M" => ChangedFileStatus::Modified,
+            "D" => ChangedFileStatus::Deleted,
+            "T" => ChangedFileStatus::TypeChanged,
+            other => {
+                return Err(output.unexpected(format!("unknown status letter {other:?}")));
+            }
+        };
+        let path = fields
+            .next()
+            .ok_or_else(|| output.unexpected("status letter without a path"))?;
+        files.push(ChangedFile { path, status });
+    }
+    Ok(files)
 }
 
 /// The identity Orquestra commits with when the repository has none configured (spec 6.2).
@@ -456,13 +462,6 @@ pub(crate) enum MergeOutcome {
 
 /// Whether the repository's merge hooks run during a merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 5: `Run` is first used by the merge into the user's branch (step 11)"
-    )
-)]
 pub(crate) enum Hooks {
     /// Orquestra's own merges into the orchestration branch (`--no-verify`).
     Skip,
@@ -637,6 +636,36 @@ impl Git {
                 })
             })
             .collect()
+    }
+
+    /// The files that differ between the commit `base` and the tip of `branch`, sorted by path:
+    /// `git diff --name-status` between the two commits, so untracked or ignored files in a
+    /// worktree never show up. Renames are not detected.
+    pub(crate) async fn changed_files_between(
+        &self,
+        root: &Path,
+        base: &str,
+        branch: &str,
+    ) -> Result<Vec<ChangedFile>, GitError> {
+        let branch = branch_ref(branch);
+        let output = self
+            .read(
+                root,
+                &[
+                    "diff",
+                    "--name-status",
+                    "-z",
+                    "--no-renames",
+                    "--no-ext-diff",
+                    base,
+                    branch.as_str(),
+                    "--",
+                ],
+            )
+            .await?;
+        let mut files = parse_name_status(&output)?;
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(files)
     }
 
     /// The diff of one file between `base` and `branch`, cut to `max_bytes` (on a character

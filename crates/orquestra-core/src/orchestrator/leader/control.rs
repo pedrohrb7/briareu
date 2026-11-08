@@ -99,6 +99,8 @@ impl Conductor {
         }
         self.apply(entries, changes).await?;
 
+        self.stop_check(crate::store::rows::CheckState::Cancelled)
+            .await;
         self.stop_leader(StopReason::Cancel);
         self.cancel_workers(&active).await;
         Ok(())

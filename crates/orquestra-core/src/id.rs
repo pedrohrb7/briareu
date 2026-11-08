@@ -104,12 +104,10 @@ id_type!(
     InboxId
 );
 id_type!(
-    unused
     /// One run of the allowed check commands (phase 2a).
     CheckId
 );
 id_type!(
-    unused
     /// One review summary the leader submitted (phase 2a).
     SummaryId
 );

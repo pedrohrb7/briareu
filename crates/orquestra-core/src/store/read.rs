@@ -45,7 +45,7 @@ const PLAN_COLUMNS: &str = "orchestration_id, version, author, based_on, edits_v
 
 const QUESTION_COLUMNS: &str = "id, orchestration_id, ref, asked_by_worker_id, addressed_to, \
     forwards_question_id, question, context, tool_use_id, state, answer, answered_by, \
-    close_reason, created_at, answered_at, last_event_id";
+    close_reason, created_at, answered_at, last_event_id, suggestion";
 
 const INBOX_COLUMNS: &str = "id, orchestration_id, seq, kind, body, created_at, delivered_at, \
     delivered_run, settled_at, last_event_id";
@@ -215,6 +215,7 @@ fn question_from_row(row: &Row<'_>) -> rusqlite::Result<QuestionRow> {
         created_at: row.get(13)?,
         answered_at: row.get(14)?,
         last_event_id: row.get(15)?,
+        suggestion: row.get(16)?,
     })
 }
 

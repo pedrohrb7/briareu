@@ -72,8 +72,14 @@ struct Harness {
 
 impl Harness {
     async fn new() -> Self {
+        Self::new_with(|_| {}).await
+    }
+
+    async fn new_with(tweak: impl FnOnce(&mut OrchestratorConfig)) -> Self {
         let data = tempfile::tempdir().expect("data dir");
-        let orch = Orchestrator::open(config(data.path()), Handle::current())
+        let mut config = config(data.path());
+        tweak(&mut config);
+        let orch = Orchestrator::open(config, Handle::current())
             .await
             .expect("orchestrator opens");
         let rx = orch.subscribe().expect("subscribe");
@@ -763,7 +769,7 @@ async fn ask_user_before_any_plan_and_the_answer_comes_back_as_a_notice() {
         .create(leader(vec![
             call(
                 "ask_user",
-                json!({"question": "Which database?", "context": "The plan depends on it."}),
+                json!({"question": "Which database?", "context": "The plan depends on it.", "suggestion": "Postgres, it is already in the stack."}),
             ),
             end_turn(),
             wait_for("user_answer"),
@@ -781,6 +787,10 @@ async fn ask_user_before_any_plan_and_the_answer_comes_back_as_a_notice() {
     assert_eq!(question.addressed_to, Party::User);
     assert_eq!(question.state, QuestionState::Open);
     assert_eq!(question.context.as_deref(), Some("The plan depends on it."));
+    assert_eq!(
+        question.suggestion.as_deref(),
+        Some("Postgres, it is already in the stack.")
+    );
     assert!(question.tool_use_id.is_some());
     assert_eq!(question.asked_by_worker_id, h.leader(id).id);
 
@@ -818,33 +828,6 @@ async fn ask_user_before_any_plan_and_the_answer_comes_back_as_a_notice() {
         unknown,
         Err(OrchestratorError::Leader(LeaderError::QuestionNotFound(_)))
     ));
-    h.finish().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn tools_of_later_steps_answer_that_they_are_not_available_yet() {
-    let mut h = Harness::new().await;
-    let id = h
-        .create(leader(vec![
-            call_error("submit_summary", json!({"subtasks": [{"subtask": "s1", "summary": "x"}], "known_issues": "none", "recommendation": "merge"})),
-            call_error("run_checks", json!({"commands": ["npm test"]})),
-            end_turn(),
-        ]))
-        .await;
-    h.wait_idle_and_settled(id).await;
-
-    let refused: Vec<String> = h
-        .records(id)
-        .into_iter()
-        .filter_map(|r| match r {
-            OrchestratorRecord::ToolRefused { tool, message } => {
-                assert!(message.contains("not available yet"), "{message}");
-                Some(tool)
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(refused, vec!["submit_summary", "run_checks"]);
     h.finish().await;
 }
 
@@ -1367,4 +1350,5 @@ async fn commands_for_unknown_or_manual_orchestrations_are_refused() {
     h.finish().await;
 }
 
+mod review;
 mod workers;

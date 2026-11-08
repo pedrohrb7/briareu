@@ -119,6 +119,8 @@ pub(crate) struct Timing {
     pub(crate) max_line_bytes: usize,
     /// Upper bound of one git call (worktree creation, changed files).
     pub(crate) git_timeout: Duration,
+    /// Upper bound of one check command of a leader orchestration (rule 31).
+    pub(crate) check_timeout: Duration,
 }
 
 impl Default for Timing {
@@ -128,6 +130,7 @@ impl Default for Timing {
             pipe_drain: Duration::from_secs(2),
             max_line_bytes: 64 * 1024 * 1024,
             git_timeout: Duration::from_secs(300),
+            check_timeout: Duration::from_secs(30 * 60),
         }
     }
 }

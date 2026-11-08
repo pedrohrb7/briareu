@@ -9,13 +9,6 @@
 //! agent looks for its scenario in the first fenced block of the first message, and the user's
 //! goal is inserted verbatim), and text that came from a worker or the user is always quoted
 //! with `> ` so the leader can tell Orquestra's words from theirs.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "phase 2a step 4: the conductor (steps 9 to 11) is the first caller"
-    )
-)]
 
 use serde::{Deserialize, Serialize};
 
@@ -160,7 +153,7 @@ pub(crate) fn leader_brief(input: &LeaderBriefInput<'_>) -> String {
         "- propose_plan { rationale, subtasks }: send a plan or a replan for the user's approval. Each subtask has key, title, brief, optional provider and model, depends_on (keys) and optional rerun. All errors come back at once.",
     );
     line(
-        "- ask_user { question, context?, about_question? }: ask the user a free-text question. Say why you ask in the context.",
+        "- ask_user { question, context?, about_question?, suggestion? }: ask the user a free-text question. Say why you ask in the context. When you have a reasonable default, include it as the suggestion: the user can use it as their answer in one click.",
     );
     line("- answer_worker { question, answer }: answer a worker's question by its ref (q1).");
     line(
@@ -269,6 +262,9 @@ pub(crate) struct CheckCommandResult {
     pub(crate) timed_out: bool,
     /// The tail of the output. The notice shows at most the last 8 000 characters of it.
     pub(crate) output: String,
+    /// The command printed more than the tail Orquestra keeps (1 MiB).
+    #[serde(default)]
+    pub(crate) output_truncated: bool,
 }
 
 /// Why the leader is being started again (`restarted`).
@@ -1222,6 +1218,7 @@ mod tests {
                             duration_ms: 12_340,
                             timed_out: false,
                             output: "all green\n".to_owned(),
+                            output_truncated: false,
                         },
                         CheckCommandResult {
                             command: "cargo   clippy".to_owned(),
@@ -1230,6 +1227,7 @@ mod tests {
                             duration_ms: 800,
                             timed_out: false,
                             output: long_output,
+                            output_truncated: false,
                         },
                         CheckCommandResult {
                             command: "npm run build".to_owned(),
@@ -1238,6 +1236,7 @@ mod tests {
                             duration_ms: 1_800_000,
                             timed_out: true,
                             output: String::new(),
+                            output_truncated: false,
                         },
                     ],
                 },
@@ -1437,6 +1436,7 @@ mod tests {
                 duration_ms: 1,
                 timed_out: false,
                 output,
+                output_truncated: false,
             }],
         };
         let text = notice.render(1, false);

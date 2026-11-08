@@ -39,6 +39,8 @@ rmcp = { version = "3.9.0", default-features = false, features = ["server", "tra
 rusqlite = { version = "0.40.2", features = ["bundled", "backup", "fallible_uint"] }
 rusqlite_migration = "2.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
+# Check commands are split into tokens and matched against the allowlist without a shell (spec 6.4).
+shlex = "2.0.1"
 signal-hook = "0.4.6"
 # float_roundtrip: costs must parse to exactly the value the provider reported.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }

@@ -41,6 +41,8 @@ const MIGRATIONS: &[M<'static>] = &[
     // Rebuilds `tasks`, `workers` and `events`, which needs foreign keys off: they are switched
     // on after migrating (see `prepare_database`). The check proves the copy kept every link.
     M::up(include_str!("migrations/0002_leader.sql")).foreign_key_check(),
+    // The leader's suggested answer to a question for the user.
+    M::up(include_str!("migrations/0003_question_suggestion.sql")),
 ];
 
 /// Tuning knobs of the store. The defaults are the ones of spec 4.1 and 4.2; tests shrink them.

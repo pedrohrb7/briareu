@@ -96,6 +96,9 @@ pub(crate) struct AskUserArgs {
     /// The ref of a worker question this one is about.
     #[serde(default)]
     pub(crate) about_question: Option<String>,
+    /// An answer you suggest when you have a reasonable default; the user can use it as is.
+    #[serde(default)]
+    pub(crate) suggestion: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -440,6 +443,7 @@ fn check_sizes(request: &ToolRequest, limits: &ArgLimits) -> Result<(), Vec<Stri
         ToolRequest::AskUser(args) => {
             p.text("question", &args.question, text_max);
             p.optional_text("context", args.context.as_deref(), text_max);
+            p.optional_text("suggestion", args.suggestion.as_deref(), text_max);
             if let Some(about) = &args.about_question {
                 p.reference("about_question", about);
             }
@@ -550,6 +554,28 @@ mod tests {
 
     fn parse(role: CallerRole, name: &str, value: Value) -> Result<ToolRequest, CallError> {
         parse_call(role, name, args(value), &ArgLimits::default())
+    }
+
+    #[test]
+    fn ask_user_takes_an_optional_suggestion_limited_like_other_free_text() {
+        let ok = parse(
+            CallerRole::Leader,
+            "ask_user",
+            json!({"question": "Which db?", "suggestion": "sqlite"}),
+        )
+        .expect("valid");
+        assert!(
+            matches!(&ok, ToolRequest::AskUser(a) if a.suggestion.as_deref() == Some("sqlite"))
+        );
+        let long = "x".repeat(TEXT_MAX + 1);
+        let refused = parse(
+            CallerRole::Leader,
+            "ask_user",
+            json!({"question": "Which db?", "suggestion": long}),
+        );
+        assert!(
+            matches!(refused, Err(CallError::Invalid { message, .. }) if message.contains("suggestion"))
+        );
     }
 
     #[test]

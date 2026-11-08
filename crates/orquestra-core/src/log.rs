@@ -176,6 +176,10 @@ pub enum OrchestratorRecord {
     CheckInterrupted {
         check_id: CheckId,
     },
+    /// The check was stopped because the orchestration was cancelled or approved while it ran.
+    CheckCancelled {
+        check_id: CheckId,
+    },
     CheckCommandFinished {
         check_id: CheckId,
         index: u32,
@@ -262,6 +266,7 @@ impl OrchestratorRecord {
             Self::CheckRequested { .. } => "check_requested",
             Self::CheckRefused { .. } => "check_refused",
             Self::CheckInterrupted { .. } => "check_interrupted",
+            Self::CheckCancelled { .. } => "check_cancelled",
             Self::CheckCommandFinished { .. } => "check_command_finished",
             Self::SummarySubmitted { .. } => "summary_submitted",
             Self::ReviewDecided { .. } => "review_decided",

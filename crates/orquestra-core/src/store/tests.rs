@@ -211,7 +211,7 @@ fn fresh_open_creates_the_schema_at_the_latest_version() {
     let mode: String = conn
         .pragma_query_value(None, "journal_mode", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     assert_eq!(tables, 5);
     assert_eq!(mode, "wal");
     assert!(!dir.path().join("orquestra.sqlite3.bak-v0").exists());
@@ -248,7 +248,7 @@ fn a_newer_schema_is_refused_and_the_file_is_left_alone() {
             error,
             OpenError::SchemaTooNew {
                 found: 99,
-                supported: 2
+                supported: 3
             }
         ),
         "{error:?}"
@@ -265,15 +265,16 @@ fn a_newer_schema_is_refused_and_the_file_is_left_alone() {
 
 #[test]
 fn a_non_empty_database_is_backed_up_before_pending_migrations() {
-    // The migration list is a parameter of `open_with`, so the test applies a third, test-only
-    // migration on top of the real ones to simulate "database at v2, binary at v3".
+    // The migration list is a parameter of `open_with`, so the test applies one more, test-only
+    // migration on top of the real ones to simulate "database at v3, binary at v4".
     let v3 = [
         MIGRATIONS[0].clone(),
         MIGRATIONS[1].clone(),
+        MIGRATIONS[2].clone(),
         M::up("CREATE TABLE added_in_v3 (x INTEGER);"),
     ];
     let dir = TempDir::new().unwrap();
-    let backup = dir.path().join("orquestra.sqlite3.bak-v2");
+    let backup = dir.path().join("orquestra.sqlite3.bak-v3");
     {
         let store = open(dir.path());
         create(&store, 1);
@@ -289,7 +290,7 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
     let live_version: u32 = live
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(live_version, 3);
+    assert_eq!(live_version, 4);
     assert!(backup.exists());
     let old = Connection::open(&backup).unwrap();
     let old_version: u32 = old
@@ -305,10 +306,10 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
     let orchestrations: u32 = old
         .query_row("SELECT COUNT(*) FROM orchestrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(old_version, 2);
+    assert_eq!(old_version, 3);
     assert!(!has_new_table, "the backup holds the pre-migration schema");
     assert_eq!(orchestrations, 1, "and its data");
-    assert!(!dir.path().join("orquestra.sqlite3.bak-v2.partial").exists());
+    assert!(!dir.path().join("orquestra.sqlite3.bak-v3.partial").exists());
 }
 
 #[test]
@@ -1329,7 +1330,7 @@ fn migrating_a_phase_1_database_keeps_data_and_ids_and_links() {
     let version: u32 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     // Backup of the phase 1 file, written before migrating.
     let backup = Connection::open(dir.path().join("orquestra.sqlite3.bak-v1")).unwrap();
     let old_version: u32 = backup
@@ -1798,6 +1799,7 @@ fn question_row(orchestration: OrchestrationId, asker: WorkerId, reference: &str
         forwards_question_id: None,
         question: "which db?".into(),
         context: Some("the brief does not say".into()),
+        suggestion: None,
         tool_use_id: Some("toolu_1".into()),
         state: QuestionState::Open,
         answer: None,
@@ -2202,7 +2204,10 @@ fn every_changed_row_of_every_kind_gets_the_last_entry_and_is_published() {
     let worker = task_worker(made.orchestration, &task, 1);
     let worker_id = worker.id;
     let plan = plan_row(made.orchestration, 1);
-    let question = question_row(made.orchestration, made.leader, "q1");
+    let question = QuestionRow {
+        suggestion: Some("sqlite".into()),
+        ..question_row(made.orchestration, made.leader, "q1")
+    };
     let inbox = inbox_row(made.orchestration);
     let check = check_row(made.orchestration, "c1");
     let summary = summary_row(made.orchestration);
@@ -2302,6 +2307,7 @@ fn every_changed_row_of_every_kind_gets_the_last_entry_and_is_published() {
     let questions = read::questions(&conn, made.orchestration).unwrap();
     assert_eq!((questions.len(), questions[0].last_event_id), (1, last));
     assert_eq!(questions[0].reference, "q1");
+    assert_eq!(questions[0].suggestion.as_deref(), Some("sqlite"));
     let inbox = read::inbox(&conn, made.orchestration).unwrap();
     assert_eq!((inbox.len(), inbox[0].last_event_id), (1, last));
     let checks = read::checks(&conn, made.orchestration).unwrap();
@@ -2949,6 +2955,7 @@ fn scenario(store: &Store, leader_path: &[WorkerState], worker: bool, check: boo
     let user_question_id = user_question.id;
     let mut changes = vec![RowChange::InsertQuestion(QuestionRow {
         addressed_to: Party::User,
+        suggestion: Some("sqlite".into()),
         ..user_question
     })];
     let mut worker_id = None;

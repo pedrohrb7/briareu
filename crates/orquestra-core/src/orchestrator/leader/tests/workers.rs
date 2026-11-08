@@ -7,7 +7,11 @@ use super::*;
 use crate::state::CancelledBy;
 use crate::store::rows::{TaskRow, WorkerRow};
 
-fn workers_of_task(conn: &Connection, id: OrchestrationId, reference: &str) -> Vec<WorkerRow> {
+pub(super) fn workers_of_task(
+    conn: &Connection,
+    id: OrchestrationId,
+    reference: &str,
+) -> Vec<WorkerRow> {
     let tasks = read::tasks(conn, id).expect("tasks");
     let Some(task) = tasks
         .iter()
@@ -24,7 +28,7 @@ fn workers_of_task(conn: &Connection, id: OrchestrationId, reference: &str) -> V
     workers
 }
 
-fn task_of(conn: &Connection, id: OrchestrationId, reference: &str) -> TaskRow {
+pub(super) fn task_of(conn: &Connection, id: OrchestrationId, reference: &str) -> TaskRow {
     read::tasks(conn, id)
         .expect("tasks")
         .into_iter()
@@ -32,11 +36,11 @@ fn task_of(conn: &Connection, id: OrchestrationId, reference: &str) -> TaskRow {
         .expect("the task")
 }
 
-fn latest(conn: &Connection, id: OrchestrationId, reference: &str) -> Option<WorkerRow> {
+pub(super) fn latest(conn: &Connection, id: OrchestrationId, reference: &str) -> Option<WorkerRow> {
     workers_of_task(conn, id, reference).pop()
 }
 
-fn sub(key: &str, title: &str, scenario: &Value, depends_on: &[&str]) -> Value {
+pub(super) fn sub(key: &str, title: &str, scenario: &Value, depends_on: &[&str]) -> Value {
     json!({
         "key": key,
         "title": title,
@@ -45,11 +49,11 @@ fn sub(key: &str, title: &str, scenario: &Value, depends_on: &[&str]) -> Value {
     })
 }
 
-fn hang() -> Value {
+pub(super) fn hang() -> Value {
     json!({"hang": true})
 }
 
-fn dies() -> Value {
+pub(super) fn dies() -> Value {
     json!({"exit_code": 1})
 }
 
@@ -64,7 +68,7 @@ fn asks(question: &str) -> Value {
 }
 
 /// A leader that proposes `subtasks`, waits for the approval and then runs `steps`.
-fn planning(subtasks: Value, steps: Vec<Value>) -> Value {
+pub(super) fn planning(subtasks: Value, steps: Vec<Value>) -> Value {
     let mut all = vec![
         propose(subtasks),
         end_turn(),
@@ -75,7 +79,7 @@ fn planning(subtasks: Value, steps: Vec<Value>) -> Value {
     leader(all)
 }
 
-async fn approve_pending(h: &mut Harness, id: OrchestrationId) {
+pub(super) async fn approve_pending(h: &mut Harness, id: OrchestrationId) {
     let version = h.wait_pending_plan(id).await;
     h.orch()
         .approve_plan(id, version, None)
@@ -83,7 +87,7 @@ async fn approve_pending(h: &mut Harness, id: OrchestrationId) {
         .expect("approved");
 }
 
-fn orch_row(conn: &Connection, id: OrchestrationId) -> OrchestrationRow {
+pub(super) fn orch_row(conn: &Connection, id: OrchestrationId) -> OrchestrationRow {
     read::orchestration(conn, id).expect("query").expect("row")
 }
 
@@ -616,7 +620,7 @@ async fn cancelling_a_waiting_worker_closes_its_question_and_tells_the_leader() 
 
 // ---- replans ---------------------------------------------------------------------------------
 
-fn replan(subtasks: Value) -> Value {
+pub(super) fn replan(subtasks: Value) -> Value {
     call(
         "propose_plan",
         json!({"rationale": "Change of plans.", "subtasks": subtasks}),

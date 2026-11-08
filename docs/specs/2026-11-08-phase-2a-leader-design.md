@@ -939,3 +939,13 @@ The phase 2a screens were mocked up with the app's tokens (eight screens: new or
 - **New state visuals (proposed tokens for step 18):** `waiting` uses the info pair with a question-mark glyph; leader `idle` the queued pair with a ring-and-dot glyph; `dormant` is shown as "Paused" with a dashed ring in the cancelled pair; blocked subtasks a lock in the queued pair, dimmed on the graph; accepted a merge glyph in the success pair; stages that need the user use the accent badge.
 - **Graph:** leader on the left, solid edges for dependencies, dashed edges from the leader to subtasks without dependencies, skip edges arched above the row, a legend at the bottom left.
 - **Keyboard:** Ctrl+Enter sends answers and messages; no approval is bound to Enter.
+
+## Addendum 2026-11-08: implementation of step 11 (checks, review, cleanup, merge) and suggested answers
+
+- New `leader/checks.rs`, `leader/review.rs`, `leader/tests/review.rs`; `shlex` 2.0.1 added (already in the lock file as a transitive dependency); `Timing.check_timeout` (30 minutes).
+- Checks refuse shell syntax also in glued forms (`>out`, `2>&1`, a trailing `foo;`). A new record `CheckCancelled` is written when cancelling the orchestration or approving the result stops a running check. `submit_summary` is refused while any check runs and when it names a check that has not finished, so a summary never describes unfinished work.
+- `merge_status` and `merge_into_base` are `Orchestrator` methods working from the database and git: a completed orchestration has no conductor any more. Approving while the leader is `failed`, `interrupted` or `dormant` has no stdin to close, so the leader row stays as it is.
+- After `request_changes`, a replan that leaves nothing to run goes straight back to `reviewing` (`start_review_if_done` in `after_change`).
+- Cleanup starts after the leader process has ended; the conductor stays alive until cleanup is done. Known gaps handed to step 12: a leader that ignores the closed stdin would block cleanup, and a crash during cleanup leaves `cleanup` NULL with nothing resuming it.
+- Suggested answers (design review addendum): `ask_user` takes an optional `suggestion`, stored by migration `0003_question_suggestion.sql`, included in `get_status`, and the leader brief asks for one when there is a reasonable default (only the two brief snapshots changed).
+- Tests: 688 in the three crates (core unit 548); 103 conductor tests stable over 8 runs.
