@@ -123,6 +123,10 @@ pub struct RunResult {
     /// results stored before this field existed still load.
     #[serde(default)]
     pub permission_denials: Vec<PermissionDenial>,
+    /// Session-cumulative tokens when the provider reports them (a resumed or multi-turn
+    /// session). Defaults to `None` so results stored before this field existed still load.
+    #[serde(default)]
+    pub session_usage: Option<TokenUsage>,
 }
 
 /// One tool call or command the provider refused because it needed approval.
@@ -170,6 +174,12 @@ mod tests {
                 summary: "perl -e 1".into(),
                 input: json!({ "command": "perl -e 1" }),
             }],
+            session_usage: Some(TokenUsage {
+                input: 8,
+                output: 801,
+                cache_read: 25381,
+                cache_write: 4351,
+            }),
         };
         let events = [
             AgentEvent::SessionStarted {
@@ -255,5 +265,27 @@ mod tests {
             panic!("expected Completed");
         };
         assert!(result.permission_denials.is_empty());
+    }
+
+    #[test]
+    fn results_stored_before_session_usage_existed_still_load() {
+        let stored = json!({
+            "kind": "completed",
+            "is_error": false,
+            "text": "ok",
+            "session_id": "s1",
+            "cost_usd": 0.01,
+            "usage": { "input": 1, "output": 2, "cache_read": 3, "cache_write": 4 },
+            "num_turns": 1,
+            "duration_ms": 10,
+            "permission_denials": []
+        });
+
+        let event: AgentEvent = serde_json::from_value(stored).expect("old JSON loads");
+
+        let AgentEvent::Completed(result) = event else {
+            panic!("expected Completed");
+        };
+        assert_eq!(result.session_usage, None);
     }
 }

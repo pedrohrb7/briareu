@@ -385,6 +385,7 @@ mod tests {
             num_turns: None,
             duration_ms: None,
             permission_denials: Vec::new(),
+            session_usage: None,
         }
     }
 

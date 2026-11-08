@@ -15,7 +15,7 @@
 //!   `reject` is a denied call.
 //! - `result` closes the run. Its `is_error` is authoritative: a failed run can still report
 //!   `subtype: "success"`. Its `permission_denials` lists every denied call with its input.
-//! - Any other line type (for example `rate_limit_event`) is ignored.
+//! - Any other line type (for example `rate_limit_event` or `tool_progress`) is ignored.
 //!
 //! JSON `null` is treated like a missing field throughout, since the CLI emits it freely.
 
@@ -27,8 +27,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::{
-    AgentAdapter, LaunchError, LaunchRequest, LaunchSpec, ParseError, PermissionMode, Provider,
-    StreamParser,
+    AgentAdapter, AgentRole, LaunchError, LaunchRequest, LaunchSpec, McpAttachment, ParseError,
+    PermissionMode, Provider, StreamParser,
 };
 use crate::event::{
     AgentEvent, ErrorCategory, FileChange, PermissionDenial, RunResult, TokenUsage,
@@ -41,6 +41,9 @@ pub const WORKER_TOOLS: &[&str] = &["Read", "Edit", "Write", "Glob", "Grep", "Ba
 
 /// Tools whose structured result names a file the agent wrote.
 const FILE_WRITING_TOOLS: &[&str] = &["Write", "Edit", "MultiEdit", "NotebookEdit"];
+
+/// Built-in tools a leader gets: read-only. It acts only through Orquestra's MCP tools.
+pub const LEADER_TOOLS: &[&str] = &["Read", "Glob", "Grep"];
 
 const SHELL_TOOL: &str = "Bash";
 
@@ -75,7 +78,17 @@ impl AgentAdapter for ClaudeCodeAdapter {
     }
 
     fn launch_spec(&self, request: &LaunchRequest) -> Result<LaunchSpec, LaunchError> {
-        request.validate()?;
+        request.validate_for(self)?;
+
+        let leader = request.role == AgentRole::Leader;
+        let tools = if leader { LEADER_TOOLS } else { WORKER_TOOLS };
+        // A leader has no edit tool, so the mode grants nothing; it is fixed to `acceptEdits`
+        // whatever the orchestration chose (bypass is already rejected by validation).
+        let permission_mode = if leader {
+            PermissionMode::AcceptEdits
+        } else {
+            request.permission_mode
+        };
 
         // Values always use the `--flag=value` form, so a value that starts with `-` can never
         // be read as another flag.
@@ -84,22 +97,30 @@ impl AgentAdapter for ClaudeCodeAdapter {
             "--output-format=stream-json".to_owned(),
             "--verbose".to_owned(),
             // Only the repository's own settings: the user's global hooks, plugins and MCP
-            // servers must not run inside workers.
+            // servers must not run inside agents.
             "--setting-sources=project".to_owned(),
             "--strict-mcp-config".to_owned(),
             // Nobody answers permission prompts yet, so anything that would prompt is denied
             // (and reported in the result) instead of blocking the run.
             "--permission-prompts=none".to_owned(),
-            format!("--tools={}", WORKER_TOOLS.join(",")),
-            format!(
-                "--permission-mode={}",
-                permission_mode_arg(request.permission_mode)
-            ),
+            format!("--tools={}", tools.join(",")),
+            format!("--permission-mode={}", permission_mode_arg(permission_mode)),
         ];
+        if request.multi_turn {
+            args.push("--input-format=stream-json".to_owned());
+        }
         // `Bash(<prefix> *)` matches the bare command and the command with arguments.
         // Validation guarantees no entry contains a parenthesis, so none can close the rule.
-        for command in &request.allowed_commands {
-            args.push(format!("--allowedTools=Bash({} *)", command.trim()));
+        // A leader has no shell, so it gets no command rules.
+        if !leader {
+            for command in &request.allowed_commands {
+                args.push(format!("--allowedTools=Bash({} *)", command.trim()));
+            }
+        }
+        if let Some(mcp) = &request.mcp {
+            // A server-wide rule: `--tools` limits built-in tools only, and without this rule
+            // `--permission-prompts=none` would deny every MCP call.
+            args.push(format!("--allowedTools=mcp__{}", mcp.server_name));
         }
         if let Some(model) = &request.model {
             args.push(format!("--model={model}"));
@@ -110,16 +131,54 @@ impl AgentAdapter for ClaudeCodeAdapter {
         if let Some(session_id) = &request.resume_session_id {
             args.push(format!("--resume={session_id}"));
         }
-        if let Some(config) = &request.mcp_config {
-            args.push(format!("--mcp-config={}", config.display()));
+        if let Some(mcp) = &request.mcp {
+            args.push(format!("--mcp-config={}", mcp.config_path.display()));
         }
+
+        let stdin = if request.multi_turn {
+            self.encode_input(&request.brief)
+                .map(|line| format!("{line}\n"))
+        } else {
+            Some(request.brief.clone())
+        };
 
         Ok(LaunchSpec {
             program: self.program.clone(),
             args,
             working_dir: request.working_dir.clone(),
-            stdin: Some(request.brief.clone()),
+            stdin,
+            keep_stdin_open: request.multi_turn,
         })
+    }
+
+    fn encode_input(&self, text: &str) -> Option<String> {
+        let message = serde_json::json!({
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{ "type": "text", "text": text }],
+            },
+        });
+        // A `Value` always serializes.
+        serde_json::to_string(&message).ok()
+    }
+
+    fn mcp_config_file(&self, mcp: &McpAttachment) -> Option<String> {
+        // No `"timeout"`: the server's progress notifications keep a long call alive.
+        let config = serde_json::json!({
+            "mcpServers": {
+                mcp.server_name.as_str(): {
+                    "type": "http",
+                    "url": mcp.url,
+                    "headers": { "Authorization": format!("Bearer {}", mcp.bearer_token) },
+                },
+            },
+        });
+        serde_json::to_string(&config).ok()
+    }
+
+    fn supports_leader(&self) -> bool {
+        true
     }
 
     fn parser(&self) -> Box<dyn StreamParser> {
@@ -513,6 +572,47 @@ struct ResultLine {
     duration_ms: Option<u64>,
     #[serde(default, deserialize_with = "null_as_default")]
     permission_denials: Vec<WireDenial>,
+    /// Session-cumulative totals per model.
+    #[serde(default, rename = "modelUsage", deserialize_with = "null_as_default")]
+    model_usage: HashMap<String, WireModelUsage>,
+}
+
+/// One model's entry in `modelUsage`; token fields use the same convention as `usage`.
+#[derive(Deserialize)]
+struct WireModelUsage {
+    #[serde(default, rename = "inputTokens", deserialize_with = "null_as_default")]
+    input: u64,
+    #[serde(default, rename = "outputTokens", deserialize_with = "null_as_default")]
+    output: u64,
+    #[serde(
+        default,
+        rename = "cacheReadInputTokens",
+        deserialize_with = "null_as_default"
+    )]
+    cache_read: u64,
+    #[serde(
+        default,
+        rename = "cacheCreationInputTokens",
+        deserialize_with = "null_as_default"
+    )]
+    cache_write: u64,
+}
+
+/// Sums `modelUsage` over models; `None` when the line has none.
+fn session_usage(models: HashMap<String, WireModelUsage>) -> Option<TokenUsage> {
+    if models.is_empty() {
+        return None;
+    }
+    Some(
+        models
+            .into_values()
+            .fold(TokenUsage::default(), |total, model| TokenUsage {
+                input: total.input.saturating_add(model.input),
+                output: total.output.saturating_add(model.output),
+                cache_read: total.cache_read.saturating_add(model.cache_read),
+                cache_write: total.cache_write.saturating_add(model.cache_write),
+            }),
+    )
 }
 
 #[derive(Deserialize)]
@@ -557,6 +657,7 @@ impl From<ResultLine> for RunResult {
                 .into_iter()
                 .map(PermissionDenial::from)
                 .collect(),
+            session_usage: session_usage(line.model_usage),
         }
     }
 }
@@ -592,6 +693,23 @@ mod tests {
 
     fn parse(parser: &mut ClaudeCodeParser, line: &str) -> Vec<AgentEvent> {
         parser.parse_line(line).expect("line parses")
+    }
+
+    fn mcp() -> McpAttachment {
+        McpAttachment {
+            server_name: "orquestra".into(),
+            url: "http://127.0.0.1:4711/mcp".into(),
+            bearer_token: "tok-secret".into(),
+            config_path: PathBuf::from("/tmp/mcp.json"),
+        }
+    }
+
+    fn leader_request() -> LaunchRequest {
+        let mut request = LaunchRequest::new("Plan this", "/tmp/leader");
+        request.role = AgentRole::Leader;
+        request.multi_turn = true;
+        request.mcp = Some(mcp());
+        request
     }
 
     fn launch(request: &LaunchRequest) -> LaunchSpec {
@@ -631,7 +749,7 @@ mod tests {
         request.permission_mode = PermissionMode::Plan;
         request.max_budget_usd = Some(0.5);
         request.resume_session_id = Some("abc".into());
-        request.mcp_config = Some(PathBuf::from("/tmp/mcp.json"));
+        request.mcp = Some(mcp());
 
         let spec = ClaudeCodeAdapter::with_program("/opt/claude")
             .launch_spec(&request)
@@ -643,6 +761,7 @@ mod tests {
             tail,
             [
                 "--permission-mode=plan",
+                "--allowedTools=mcp__orquestra",
                 "--model=haiku",
                 "--max-budget-usd=0.5",
                 "--resume=abc",
@@ -892,6 +1011,279 @@ mod tests {
             call_summary("WebSearch", &serde_json::json!({ "query": "x" })),
             "WebSearch"
         );
+    }
+
+    #[test]
+    fn leader_launch_is_read_only_multi_turn_and_attached_to_mcp() {
+        let mut request = leader_request();
+        request.model = Some("haiku".into());
+        request.resume_session_id = Some("abc".into());
+        request.allowed_commands = vec!["npm test".into()];
+
+        let spec = launch(&request);
+
+        assert_eq!(
+            spec.args,
+            [
+                "--print",
+                "--output-format=stream-json",
+                "--verbose",
+                "--setting-sources=project",
+                "--strict-mcp-config",
+                "--permission-prompts=none",
+                "--tools=Read,Glob,Grep",
+                "--permission-mode=acceptEdits",
+                "--input-format=stream-json",
+                "--allowedTools=mcp__orquestra",
+                "--model=haiku",
+                "--resume=abc",
+                "--mcp-config=/tmp/mcp.json",
+            ]
+        );
+        assert!(spec.keep_stdin_open);
+        assert!(
+            !spec.args.iter().any(|arg| arg.contains("Bash")),
+            "a leader has no shell rules"
+        );
+    }
+
+    #[test]
+    fn leader_first_message_is_the_encoded_brief_ending_in_a_newline() {
+        let spec = launch(&leader_request());
+
+        let stdin = spec.stdin.expect("brief on stdin");
+        assert!(stdin.ends_with('\n'));
+        assert_eq!(stdin.matches('\n').count(), 1);
+        let value: Value = serde_json::from_str(stdin.trim_end()).unwrap();
+        assert_eq!(value["message"]["content"][0]["text"], "Plan this");
+    }
+
+    #[test]
+    fn leader_mode_workers_get_the_mcp_flags_and_keep_a_closed_stdin() {
+        let mut request = LaunchRequest::new("brief", "/tmp/wt-7");
+        request.mcp = Some(mcp());
+        request.allowed_commands = vec!["npm test".into()];
+
+        let spec = launch(&request);
+
+        assert!(
+            spec.args
+                .contains(&"--tools=Read,Edit,Write,Glob,Grep,Bash".to_owned())
+        );
+        let tail: Vec<&str> = spec.args[7..].iter().map(String::as_str).collect();
+        assert_eq!(
+            tail,
+            [
+                "--permission-mode=acceptEdits",
+                "--allowedTools=Bash(npm test *)",
+                "--allowedTools=mcp__orquestra",
+                "--mcp-config=/tmp/mcp.json",
+            ]
+        );
+        assert!(!spec.keep_stdin_open);
+        assert_eq!(spec.stdin.as_deref(), Some("brief"));
+    }
+
+    #[test]
+    fn a_leader_with_bypass_permissions_is_rejected() {
+        let mut request = leader_request();
+        request.permission_mode = PermissionMode::BypassPermissions;
+
+        assert_eq!(
+            ClaudeCodeAdapter::new().launch_spec(&request),
+            Err(LaunchError::LeaderBypass)
+        );
+    }
+
+    #[test]
+    fn a_leader_runs_in_accept_edits_whatever_else_was_chosen() {
+        let mut request = leader_request();
+        request.permission_mode = PermissionMode::Plan;
+
+        let spec = launch(&request);
+
+        assert!(
+            spec.args
+                .contains(&"--permission-mode=acceptEdits".to_owned())
+        );
+    }
+
+    #[test]
+    fn isolation_flags_are_present_for_both_roles() {
+        for request in [leader_request(), LaunchRequest::new("b", "/tmp/w")] {
+            let spec = launch(&request);
+            for flag in [
+                "--setting-sources=project",
+                "--strict-mcp-config",
+                "--permission-prompts=none",
+            ] {
+                assert!(spec.args.contains(&flag.to_owned()), "{flag}");
+            }
+        }
+    }
+
+    #[test]
+    fn launch_requests_with_a_broken_mcp_attachment_or_role_are_rejected() {
+        let adapter = ClaudeCodeAdapter::new();
+
+        let mut request = leader_request();
+        request.mcp.as_mut().unwrap().bearer_token = "  ".into();
+        assert_eq!(
+            adapter.launch_spec(&request),
+            Err(LaunchError::Empty {
+                field: "mcp.bearer_token"
+            })
+        );
+
+        let mut request = leader_request();
+        request.mcp.as_mut().unwrap().url = String::new();
+        assert_eq!(
+            adapter.launch_spec(&request),
+            Err(LaunchError::Empty { field: "mcp.url" })
+        );
+
+        let mut request = leader_request();
+        request.mcp.as_mut().unwrap().server_name = "a__b c".into();
+        assert!(matches!(
+            adapter.launch_spec(&request),
+            Err(LaunchError::InvalidMcp { .. })
+        ));
+
+        let mut request = leader_request();
+        request.mcp = None;
+        assert_eq!(
+            adapter.launch_spec(&request),
+            Err(LaunchError::LeaderWithoutMcp)
+        );
+    }
+
+    #[test]
+    fn multi_turn_is_rejected_for_an_adapter_without_input_encoding() {
+        struct NoInput;
+        impl AgentAdapter for NoInput {
+            fn provider(&self) -> Provider {
+                Provider::ClaudeCode
+            }
+            fn launch_spec(&self, _: &LaunchRequest) -> Result<LaunchSpec, LaunchError> {
+                unreachable!("only validation is exercised")
+            }
+            fn parser(&self) -> Box<dyn StreamParser> {
+                unreachable!("only validation is exercised")
+            }
+        }
+
+        let mut request = LaunchRequest::new("brief", "/tmp/w");
+        request.multi_turn = true;
+        assert_eq!(
+            request.validate_for(&NoInput),
+            Err(LaunchError::MultiTurnUnsupported)
+        );
+        request.multi_turn = false;
+        assert_eq!(request.validate_for(&NoInput), Ok(()));
+        assert_eq!(
+            leader_request().validate_for(&NoInput),
+            Err(LaunchError::MultiTurnUnsupported)
+        );
+    }
+
+    #[test]
+    fn encode_input_is_one_user_message_line() {
+        let line = ClaudeCodeAdapter::new()
+            .encode_input("say \"hi\"\nnow")
+            .expect("claude has multi-turn input");
+
+        assert!(!line.contains('\n'), "newlines are escaped: {line}");
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [{ "type": "text", "text": "say \"hi\"\nnow" }],
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn mcp_config_file_has_the_verified_http_shape_without_a_timeout() {
+        let contents = ClaudeCodeAdapter::new()
+            .mcp_config_file(&mcp())
+            .expect("claude supports MCP");
+
+        let value: Value = serde_json::from_str(&contents).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "mcpServers": {
+                    "orquestra": {
+                        "type": "http",
+                        "url": "http://127.0.0.1:4711/mcp",
+                        "headers": { "Authorization": "Bearer tok-secret" },
+                    }
+                }
+            })
+        );
+        assert!(ClaudeCodeAdapter::new().supports_leader());
+    }
+
+    #[test]
+    fn the_attachment_debug_output_hides_the_token() {
+        assert!(!format!("{:?}", mcp()).contains("tok-secret"));
+    }
+
+    #[test]
+    fn session_usage_sums_model_usage_over_models() {
+        let mut parser = ClaudeCodeParser::default();
+
+        let events = parse(
+            &mut parser,
+            r#"{"type":"result","is_error":false,"usage":{"input_tokens":1},"modelUsage":{"a":{"inputTokens":10,"outputTokens":20,"cacheReadInputTokens":30,"cacheCreationInputTokens":40,"costUSD":0.1},"b":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":null}}}"#,
+        );
+
+        let [AgentEvent::Completed(result)] = events.as_slice() else {
+            panic!("expected Completed, got {events:?}");
+        };
+        assert_eq!(
+            result.session_usage,
+            Some(TokenUsage {
+                input: 11,
+                output: 22,
+                cache_read: 30,
+                cache_write: 40,
+            })
+        );
+        assert_eq!(result.usage.input, 1, "per-run usage is untouched");
+    }
+
+    #[test]
+    fn a_result_without_model_usage_has_no_session_usage() {
+        let mut parser = ClaudeCodeParser::default();
+
+        for line in [
+            r#"{"type":"result","is_error":false}"#,
+            r#"{"type":"result","is_error":false,"modelUsage":null}"#,
+            r#"{"type":"result","is_error":false,"modelUsage":{}}"#,
+        ] {
+            let events = parse(&mut parser, line);
+            assert!(
+                matches!(events.as_slice(), [AgentEvent::Completed(r)] if r.session_usage.is_none()),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn tool_progress_lines_yield_nothing() {
+        let mut parser = ClaudeCodeParser::default();
+
+        let events = parse(
+            &mut parser,
+            r#"{"type":"tool_progress","tool_use_id":"t1-heartbeat-1","tool_name":"mcp__orquestra__ask_leader","elapsed_time_seconds":30}"#,
+        );
+
+        assert!(events.is_empty());
     }
 
     #[test]

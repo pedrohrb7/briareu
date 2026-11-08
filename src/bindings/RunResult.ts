@@ -18,4 +18,9 @@ cost_usd: number | null, usage: TokenUsage, num_turns: number | null, duration_m
  * Tool calls and commands the provider denied during the run. Defaults to empty so that
  * results stored before this field existed still load.
  */
-permission_denials: Array<PermissionDenial>, };
+permission_denials: Array<PermissionDenial>, 
+/**
+ * Session-cumulative tokens when the provider reports them (a resumed or multi-turn
+ * session). Defaults to `None` so results stored before this field existed still load.
+ */
+session_usage: TokenUsage | null, };

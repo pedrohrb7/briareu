@@ -62,6 +62,7 @@ describe("displayEntry, agent events", () => {
       num_turns: 1,
       duration_ms: 5000,
       permission_denials: [],
+      session_usage: null,
     });
     expect(agent(completed(false))).toMatchObject({ label: "Finished", tone: "default", headline: "$0.0012, 1 turn, 5.0s", body: "done" });
     expect(agent(completed(true))).toMatchObject({ label: "Finished with an error", tone: "error" });

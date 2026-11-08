@@ -850,3 +850,16 @@ Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
 7. **Absolute cap on a blocking MCP call** (technical, verified in step 1): if Claude Code aborts a call after some total duration despite progress, `ask_leader` returns before the cap and asks the worker to call again with the question ref.
 8. **Rule 28a timing** (product): the plan says the leader receives a message "at once if it is idle, or right after its current turn"; the verified stream-json behavior folds a message into the running turn after its current step, which is sooner. Recommendation: deliver at once in every case. The alternative (hold messages until the turn's `result`) is also buildable.
 9. **`OPEN_QUESTIONS.md`, MCP transport:** decided in section 4; moved to Resolved at approval.
+
+## Addendum 2026-11-08: implementation of step 1 (contract checks and fixtures)
+
+- Recorded with a stdlib probe MCP server named `orquestra` (tools `get_status`, `propose_plan`, `ask_leader`, offered to every caller): `leader_multi_turn.jsonl`, `leader_resumed_stream.jsonl`, `worker_ask_progress.jsonl`, sanitized like the phase 1 fixtures (paths to `/work/repo`, home to `/home/user`, `rate_limit_info` reset). Findings in `docs/concepts/agent-cli-contracts.md`.
+- Checked: Claude Code 2.1.319 negotiates MCP protocol `2025-11-25` (inside the range `rmcp` 3.9.0 supports) and sends `Host: 127.0.0.1:<port>`, so the `rmcp` Host allowlist must accept the loopback host with a port (step 8); the leader launch lists only `Glob`, `Grep`, `Read` and the MCP tools; `modelUsage` and `total_cost_usd` are cumulative across turns in one process and across `--resume`; `--resume` combined with `--input-format=stream-json` works.
+
+## Addendum 2026-11-08: implementation of step 2 (adapter)
+
+- `validate()` cannot see the adapter, so the rules that need it (multi-turn needs `encode_input`, a leader needs `supports_leader`) live in `LaunchRequest::validate_for(&dyn AgentAdapter)`, which the Claude Code `launch_spec` calls. Extra rules beyond section 2: a leader without `mcp` is rejected, and `McpAttachment.server_name` must be non-empty ASCII alphanumeric or `-`.
+- A leader ignores `allowed_commands` (it has no shell). `McpAttachment`'s `Debug` redacts the token.
+- `encode_input` returns the JSON line without a newline; for `multi_turn`, `LaunchSpec.stdin` is the encoded brief plus `\n` and `keep_stdin_open` is set, which the step 6 runner honors.
+- Leader MCP calls parse as `ToolCall` events named `mcp__orquestra__<tool>` (not `Command`). The second `init` of a multi-turn run repeats the session id.
+- 20 new tests (414 in the three crates); bindings: new `AgentRole.ts`, `RunResult.ts` regenerated; two frontend test fixtures gained `session_usage: null`.

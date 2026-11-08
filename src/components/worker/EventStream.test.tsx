@@ -67,6 +67,7 @@ describe("EventStream, entry kinds (rule 14)", () => {
         num_turns: 2,
         duration_ms: 4000,
         permission_denials: [],
+        session_usage: null,
       }),
     ]);
 

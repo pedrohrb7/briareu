@@ -51,7 +51,7 @@ fn every_fixture_line_parses() {
         .filter(|name| name.ends_with(".jsonl"))
         .collect();
     names.sort();
-    assert!(names.len() >= 5, "fixtures missing: {names:?}");
+    assert!(names.len() >= 8, "fixtures missing: {names:?}");
 
     for name in &names {
         let events = replay(name);
@@ -359,4 +359,120 @@ fn a_cli_that_is_not_logged_in_starts_a_session_then_reports_an_authentication_e
     let result = completed(&events);
     assert!(result.is_error);
     assert_eq!(result.cost_usd, Some(0.0));
+}
+
+fn completions(events: &[AgentEvent]) -> Vec<&RunResult> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Completed(result) => Some(result),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_multi_turn_leader_session_has_two_inits_two_results_and_mcp_tool_calls() {
+    let events = replay("leader_multi_turn.jsonl");
+
+    let inits: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::SessionStarted {
+                session_id, tools, ..
+            } => {
+                assert!(
+                    tools
+                        .iter()
+                        .all(|tool| !matches!(tool.as_str(), "Edit" | "Write" | "Bash"))
+                );
+                assert!(tools.contains(&"mcp__orquestra__propose_plan".to_owned()));
+                Some(session_id.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(inits.len(), 2);
+    assert_eq!(inits[0], inits[1], "one session across turns");
+
+    let mcp_tools: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::ToolCall { tool, .. } if tool.starts_with("mcp__") => Some(tool.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        mcp_tools,
+        ["mcp__orquestra__get_status", "mcp__orquestra__propose_plan"]
+    );
+    assert_eq!(completions(&events).len(), 2);
+}
+
+#[test]
+fn model_usage_gives_cumulative_session_totals_across_turns() {
+    let events = replay("leader_multi_turn.jsonl");
+
+    let results = completions(&events);
+    assert_eq!(
+        results[0].session_usage,
+        Some(TokenUsage {
+            input: 8,
+            output: 801,
+            cache_read: 25381,
+            cache_write: 4351,
+        })
+    );
+    let second = results[1]
+        .session_usage
+        .expect("second turn reports totals");
+    assert_eq!(second.output, 851);
+    assert!(
+        results[1].usage.output < second.output,
+        "result.usage covers the turn only"
+    );
+    assert_eq!(results[1].cost_usd, Some(0.001661));
+}
+
+#[test]
+fn a_resumed_leader_continues_the_session_totals() {
+    let events = replay("leader_resumed_stream.jsonl");
+
+    let result = completed(&events);
+    assert_eq!(
+        result.session_usage,
+        Some(TokenUsage {
+            input: 14,
+            output: 1098,
+            cache_read: 49684,
+            cache_write: 4759,
+        })
+    );
+    assert_eq!(result.cost_usd, Some(0.00199904));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolCall { tool, .. } if tool == "mcp__orquestra__get_status"
+    )));
+}
+
+#[test]
+fn tool_progress_lines_produce_no_events_and_no_parse_errors() {
+    let content = fs::read_to_string(fixture_path("worker_ask_progress.jsonl")).unwrap();
+    let progress: Vec<&str> = content
+        .lines()
+        .filter(|line| line.contains(r#""type":"tool_progress""#))
+        .collect();
+    assert_eq!(progress.len(), 2);
+
+    let mut parser = ClaudeCodeAdapter::new().parser();
+    for line in progress {
+        assert_eq!(parser.parse_line(line).expect("parses"), []);
+    }
+
+    let events = replay("worker_ask_progress.jsonl");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolCall { tool, .. } if tool == "mcp__orquestra__ask_leader"
+    )));
+    assert!(!completed(&events).is_error);
 }

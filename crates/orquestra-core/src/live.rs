@@ -373,6 +373,7 @@ mod tests {
                 summary: "perl -e 1".into(),
                 input: json!({ "command": "perl -e 1" }),
             }],
+            session_usage: None,
         }
     }
 

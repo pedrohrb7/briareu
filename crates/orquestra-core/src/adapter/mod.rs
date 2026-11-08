@@ -34,7 +34,43 @@ pub enum PermissionMode {
     BypassPermissions,
 }
 
-/// Everything needed to start one worker run.
+/// What an agent process is for. The adapter picks the tool list and the permission mode from it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentRole {
+    /// Edits code in its own worktree.
+    #[default]
+    Worker,
+    /// Plans and coordinates through Orquestra's MCP tools; it cannot edit files or run commands.
+    Leader,
+}
+
+/// How an agent process reaches Orquestra's MCP server.
+#[derive(Clone, PartialEq, Eq)]
+pub struct McpAttachment {
+    /// The name the server is registered under, which also names its tools (`mcp__<name>__*`).
+    pub server_name: String,
+    /// The server's full endpoint, for example `http://127.0.0.1:4711/mcp`.
+    pub url: String,
+    /// The per-run bearer token. Never logged.
+    pub bearer_token: String,
+    /// Where the runner writes [`AgentAdapter::mcp_config_file`] before spawning.
+    pub config_path: PathBuf,
+}
+
+impl std::fmt::Debug for McpAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpAttachment")
+            .field("server_name", &self.server_name)
+            .field("url", &self.url)
+            .field("bearer_token", &"<redacted>")
+            .field("config_path", &self.config_path)
+            .finish()
+    }
+}
+
+/// Everything needed to start one agent run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaunchRequest {
     /// The subtask brief, sent as the prompt.
@@ -47,8 +83,13 @@ pub struct LaunchRequest {
     pub max_budget_usd: Option<f64>,
     /// Continue an earlier session instead of starting a new one.
     pub resume_session_id: Option<String>,
-    /// MCP servers to connect, replacing any the user configured globally.
-    pub mcp_config: Option<PathBuf>,
+    /// Orquestra's MCP server, replacing any the user configured globally.
+    pub mcp: Option<McpAttachment>,
+    /// Whether the agent is a worker or the orchestration's leader.
+    pub role: AgentRole,
+    /// Keep stdin open after the brief, which is then the first encoded message, so the runner
+    /// can send further turns with [`AgentAdapter::encode_input`].
+    pub multi_turn: bool,
     /// The orchestration's command allowlist: provider-neutral command prefixes (for example
     /// `npm test`) the worker may run without approval. Each adapter renders them in its own
     /// syntax; anything else that needs approval is denied.
@@ -64,7 +105,9 @@ impl LaunchRequest {
             permission_mode: PermissionMode::default(),
             max_budget_usd: None,
             resume_session_id: None,
-            mcp_config: None,
+            mcp: None,
+            role: AgentRole::Worker,
+            multi_turn: false,
             allowed_commands: Vec::new(),
         }
     }
@@ -95,7 +138,30 @@ impl LaunchRequest {
         {
             return Err(LaunchError::InvalidBudget(budget));
         }
+        if self.role == AgentRole::Leader
+            && self.permission_mode == PermissionMode::BypassPermissions
+        {
+            return Err(LaunchError::LeaderBypass);
+        }
+        if let Some(mcp) = &self.mcp {
+            mcp.validate()?;
+        }
+        if self.role == AgentRole::Leader && self.mcp.is_none() {
+            return Err(LaunchError::LeaderWithoutMcp);
+        }
         self.validate_allowed_commands()
+    }
+
+    /// [`Self::validate`] plus what depends on the adapter: multi-turn input and the leader role.
+    pub fn validate_for(&self, adapter: &dyn AgentAdapter) -> Result<(), LaunchError> {
+        self.validate()?;
+        if self.multi_turn && adapter.encode_input("probe").is_none() {
+            return Err(LaunchError::MultiTurnUnsupported);
+        }
+        if self.role == AgentRole::Leader && !adapter.supports_leader() {
+            return Err(LaunchError::LeaderUnsupported);
+        }
+        Ok(())
     }
 
     /// Allowlist entries become permission rules, so they must not be able to break out of
@@ -125,6 +191,35 @@ impl LaunchRequest {
     }
 }
 
+impl McpAttachment {
+    fn validate(&self) -> Result<(), LaunchError> {
+        let name_ok = !self.server_name.is_empty()
+            && self
+                .server_name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if !name_ok {
+            return Err(LaunchError::InvalidMcp {
+                field: "server_name",
+            });
+        }
+        if self.url.trim().is_empty() {
+            return Err(LaunchError::Empty { field: "mcp.url" });
+        }
+        if self.bearer_token.trim().is_empty() {
+            return Err(LaunchError::Empty {
+                field: "mcp.bearer_token",
+            });
+        }
+        if self.config_path.as_os_str().is_empty() {
+            return Err(LaunchError::Empty {
+                field: "mcp.config_path",
+            });
+        }
+        Ok(())
+    }
+}
+
 /// A launch request that no adapter should turn into a process.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum LaunchError {
@@ -132,6 +227,16 @@ pub enum LaunchError {
     Empty { field: &'static str },
     #[error("the budget must be a positive number of USD, got {0}")]
     InvalidBudget(f64),
+    #[error("the leader must not run with bypassed permissions")]
+    LeaderBypass,
+    #[error("the leader needs the MCP server")]
+    LeaderWithoutMcp,
+    #[error("the adapter has no multi-turn input")]
+    MultiTurnUnsupported,
+    #[error("the adapter cannot run a leader")]
+    LeaderUnsupported,
+    #[error("`mcp.{field}` is not valid: use letters, digits and `-` only")]
+    InvalidMcp { field: &'static str },
     #[error("allowed command `{command}` {reason}")]
     InvalidAllowedCommand {
         command: String,
@@ -147,7 +252,13 @@ pub struct LaunchSpec {
     pub working_dir: PathBuf,
     /// Written to the process's stdin, then stdin is closed. Keeps long briefs off the command
     /// line, which is length-limited on Windows.
+    ///
+    /// With [`Self::keep_stdin_open`] it is the first line of a multi-turn session
+    /// (newline-terminated) and stdin stays open.
     pub stdin: Option<String>,
+    /// The runner keeps stdin open and forwards [`AgentAdapter::encode_input`] lines instead of
+    /// closing it after `stdin`.
+    pub keep_stdin_open: bool,
 }
 
 /// Knows how to launch one CLI and how to read its output.
@@ -157,6 +268,20 @@ pub trait AgentAdapter: Send + Sync {
     fn launch_spec(&self, request: &LaunchRequest) -> Result<LaunchSpec, LaunchError>;
     /// A fresh parser for one run. Parsers keep per-run state, so never share one across runs.
     fn parser(&self) -> Box<dyn StreamParser>;
+    /// One stdin message for a multi-turn session, without the line terminator. `None` when the
+    /// CLI has no multi-turn input.
+    fn encode_input(&self, _text: &str) -> Option<String> {
+        None
+    }
+    /// The contents the runner writes at [`McpAttachment::config_path`] (mode 0600) before
+    /// spawning. `None` when the CLI cannot connect to an HTTP MCP server.
+    fn mcp_config_file(&self, _mcp: &McpAttachment) -> Option<String> {
+        None
+    }
+    /// Whether the CLI can be a leader: MCP tools plus multi-turn input.
+    fn supports_leader(&self) -> bool {
+        false
+    }
 }
 
 /// Turns the lines of one run's stdout into canonical events.
