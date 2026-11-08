@@ -8,7 +8,9 @@ use crate::log::WorkerHint;
 
 text_enum! {
     /// Where a worker is in its life (rule 10).
-    pub(crate) enum WorkerState {
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum WorkerState {
         Queued => "queued",
         Starting => "starting",
         Running => "running",
@@ -21,7 +23,9 @@ text_enum! {
 
 text_enum! {
     /// Why a worker ended as `failed`.
-    pub(crate) enum WorkerFailureReason {
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum WorkerFailureReason {
         CliNotFound => "cli_not_found",
         SpawnFailed => "spawn_failed",
         WorktreeExists => "worktree_exists",
@@ -38,7 +42,9 @@ text_enum! {
 
 text_enum! {
     /// Why a worker ended as `interrupted`.
-    pub(crate) enum InterruptReason {
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum InterruptReason {
         AppClosed => "app_closed",
     }
 }
@@ -46,9 +52,10 @@ text_enum! {
 /// The reason attached to a state change: a failure reason or an interrupt reason.
 ///
 /// Serialized as the bare snake_case string; the two sets of names do not overlap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(untagged)]
-pub(crate) enum StateReason {
+#[ts(export)]
+pub enum StateReason {
     Failure(WorkerFailureReason),
     Interrupt(InterruptReason),
 }

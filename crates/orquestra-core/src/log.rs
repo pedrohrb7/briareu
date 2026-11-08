@@ -2,15 +2,17 @@
 //! values kept on worker rows (spec 3.4 and 5.2).
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::event::AgentEvent;
 use crate::id::{OrchestrationId, WorkerId};
 use crate::state::{StateReason, WorkerState};
 
 /// Something the runner or orchestrator observed about a worker process (not the agent).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum RunnerRecord {
+pub enum RunnerRecord {
     /// Every worker state change, including the initial `queued`.
     StateChanged {
         state: WorkerState,
@@ -85,9 +87,10 @@ pub(crate) const fn agent_kind(event: &AgentEvent) -> &'static str {
 }
 
 /// What a log entry says: an agent event or a runner record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
 #[serde(tag = "source", rename_all = "snake_case")]
-pub(crate) enum EntryBody {
+pub enum EntryBody {
     Agent { event: AgentEvent },
     Runner { record: RunnerRecord },
 }
@@ -128,9 +131,10 @@ pub(crate) struct LogEntry {
 
 /// The newest thing a worker did, for the board card (rule 12). Text is cut to 200 characters
 /// by whoever builds it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum LastStep {
+pub enum LastStep {
     Message { text: String },
     Command { command: String },
     ToolCall { tool: String, target: String },
@@ -138,7 +142,9 @@ pub(crate) enum LastStep {
 
 text_enum! {
     /// How a file differs from the base commit.
-    pub(crate) enum ChangedFileStatus {
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum ChangedFileStatus {
         Added => "added",
         Modified => "modified",
         Deleted => "deleted",
@@ -147,16 +153,18 @@ text_enum! {
 }
 
 /// One file the worker changed in its worktree (rule 16).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ChangedFile {
-    pub(crate) path: String,
-    pub(crate) status: ChangedFileStatus,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ChangedFile {
+    pub path: String,
+    pub status: ChangedFileStatus,
 }
 
 /// Advice the worker panel shows next to a failure.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum WorkerHint {
+pub enum WorkerHint {
     /// The agent CLI is not installed.
     InstallCli,
     /// The CLI probably needs a login.

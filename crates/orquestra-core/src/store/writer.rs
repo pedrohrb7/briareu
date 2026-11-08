@@ -112,6 +112,13 @@ pub(crate) enum WriteMsg {
     /// carries the recovered workers.
     Recover { ack: Ack<Vec<WorkerId>> },
     /// Commit everything before this message, then answer.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "only the store tests flush; callers wait on acks and shutdown"
+        )
+    )]
     Flush { ack: Ack<()> },
     /// Commit, answer, drain whatever is still queued and stop the thread.
     Shutdown { ack: Ack<()> },

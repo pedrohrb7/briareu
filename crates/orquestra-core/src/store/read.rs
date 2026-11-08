@@ -223,6 +223,7 @@ pub(crate) fn raw_lines_page(
 }
 
 /// Entries with `id > after_id` in commit order, optionally limited to one orchestration.
+#[cfg(test)]
 pub(crate) fn entries_after(
     conn: &Connection,
     after_id: u64,
@@ -251,4 +252,121 @@ pub(crate) fn max_event_id(conn: &Connection) -> rusqlite::Result<u64> {
     conn.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |row| {
         row.get(0)
     })
+}
+
+/// Which entries a subscription or a read wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryFilter {
+    All,
+    Orchestration(OrchestrationId),
+    Worker(WorkerId),
+}
+
+/// Entries with `after_id < id <= up_to_id` in commit order, at most `limit`. Entries never
+/// change and ids are never reused, so pages of one range can be read in separate transactions.
+pub(crate) fn entries_between(
+    conn: &Connection,
+    filter: EntryFilter,
+    after_id: u64,
+    up_to_id: u64,
+    limit: u32,
+) -> rusqlite::Result<Vec<LogEntry>> {
+    match filter {
+        EntryFilter::All => conn
+            .prepare_cached(&format!(
+                "SELECT {EVENT_COLUMNS} FROM events WHERE id > ?1 AND id <= ?2 \
+                 ORDER BY id LIMIT ?3"
+            ))?
+            .query_map(params![after_id, up_to_id, limit], entry_from_row)?
+            .collect(),
+        EntryFilter::Orchestration(id) => conn
+            .prepare_cached(&format!(
+                "SELECT {EVENT_COLUMNS} FROM events WHERE orchestration_id = ?1 \
+                 AND id > ?2 AND id <= ?3 ORDER BY id LIMIT ?4"
+            ))?
+            .query_map(params![id, after_id, up_to_id, limit], entry_from_row)?
+            .collect(),
+        EntryFilter::Worker(id) => conn
+            .prepare_cached(&format!(
+                "SELECT {EVENT_COLUMNS} FROM events WHERE worker_id = ?1 \
+                 AND id > ?2 AND id <= ?3 ORDER BY id LIMIT ?4"
+            ))?
+            .query_map(params![id, after_id, up_to_id, limit], entry_from_row)?
+            .collect(),
+    }
+}
+
+/// One log entry of a worker, by its per-worker `seq`.
+pub(crate) fn worker_entry(
+    conn: &Connection,
+    worker_id: WorkerId,
+    seq: u64,
+) -> rusqlite::Result<Option<LogEntry>> {
+    conn.prepare_cached(&format!(
+        "SELECT {EVENT_COLUMNS} FROM events WHERE worker_id = ?1 AND seq = ?2"
+    ))?
+    .query_row(params![worker_id, seq], entry_from_row)
+    .optional()
+}
+
+/// One raw stdout line of a worker.
+pub(crate) fn raw_line(
+    conn: &Connection,
+    worker_id: WorkerId,
+    line_seq: u64,
+) -> rusqlite::Result<Option<RawLine>> {
+    conn.prepare_cached(
+        "SELECT worker_id, line_seq, received_at, bytes, truncated FROM raw_lines \
+         WHERE worker_id = ?1 AND line_seq = ?2",
+    )?
+    .query_row(params![worker_id, line_seq], |row| {
+        Ok(RawLine {
+            worker_id: row.get(0)?,
+            line_seq: row.get(1)?,
+            received_at: row.get(2)?,
+            bytes: row.get(3)?,
+            truncated: row.get(4)?,
+        })
+    })
+    .optional()
+}
+
+/// Every orchestration, newest first.
+pub(crate) fn orchestrations_newest_first(
+    conn: &Connection,
+) -> rusqlite::Result<Vec<OrchestrationRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {ORCHESTRATION_COLUMNS} FROM orchestrations ORDER BY created_at DESC, rowid DESC"
+    ))?
+    .query_map([], orchestration_from_row)?
+    .collect()
+}
+
+/// The orchestrations whose summary changed after `after_id`: their own row changed, or one of
+/// their workers did (a summary aggregates its workers, so a worker change alone changes it,
+/// while the orchestration row's own `last_event_id` stays where it was).
+pub(crate) fn orchestrations_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<OrchestrationRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {ORCHESTRATION_COLUMNS} FROM orchestrations WHERE last_event_id > ?1 \
+         OR id IN (SELECT orchestration_id FROM workers WHERE last_event_id > ?1) \
+         ORDER BY created_at, rowid"
+    ))?
+    .query_map([after_id], orchestration_from_row)?
+    .collect()
+}
+
+/// The workers whose row changed after `after_id`.
+pub(crate) fn workers_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<WorkerRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {WORKER_COLUMNS} FROM workers WHERE last_event_id > ?1 \
+         ORDER BY last_event_id, rowid"
+    ))?
+    .query_map([after_id], worker_from_row)?
+    .collect()
 }

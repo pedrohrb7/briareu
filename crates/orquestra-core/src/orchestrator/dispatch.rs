@@ -352,6 +352,17 @@ pub(super) async fn repo_present(root: &Path) -> bool {
     exists(root).await && exists(&root.join(".git")).await
 }
 
+/// [`repo_present`] for blocking code (the API computes `repo_missing` while reading).
+pub(crate) fn repo_present_blocking(root: &Path) -> bool {
+    fn exists(path: &Path) -> bool {
+        match std::fs::metadata(path) {
+            Ok(_) => true,
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+    exists(root) && exists(&root.join(".git"))
+}
+
 async fn exists(path: &Path) -> bool {
     match tokio::fs::metadata(path).await {
         Ok(_) => true,

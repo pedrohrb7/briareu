@@ -61,7 +61,7 @@ impl Default for StoreConfig {
 
 /// Why [`Store::open`] failed.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum OpenError {
+pub enum OpenError {
     /// Another process (or another store in this one) owns the data directory.
     #[error("another Orquestra instance is using this data directory (lock file {})", .lock_path.display())]
     AlreadyRunning { lock_path: PathBuf },
@@ -312,7 +312,8 @@ fn backup_before_migrating(conn: &Connection, db_path: &Path, old: u32) -> Resul
     fs::rename(&partial, &target).map_err(io_error("finishing the pre-migration backup"))
 }
 
-fn open_reader(db_path: &Path) -> rusqlite::Result<Connection> {
+/// A read-only connection with the reader pragmas (spec 3.5).
+pub(crate) fn open_reader(db_path: &Path) -> rusqlite::Result<Connection> {
     let conn = Connection::open_with_flags(
         db_path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,

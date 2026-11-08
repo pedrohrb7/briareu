@@ -51,7 +51,9 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
+use ts_rs::TS;
 
+pub(crate) use self::dispatch::repo_present_blocking;
 pub(crate) use self::recovery::RecoveryReport;
 use self::registry::{OrchestrationEntry, Registry, WorkerSlot};
 use crate::adapter::AgentAdapter;
@@ -79,23 +81,25 @@ const DIRTY_PATH_LIMIT: usize = 50;
 const SHUTDOWN_MARGIN: Duration = Duration::from_secs(10);
 
 /// Bounds of the concurrency setting (rule 8).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ConcurrencyLimits {
-    pub(crate) min: u8,
-    pub(crate) max: u8,
-    pub(crate) default: u8,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConcurrencyLimits {
+    pub min: u8,
+    pub max: u8,
+    pub default: u8,
 }
 
 /// The input limits of spec 5.2 and 5.4.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Limits {
-    pub(crate) concurrency: ConcurrencyLimits,
-    pub(crate) title_max: usize,
-    pub(crate) brief_max: usize,
-    pub(crate) goal_max: usize,
-    pub(crate) tasks_max: usize,
-    pub(crate) allowed_commands_max: usize,
-    pub(crate) allowed_command_max: usize,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Limits {
+    pub concurrency: ConcurrencyLimits,
+    pub title_max: usize,
+    pub brief_max: usize,
+    pub goal_max: usize,
+    pub tasks_max: usize,
+    pub allowed_commands_max: usize,
+    pub allowed_command_max: usize,
 }
 
 impl Default for Limits {
@@ -117,41 +121,48 @@ impl Default for Limits {
 }
 
 /// One hand-written subtask (rule 5).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct NewTask {
-    pub(crate) title: String,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewTask {
+    pub title: String,
     /// The worker's whole prompt.
-    pub(crate) brief: String,
+    pub brief: String,
 }
 
-/// Everything the user enters to start an orchestration (spec 5.2).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct NewOrchestration {
-    pub(crate) goal: String,
-    pub(crate) repo_path: String,
-    pub(crate) tasks: Vec<NewTask>,
+/// Everything the user enters to start an orchestration (spec 5.2). Fields with a default may
+/// be left out of the JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NewOrchestration {
+    pub goal: String,
+    pub repo_path: String,
+    pub tasks: Vec<NewTask>,
     /// 1 to 8; the limits' default (4) when absent.
     #[serde(default)]
-    pub(crate) concurrency: Option<u8>,
+    #[ts(optional = nullable)]
+    pub concurrency: Option<u8>,
+    /// The model to request; the CLI's default when absent.
     #[serde(default)]
-    pub(crate) model: Option<String>,
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
     /// The command allowlist (rule 9a).
     #[serde(default)]
-    pub(crate) allowed_commands: Vec<String>,
+    pub allowed_commands: Vec<String>,
     /// The explicit opt-in to `bypassPermissions` (rule 9).
     #[serde(default)]
-    pub(crate) bypass_permissions: bool,
+    pub bypass_permissions: bool,
     /// The user saw the dirty working tree warning and wants to go on (rule 4).
     #[serde(default)]
-    pub(crate) confirm_dirty: bool,
+    pub confirm_dirty: bool,
 }
 
 /// One problem with the input, next to the field it belongs to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct FieldError {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct FieldError {
     /// For example `goal`, `tasks[2].title`, `allowed_commands[0]`.
-    pub(crate) field: String,
-    pub(crate) message: String,
+    pub field: String,
+    pub message: String,
 }
 
 /// What a repository looks like right now (spec 5.2 `RepoPreflight`).
@@ -551,6 +562,7 @@ impl Orchestrator {
     }
 
     /// What startup recovery did.
+    #[cfg(test)]
     pub(crate) fn recovery(&self) -> &RecoveryReport {
         &self.inner.recovery
     }
@@ -576,7 +588,27 @@ impl Orchestrator {
             .ok_or(OrchestratorError::ShutDown)
     }
 
+    /// Path of the database file, for readers that outlive a call (subscriptions).
+    pub(crate) fn db_path(&self) -> Result<PathBuf, OrchestratorError> {
+        Ok(self
+            .inner
+            .store()
+            .as_ref()
+            .ok_or(OrchestratorError::ShutDown)?
+            .db_path()
+            .to_path_buf())
+    }
+
+    /// Runs a read query on a fresh read-only connection, on the blocking pool.
+    pub(crate) async fn read<T: Send + 'static>(
+        &self,
+        query: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+    ) -> Result<T, OrchestratorError> {
+        self.inner.read(query).await
+    }
+
     /// A fresh read-only connection to the database.
+    #[cfg(test)]
     pub(crate) fn reader(&self) -> Result<Connection, OrchestratorError> {
         Ok(self
             .inner

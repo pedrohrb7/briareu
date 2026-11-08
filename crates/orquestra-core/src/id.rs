@@ -1,23 +1,40 @@
-//! Identifier newtypes. All are UUID v4, stored as hyphenated `TEXT` (spec 3.2).
+//! Identifier newtypes. All are UUID v4, stored as hyphenated `TEXT` (spec 3.2). On the wire
+//! (JSON and TypeScript) each is the hyphenated string.
 
 use std::fmt;
 use std::str::FromStr;
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 macro_rules! id_type {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-        #[serde(transparent)]
-        pub(crate) struct $name(Uuid);
+        #[derive(
+            Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, TS,
+        )]
+        #[ts(export, type = "string")]
+        pub struct $name(Uuid);
 
         impl $name {
             /// A fresh random (v4) id.
             pub(crate) fn new() -> Self {
                 Self(Uuid::new_v4())
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_str(self)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+                text.parse().map_err(serde::de::Error::custom)
             }
         }
 

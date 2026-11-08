@@ -31,6 +31,7 @@ const TOKENS_PER_PRICE_UNIT: f64 = 1_000_000.0;
 
 /// The estimated cost of `usage` on `model` with the built-in table, or `None` for a model that
 /// is not in it.
+#[cfg(test)]
 pub(crate) fn estimate(model: &str, usage: &TokenUsage) -> Option<f64> {
     estimate_with(DEFAULT_PRICES, model, usage)
 }

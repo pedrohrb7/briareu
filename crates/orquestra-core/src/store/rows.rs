@@ -7,8 +7,12 @@ use crate::log::{ChangedFile, LastStep, WorkerHint};
 use crate::state::{WorkerFailureReason, WorkerState};
 
 text_enum! {
-    /// How much a worker may do without asking (rule 9).
-    pub(crate) enum PermissionMode {
+    /// How much a worker may do without asking (rule 9). Named `OrchestrationPermissionMode`
+    /// in TypeScript because `adapter::PermissionMode` (which also has `plan`) owns the plain
+    /// name; an orchestration can only choose between these two.
+    #[derive(ts_rs::TS)]
+    #[ts(export, rename = "OrchestrationPermissionMode")]
+    pub enum PermissionMode {
         AcceptEdits => "accept_edits",
         BypassPermissions => "bypass_permissions",
     }
@@ -46,10 +50,11 @@ pub(crate) struct TaskRow {
 }
 
 /// Why a worker failed, with the message shown next to it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WorkerFailure {
-    pub(crate) reason: WorkerFailureReason,
-    pub(crate) message: Option<String>,
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct WorkerFailure {
+    pub reason: WorkerFailureReason,
+    pub message: Option<String>,
 }
 
 /// A row of `workers`.
