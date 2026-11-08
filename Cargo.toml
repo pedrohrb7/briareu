@@ -42,6 +42,9 @@ tauri-build = { version = "2.7.4", features = [] }
 # the default Linux backend.
 tauri-plugin-dialog = "2.8.4"
 tempfile = "3.27.0"
+# The fake agent's MCP client (spec 4, Testing): blocking HTTP with chunked bodies and SSE reads. Plain HTTP
+# only (the server is on loopback), so no TLS or compression features.
+ureq = { version = "3.5.1", default-features = false }
 thiserror = "2.0.21"
 # sync: channels; process: git.rs and the runner spawn processes; rt: tasks; time: timeouts;
 # io-util: buffered line reading of the worker pipes; fs: existence checks without blocking.
