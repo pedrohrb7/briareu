@@ -99,7 +99,10 @@ impl WorkerCounts {
         let slot = match state {
             WorkerState::Queued => &mut self.queued,
             WorkerState::Starting => &mut self.starting,
-            WorkerState::Running => &mut self.running,
+            // The leader states have no counter of their own until the leader API (step 11): a
+            // blocked worker and an idle leader count as running, a dormant leader as stopped.
+            WorkerState::Running | WorkerState::Waiting | WorkerState::Idle => &mut self.running,
+            WorkerState::Dormant => &mut self.interrupted,
             WorkerState::Succeeded => &mut self.succeeded,
             WorkerState::Failed => &mut self.failed,
             WorkerState::Cancelled => &mut self.cancelled,

@@ -11,6 +11,18 @@ use uuid::Uuid;
 
 macro_rules! id_type {
     ($(#[$meta:meta])* $name:ident) => {
+        id_type!(@define [] $(#[$meta])* $name);
+    };
+    // An id whose first user is the conductor (phase 2a step 9).
+    (unused $(#[$meta:meta])* $name:ident) => {
+        id_type!(@define [
+            #[cfg_attr(not(test), expect(
+                dead_code,
+                reason = "phase 2a step 3: the conductor (step 9) is the first to create these ids"
+            ))]
+        ] $(#[$meta])* $name);
+    };
+    (@define [$($new_attr:tt)*] $(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
         #[derive(
             Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, TS,
@@ -20,6 +32,7 @@ macro_rules! id_type {
 
         impl $name {
             /// A fresh random (v4) id.
+            $($new_attr)*
             pub(crate) fn new() -> Self {
                 Self(Uuid::new_v4())
             }
@@ -80,6 +93,27 @@ id_type!(
 id_type!(
     /// One worker process run for a task.
     WorkerId
+);
+
+id_type!(
+    unused
+    /// One question asked to the leader or the user (phase 2a).
+    QuestionId
+);
+id_type!(
+    unused
+    /// One message Orquestra queued for the leader (phase 2a).
+    InboxId
+);
+id_type!(
+    unused
+    /// One run of the allowed check commands (phase 2a).
+    CheckId
+);
+id_type!(
+    unused
+    /// One review summary the leader submitted (phase 2a).
+    SummaryId
 );
 
 impl OrchestrationId {

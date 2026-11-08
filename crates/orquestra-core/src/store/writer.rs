@@ -5,6 +5,9 @@
 //! batch, re-reads the rows the batch changed, publishes one [`CommittedBatch`] and then
 //! answers the acks (so an ack means "committed and published").
 //!
+//! [`WriteMsg::Apply`] (phase 2a) applies a [`ChangeSet`] of orchestrator decisions atomically;
+//! it lives in [`apply`].
+//!
 //! Deviation from spec 4.1: the thread never touches a tokio runtime. It uses
 //! `blocking_recv` for the first message of a batch and `try_recv` plus short sleeps for the
 //! rest, so the store works the same under any runtime flavor (or none).
@@ -23,11 +26,15 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use super::rows::{OrchestrationInsert, TaskRow, WorkerFailure, WorkerInsert, WorkerPatch};
 use super::{CommittedBatch, read, unix_millis};
 use crate::event::AgentEvent;
-use crate::id::{OrchestrationId, WorkerId};
-use crate::log::{EntryBody, LogEntry, RunnerRecord};
+use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
+use crate::log::{EntryBody, LogEntry, OrchestratorRecord, RunnerRecord};
 use crate::state::{
-    InterruptReason, InvalidTransition, StateReason, WorkerState, check_transition,
+    InterruptReason, InvalidTransition, StateReason, WorkerRole, WorkerState, check_transition,
 };
+
+pub(crate) mod apply;
+
+use apply::ChangeSet;
 
 /// Longest the writer sleeps between two polls of an empty channel while a batch is open.
 const POLL_INTERVAL: Duration = Duration::from_millis(1);
@@ -41,6 +48,22 @@ pub(crate) enum WriteError {
     /// The message names a worker that does not exist.
     #[error("unknown worker {0}")]
     UnknownWorker(WorkerId),
+    /// A change set patches a row that does not exist.
+    #[error("unknown {kind} {id}")]
+    UnknownRow { kind: &'static str, id: String },
+    /// A change set came without a log entry: a row change must never be invisible to a client
+    /// catching up from a cursor.
+    #[error("a change set needs at least one log entry")]
+    NoEntry,
+    /// A change set touches a row or log of another orchestration than the one it names.
+    #[error("the change set names orchestration {expected} but touches {found}")]
+    WrongOrchestration {
+        expected: OrchestrationId,
+        found: OrchestrationId,
+    },
+    /// A phase can only be set on a leader orchestration.
+    #[error("orchestration {0} is not a leader orchestration")]
+    NotLeaderOrchestration(OrchestrationId),
     /// SQLite or JSON encoding failed; the message was rolled back.
     #[error("database error: {0}")]
     Database(String),
@@ -111,6 +134,17 @@ pub(crate) enum WriteMsg {
     /// become `interrupted(app_closed)` and their orchestrations get `finished_at`. The ack
     /// carries the recovered workers.
     Recover { ack: Ack<Vec<WorkerId>> },
+    /// Apply a [`ChangeSet`] of orchestrator decisions atomically (phase 2a). The ack carries the
+    /// id of the set's last entry; a refused transition or a constraint error undoes the whole
+    /// set and answers `Err`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "phase 2a step 3: the conductor (step 9) is the first to send change sets"
+        )
+    )]
+    Apply(ChangeSet),
     /// Commit everything before this message, then answer.
     #[cfg_attr(
         not(test),
@@ -129,6 +163,7 @@ impl WriteMsg {
     fn ends_window(&self) -> bool {
         match self {
             Self::Transition { ack, .. } | Self::Record { ack, .. } => ack.is_some(),
+            Self::Apply(set) => set.ack.is_some(),
             Self::Line { .. } => false,
             Self::CreateOrchestration { .. }
             | Self::Recover { .. }
@@ -158,20 +193,124 @@ struct BatchState {
     entries: Vec<LogEntry>,
     workers: Vec<WorkerId>,
     orchestrations: Vec<OrchestrationId>,
+    tasks: Vec<TaskId>,
+    plans: Vec<(OrchestrationId, u32)>,
+    questions: Vec<QuestionId>,
+    inbox: Vec<InboxId>,
+    checks: Vec<CheckId>,
+    summaries: Vec<SummaryId>,
     deferred: Vec<Deferred>,
+    /// While a change set is applied: every row it touched, so each gets the set's last entry
+    /// as `last_event_id` (also rows the batch already listed).
+    set_touched: Option<Vec<apply::Touched>>,
+}
+
+/// How much of a [`BatchState`] existed before one message, to undo that message's notes.
+#[derive(Clone, Copy)]
+struct BatchMark {
+    entries: usize,
+    workers: usize,
+    orchestrations: usize,
+    tasks: usize,
+    plans: usize,
+    questions: usize,
+    inbox: usize,
+    checks: usize,
+    summaries: usize,
+}
+
+fn note_once<T: PartialEq>(list: &mut Vec<T>, item: T) {
+    if !list.contains(&item) {
+        list.push(item);
+    }
 }
 
 impl BatchState {
-    fn note_worker(&mut self, id: WorkerId) {
-        if !self.workers.contains(&id) {
-            self.workers.push(id);
+    fn mark(&self) -> BatchMark {
+        BatchMark {
+            entries: self.entries.len(),
+            workers: self.workers.len(),
+            orchestrations: self.orchestrations.len(),
+            tasks: self.tasks.len(),
+            plans: self.plans.len(),
+            questions: self.questions.len(),
+            inbox: self.inbox.len(),
+            checks: self.checks.len(),
+            summaries: self.summaries.len(),
         }
     }
 
-    fn note_orchestration(&mut self, id: OrchestrationId) {
-        if !self.orchestrations.contains(&id) {
-            self.orchestrations.push(id);
+    fn truncate_to(&mut self, mark: BatchMark) {
+        self.entries.truncate(mark.entries);
+        self.workers.truncate(mark.workers);
+        self.orchestrations.truncate(mark.orchestrations);
+        self.tasks.truncate(mark.tasks);
+        self.plans.truncate(mark.plans);
+        self.questions.truncate(mark.questions);
+        self.inbox.truncate(mark.inbox);
+        self.checks.truncate(mark.checks);
+        self.summaries.truncate(mark.summaries);
+        self.set_touched = None;
+    }
+
+    fn clear_rows(&mut self) {
+        self.truncate_to(BatchMark {
+            entries: 0,
+            workers: 0,
+            orchestrations: 0,
+            tasks: 0,
+            plans: 0,
+            questions: 0,
+            inbox: 0,
+            checks: 0,
+            summaries: 0,
+        });
+    }
+
+    fn touch(&mut self, touched: apply::Touched) {
+        if let Some(set) = &mut self.set_touched {
+            note_once(set, touched);
         }
+    }
+
+    fn note_worker(&mut self, id: WorkerId) {
+        note_once(&mut self.workers, id);
+        self.touch(apply::Touched::Worker(id));
+    }
+
+    fn note_orchestration(&mut self, id: OrchestrationId) {
+        note_once(&mut self.orchestrations, id);
+        self.touch(apply::Touched::Orchestration(id));
+    }
+
+    fn note_task(&mut self, id: TaskId) {
+        note_once(&mut self.tasks, id);
+        self.touch(apply::Touched::Task(id));
+    }
+
+    fn note_plan(&mut self, orchestration_id: OrchestrationId, version: u32) {
+        note_once(&mut self.plans, (orchestration_id, version));
+        self.touch(apply::Touched::Plan(orchestration_id, version));
+    }
+
+    fn note_question(&mut self, id: QuestionId) {
+        note_once(&mut self.questions, id);
+        self.touch(apply::Touched::Question(id));
+    }
+
+    fn note_inbox(&mut self, id: InboxId) {
+        note_once(&mut self.inbox, id);
+        self.touch(apply::Touched::Inbox(id));
+    }
+
+    fn note_check(&mut self, id: CheckId) {
+        note_once(&mut self.checks, id);
+        self.touch(apply::Touched::Check(id));
+    }
+
+    fn note_summary(&mut self, id: SummaryId) {
+        note_once(&mut self.summaries, id);
+        self.touch(apply::Touched::Summary(id));
     }
 }
 
@@ -282,9 +421,7 @@ impl Writer {
         let result = self.write_batch(messages, &mut batch);
         if let Err(error) = &result {
             tracing::error!(%error, "batch commit failed; its messages were not written");
-            batch.entries.clear();
-            batch.workers.clear();
-            batch.orchestrations.clear();
+            batch.clear_rows();
             self.counters.clear();
         }
 
@@ -311,17 +448,43 @@ impl Writer {
             })
             .collect::<Vec<_>>();
 
+        let tasks = reread(&batch.tasks, "a task", |id| read::task(&self.conn, *id));
+        let plans = reread(
+            &batch.plans,
+            "a plan version",
+            |(orchestration_id, version)| {
+                read::plan_version(&self.conn, *orchestration_id, *version)
+            },
+        );
+        let questions = reread(&batch.questions, "a question", |id| {
+            read::question(&self.conn, *id)
+        });
+        let inbox = reread(&batch.inbox, "an inbox row", |id| {
+            read::inbox_row(&self.conn, *id)
+        });
+        let checks = reread(&batch.checks, "a check", |id| read::check(&self.conn, *id));
+        let summaries = reread(&batch.summaries, "a summary", |id| {
+            read::summary(&self.conn, *id)
+        });
+
         if let Some(last) = batch.entries.last() {
             self.cursor = last.id;
         }
-        if !(batch.entries.is_empty() && workers.is_empty() && orchestrations.is_empty()) {
+        let published = CommittedBatch {
+            cursor: self.cursor,
+            entries: batch.entries,
+            workers,
+            orchestrations,
+            tasks,
+            plans,
+            questions,
+            inbox,
+            checks,
+            summaries,
+        };
+        if !published.is_empty() {
             // No receivers is fine: nobody is subscribed yet.
-            let _ = self.events.send(Arc::new(CommittedBatch {
-                cursor: self.cursor,
-                entries: batch.entries,
-                workers,
-                orchestrations,
-            }));
+            let _ = self.events.send(Arc::new(published));
         }
         // After the publish, so a caller woken by its ack already finds the batch queued on
         // every subscription it made before sending.
@@ -354,15 +517,11 @@ impl Writer {
         batch: &mut BatchState,
     ) -> Result<(), WriteError> {
         for msg in messages {
-            let entries_before = batch.entries.len();
-            let workers_before = batch.workers.len();
-            let orchestrations_before = batch.orchestrations.len();
+            let mark = batch.mark();
             self.conn.execute_batch("SAVEPOINT msg")?;
             if self.handle(msg, batch) {
                 self.conn.execute_batch("ROLLBACK TO msg")?;
-                batch.entries.truncate(entries_before);
-                batch.workers.truncate(workers_before);
-                batch.orchestrations.truncate(orchestrations_before);
+                batch.truncate_to(mark);
                 // Counters may have advanced for rows that no longer exist.
                 self.counters.clear();
             }
@@ -423,6 +582,11 @@ impl Writer {
                 let result = self.record(worker_id, record, &patch, batch);
                 finish(result, ack, batch)
             }
+            WriteMsg::Apply(mut set) => {
+                let ack = set.ack.take();
+                let result = self.apply(set, batch);
+                finish(result, ack, batch)
+            }
             WriteMsg::Recover { ack } => {
                 let result = self.recover(batch);
                 finish(result, Some(ack), batch)
@@ -480,6 +644,7 @@ impl Writer {
         let payload = match &body {
             EntryBody::Agent { event } => serde_json::to_string(event)?,
             EntryBody::Runner { record } => serde_json::to_string(record)?,
+            EntryBody::Orchestrator { record } => serde_json::to_string(record)?,
         };
         let counters = self.counters(worker_id)?;
         counters.seq += 1;
@@ -550,6 +715,15 @@ impl Writer {
                    denials = COALESCE(:denials, denials), \
                    changed_files = COALESCE(:changed_files, changed_files), \
                    hints = COALESCE(:hints, hints), \
+                   attempt = COALESCE(:attempt, attempt), \
+                   base_commit = COALESCE(:base_commit, base_commit), \
+                   cancel_by = COALESCE(:cancel_by, cancel_by), \
+                   cancel_message = COALESCE(:cancel_message, cancel_message), \
+                   waiting_question_id = CASE WHEN :waiting_question_set \
+                     THEN :waiting_question_id ELSE waiting_question_id END, \
+                   waiting_since = CASE WHEN :waiting_since_set \
+                     THEN :waiting_since ELSE waiting_since END, \
+                   leftover_commit = COALESCE(:leftover_commit, leftover_commit), \
                    last_event_id = COALESCE(:last_event_id, last_event_id) \
                  WHERE id = :id",
             )?
@@ -577,6 +751,15 @@ impl Writer {
                 ":denials": json(patch.denials.as_ref())?,
                 ":changed_files": json(patch.changed_files.as_ref())?,
                 ":hints": json(patch.hints.as_ref())?,
+                ":attempt": patch.attempt,
+                ":base_commit": patch.base_commit,
+                ":cancel_by": patch.cancel_by,
+                ":cancel_message": patch.cancel_message,
+                ":waiting_question_set": patch.waiting_question_id.is_some(),
+                ":waiting_question_id": patch.waiting_question_id.flatten(),
+                ":waiting_since_set": patch.waiting_since.is_some(),
+                ":waiting_since": patch.waiting_since.flatten(),
+                ":leftover_commit": patch.leftover_commit,
                 ":last_event_id": last_event_id,
             })?;
         batch.note_worker(worker_id);
@@ -590,10 +773,37 @@ impl Writer {
         workers: &[WorkerInsert],
         batch: &mut BatchState,
     ) -> Result<u64, WriteError> {
+        self.insert_orchestration(orchestration, batch)?;
+        for task in tasks {
+            self.insert_task(task, batch)?;
+        }
+        let ts = unix_millis();
+        let mut last = 0;
+        for worker in workers {
+            last = self.insert_worker(worker, ts, batch)?;
+        }
+        if last > 0 {
+            self.conn.execute(
+                "UPDATE orchestrations SET last_event_id = ?2 WHERE id = ?1",
+                params![orchestration.id, last],
+            )?;
+        }
+        Ok(last)
+    }
+
+    fn insert_orchestration(
+        &mut self,
+        orchestration: &OrchestrationInsert,
+        batch: &mut BatchState,
+    ) -> Result<(), WriteError> {
+        let leader = orchestration.leader.as_ref();
         self.conn.execute(
             "INSERT INTO orchestrations (id, short_id, goal, repo_path, base_commit, base_ref, \
-               dirty_at_start, provider, model, concurrency, permission_mode, allowed_commands, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+               dirty_at_start, provider, model, concurrency, permission_mode, allowed_commands, \
+               created_at, mode, phase, leader_provider, leader_model, orchestration_branch, \
+               orchestration_worktree, orchestration_tip) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
+               ?18, ?19, ?20)",
             params![
                 orchestration.id,
                 orchestration.short_id,
@@ -608,61 +818,91 @@ impl Writer {
                 orchestration.permission_mode,
                 serde_json::to_string(&orchestration.allowed_commands)?,
                 orchestration.created_at,
+                if leader.is_some() { "leader" } else { "manual" },
+                leader.map(|_| "planning"),
+                leader.map(|l| l.leader_provider.as_str()),
+                leader.and_then(|l| l.leader_model.as_deref()),
+                leader.map(|l| l.orchestration_branch.as_str()),
+                leader.map(|l| l.orchestration_worktree.as_str()),
+                leader.map(|l| l.orchestration_tip.as_str()),
             ],
         )?;
         batch.note_orchestration(orchestration.id);
-        for task in tasks {
-            self.conn.execute(
-                "INSERT INTO tasks (id, orchestration_id, position, title, slug, brief) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    task.id,
-                    task.orchestration_id,
-                    task.position,
-                    task.title,
-                    task.slug,
-                    task.brief
-                ],
-            )?;
-        }
-        let ts = unix_millis();
-        let mut last = 0;
-        for worker in workers {
-            self.conn.execute(
-                "INSERT INTO workers (id, orchestration_id, task_id, provider, model, state, branch, \
-                   worktree_path, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 'queued', ?6, ?7, ?8)",
-                params![
-                    worker.id,
-                    worker.orchestration_id,
-                    worker.task_id,
-                    worker.provider,
-                    worker.model,
-                    worker.branch,
-                    worker.worktree_path,
-                    worker.created_at,
-                ],
-            )?;
-            last = self.insert_entry(
+        Ok(())
+    }
+
+    fn insert_task(&mut self, task: &TaskRow, batch: &mut BatchState) -> Result<(), WriteError> {
+        self.conn.execute(
+            "INSERT INTO tasks (id, orchestration_id, ref, position, title, slug, brief, provider, \
+               model, depends_on, added_in_version, changed_in_version, removed_in_version, \
+               accepted_worker_id, accepted_at, accept_commit, conflict) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            params![
+                task.id,
+                task.orchestration_id,
+                task.reference,
+                task.position,
+                task.title,
+                task.slug,
+                task.brief,
+                task.provider,
+                task.model,
+                serde_json::to_string(&task.depends_on)?,
+                task.added_in_version,
+                task.changed_in_version,
+                task.removed_in_version,
+                task.accepted_worker_id,
+                task.accepted_at,
+                task.accept_commit,
+                json(task.conflict.as_ref())?,
+            ],
+        )?;
+        batch.note_task(task.id);
+        Ok(())
+    }
+
+    /// Inserts a worker row in its first state (`queued`, or `starting` for the leader) with the
+    /// `state_changed` entry that says so. Returns the entry id.
+    fn insert_worker(
+        &mut self,
+        worker: &WorkerInsert,
+        ts: u64,
+        batch: &mut BatchState,
+    ) -> Result<u64, WriteError> {
+        let state = WorkerState::initial(worker.role);
+        self.conn.execute(
+            "INSERT INTO workers (id, orchestration_id, task_id, provider, model, state, branch, \
+               worktree_path, created_at, role, attempt, base_commit) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
                 worker.id,
-                None,
-                ts,
-                EntryBody::Runner {
-                    record: RunnerRecord::StateChanged {
-                        state: WorkerState::Queued,
-                        reason: None,
-                        message: None,
-                    },
+                worker.orchestration_id,
+                worker.task_id,
+                worker.provider,
+                worker.model,
+                state,
+                worker.branch,
+                worker.worktree_path,
+                worker.created_at,
+                worker.role,
+                worker.attempt,
+                worker.base_commit,
+            ],
+        )?;
+        let last = self.insert_entry(
+            worker.id,
+            None,
+            ts,
+            EntryBody::Runner {
+                record: RunnerRecord::StateChanged {
+                    state,
+                    reason: None,
+                    message: None,
                 },
-                batch,
-            )?;
-            self.set_last_event(worker.id, last, batch)?;
-        }
-        if last > 0 {
-            self.conn.execute(
-                "UPDATE orchestrations SET last_event_id = ?2 WHERE id = ?1",
-                params![orchestration.id, last],
-            )?;
-        }
+            },
+            batch,
+        )?;
+        self.set_last_event(worker.id, last, batch)?;
         Ok(last)
     }
 
@@ -690,16 +930,16 @@ impl Writer {
         mut patch: WorkerPatch,
         batch: &mut BatchState,
     ) -> Result<u64, WriteError> {
-        let from: Option<WorkerState> = self
+        let current: Option<(WorkerState, WorkerRole)> = self
             .conn
             .query_row(
-                "SELECT state FROM workers WHERE id = ?1",
+                "SELECT state, role FROM workers WHERE id = ?1",
                 [worker_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let from = from.ok_or(WriteError::UnknownWorker(worker_id))?;
-        check_transition(from, to)?;
+        let (from, role) = current.ok_or(WriteError::UnknownWorker(worker_id))?;
+        check_transition(role, from, to)?;
 
         if patch.failure.is_none()
             && let Some(StateReason::Failure(reason)) = reason
@@ -708,6 +948,17 @@ impl Writer {
                 reason,
                 message: message.clone(),
             });
+        }
+        if let Some(StateReason::Cancel(by)) = reason {
+            patch.cancel_by.get_or_insert(by);
+            if patch.cancel_message.is_none() {
+                patch.cancel_message.clone_from(&message);
+            }
+        }
+        if from == WorkerState::Waiting && to != WorkerState::Waiting {
+            // Whoever stops waiting, a worker that is not blocked in a question points at none.
+            patch.waiting_question_id.get_or_insert(None);
+            patch.waiting_since.get_or_insert(None);
         }
         let ts = unix_millis();
         let id = self.insert_entry(
@@ -725,14 +976,15 @@ impl Writer {
         )?;
         self.update_worker(worker_id, Some(to), &patch, Some(id), batch)?;
 
-        if to.is_final() {
+        if to.is_final(role) {
             let orchestration_id = self.counters(worker_id)?.orchestration_id;
             self.finish_orchestration_if_done(orchestration_id, ts, id, batch)?;
         }
         Ok(id)
     }
 
-    /// Sets `finished_at` once the last worker of an orchestration reached a final state.
+    /// Sets `finished_at` once the last worker of a manual orchestration reached a final state.
+    /// A leader orchestration finishes through its `phase` instead.
     fn finish_orchestration_if_done(
         &mut self,
         orchestration_id: OrchestrationId,
@@ -742,7 +994,7 @@ impl Writer {
     ) -> Result<(), WriteError> {
         let active: u64 = self.conn.query_row(
             "SELECT COUNT(*) FROM workers WHERE orchestration_id = ?1 \
-             AND state IN ('queued', 'starting', 'running')",
+             AND state IN ('queued', 'starting', 'running', 'waiting', 'idle')",
             [orchestration_id],
             |row| row.get(0),
         )?;
@@ -751,7 +1003,7 @@ impl Writer {
         }
         let changed = self.conn.execute(
             "UPDATE orchestrations SET finished_at = ?2, last_event_id = ?3 \
-             WHERE id = ?1 AND finished_at IS NULL",
+             WHERE id = ?1 AND finished_at IS NULL AND mode = 'manual'",
             params![orchestration_id, ts, event_id],
         )?;
         if changed > 0 {
@@ -830,30 +1082,147 @@ impl Writer {
         Ok(id)
     }
 
+    /// Restart recovery, database part (spec 4.7 and 5.6). Every row with a process or a pending
+    /// start becomes `interrupted(app_closed)`, except a leader that was idle while nothing else
+    /// was active: it becomes `dormant` and nothing is lost (lazy resume wakes it). Checks still
+    /// running become `interrupted`, and the questions that interrupted workers were blocked on
+    /// are closed. Returns every recovered worker row, leader included, so recovery can look for
+    /// leftover processes.
     fn recover(&mut self, batch: &mut BatchState) -> Result<Vec<WorkerId>, WriteError> {
-        let ids = self
+        struct Active {
+            id: WorkerId,
+            orchestration_id: OrchestrationId,
+            role: WorkerRole,
+            state: WorkerState,
+        }
+        let rows = self
             .conn
             .prepare_cached(
-                "SELECT id FROM workers WHERE state IN ('queued', 'starting', 'running') ORDER BY rowid",
+                "SELECT id, orchestration_id, role, state FROM workers \
+                 WHERE state IN ('queued', 'starting', 'running', 'waiting', 'idle') ORDER BY rowid",
             )?
-            .query_map([], |row| row.get::<_, WorkerId>(0))?
+            .query_map([], |row| {
+                Ok(Active {
+                    id: row.get(0)?,
+                    orchestration_id: row.get(1)?,
+                    role: row.get(2)?,
+                    state: row.get(3)?,
+                })
+            })?
             .collect::<Result<Vec<_>, _>>()?;
-        for id in &ids {
+        let running_checks = self
+            .conn
+            .prepare_cached(
+                "SELECT id, orchestration_id FROM checks WHERE state = 'running' ORDER BY rowid",
+            )?
+            .query_map([], |row| {
+                Ok((row.get::<_, CheckId>(0)?, row.get::<_, OrchestrationId>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // Decided before anything changes: a leader is only idle-and-alone if no worker of its
+        // orchestration and no check is active.
+        let busy = |orchestration_id: OrchestrationId| {
+            rows.iter().any(|row| {
+                row.orchestration_id == orchestration_id && row.role == WorkerRole::Worker
+            }) || running_checks
+                .iter()
+                .any(|(_, check_orchestration)| *check_orchestration == orchestration_id)
+        };
+        let ts = unix_millis();
+        for row in &rows {
+            let dormant = row.role == WorkerRole::Leader
+                && row.state == WorkerState::Idle
+                && !busy(row.orchestration_id);
             let patch = WorkerPatch {
-                ended_at: Some(unix_millis()),
+                ended_at: Some(ts),
                 ..WorkerPatch::default()
             };
-            self.transition(
-                *id,
-                WorkerState::Interrupted,
-                Some(StateReason::Interrupt(InterruptReason::AppClosed)),
+            let (to, reason) = if dormant {
+                (WorkerState::Dormant, None)
+            } else {
+                (
+                    WorkerState::Interrupted,
+                    Some(StateReason::Interrupt(InterruptReason::AppClosed)),
+                )
+            };
+            self.transition(row.id, to, reason, None, patch, batch)?;
+        }
+
+        for (check_id, orchestration_id) in running_checks {
+            let leader: WorkerId = self.conn.query_row(
+                "SELECT id FROM workers WHERE orchestration_id = ?1 AND role = 'leader'",
+                [orchestration_id],
+                |row| row.get(0),
+            )?;
+            let entry = self.insert_entry(
+                leader,
                 None,
-                patch,
+                ts,
+                EntryBody::Orchestrator {
+                    record: OrchestratorRecord::CheckInterrupted { check_id },
+                },
                 batch,
             )?;
+            self.conn.execute(
+                "UPDATE checks SET state = 'interrupted', ended_at = ?2, last_event_id = ?3 WHERE id = ?1",
+                params![check_id, ts, entry],
+            )?;
+            batch.note_check(check_id);
         }
-        Ok(ids)
+
+        // Interrupted workers will never receive an answer; the user's own questions (asked by
+        // the leader) stay open for the resumed leader.
+        let stale = self
+            .conn
+            .prepare_cached(
+                "SELECT q.id, q.asked_by_worker_id FROM questions q \
+                 JOIN workers w ON w.id = q.asked_by_worker_id \
+                 WHERE q.state = 'open' AND w.role = 'worker' AND w.state = 'interrupted' \
+                 ORDER BY q.rowid",
+            )?
+            .query_map([], |row| {
+                Ok((row.get::<_, QuestionId>(0)?, row.get::<_, WorkerId>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (question_id, asker) in stale {
+            let entry = self.insert_entry(
+                asker,
+                None,
+                ts,
+                EntryBody::Orchestrator {
+                    record: OrchestratorRecord::QuestionClosed {
+                        question_id,
+                        reason: "worker_ended".to_owned(),
+                    },
+                },
+                batch,
+            )?;
+            self.conn.execute(
+                "UPDATE questions SET state = 'closed', close_reason = 'worker_ended', \
+                   last_event_id = ?2 WHERE id = ?1",
+                params![question_id, entry],
+            )?;
+            batch.note_question(question_id);
+        }
+        Ok(rows.into_iter().map(|row| row.id).collect())
     }
+}
+
+fn reread<K, T>(
+    keys: &[K],
+    what: &str,
+    mut read: impl FnMut(&K) -> rusqlite::Result<Option<T>>,
+) -> Vec<T> {
+    keys.iter()
+        .filter_map(|key| match read(key) {
+            Ok(row) => row,
+            Err(error) => {
+                tracing::error!(%error, "re-reading {what} row failed");
+                None
+            }
+        })
+        .collect()
 }
 
 /// Queues the ack for a message result. Returns true when the message failed.

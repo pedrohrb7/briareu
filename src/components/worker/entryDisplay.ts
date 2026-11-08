@@ -3,11 +3,14 @@
 // the component folder, never in lib/ or the store.
 
 import type { AgentEvent } from "../../bindings/AgentEvent";
+import type { CancelledBy } from "../../bindings/CancelledBy";
 import type { LogEntryView } from "../../bindings/LogEntryView";
+import type { OrchestratorRecord } from "../../bindings/OrchestratorRecord";
 import type { RunnerRecord } from "../../bindings/RunnerRecord";
+import type { WorkerFailureReason } from "../../bindings/WorkerFailureReason";
 import { formatDuration, formatNumber, formatPlural, formatTokens, formatUsd } from "../../lib/format";
 import { STATE_LABELS } from "../../ui/stateLabels";
-import { FAILURE_TEXT, INTERRUPTED_TEXT } from "./messages";
+import { CANCEL_TEXT, FAILURE_TEXT, INTERRUPTED_TEXT } from "./messages";
 
 export type RowTone = "default" | "muted" | "stderr" | "warning" | "error" | "denied";
 
@@ -132,7 +135,9 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
           ? null
           : record.reason === "app_closed"
             ? INTERRUPTED_TEXT
-            : FAILURE_TEXT[record.reason];
+            : record.reason in CANCEL_TEXT
+              ? CANCEL_TEXT[record.reason as CancelledBy]
+              : FAILURE_TEXT[record.reason as WorkerFailureReason];
       // "Now failed. The process exited with an error." with the core's detail (an exit code, or the
       // agent's own error, which can be several sentences) on its own line below.
       return display("State", "muted", {
@@ -190,10 +195,20 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
   }
 }
 
+/** The orchestrator's own records have no designed rows yet (phase 2a, step 18): the kind, in words. */
+function orchestrator(record: OrchestratorRecord): EntryDisplay {
+  return display("Orchestrator", "muted", { headline: record.kind.replaceAll("_", " ") });
+}
+
 export function displayEntry(entry: LogEntryView): EntryDisplay {
-  return entry.body.source === "agent"
-    ? agent(entry.body.event)
-    : runner(entry.body.record, entry.raw_line_seq);
+  switch (entry.body.source) {
+    case "agent":
+      return agent(entry.body.event);
+    case "runner":
+      return runner(entry.body.record, entry.raw_line_seq);
+    case "orchestrator":
+      return orchestrator(entry.body.record);
+  }
 }
 
 // --- Collapsing long content --------------------------------------------------------------

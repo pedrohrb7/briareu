@@ -2,13 +2,24 @@
 //! re-read rows after a commit, readers use them on a read-only one. Async wrappers come with
 //! the API.
 
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "phase 2a step 3: the conductor and the leader API (steps 9 and 11) are the first readers of the leader tables"
+    )
+)]
+
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 
-use super::rows::{OrchestrationRow, RawLine, TaskRow, WorkerFailure, WorkerRow};
+use super::rows::{
+    CheckRow, InboxRow, OrchestrationRow, PlanVersionRow, QuestionRow, RawLine, SummaryRow,
+    TaskRow, WorkerFailure, WorkerRow,
+};
 use crate::event::TokenUsage;
-use crate::id::{OrchestrationId, WorkerId};
+use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
 use crate::log::{EntryBody, LogEntry};
 use crate::state::WorkerFailureReason;
 
@@ -16,11 +27,34 @@ const WORKER_COLUMNS: &str = "id, orchestration_id, task_id, provider, model, st
     failure_reason, failure_message, branch, worktree_path, pid, session_id, exit_code, \
     exit_signal, started_at, ended_at, cancel_requested_at, usage_input, usage_output, \
     usage_cache_read, usage_cache_write, usage_final, cost_usd, cost_final, last_step, denials, \
-    changed_files, hints, created_at, last_event_id";
+    changed_files, hints, created_at, last_event_id, role, attempt, base_commit, cancel_by, \
+    cancel_message, waiting_question_id, waiting_since, leftover_commit";
 
 const ORCHESTRATION_COLUMNS: &str = "id, short_id, goal, repo_path, base_commit, base_ref, \
     dirty_at_start, provider, model, concurrency, permission_mode, allowed_commands, \
-    created_at, finished_at, last_event_id";
+    created_at, finished_at, last_event_id, mode, phase, leader_provider, leader_model, \
+    orchestration_branch, orchestration_worktree, orchestration_tip, current_plan_version, \
+    pending_plan_version, cleanup, merged_at, merge_commit";
+
+const TASK_COLUMNS: &str = "id, orchestration_id, ref, position, title, slug, brief, provider, \
+    model, depends_on, added_in_version, changed_in_version, removed_in_version, \
+    accepted_worker_id, accepted_at, accept_commit, conflict, last_event_id";
+
+const PLAN_COLUMNS: &str = "orchestration_id, version, author, based_on, edits_version, \
+    rationale, plan, status, feedback, created_at, decided_at, last_event_id";
+
+const QUESTION_COLUMNS: &str = "id, orchestration_id, ref, asked_by_worker_id, addressed_to, \
+    forwards_question_id, question, context, tool_use_id, state, answer, answered_by, \
+    close_reason, created_at, answered_at, last_event_id";
+
+const INBOX_COLUMNS: &str = "id, orchestration_id, seq, kind, body, created_at, delivered_at, \
+    delivered_run, settled_at, last_event_id";
+
+const CHECK_COLUMNS: &str = "id, orchestration_id, ref, commands, state, results, requested_at, \
+    ended_at, last_event_id";
+
+const SUMMARY_COLUMNS: &str = "id, orchestration_id, round, plan_version, body, changed_files, \
+    branch_commit, state, feedback, created_at, decided_at, last_event_id";
 
 const EVENT_COLUMNS: &str =
     "id, orchestration_id, worker_id, seq, ts, raw_line_seq, source, kind, payload";
@@ -80,6 +114,14 @@ fn worker_from_row(row: &Row<'_>) -> rusqlite::Result<WorkerRow> {
         hints: json_column(row, 27)?,
         created_at: row.get(28)?,
         last_event_id: row.get(29)?,
+        role: row.get(30)?,
+        attempt: row.get(31)?,
+        base_commit: row.get(32)?,
+        cancel_by: row.get(33)?,
+        cancel_message: row.get(34)?,
+        waiting_question_id: row.get(35)?,
+        waiting_since: row.get(36)?,
+        leftover_commit: row.get(37)?,
     })
 }
 
@@ -100,6 +142,125 @@ fn orchestration_from_row(row: &Row<'_>) -> rusqlite::Result<OrchestrationRow> {
         created_at: row.get(12)?,
         finished_at: row.get(13)?,
         last_event_id: row.get(14)?,
+        mode: row.get(15)?,
+        phase: row.get(16)?,
+        leader_provider: row.get(17)?,
+        leader_model: row.get(18)?,
+        orchestration_branch: row.get(19)?,
+        orchestration_worktree: row.get(20)?,
+        orchestration_tip: row.get(21)?,
+        current_plan_version: row.get(22)?,
+        pending_plan_version: row.get(23)?,
+        cleanup: optional_json_column(row, 24)?,
+        merged_at: row.get(25)?,
+        merge_commit: row.get(26)?,
+    })
+}
+
+fn task_from_row(row: &Row<'_>) -> rusqlite::Result<TaskRow> {
+    Ok(TaskRow {
+        id: row.get(0)?,
+        orchestration_id: row.get(1)?,
+        reference: row.get(2)?,
+        position: row.get(3)?,
+        title: row.get(4)?,
+        slug: row.get(5)?,
+        brief: row.get(6)?,
+        provider: row.get(7)?,
+        model: row.get(8)?,
+        depends_on: json_column(row, 9)?,
+        added_in_version: row.get(10)?,
+        changed_in_version: row.get(11)?,
+        removed_in_version: row.get(12)?,
+        accepted_worker_id: row.get(13)?,
+        accepted_at: row.get(14)?,
+        accept_commit: row.get(15)?,
+        conflict: optional_json_column(row, 16)?,
+        last_event_id: row.get(17)?,
+    })
+}
+
+fn plan_from_row(row: &Row<'_>) -> rusqlite::Result<PlanVersionRow> {
+    Ok(PlanVersionRow {
+        orchestration_id: row.get(0)?,
+        version: row.get(1)?,
+        author: row.get(2)?,
+        based_on: row.get(3)?,
+        edits_version: row.get(4)?,
+        rationale: row.get(5)?,
+        plan: json_column(row, 6)?,
+        status: row.get(7)?,
+        feedback: row.get(8)?,
+        created_at: row.get(9)?,
+        decided_at: row.get(10)?,
+        last_event_id: row.get(11)?,
+    })
+}
+
+fn question_from_row(row: &Row<'_>) -> rusqlite::Result<QuestionRow> {
+    Ok(QuestionRow {
+        id: row.get(0)?,
+        orchestration_id: row.get(1)?,
+        reference: row.get(2)?,
+        asked_by_worker_id: row.get(3)?,
+        addressed_to: row.get(4)?,
+        forwards_question_id: row.get(5)?,
+        question: row.get(6)?,
+        context: row.get(7)?,
+        tool_use_id: row.get(8)?,
+        state: row.get(9)?,
+        answer: row.get(10)?,
+        answered_by: row.get(11)?,
+        close_reason: row.get(12)?,
+        created_at: row.get(13)?,
+        answered_at: row.get(14)?,
+        last_event_id: row.get(15)?,
+    })
+}
+
+fn inbox_from_row(row: &Row<'_>) -> rusqlite::Result<InboxRow> {
+    Ok(InboxRow {
+        id: row.get(0)?,
+        orchestration_id: row.get(1)?,
+        seq: row.get(2)?,
+        kind: row.get(3)?,
+        body: json_column(row, 4)?,
+        created_at: row.get(5)?,
+        delivered_at: row.get(6)?,
+        delivered_run: row.get(7)?,
+        settled_at: row.get(8)?,
+        last_event_id: row.get(9)?,
+    })
+}
+
+fn check_from_row(row: &Row<'_>) -> rusqlite::Result<CheckRow> {
+    Ok(CheckRow {
+        id: row.get(0)?,
+        orchestration_id: row.get(1)?,
+        reference: row.get(2)?,
+        commands: json_column(row, 3)?,
+        state: row.get(4)?,
+        results: json_column(row, 5)?,
+        requested_at: row.get(6)?,
+        ended_at: row.get(7)?,
+        last_event_id: row.get(8)?,
+    })
+}
+
+fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<SummaryRow> {
+    Ok(SummaryRow {
+        id: row.get(0)?,
+        orchestration_id: row.get(1)?,
+        round: row.get(2)?,
+        plan_version: row.get(3)?,
+        body: json_column(row, 4)?,
+        changed_files: json_column(row, 5)?,
+        branch_commit: row.get(6)?,
+        state: row.get(7)?,
+        feedback: row.get(8)?,
+        created_at: row.get(9)?,
+        decided_at: row.get(10)?,
+        last_event_id: row.get(11)?,
     })
 }
 
@@ -114,6 +275,9 @@ fn entry_from_row(row: &Row<'_>) -> rusqlite::Result<LogEntry> {
             event: serde_json::from_str(&payload).map_err(|error| invalid(Box::new(error)))?,
         },
         "runner" => EntryBody::Runner {
+            record: serde_json::from_str(&payload).map_err(|error| invalid(Box::new(error)))?,
+        },
+        "orchestrator" => EntryBody::Orchestrator {
             record: serde_json::from_str(&payload).map_err(|error| invalid(Box::new(error)))?,
         },
         other => return Err(invalid(format!("unknown entry source: {other}").into())),
@@ -162,25 +326,207 @@ pub(crate) fn orchestration(
     .optional()
 }
 
-/// The tasks of an orchestration, in the order the user wrote them.
+/// The tasks of an orchestration, in plan order (removed subtasks included; check
+/// `removed_in_version`).
 pub(crate) fn tasks(
     conn: &Connection,
     orchestration_id: OrchestrationId,
 ) -> rusqlite::Result<Vec<TaskRow>> {
-    conn.prepare_cached(
-        "SELECT id, orchestration_id, position, title, slug, brief FROM tasks \
-         WHERE orchestration_id = ?1 ORDER BY position",
-    )?
-    .query_map([orchestration_id], |row| {
-        Ok(TaskRow {
-            id: row.get(0)?,
-            orchestration_id: row.get(1)?,
-            position: row.get(2)?,
-            title: row.get(3)?,
-            slug: row.get(4)?,
-            brief: row.get(5)?,
-        })
-    })?
+    conn.prepare_cached(&format!(
+        "SELECT {TASK_COLUMNS} FROM tasks WHERE orchestration_id = ?1 ORDER BY position, rowid"
+    ))?
+    .query_map([orchestration_id], task_from_row)?
+    .collect()
+}
+
+/// One task row.
+pub(crate) fn task(conn: &Connection, id: TaskId) -> rusqlite::Result<Option<TaskRow>> {
+    conn.prepare_cached(&format!("SELECT {TASK_COLUMNS} FROM tasks WHERE id = ?1"))?
+        .query_row([id], task_from_row)
+        .optional()
+}
+
+/// The tasks whose row changed after `after_id`.
+pub(crate) fn tasks_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<TaskRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {TASK_COLUMNS} FROM tasks WHERE last_event_id > ?1 ORDER BY last_event_id, rowid"
+    ))?
+    .query_map([after_id], task_from_row)?
+    .collect()
+}
+
+/// The plan versions of an orchestration, oldest first.
+pub(crate) fn plan_versions(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Vec<PlanVersionRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {PLAN_COLUMNS} FROM plan_versions WHERE orchestration_id = ?1 ORDER BY version"
+    ))?
+    .query_map([orchestration_id], plan_from_row)?
+    .collect()
+}
+
+/// One plan version.
+pub(crate) fn plan_version(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+    version: u32,
+) -> rusqlite::Result<Option<PlanVersionRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {PLAN_COLUMNS} FROM plan_versions WHERE orchestration_id = ?1 AND version = ?2"
+    ))?
+    .query_row(params![orchestration_id, version], plan_from_row)
+    .optional()
+}
+
+/// The plan versions whose row changed after `after_id`.
+pub(crate) fn plan_versions_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<PlanVersionRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {PLAN_COLUMNS} FROM plan_versions WHERE last_event_id > ?1 \
+         ORDER BY last_event_id, rowid"
+    ))?
+    .query_map([after_id], plan_from_row)?
+    .collect()
+}
+
+/// The questions of an orchestration, oldest first.
+pub(crate) fn questions(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Vec<QuestionRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {QUESTION_COLUMNS} FROM questions WHERE orchestration_id = ?1 ORDER BY rowid"
+    ))?
+    .query_map([orchestration_id], question_from_row)?
+    .collect()
+}
+
+/// One question.
+pub(crate) fn question(conn: &Connection, id: QuestionId) -> rusqlite::Result<Option<QuestionRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {QUESTION_COLUMNS} FROM questions WHERE id = ?1"
+    ))?
+    .query_row([id], question_from_row)
+    .optional()
+}
+
+/// The questions whose row changed after `after_id`.
+pub(crate) fn questions_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<QuestionRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {QUESTION_COLUMNS} FROM questions WHERE last_event_id > ?1 \
+         ORDER BY last_event_id, rowid"
+    ))?
+    .query_map([after_id], question_from_row)?
+    .collect()
+}
+
+/// The leader inbox of an orchestration in delivery order.
+pub(crate) fn inbox(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Vec<InboxRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {INBOX_COLUMNS} FROM leader_inbox WHERE orchestration_id = ?1 ORDER BY seq"
+    ))?
+    .query_map([orchestration_id], inbox_from_row)?
+    .collect()
+}
+
+/// One inbox row.
+pub(crate) fn inbox_row(conn: &Connection, id: InboxId) -> rusqlite::Result<Option<InboxRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {INBOX_COLUMNS} FROM leader_inbox WHERE id = ?1"
+    ))?
+    .query_row([id], inbox_from_row)
+    .optional()
+}
+
+/// The inbox rows whose row changed after `after_id`.
+pub(crate) fn inbox_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<InboxRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {INBOX_COLUMNS} FROM leader_inbox WHERE last_event_id > ?1 \
+         ORDER BY last_event_id, rowid"
+    ))?
+    .query_map([after_id], inbox_from_row)?
+    .collect()
+}
+
+/// The check runs of an orchestration, oldest first.
+pub(crate) fn checks(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Vec<CheckRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {CHECK_COLUMNS} FROM checks WHERE orchestration_id = ?1 ORDER BY rowid"
+    ))?
+    .query_map([orchestration_id], check_from_row)?
+    .collect()
+}
+
+/// One check run.
+pub(crate) fn check(conn: &Connection, id: CheckId) -> rusqlite::Result<Option<CheckRow>> {
+    conn.prepare_cached(&format!("SELECT {CHECK_COLUMNS} FROM checks WHERE id = ?1"))?
+        .query_row([id], check_from_row)
+        .optional()
+}
+
+/// The check runs whose row changed after `after_id`.
+pub(crate) fn checks_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<CheckRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {CHECK_COLUMNS} FROM checks WHERE last_event_id > ?1 \
+         ORDER BY last_event_id, rowid"
+    ))?
+    .query_map([after_id], check_from_row)?
+    .collect()
+}
+
+/// The review summaries of an orchestration, by round.
+pub(crate) fn summaries(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Vec<SummaryRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {SUMMARY_COLUMNS} FROM review_summaries WHERE orchestration_id = ?1 ORDER BY round"
+    ))?
+    .query_map([orchestration_id], summary_from_row)?
+    .collect()
+}
+
+/// One review summary.
+pub(crate) fn summary(conn: &Connection, id: SummaryId) -> rusqlite::Result<Option<SummaryRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {SUMMARY_COLUMNS} FROM review_summaries WHERE id = ?1"
+    ))?
+    .query_row([id], summary_from_row)
+    .optional()
+}
+
+/// The review summaries whose row changed after `after_id`.
+pub(crate) fn summaries_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<SummaryRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {SUMMARY_COLUMNS} FROM review_summaries WHERE last_event_id > ?1 \
+         ORDER BY last_event_id, rowid"
+    ))?
+    .query_map([after_id], summary_from_row)?
     .collect()
 }
 

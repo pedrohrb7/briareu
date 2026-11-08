@@ -34,7 +34,9 @@ pub use crate::log::{
 };
 pub use crate::orchestrator::{ConcurrencyLimits, FieldError, Limits, NewOrchestration, NewTask};
 use crate::orchestrator::{Orchestrator, OrchestratorConfig, OrchestratorError};
-pub use crate::state::{InterruptReason, StateReason, WorkerFailureReason, WorkerState};
+pub use crate::state::{
+    CancelledBy, InterruptReason, StateReason, WorkerFailureReason, WorkerRole, WorkerState,
+};
 pub use crate::store::OpenError;
 use crate::store::StoreConfig;
 use crate::store::read;

@@ -35,6 +35,17 @@ fn describe(body: &EntryBody) -> (String, String, String) {
             let (kind, summary, text) = runner(record);
             (format!("runner/{kind}"), summary, text)
         }
+        // Rendered as plain JSON until the CLI shows leader orchestrations (phase 2a, step 12).
+        EntryBody::Orchestrator { record } => {
+            let value = serde_json::to_value(record).unwrap_or_default();
+            let kind = value
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("record")
+                .to_owned();
+            let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+            (format!("orchestrator/{kind}"), String::new(), text)
+        }
     }
 }
 

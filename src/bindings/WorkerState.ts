@@ -3,4 +3,4 @@
 /**
  * Where a worker is in its life (rule 10).
  */
-export type WorkerState = "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+export type WorkerState = "queued" | "starting" | "running" | "waiting" | "idle" | "dormant" | "succeeded" | "failed" | "cancelled" | "interrupted";

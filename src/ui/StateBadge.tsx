@@ -3,8 +3,28 @@ import { cx } from "./cx";
 import { STATE_LABELS } from "./stateLabels";
 import styles from "./StateBadge.module.css";
 
+/**
+ * The leader states have no design tokens yet (phase 2a, step 18): until then a worker blocked in a
+ * question and an idle leader look like running, and a dormant leader like interrupted. The label
+ * still says which one it is.
+ */
+type VisualState = Exclude<WorkerState, "waiting" | "idle" | "dormant">;
+
+const VISUAL_STATE: Record<WorkerState, VisualState> = {
+  queued: "queued",
+  starting: "starting",
+  running: "running",
+  waiting: "running",
+  idle: "running",
+  dormant: "interrupted",
+  succeeded: "succeeded",
+  failed: "failed",
+  cancelled: "cancelled",
+  interrupted: "interrupted",
+};
+
 /** One shape per state, so the badge reads without color (DESIGN_SYSTEM.md, Worker states). */
-function Glyph({ state }: { state: WorkerState }) {
+function Glyph({ state }: { state: VisualState }) {
   switch (state) {
     case "queued":
       return <circle className={styles.stroke} cx="8" cy="8" r="3.5" />;
@@ -35,10 +55,11 @@ interface StateBadgeProps {
 }
 
 export function StateBadge({ state, label = STATE_LABELS[state] }: StateBadgeProps) {
+  const visual = VISUAL_STATE[state];
   return (
-    <span className={cx(styles.badge, styles[state])}>
+    <span className={cx(styles.badge, styles[visual])}>
       <svg className={styles.glyph} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-        <Glyph state={state} />
+        <Glyph state={visual} />
       </svg>
       {label}
     </span>

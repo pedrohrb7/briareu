@@ -8,13 +8,18 @@ export const BOARD_COLUMNS = ["queued", "running", "succeeded", "failed", "stopp
 export type BoardColumn = (typeof BOARD_COLUMNS)[number];
 export type BoardColumns = Record<BoardColumn, WorkerView[]>;
 
-/** Running holds starting and running; Stopped holds cancelled and interrupted. */
+/**
+ * Running holds starting and running (and a worker blocked in a question, or an idle leader);
+ * Stopped holds cancelled and interrupted (and a dormant leader).
+ */
 export function boardColumnOf(state: WorkerState): BoardColumn {
   switch (state) {
     case "queued":
       return "queued";
     case "starting":
     case "running":
+    case "waiting":
+    case "idle":
       return "running";
     case "succeeded":
       return "succeeded";
@@ -22,13 +27,14 @@ export function boardColumnOf(state: WorkerState): BoardColumn {
       return "failed";
     case "cancelled":
     case "interrupted":
+    case "dormant":
       return "stopped";
   }
 }
 
 /** The process is up (or coming up): the elapsed time ticks. */
 export function isTicking(state: WorkerState): boolean {
-  return state === "starting" || state === "running";
+  return state === "starting" || state === "running" || state === "waiting" || state === "idle";
 }
 
 /**

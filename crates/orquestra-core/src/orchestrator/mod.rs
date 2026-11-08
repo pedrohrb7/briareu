@@ -63,7 +63,7 @@ use crate::id::{OrchestrationId, TaskId, WorkerId};
 use crate::log::RunnerRecord;
 use crate::runner::Timing;
 use crate::slug;
-use crate::state::{InterruptReason, StateReason, StopReason, WorkerState};
+use crate::state::{InterruptReason, StateReason, StopReason, WorkerRole, WorkerState};
 use crate::store::rows::{
     OrchestrationInsert, OrchestrationRow, PermissionMode, TaskRow, WorkerInsert, WorkerPatch,
     WorkerRow,
@@ -662,36 +662,6 @@ impl Orchestrator {
         let slugs = slug::unique_slugs(&titles);
         let created_at = unix_millis();
 
-        let mut tasks = Vec::with_capacity(input.tasks.len());
-        let mut workers = Vec::with_capacity(input.tasks.len());
-        for (position, ((task, title), slug)) in
-            input.tasks.iter().zip(titles).zip(&slugs).enumerate()
-        {
-            let task_id = TaskId::new();
-            tasks.push(TaskRow {
-                id: task_id,
-                orchestration_id: id,
-                // Validation capped the count at `tasks_max`, far below u32::MAX.
-                position: u32::try_from(position).unwrap_or(u32::MAX),
-                title: title.to_owned(),
-                slug: slug.clone(),
-                brief: task.brief.clone(),
-            });
-            workers.push(WorkerInsert {
-                id: WorkerId::new(),
-                orchestration_id: id,
-                task_id,
-                provider: PROVIDER.to_owned(),
-                model: model.clone(),
-                branch: slug::branch_name(&id, slug),
-                worktree_path: slug::worktree_path(&inner.config.data_dir, &id, slug)
-                    .to_string_lossy()
-                    .into_owned(),
-                created_at,
-            });
-        }
-        let worker_ids: Vec<WorkerId> = workers.iter().map(|worker| worker.id).collect();
-
         let orchestration = OrchestrationInsert {
             id,
             short_id: id.short(),
@@ -701,7 +671,7 @@ impl Orchestrator {
             base_ref: preflight.head_ref,
             dirty_at_start: preflight.dirty_count > 0,
             provider: PROVIDER.to_owned(),
-            model,
+            model: model.clone(),
             concurrency: input
                 .concurrency
                 .unwrap_or(inner.config.limits.concurrency.default),
@@ -712,7 +682,41 @@ impl Orchestrator {
             },
             allowed_commands: input.allowed_commands,
             created_at,
+            leader: None,
         };
+
+        let mut tasks = Vec::with_capacity(input.tasks.len());
+        let mut workers = Vec::with_capacity(input.tasks.len());
+        for (position, ((task, title), slug)) in
+            input.tasks.iter().zip(titles).zip(&slugs).enumerate()
+        {
+            let task_id = TaskId::new();
+            tasks.push(TaskRow::manual(
+                task_id,
+                &orchestration,
+                // Validation capped the count at `tasks_max`, far below u32::MAX.
+                u32::try_from(position).unwrap_or(u32::MAX),
+                title.to_owned(),
+                slug.clone(),
+                task.brief.clone(),
+            ));
+            workers.push(WorkerInsert {
+                id: WorkerId::new(),
+                orchestration_id: id,
+                task_id: Some(task_id),
+                role: WorkerRole::Worker,
+                attempt: 1,
+                base_commit: Some(orchestration.base_commit.clone()),
+                provider: PROVIDER.to_owned(),
+                model: model.clone(),
+                branch: slug::branch_name(&id, slug),
+                worktree_path: slug::worktree_path(&inner.config.data_dir, &id, slug)
+                    .to_string_lossy()
+                    .into_owned(),
+                created_at,
+            });
+        }
+        let worker_ids: Vec<WorkerId> = workers.iter().map(|worker| worker.id).collect();
 
         let (ack, answer) = oneshot::channel();
         inner
@@ -795,7 +799,7 @@ impl Orchestrator {
             .iter()
             .zip(&slots)
             .filter_map(|(worker, slot)| {
-                let task = tasks.iter().find(|task| task.id == worker.task_id)?;
+                let task = tasks.iter().find(|task| Some(task.id) == worker.task_id)?;
                 Some(dispatch::Job {
                     worker: worker.clone(),
                     brief: task.brief.clone(),

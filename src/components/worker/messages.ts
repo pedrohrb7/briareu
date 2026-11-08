@@ -1,6 +1,7 @@
 // Copy shared by the board and the worker panel. Whole sentences, one place, so it can be
 // translated later (src/CLAUDE.md). Numbers in the text come from lib/format.ts.
 
+import type { CancelledBy } from "../../bindings/CancelledBy";
 import type { WorkerFailureReason } from "../../bindings/WorkerFailureReason";
 import type { WorkerHint } from "../../bindings/WorkerHint";
 
@@ -28,6 +29,16 @@ export const FAILURE_TEXT: Record<WorkerFailureReason, string> = {
   no_result: "The process ended without reporting a result.",
   result_error: "The agent reported an error.",
   internal: "Orquestra hit an internal error while running this worker.",
+  commit_failed: "The changes the worker left behind could not be committed.",
+  session_ended: "The leader process ended on its own.",
+};
+
+/** Who cancelled a worker (phase 2a), in words. */
+export const CANCEL_TEXT: Record<CancelledBy, string> = {
+  user: "You cancelled it.",
+  leader: "The leader cancelled it.",
+  replan: "A replan removed it.",
+  orchestration: "The orchestration was cancelled.",
 };
 
 /** Rule 19: the app closed while the worker was queued or running. */

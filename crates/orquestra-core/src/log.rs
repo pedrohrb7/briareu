@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::event::AgentEvent;
-use crate::id::{OrchestrationId, WorkerId};
+use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, WorkerId};
+use crate::orchestrator::FieldError;
 use crate::state::{StateReason, WorkerState};
 
 /// Something the runner or orchestrator observed about a worker process (not the agent).
@@ -86,13 +87,165 @@ pub(crate) const fn agent_kind(event: &AgentEvent) -> &'static str {
     }
 }
 
-/// What a log entry says: an agent event or a runner record.
+/// A decision or event of the orchestrator itself (spec 3.4), written by the conductor with the
+/// state it changes. Orchestration-level records go in the leader row's log, subtask-level ones
+/// in the worker's. Additive like [`RunnerRecord`]: a new `kind` never breaks an old reader.
+///
+/// Free-form payloads that later steps give a type (clean-up report, check output) are kept as
+/// JSON values here so the vocabulary can be stored before those types exist.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OrchestratorRecord {
+    /// The phase changed.
+    StageChanged {
+        phase: String,
+    },
+    /// A line was written to the leader's stdin: what the leader was told (rule 40).
+    LeaderInput {
+        notice_kind: String,
+        inbox_id: InboxId,
+        text: String,
+    },
+    /// A valid `propose_plan`.
+    PlanProposed {
+        version: u32,
+        replan: bool,
+    },
+    /// An invalid `propose_plan`.
+    PlanRefused {
+        errors: Vec<FieldError>,
+    },
+    /// A user edit saved together with an approval.
+    PlanEdited {
+        version: u32,
+        from_version: u32,
+    },
+    PlanApproved {
+        version: u32,
+        feedback: Option<String>,
+    },
+    PlanRejected {
+        version: u32,
+        feedback: Option<String>,
+    },
+    QuestionAsked {
+        question_id: QuestionId,
+        #[serde(rename = "ref")]
+        reference: String,
+        addressed_to: String,
+        forwards: Option<QuestionId>,
+    },
+    QuestionAnswered {
+        question_id: QuestionId,
+        by: String,
+    },
+    QuestionClosed {
+        question_id: QuestionId,
+        reason: String,
+    },
+    /// The user sent a message to the leader (rule 28a).
+    MessageReceived {
+        inbox_id: InboxId,
+        text: String,
+    },
+    ResultAccepted {
+        commit: Option<String>,
+    },
+    MergeConflict {
+        files: Vec<String>,
+    },
+    LeftoverCommitted {
+        commit: String,
+    },
+    CheckRequested {
+        check_id: CheckId,
+        commands: Vec<String>,
+    },
+    CheckRefused {
+        commands: Vec<String>,
+        reasons: Vec<String>,
+    },
+    /// Restart recovery found the check still running (spec 5.6). Not in the spec's table: the
+    /// check row changes, so the change needs an entry.
+    CheckInterrupted {
+        check_id: CheckId,
+    },
+    CheckCommandFinished {
+        check_id: CheckId,
+        index: u32,
+        command: String,
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+        duration_ms: u64,
+        timed_out: bool,
+        /// The tail of the output, at most 1 MiB.
+        output: String,
+        output_truncated: bool,
+    },
+    SummarySubmitted {
+        summary_id: SummaryId,
+    },
+    ReviewDecided {
+        summary_id: SummaryId,
+        approved: bool,
+        feedback: Option<String>,
+    },
+    /// A tool call refused by the autonomy or state rules.
+    ToolRefused {
+        tool: String,
+        message: String,
+    },
+    /// Clean-up after the approved result (rule 35); the report is a JSON object.
+    CleanupFinished {
+        report: serde_json::Value,
+    },
+    /// The merge into the user's branch (rule 39).
+    MergeIntoBase {
+        branch: String,
+        outcome: String,
+    },
+}
+
+impl OrchestratorRecord {
+    /// The `kind` column value (the serde tag).
+    pub(crate) const fn kind(&self) -> &'static str {
+        match self {
+            Self::StageChanged { .. } => "stage_changed",
+            Self::LeaderInput { .. } => "leader_input",
+            Self::PlanProposed { .. } => "plan_proposed",
+            Self::PlanRefused { .. } => "plan_refused",
+            Self::PlanEdited { .. } => "plan_edited",
+            Self::PlanApproved { .. } => "plan_approved",
+            Self::PlanRejected { .. } => "plan_rejected",
+            Self::QuestionAsked { .. } => "question_asked",
+            Self::QuestionAnswered { .. } => "question_answered",
+            Self::QuestionClosed { .. } => "question_closed",
+            Self::MessageReceived { .. } => "message_received",
+            Self::ResultAccepted { .. } => "result_accepted",
+            Self::MergeConflict { .. } => "merge_conflict",
+            Self::LeftoverCommitted { .. } => "leftover_committed",
+            Self::CheckRequested { .. } => "check_requested",
+            Self::CheckRefused { .. } => "check_refused",
+            Self::CheckInterrupted { .. } => "check_interrupted",
+            Self::CheckCommandFinished { .. } => "check_command_finished",
+            Self::SummarySubmitted { .. } => "summary_submitted",
+            Self::ReviewDecided { .. } => "review_decided",
+            Self::ToolRefused { .. } => "tool_refused",
+            Self::CleanupFinished { .. } => "cleanup_finished",
+            Self::MergeIntoBase { .. } => "merge_into_base",
+        }
+    }
+}
+
+/// What a log entry says: an agent event, a runner record or an orchestrator record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum EntryBody {
     Agent { event: AgentEvent },
     Runner { record: RunnerRecord },
+    Orchestrator { record: OrchestratorRecord },
 }
 
 impl EntryBody {
@@ -101,6 +254,7 @@ impl EntryBody {
         match self {
             Self::Agent { .. } => "agent",
             Self::Runner { .. } => "runner",
+            Self::Orchestrator { .. } => "orchestrator",
         }
     }
 
@@ -109,6 +263,7 @@ impl EntryBody {
         match self {
             Self::Agent { event } => agent_kind(event),
             Self::Runner { record } => record.kind(),
+            Self::Orchestrator { record } => record.kind(),
         }
     }
 }

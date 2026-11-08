@@ -148,9 +148,17 @@ pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
             ApiErrorCode::ShuttingDown,
             "the core is shutting down or already shut down",
         ),
-        E::GitTimeout(_) | E::Open(_) | E::Write(WriteError::Database(_)) | E::Database(_) => {
-            ApiError::internal(message)
-        }
+        // Only the conductor sends change sets (phase 2a); these are bugs on its side.
+        E::GitTimeout(_)
+        | E::Open(_)
+        | E::Write(
+            WriteError::Database(_)
+            | WriteError::UnknownRow { .. }
+            | WriteError::NoEntry
+            | WriteError::WrongOrchestration { .. }
+            | WriteError::NotLeaderOrchestration(_),
+        )
+        | E::Database(_) => ApiError::internal(message),
         E::Task(_) => ApiError::internal(message),
     }
 }

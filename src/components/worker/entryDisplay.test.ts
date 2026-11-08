@@ -12,6 +12,15 @@ const runner = (record: RunnerRecord, rawLineSeq: number | null = null) =>
 
 const usage = { input: 1234, output: 56, cache_read: 0, cache_write: 0 };
 
+describe("displayEntry, orchestrator records", () => {
+  it("names the kind until the rows are designed", () => {
+    const row = displayEntry(
+      entryWith(1, { source: "orchestrator", record: { kind: "plan_proposed", version: 1, replan: false } }),
+    );
+    expect(row).toMatchObject({ label: "Orchestrator", tone: "muted", headline: "plan proposed" });
+  });
+});
+
 describe("displayEntry, agent events", () => {
   it("reads every kind", () => {
     expect(agent({ kind: "session_started", session_id: "s", model: "claude-haiku", tools: ["Bash"], cli_version: "2.1" })).toMatchObject({
@@ -102,6 +111,13 @@ describe("displayEntry, runner records", () => {
     expect(runner({ kind: "state_changed", state: "interrupted", reason: "app_closed", message: null }).headline).toBe(
       "Now interrupted. The app closed before this worker finished.",
     );
+    expect(runner({ kind: "state_changed", state: "cancelled", reason: "leader", message: "not needed" }).headline).toBe(
+      "Now cancelled. The leader cancelled it.",
+    );
+    expect(runner({ kind: "state_changed", state: "failed", reason: "commit_failed", message: null }).headline).toBe(
+      "Now failed. The changes the worker left behind could not be committed.",
+    );
+    expect(runner({ kind: "state_changed", state: "waiting", reason: null, message: null }).headline).toBe("Now waiting.");
     const plain = runner({ kind: "state_changed", state: "failed", reason: null, message: "plain" });
     expect(plain.headline).toBe("Now failed.");
     expect(plain.body).toBe("plain");

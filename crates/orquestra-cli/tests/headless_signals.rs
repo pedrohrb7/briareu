@@ -185,7 +185,12 @@ fn a_killed_run_is_recovered_by_the_next_command_and_its_orphan_agent_is_stopped
     let seqs: Vec<u64> = entries.iter().map(|entry| entry.seq).collect();
     assert_eq!(seqs, (1..=entries.len() as u64).collect::<Vec<_>>());
     // The quick worker finished before the kill (or was interrupted with it), never running.
-    assert!(detail.workers.iter().all(|row| row.state.is_final()));
+    assert!(
+        detail
+            .workers
+            .iter()
+            .all(|row| row.state.is_final(orquestra_core::api::WorkerRole::Worker))
+    );
 
     #[cfg(target_os = "linux")]
     wait_for("the orphaned agent to be gone", || {

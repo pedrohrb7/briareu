@@ -13,7 +13,7 @@ use super::types::{
 };
 use crate::event::{AgentEvent, RunResult, TokenUsage};
 use crate::id::OrchestrationId;
-use crate::log::{EntryBody, LogEntry, RunnerRecord};
+use crate::log::{EntryBody, LogEntry, OrchestratorRecord, RunnerRecord};
 use crate::orchestrator::repo_present_blocking;
 use crate::store::read;
 use crate::store::rows::{OrchestrationRow, RawLine, TaskRow, WorkerRow};
@@ -90,6 +90,14 @@ fn cut_body(body: &mut EntryBody) -> bool {
             | RunnerRecord::OrphanTerminated { .. }
             | RunnerRecord::OrphanUnverified { .. } => {}
         },
+        EntryBody::Orchestrator { record } => match record {
+            OrchestratorRecord::LeaderInput { text, .. }
+            | OrchestratorRecord::MessageReceived { text, .. } => cut_str(text, &mut cut),
+            OrchestratorRecord::ToolRefused { message, .. } => cut_str(message, &mut cut),
+            OrchestratorRecord::CheckCommandFinished { output, .. } => cut_str(output, &mut cut),
+            // The other records hold ids, versions and short names.
+            _ => {}
+        },
     }
     cut
 }
@@ -158,19 +166,22 @@ fn task_view(task: &TaskRow) -> TaskView {
     }
 }
 
+/// The view of a subtask worker. `None` for a leader row: the leader has no task, and its views
+/// come with the leader API (phase 2a, step 11).
 pub(crate) fn worker_view(
     worker: &WorkerRow,
     task: Option<&TaskRow>,
     orchestration: Option<&OrchestrationRow>,
-) -> WorkerView {
+) -> Option<WorkerView> {
+    let task_id = worker.task_id?;
     let exit = (worker.exit_code.is_some() || worker.exit_signal.is_some()).then_some(ExitView {
         code: worker.exit_code,
         signal: worker.exit_signal,
     });
-    WorkerView {
+    Some(WorkerView {
         id: worker.id,
         orchestration_id: worker.orchestration_id,
-        task_id: worker.task_id,
+        task_id,
         position: task.map_or(0, |task| task.position),
         title: task.map_or_else(String::new, |task| task.title.clone()),
         provider: worker.provider.clone(),
@@ -196,7 +207,7 @@ pub(crate) fn worker_view(
             row.permission_mode == crate::store::rows::PermissionMode::BypassPermissions
         }),
         last_event_id: worker.last_event_id,
-    }
+    })
 }
 
 /// The summary of an orchestration from its row and all its workers.
@@ -291,15 +302,14 @@ impl Reader {
         conn: &Connection,
         workers: &[WorkerRow],
     ) -> rusqlite::Result<Vec<WorkerView>> {
-        workers
-            .iter()
-            .map(|worker| {
-                let loaded = self.load(conn, worker.orchestration_id)?;
-                let task = loaded
-                    .and_then(|(_, tasks)| tasks.iter().find(|task| task.id == worker.task_id));
-                Ok(worker_view(worker, task, loaded.map(|(row, _)| row)))
-            })
-            .collect()
+        let mut views = Vec::with_capacity(workers.len());
+        for worker in workers {
+            let loaded = self.load(conn, worker.orchestration_id)?;
+            let task = loaded
+                .and_then(|(_, tasks)| tasks.iter().find(|task| Some(task.id) == worker.task_id));
+            views.extend(worker_view(worker, task, loaded.map(|(row, _)| row)));
+        }
+        Ok(views)
     }
 }
 
@@ -365,8 +375,8 @@ pub(crate) fn detail_from_rows(
     );
     let views = workers
         .iter()
-        .map(|worker| {
-            let task = tasks.iter().find(|task| task.id == worker.task_id);
+        .filter_map(|worker| {
+            let task = tasks.iter().find(|task| Some(task.id) == worker.task_id);
             worker_view(worker, task, Some(row))
         })
         .collect();

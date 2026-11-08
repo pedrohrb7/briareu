@@ -23,6 +23,15 @@ describe("board columns", () => {
     ]);
   });
 
+  it("shows the leader states with the visuals of the existing columns until step 18 designs them", () => {
+    expect(boardColumnOf("waiting")).toBe("running");
+    expect(boardColumnOf("idle")).toBe("running");
+    expect(boardColumnOf("dormant")).toBe("stopped");
+    expect(isTicking("waiting")).toBe(true);
+    expect(isTicking("idle")).toBe(true);
+    expect(isTicking("dormant")).toBe(false);
+  });
+
   it("groups workers and keeps the order they came in within each column", () => {
     const columns = groupByColumn([
       worker("a", "o1", { state: "running", position: 0 }),

@@ -120,7 +120,7 @@ impl Harness {
 
     async fn wait_final(&mut self, worker: WorkerId) {
         self.wait(&format!("{worker} to end"), move |conn| {
-            state_of(conn, worker).is_final()
+            state_of(conn, worker).is_final(crate::state::WorkerRole::Worker)
         })
         .await;
     }
@@ -203,7 +203,7 @@ fn records(entries: &[LogEntry], worker: WorkerId) -> Vec<&RunnerRecord> {
         .filter(|entry| entry.worker_id == worker)
         .filter_map(|entry| match &entry.body {
             EntryBody::Runner { record } => Some(record),
-            EntryBody::Agent { .. } => None,
+            EntryBody::Agent { .. } | EntryBody::Orchestrator { .. } => None,
         })
         .collect()
 }
@@ -1260,7 +1260,7 @@ async fn slugs_branches_and_worktree_paths_follow_slug_rs_including_duplicates()
             created.tasks[index].position,
             u32::try_from(index).expect("small")
         );
-        assert_eq!(worker.task_id, created.tasks[index].id);
+        assert_eq!(worker.task_id, Some(created.tasks[index].id));
         assert_eq!(worker.branch, format!("orquestra/{short}/{slug}"));
         assert_eq!(
             PathBuf::from(&worker.worktree_path),
@@ -1523,47 +1523,52 @@ async fn seed(
     .expect("store opens");
     let tx = store.sender();
     let id = OrchestrationId::new();
+    let orchestration = OrchestrationInsert {
+        id,
+        short_id: id.short(),
+        goal: "seeded".into(),
+        repo_path: repo.display().to_string(),
+        base_commit: "0".repeat(40),
+        base_ref: None,
+        dirty_at_start: false,
+        provider: PROVIDER.into(),
+        model: None,
+        concurrency: 2,
+        permission_mode: PermissionMode::AcceptEdits,
+        allowed_commands: Vec::new(),
+        created_at: 1,
+        leader: None,
+    };
     let mut tasks = Vec::new();
     let mut inserts = Vec::new();
     for (position, worker) in workers.iter().enumerate() {
         let task_id = TaskId::new();
-        tasks.push(TaskRow {
-            id: task_id,
-            orchestration_id: id,
-            position: u32::try_from(position).expect("small"),
-            title: worker.title.into(),
-            slug: format!("seed-{position}"),
-            brief: "brief".into(),
-        });
+        tasks.push(TaskRow::manual(
+            task_id,
+            &orchestration,
+            u32::try_from(position).expect("small"),
+            worker.title.into(),
+            format!("seed-{position}"),
+            "brief".into(),
+        ));
         inserts.push(WorkerInsert {
             id: WorkerId::new(),
             orchestration_id: id,
-            task_id,
+            task_id: Some(task_id),
+            role: WorkerRole::Worker,
             provider: PROVIDER.into(),
             model: None,
             branch: format!("orquestra/seed/seed-{position}"),
             worktree_path: worker.worktree.display().to_string(),
             created_at: 1,
+            attempt: 1,
+            base_commit: Some(orchestration.base_commit.clone()),
         });
     }
     let worker_ids: Vec<WorkerId> = inserts.iter().map(|w| w.id).collect();
     let (ack, answer) = oneshot::channel();
     tx.send(WriteMsg::CreateOrchestration {
-        orchestration: OrchestrationInsert {
-            id,
-            short_id: id.short(),
-            goal: "seeded".into(),
-            repo_path: repo.display().to_string(),
-            base_commit: "0".repeat(40),
-            base_ref: None,
-            dirty_at_start: false,
-            provider: PROVIDER.into(),
-            model: None,
-            concurrency: 2,
-            permission_mode: PermissionMode::AcceptEdits,
-            allowed_commands: Vec::new(),
-            created_at: 1,
-        },
+        orchestration,
         tasks,
         workers: inserts,
         ack,

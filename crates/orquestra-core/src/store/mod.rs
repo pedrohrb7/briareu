@@ -25,7 +25,10 @@ use rusqlite::{Connection, OpenFlags};
 use rusqlite_migration::{M, Migrations};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-use self::rows::{OrchestrationRow, WorkerRow};
+use self::rows::{
+    CheckRow, InboxRow, OrchestrationRow, PlanVersionRow, QuestionRow, SummaryRow, TaskRow,
+    WorkerRow,
+};
 use self::writer::{WriteMsg, WriterConfig};
 use crate::log::LogEntry;
 
@@ -33,7 +36,12 @@ const DB_FILE: &str = "orquestra.sqlite3";
 const LOCK_FILE: &str = "orquestra.lock";
 
 /// The migration list, oldest first. `PRAGMA user_version` is the number applied.
-const MIGRATIONS: &[M<'static>] = &[M::up(include_str!("migrations/0001_initial.sql"))];
+const MIGRATIONS: &[M<'static>] = &[
+    M::up(include_str!("migrations/0001_initial.sql")),
+    // Rebuilds `tasks`, `workers` and `events`, which needs foreign keys off: they are switched
+    // on after migrating (see `prepare_database`). The check proves the copy kept every link.
+    M::up(include_str!("migrations/0002_leader.sql")).foreign_key_check(),
+];
 
 /// Tuning knobs of the store. The defaults are the ones of spec 4.1 and 4.2; tests shrink them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +105,28 @@ pub(crate) struct CommittedBatch {
     pub(crate) entries: Vec<LogEntry>,
     pub(crate) workers: Vec<WorkerRow>,
     pub(crate) orchestrations: Vec<OrchestrationRow>,
+    // The rows of the leader tables (phase 2a) the commit changed.
+    pub(crate) tasks: Vec<TaskRow>,
+    pub(crate) plans: Vec<PlanVersionRow>,
+    pub(crate) questions: Vec<QuestionRow>,
+    pub(crate) inbox: Vec<InboxRow>,
+    pub(crate) checks: Vec<CheckRow>,
+    pub(crate) summaries: Vec<SummaryRow>,
+}
+
+impl CommittedBatch {
+    /// Nothing was written (every message of the batch was refused).
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+            && self.workers.is_empty()
+            && self.orchestrations.is_empty()
+            && self.tasks.is_empty()
+            && self.plans.is_empty()
+            && self.questions.is_empty()
+            && self.inbox.is_empty()
+            && self.checks.is_empty()
+            && self.summaries.is_empty()
+    }
 }
 
 /// Unix milliseconds now.
@@ -277,6 +307,11 @@ fn prepare_database(db_path: &Path, migrations: &[M<'_>]) -> Result<Connection, 
     if found > 0 && found < supported {
         backup_before_migrating(&conn, db_path, found)?;
     }
+    // Table rebuilds (migration 0002) drop and rename tables other tables point to, which the
+    // SQLite procedure only allows with foreign keys off. The bundled SQLite switches them on by
+    // default, so they are switched off explicitly here and on again below; a migration that
+    // wants proof asks for `foreign_key_check`.
+    conn.pragma_update(None, "foreign_keys", "OFF")?;
     Migrations::from_slice(migrations).to_latest(&mut conn)?;
 
     let mode: String =

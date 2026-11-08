@@ -71,42 +71,48 @@ impl Fixture {
             .join(&short_id)
             .join("the-task");
 
+        let insert = OrchestrationInsert {
+            id: orchestration,
+            short_id,
+            goal: "goal".into(),
+            repo_path: repo.path().display().to_string(),
+            base_commit: base.clone(),
+            base_ref: Some("main".into()),
+            dirty_at_start: false,
+            provider: "claude_code".into(),
+            model: None,
+            concurrency: 1,
+            permission_mode: PermissionMode::AcceptEdits,
+            allowed_commands: Vec::new(),
+            created_at: 1,
+            leader: None,
+        };
+        let task = TaskRow::manual(
+            task_id,
+            &insert,
+            0,
+            "The task".into(),
+            "the-task".into(),
+            "do it".into(),
+        );
         let (ack, answer) = oneshot::channel();
         store
             .sender()
             .send(WriteMsg::CreateOrchestration {
-                orchestration: OrchestrationInsert {
-                    id: orchestration,
-                    short_id,
-                    goal: "goal".into(),
-                    repo_path: repo.path().display().to_string(),
-                    base_commit: base.clone(),
-                    base_ref: Some("main".into()),
-                    dirty_at_start: false,
-                    provider: "claude_code".into(),
-                    model: None,
-                    concurrency: 1,
-                    permission_mode: PermissionMode::AcceptEdits,
-                    allowed_commands: Vec::new(),
-                    created_at: 1,
-                },
-                tasks: vec![TaskRow {
-                    id: task_id,
-                    orchestration_id: orchestration,
-                    position: 0,
-                    title: "The task".into(),
-                    slug: "the-task".into(),
-                    brief: "do it".into(),
-                }],
+                orchestration: insert,
+                tasks: vec![task],
                 workers: vec![WorkerInsert {
                     id: worker,
                     orchestration_id: orchestration,
-                    task_id,
+                    task_id: Some(task_id),
+                    role: crate::state::WorkerRole::Worker,
                     provider: "claude_code".into(),
                     model: None,
                     branch: branch.clone(),
                     worktree_path: worktree.display().to_string(),
                     created_at: 1,
+                    attempt: 1,
+                    base_commit: Some(base.clone()),
                 }],
                 ack,
             })
@@ -190,7 +196,7 @@ impl Fixture {
             .into_iter()
             .filter_map(|entry| match entry.body {
                 EntryBody::Runner { record } => Some(record),
-                EntryBody::Agent { .. } => None,
+                EntryBody::Agent { .. } | EntryBody::Orchestrator { .. } => None,
             })
             .collect()
     }
@@ -200,7 +206,7 @@ impl Fixture {
             .into_iter()
             .filter_map(|entry| match entry.body {
                 EntryBody::Agent { event } => Some(event),
-                EntryBody::Runner { .. } => None,
+                EntryBody::Runner { .. } | EntryBody::Orchestrator { .. } => None,
             })
             .collect()
     }

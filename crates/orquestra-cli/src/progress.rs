@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use orquestra_core::api::{
     EntryBody, LastStep, OrchestrationDetail, RunnerRecord, StateReason, StreamMessage, WorkerId,
-    WorkerState, WorkerView,
+    WorkerRole, WorkerState, WorkerView,
 };
 
 use crate::format;
@@ -61,7 +61,9 @@ impl Progress {
 
     /// Every worker reached a final state.
     pub fn all_final(&self) -> bool {
-        self.workers.values().all(|worker| worker.state.is_final())
+        self.workers
+            .values()
+            .all(|worker| worker.state.is_final(WorkerRole::Worker))
     }
 
     /// The lines one message adds to the output, in order.
@@ -93,7 +95,7 @@ impl Progress {
                 continue;
             };
             // The step the worker took last is told before it ends.
-            if state.is_final()
+            if state.is_final(WorkerRole::Worker)
                 && let Some(row) = rows.get(&entry.worker_id)
             {
                 step_line(worker, row, &mut lines);
@@ -113,7 +115,10 @@ impl Progress {
             let Some(worker) = self.workers.get_mut(&row.id) else {
                 continue;
             };
-            if row.state != worker.state && !(worker.state.is_final() && !row.state.is_final()) {
+            if row.state != worker.state
+                && !(worker.state.is_final(WorkerRole::Worker)
+                    && !row.state.is_final(WorkerRole::Worker))
+            {
                 worker.state = row.state;
                 let reason = row.failure.as_ref().map(|failure| failure.reason);
                 let message = row

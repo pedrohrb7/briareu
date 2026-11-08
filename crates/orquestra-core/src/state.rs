@@ -14,6 +14,12 @@ text_enum! {
         Queued => "queued",
         Starting => "starting",
         Running => "running",
+        /// A worker blocked in `ask_leader` (phase 2a).
+        Waiting => "waiting",
+        /// The leader process is alive between turns (phase 2a).
+        Idle => "idle",
+        /// The leader process is not running and nothing is lost (phase 2a, spec 5.6).
+        Dormant => "dormant",
         Succeeded => "succeeded",
         Failed => "failed",
         Cancelled => "cancelled",
@@ -37,6 +43,33 @@ text_enum! {
         NoResult => "no_result",
         ResultError => "result_error",
         Internal => "internal",
+        /// Committing the worker's leftover changes failed (rule 17).
+        CommitFailed => "commit_failed",
+        /// The leader process ended without Orquestra closing its stdin.
+        SessionEnded => "session_ended",
+    }
+}
+
+text_enum! {
+    /// Whether a worker row is a subtask worker or the orchestration's leader. The two have
+    /// different life cycles (spec 2, `state.rs`).
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum WorkerRole {
+        Worker => "worker",
+        Leader => "leader",
+    }
+}
+
+text_enum! {
+    /// Who cancelled a worker, kept on the row next to the leader's reason (rule 22).
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum CancelledBy {
+        User => "user",
+        Leader => "leader",
+        Replan => "replan",
+        Orchestration => "orchestration",
     }
 }
 
@@ -49,15 +82,16 @@ text_enum! {
     }
 }
 
-/// The reason attached to a state change: a failure reason or an interrupt reason.
+/// The reason attached to a state change: a failure reason, an interrupt reason or who cancelled.
 ///
-/// Serialized as the bare snake_case string; the two sets of names do not overlap.
+/// Serialized as the bare snake_case string; the sets of names do not overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(untagged)]
 #[ts(export)]
 pub enum StateReason {
     Failure(WorkerFailureReason),
     Interrupt(InterruptReason),
+    Cancel(CancelledBy),
 }
 
 impl std::fmt::Display for StateReason {
@@ -65,6 +99,7 @@ impl std::fmt::Display for StateReason {
         match self {
             Self::Failure(reason) => reason.fmt(f),
             Self::Interrupt(reason) => reason.fmt(f),
+            Self::Cancel(by) => by.fmt(f),
         }
     }
 }
@@ -80,6 +115,25 @@ pub(crate) enum StopReason {
     RepoMissing,
     /// The application is shutting down: `interrupted(app_closed)`.
     Shutdown,
+    /// Like `Shutdown`, but an idle leader ends `dormant`; a leader that is mid-turn (and any
+    /// worker) still ends `interrupted(app_closed)`.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "phase 2a step 3: the runner and conductor (steps 6 and 9) are the first to suspend"
+        )
+    )]
+    Suspend,
+}
+
+/// What the runner knows about a leader process when it ends (spec 5.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LeaderExit {
+    /// Orquestra closed the leader's stdin before the process ended (the result was approved).
+    pub(crate) stdin_closed: bool,
+    /// The leader was between turns when the stop arrived.
+    pub(crate) idle: bool,
 }
 
 /// How the worker process ended, as the operating system reported it.
@@ -104,8 +158,8 @@ pub(crate) struct ExitClassification {
 /// Decides how a worker ended (spec 4.4), first match wins:
 ///
 /// 1. stopped by the orchestrator: `Cancel` gives `cancelled`, `RepoMissing` gives
-///    `failed(repo_missing)`, `Shutdown` gives `interrupted(app_closed)`. `stop` is only `Some`
-///    when the stop was requested before the process exited;
+///    `failed(repo_missing)`, `Shutdown` and `Suspend` give `interrupted(app_closed)`. `stop` is
+///    only `Some` when the stop was requested before the process exited;
 /// 2. killed by a signal Orquestra did not send: `failed(killed_by_signal)`;
 /// 3. exit code other than 0: `failed(exit_nonzero)`;
 /// 4. no `Completed` event: `failed(no_result)`;
@@ -119,6 +173,37 @@ pub(crate) fn classify_exit(
     exit: ExitInfo,
     result: Option<&RunResult>,
     session_usable: bool,
+) -> ExitClassification {
+    classify(stop, exit, result, session_usable, None)
+}
+
+/// [`classify_exit`] for the leader process (spec 2, `state.rs`). It differs in three places:
+/// `Suspend` ends an idle leader as `dormant` (a leader mid-turn is `interrupted`); a clean exit
+/// is `succeeded` only when Orquestra closed stdin first, else `failed(session_ended)`; and the
+/// result of a single turn does not decide the outcome, because the session spans many turns.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "phase 2a step 3: the leader runner (step 6) is the first to classify a leader exit"
+    )
+)]
+pub(crate) fn classify_leader_exit(
+    stop: Option<StopReason>,
+    exit: ExitInfo,
+    result: Option<&RunResult>,
+    session_usable: bool,
+    leader: LeaderExit,
+) -> ExitClassification {
+    classify(stop, exit, result, session_usable, Some(leader))
+}
+
+fn classify(
+    stop: Option<StopReason>,
+    exit: ExitInfo,
+    result: Option<&RunResult>,
+    session_usable: bool,
+    leader: Option<LeaderExit>,
 ) -> ExitClassification {
     let ended = |state, reason: Option<StateReason>, message: Option<String>| {
         let hints = match reason {
@@ -139,6 +224,13 @@ pub(crate) fn classify_exit(
             Some(message),
         )
     };
+    let interrupted = || {
+        ended(
+            WorkerState::Interrupted,
+            Some(StateReason::Interrupt(InterruptReason::AppClosed)),
+            None,
+        )
+    };
 
     match stop {
         Some(StopReason::Cancel) => return ended(WorkerState::Cancelled, None, None),
@@ -148,12 +240,13 @@ pub(crate) fn classify_exit(
                 "the repository is no longer available".to_owned(),
             );
         }
-        Some(StopReason::Shutdown) => {
-            return ended(
-                WorkerState::Interrupted,
-                Some(StateReason::Interrupt(InterruptReason::AppClosed)),
-                None,
-            );
+        Some(StopReason::Shutdown) => return interrupted(),
+        Some(StopReason::Suspend) => {
+            return if leader.is_some_and(|leader| leader.idle) {
+                ended(WorkerState::Dormant, None, None)
+            } else {
+                interrupted()
+            };
         }
         None => {}
     }
@@ -177,6 +270,16 @@ pub(crate) fn classify_exit(
             )
         });
         return failed(WorkerFailureReason::ExitNonzero, message);
+    }
+    if let Some(leader) = leader {
+        return if leader.stdin_closed {
+            ended(WorkerState::Succeeded, None, None)
+        } else {
+            failed(
+                WorkerFailureReason::SessionEnded,
+                "the leader process ended without Orquestra closing its input".to_owned(),
+            )
+        };
     }
     match result {
         None => failed(
@@ -218,6 +321,9 @@ impl WorkerState {
         Self::Queued,
         Self::Starting,
         Self::Running,
+        Self::Waiting,
+        Self::Idle,
+        Self::Dormant,
         Self::Succeeded,
         Self::Failed,
         Self::Cancelled,
@@ -226,54 +332,99 @@ impl WorkerState {
 }
 
 impl WorkerState {
-    /// Queued, starting or running: the worker still has something to do.
+    /// The process runs, or is about to: queued, starting, running, waiting or idle. A `dormant`
+    /// leader has no process.
     pub(crate) const fn is_active(self) -> bool {
-        matches!(self, Self::Queued | Self::Starting | Self::Running)
-    }
-
-    /// No transition leaves a final state in phase 1.
-    pub const fn is_final(self) -> bool {
-        !self.is_active()
-    }
-
-    /// Whether the table of spec 4.4 allows `self -> to`.
-    pub(crate) const fn can_transition_to(self, to: Self) -> bool {
-        use WorkerState::{Cancelled, Failed, Interrupted, Queued, Running, Starting, Succeeded};
         matches!(
-            (self, to),
-            (Queued, Starting | Cancelled | Failed | Interrupted)
-                | (Starting, Running | Failed | Cancelled | Interrupted)
-                | (Running, Succeeded | Failed | Cancelled | Interrupted)
+            self,
+            Self::Queued | Self::Starting | Self::Running | Self::Waiting | Self::Idle
         )
+    }
+
+    /// No transition leaves a final state. For a worker that is `succeeded`, `failed`,
+    /// `cancelled` and `interrupted`; a leader can be started again from `failed`,
+    /// `interrupted` and `dormant`, so only `succeeded` and `cancelled` are final for it.
+    pub const fn is_final(self, role: WorkerRole) -> bool {
+        match role {
+            WorkerRole::Worker => matches!(
+                self,
+                Self::Succeeded | Self::Failed | Self::Cancelled | Self::Interrupted
+            ),
+            WorkerRole::Leader => matches!(self, Self::Succeeded | Self::Cancelled),
+        }
+    }
+
+    /// The state a new row of this role starts in: a worker is `queued`, a leader `starting`
+    /// (the "(new)" row of the table).
+    pub(crate) const fn initial(role: WorkerRole) -> Self {
+        match role {
+            WorkerRole::Worker => Self::Queued,
+            WorkerRole::Leader => Self::Starting,
+        }
+    }
+
+    /// Whether the transition tables of spec 4.4 and spec 2 (phase 2a) allow `self -> to`.
+    pub(crate) const fn can_transition_to(self, role: WorkerRole, to: Self) -> bool {
+        use WorkerState::{
+            Cancelled, Dormant, Failed, Idle, Interrupted, Queued, Running, Starting, Succeeded,
+            Waiting,
+        };
+        match role {
+            WorkerRole::Worker => matches!(
+                (self, to),
+                (Queued, Starting | Cancelled | Failed | Interrupted)
+                    | (Starting, Running | Failed | Cancelled | Interrupted)
+                    | (
+                        Running,
+                        Succeeded | Failed | Cancelled | Interrupted | Waiting
+                    )
+                    | (Waiting, Running | Failed | Cancelled | Interrupted)
+            ),
+            WorkerRole::Leader => matches!(
+                (self, to),
+                (Starting, Running | Failed | Cancelled | Interrupted)
+                    | (Running, Idle | Succeeded | Failed | Cancelled | Interrupted)
+                    | (
+                        Idle,
+                        Running | Succeeded | Failed | Cancelled | Interrupted | Dormant
+                    )
+                    | (Failed | Interrupted | Dormant, Starting)
+            ),
+        }
     }
 }
 
-/// A transition the table of spec 4.4 does not allow.
+/// A transition the tables of spec 4.4 and spec 2 do not allow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("worker transition {} -> {} is not allowed", .from.as_str(), .to.as_str())]
+#[error("{} transition {} -> {} is not allowed", .role.as_str(), .from.as_str(), .to.as_str())]
 pub(crate) struct InvalidTransition {
+    pub(crate) role: WorkerRole,
     pub(crate) from: WorkerState,
     pub(crate) to: WorkerState,
 }
 
-/// Checks `from -> to` against the transition table.
+/// Checks `from -> to` against the transition table of `role`.
 pub(crate) fn check_transition(
+    role: WorkerRole,
     from: WorkerState,
     to: WorkerState,
 ) -> Result<(), InvalidTransition> {
-    if from.can_transition_to(to) {
+    if from.can_transition_to(role, to) {
         Ok(())
     } else {
-        Err(InvalidTransition { from, to })
+        Err(InvalidTransition { role, from, to })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use WorkerState::{Cancelled, Failed, Interrupted, Queued, Running, Starting, Succeeded};
+    use WorkerState::{
+        Cancelled, Dormant, Failed, Idle, Interrupted, Queued, Running, Starting, Succeeded,
+        Waiting,
+    };
 
-    const ALLOWED: &[(WorkerState, WorkerState)] = &[
+    const WORKER_ALLOWED: &[(WorkerState, WorkerState)] = &[
         (Queued, Starting),
         (Queued, Cancelled),
         (Queued, Failed),
@@ -286,15 +437,65 @@ mod tests {
         (Running, Failed),
         (Running, Cancelled),
         (Running, Interrupted),
+        (Running, Waiting),
+        (Waiting, Running),
+        (Waiting, Failed),
+        (Waiting, Cancelled),
+        (Waiting, Interrupted),
+    ];
+
+    const LEADER_ALLOWED: &[(WorkerState, WorkerState)] = &[
+        (Starting, Running),
+        (Starting, Failed),
+        (Starting, Cancelled),
+        (Starting, Interrupted),
+        (Running, Idle),
+        (Running, Succeeded),
+        (Running, Failed),
+        (Running, Cancelled),
+        (Running, Interrupted),
+        (Idle, Running),
+        (Idle, Succeeded),
+        (Idle, Failed),
+        (Idle, Cancelled),
+        (Idle, Interrupted),
+        (Idle, Dormant),
+        (Failed, Starting),
+        (Interrupted, Starting),
+        (Dormant, Starting),
     ];
 
     #[test]
-    fn exactly_the_documented_transitions_are_allowed() {
-        for &from in WorkerState::ALL {
+    fn exactly_the_documented_transitions_are_allowed_for_both_roles() {
+        for (role, allowed) in [
+            (WorkerRole::Worker, WORKER_ALLOWED),
+            (WorkerRole::Leader, LEADER_ALLOWED),
+        ] {
+            for &from in WorkerState::ALL {
+                for &to in WorkerState::ALL {
+                    assert_eq!(
+                        from.can_transition_to(role, to),
+                        allowed.contains(&(from, to)),
+                        "{role} {from:?} -> {to:?}"
+                    );
+                    assert_eq!(
+                        check_transition(role, from, to).is_ok(),
+                        allowed.contains(&(from, to))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn final_worker_states_have_no_way_out() {
+        for &from in WorkerState::ALL
+            .iter()
+            .filter(|s| s.is_final(WorkerRole::Worker))
+        {
             for &to in WorkerState::ALL {
-                assert_eq!(
-                    from.can_transition_to(to),
-                    ALLOWED.contains(&(from, to)),
+                assert!(
+                    check_transition(WorkerRole::Worker, from, to).is_err(),
                     "{from:?} -> {to:?}"
                 );
             }
@@ -302,32 +503,68 @@ mod tests {
     }
 
     #[test]
-    fn final_states_have_no_way_out() {
-        for &from in WorkerState::ALL.iter().filter(|s| s.is_final()) {
-            for &to in WorkerState::ALL {
-                assert!(check_transition(from, to).is_err(), "{from:?} -> {to:?}");
-            }
+    fn final_leader_states_have_no_way_out_and_the_others_do() {
+        for &from in WorkerState::ALL {
+            let has_way_out = WorkerState::ALL
+                .iter()
+                .any(|&to| from.can_transition_to(WorkerRole::Leader, to));
+            // `queued` and `waiting` are not leader states: nothing leads into them and nothing
+            // leaves them.
+            let expected = !from.is_final(WorkerRole::Leader) && !matches!(from, Queued | Waiting);
+            assert_eq!(has_way_out, expected, "{from:?}");
         }
+    }
+
+    #[test]
+    fn is_final_depends_on_the_role() {
+        let worker: Vec<_> = WorkerState::ALL
+            .iter()
+            .filter(|s| s.is_final(WorkerRole::Worker))
+            .collect();
+        let leader: Vec<_> = WorkerState::ALL
+            .iter()
+            .filter(|s| s.is_final(WorkerRole::Leader))
+            .collect();
+
+        assert_eq!(worker, [&Succeeded, &Failed, &Cancelled, &Interrupted]);
+        assert_eq!(leader, [&Succeeded, &Cancelled]);
+    }
+
+    #[test]
+    fn a_new_row_starts_queued_for_a_worker_and_starting_for_the_leader() {
+        assert_eq!(WorkerState::initial(WorkerRole::Worker), Queued);
+        assert_eq!(WorkerState::initial(WorkerRole::Leader), Starting);
     }
 
     #[test]
     fn queued_cannot_skip_to_running_or_succeeded() {
         assert_eq!(
-            check_transition(Queued, Running),
+            check_transition(WorkerRole::Worker, Queued, Running),
             Err(InvalidTransition {
+                role: WorkerRole::Worker,
                 from: Queued,
                 to: Running
             })
         );
-        assert!(check_transition(Queued, Succeeded).is_err());
-        assert!(check_transition(Starting, Succeeded).is_err());
+        assert!(check_transition(WorkerRole::Worker, Queued, Succeeded).is_err());
+        assert!(check_transition(WorkerRole::Worker, Starting, Succeeded).is_err());
     }
 
     #[test]
-    fn active_and_final_partition_the_states() {
+    fn a_worker_never_goes_idle_or_dormant_and_the_leader_never_waits() {
+        for &state in WorkerState::ALL {
+            assert!(!state.can_transition_to(WorkerRole::Worker, Idle));
+            assert!(!state.can_transition_to(WorkerRole::Worker, Dormant));
+            assert!(!state.can_transition_to(WorkerRole::Leader, Waiting));
+            assert!(!state.can_transition_to(WorkerRole::Leader, Queued));
+        }
+    }
+
+    #[test]
+    fn active_states_are_the_ones_with_a_process_or_about_to_have_one() {
         let active: Vec<_> = WorkerState::ALL.iter().filter(|s| s.is_active()).collect();
 
-        assert_eq!(active, [&Queued, &Starting, &Running]);
+        assert_eq!(active, [&Queued, &Starting, &Running, &Waiting, &Idle]);
     }
 
     #[test]
@@ -335,7 +572,10 @@ mod tests {
         for &state in WorkerState::ALL {
             let wire = serde_json::to_value(state).unwrap();
             assert_eq!(wire, state.to_string());
-            assert_eq!(state.is_final(), !state.is_active());
+            assert_eq!(
+                state.is_final(WorkerRole::Worker),
+                !state.is_active() && state != Dormant
+            );
         }
         let failure = StateReason::Failure(WorkerFailureReason::ExitNonzero);
         let interrupt = StateReason::Interrupt(InterruptReason::AppClosed);
@@ -561,5 +801,130 @@ mod tests {
             failure_hints(WorkerFailureReason::CliNotFound, true),
             [WorkerHint::InstallCli]
         );
+    }
+
+    #[test]
+    fn a_cancel_reason_serializes_as_the_bare_name_of_who_cancelled() {
+        for by in [
+            CancelledBy::User,
+            CancelledBy::Leader,
+            CancelledBy::Replan,
+            CancelledBy::Orchestration,
+        ] {
+            let reason = StateReason::Cancel(by);
+            let text = serde_json::to_string(&reason).unwrap();
+
+            assert_eq!(text, format!("\"{}\"", by.as_str()));
+            assert_eq!(serde_json::from_str::<StateReason>(&text).unwrap(), reason);
+            assert_eq!(reason.to_string(), by.as_str());
+        }
+    }
+
+    #[test]
+    fn the_new_failure_reasons_round_trip() {
+        for reason in [
+            WorkerFailureReason::CommitFailed,
+            WorkerFailureReason::SessionEnded,
+        ] {
+            assert_eq!(WorkerFailureReason::parse(reason.as_str()), Some(reason));
+            assert!(failure_hints(reason, false).is_empty());
+        }
+    }
+
+    #[test]
+    fn suspend_ends_a_worker_as_interrupted() {
+        let got = classify_exit(Some(StopReason::Suspend), ExitInfo::default(), None, true);
+
+        assert_eq!(got.state, Interrupted);
+        assert_eq!(
+            got.reason,
+            Some(StateReason::Interrupt(InterruptReason::AppClosed))
+        );
+    }
+
+    fn leader(stdin_closed: bool, idle: bool) -> LeaderExit {
+        LeaderExit { stdin_closed, idle }
+    }
+
+    #[test]
+    fn a_leader_whose_stdin_was_closed_and_exited_cleanly_succeeded() {
+        let got = classify_leader_exit(None, CLEAN, None, true, leader(true, false));
+
+        assert_eq!(got.state, Succeeded);
+        assert_eq!(got.reason, None);
+    }
+
+    #[test]
+    fn a_leader_that_exited_cleanly_on_its_own_failed_with_session_ended() {
+        let got = classify_leader_exit(
+            None,
+            CLEAN,
+            Some(&result(false, Some("done"))),
+            true,
+            leader(false, true),
+        );
+
+        assert_eq!(got.state, Failed);
+        assert_eq!(got.reason, reason(WorkerFailureReason::SessionEnded));
+        assert!(got.message.is_some());
+    }
+
+    #[test]
+    fn suspend_ends_an_idle_leader_dormant_and_a_busy_one_interrupted() {
+        let idle = classify_leader_exit(
+            Some(StopReason::Suspend),
+            ExitInfo::default(),
+            None,
+            true,
+            leader(false, true),
+        );
+        let busy = classify_leader_exit(
+            Some(StopReason::Suspend),
+            ExitInfo::default(),
+            None,
+            true,
+            leader(false, false),
+        );
+        let shutdown = classify_leader_exit(
+            Some(StopReason::Shutdown),
+            ExitInfo::default(),
+            None,
+            true,
+            leader(false, true),
+        );
+
+        assert_eq!((idle.state, idle.reason), (Dormant, None));
+        assert_eq!(busy.state, Interrupted);
+        assert_eq!(
+            busy.reason,
+            Some(StateReason::Interrupt(InterruptReason::AppClosed))
+        );
+        assert_eq!(shutdown.state, Interrupted);
+    }
+
+    #[test]
+    fn a_leader_crash_is_classified_like_a_worker_crash() {
+        let nonzero = ExitInfo {
+            code: Some(2),
+            signal: None,
+        };
+        let killed = ExitInfo {
+            code: None,
+            signal: Some(9),
+        };
+
+        let exit = classify_leader_exit(None, nonzero, None, true, leader(true, false));
+        let signal = classify_leader_exit(None, killed, None, true, leader(false, false));
+        let cancel = classify_leader_exit(
+            Some(StopReason::Cancel),
+            killed,
+            None,
+            true,
+            leader(false, false),
+        );
+
+        assert_eq!(exit.reason, reason(WorkerFailureReason::ExitNonzero));
+        assert_eq!(signal.reason, reason(WorkerFailureReason::KilledBySignal));
+        assert_eq!(cancel.state, Cancelled);
     }
 }

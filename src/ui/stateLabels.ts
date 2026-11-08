@@ -9,4 +9,7 @@ export const STATE_LABELS: Record<WorkerState, string> = {
   failed: "Failed",
   cancelled: "Cancelled",
   interrupted: "Interrupted",
+  waiting: "Waiting",
+  idle: "Idle",
+  dormant: "Dormant",
 };
