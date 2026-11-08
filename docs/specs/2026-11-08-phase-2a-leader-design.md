@@ -899,3 +899,13 @@ Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
 - Rule 17: `WorkerContext.leftover_commit`; the commit takes the repository lock and is written with `Apply` (a `LeftoverCommitted` entry plus the `leftover_commit` column), before changed files are computed against the run's own `base_commit`.
 - MCP config files: created with `create_new` and mode 0600 in a 0700 directory, removed by a drop guard; `sweep_mcp_configs(run_dir)` for startup.
 - Tests: 587 in the three crates (core unit 447); the runner tests passed 8 runs in a row and 3 concurrent runs.
+
+## Addendum 2026-11-08: implementation of step 8 (MCP server)
+
+- Dependencies: `rmcp` 3.9.0 (`server`, `transport-streamable-http-server`, default features off), `axum` 0.8.9 (`http1`, `tokio`, default features off), `getrandom` 0.4.3; the workspace `tokio` gained `net`.
+- `src/mcp/`: `McpServer` (start on `127.0.0.1:0`, `url`, `issue`, `attachment`, `shutdown`, stop on drop), `TokenRegistry` and `RunToken` (revoked on drop), the auth layer (401 missing or unknown token, 403 any `Origin`, with `rmcp`'s own Origin enforcement also on), per-role catalogs with `schemars` input schemas, `parse_call` with size limits, and the progress wait loop. Tests use the fake agent over real HTTP plus raw HTTP; 45 tests, stable over 6 runs.
+- `ToolCall` is `{ caller, request: ToolRequest, tool_use_id, reply, cancel }`, with `request` a typed enum instead of `{ tool, args }`; `cancel` fires on client cancellation, run end or shutdown so the conductor can close a question. Step 9 wraps it in `ConductorCommand::Tool` through the `ToolSink::deliver` boxed future.
+- `rmcp`'s default Host allowlist has portless entries and already accepts `127.0.0.1:<port>`; it is set explicitly and tested with localhost, `[::1]` and foreign hosts. `rmcp` answers `server/discover` itself. `tools/call` returns `CallToolResponse`; the initialize SSE stream starts with an empty priming `data:` event; `notifications/cancelled` cancels `RequestContext.ct` (tested).
+- Size limits: section 4 refers to a "5.9" that does not exist. The server uses `Limits` (tasks, title, brief, commands), 20 000 characters for free text, 10 000 for the rationale, 40 for refs, and a 6 MiB body limit. `submit_summary.known_issues` is a string.
+- `tool_refused` entries are written by the conductor for the refusals it makes; refusals at this layer (role, invalid arguments) return `isError` and log at `info`, since the MCP layer has no store. The periodic debug counters of section 12 are not built.
+- The module carries `#![cfg_attr(not(test), expect(dead_code))]` until step 9 uses it. Tests: 632 in the three crates (core unit 492).

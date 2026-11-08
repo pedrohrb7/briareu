@@ -18,6 +18,7 @@ mod git;
 mod id;
 mod live;
 mod log;
+mod mcp;
 mod orchestrator;
 mod pricing;
 mod runner;

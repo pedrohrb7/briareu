@@ -21,6 +21,8 @@ publish = false
 
 [workspace.dependencies]
 orquestra-core = { path = "crates/orquestra-core" }
+# Axum serves the MCP endpoint (spec 4): http1 and tokio only, no websockets, forms or query parsing.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 clap = { version = "4.6.7", features = ["derive"] }
 # The CLI resolves the default data directory the way the desktop app does (spec 3.1).
 dirs = "7.0.0"
@@ -29,7 +31,11 @@ dirs = "7.0.0"
 # fallible_uint: u64 columns (ids, timestamps), range-checked on read and write.
 # Unix only: killpg for orphans left by a crashed run (spec 4.7), gethostname for AppInfo (spec 5.2).
 # Safe API; unsafe stays forbidden.
+# The MCP bearer tokens come straight from the OS random source (spec 4, Tokens).
+getrandom = "0.4.3"
 nix = { version = "0.31.3", default-features = false, features = ["signal", "hostname"] }
+# The MCP server SDK (spec 4): server side and Streamable HTTP only, no client, macros or TLS.
+rmcp = { version = "3.9.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 rusqlite = { version = "0.40.2", features = ["bundled", "backup", "fallible_uint"] }
 rusqlite_migration = "2.6.0"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -47,8 +53,9 @@ tempfile = "3.27.0"
 ureq = { version = "3.5.1", default-features = false }
 thiserror = "2.0.21"
 # sync: channels; process: git.rs and the runner spawn processes; rt: tasks; time: timeouts;
-# io-util: buffered line reading of the worker pipes; fs: existence checks without blocking.
-tokio = { version = "1.54.1", features = ["sync", "process", "rt", "time", "io-util", "fs"] }
+# io-util: buffered line reading of the worker pipes; fs: existence checks without blocking; net: the MCP
+# server's loopback listener.
+tokio = { version = "1.54.1", features = ["sync", "process", "rt", "time", "io-util", "fs", "net"] }
 tokio-util = { version = "0.7.20", default-features = false }
 # Process groups (Unix) and job objects (Windows) around the worker process, killed on drop.
 process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }

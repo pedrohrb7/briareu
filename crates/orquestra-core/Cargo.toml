@@ -6,7 +6,10 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+axum.workspace = true
+getrandom.workspace = true
 process-wrap.workspace = true
+rmcp.workspace = true
 rusqlite.workspace = true
 rusqlite_migration.workspace = true
 serde.workspace = true
