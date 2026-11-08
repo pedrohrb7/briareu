@@ -1,0 +1,90 @@
+// Builders for the generated API types, shared by the tests of the store and of the screens.
+
+import type { LogBatch } from "../bindings/LogBatch";
+import type { LogEntryView } from "../bindings/LogEntryView";
+import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
+import type { Totals } from "../bindings/Totals";
+import type { WorkerView } from "../bindings/WorkerView";
+
+export const zeroUsage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+
+export const zeroTotals: Totals = {
+  usage: zeroUsage,
+  cost_usd: null,
+  usage_is_estimate: false,
+  cost_is_estimate: false,
+  cost_partial: false,
+};
+
+export function summary(id: string, overrides: Partial<OrchestrationSummary> = {}): OrchestrationSummary {
+  return {
+    id,
+    short_id: id.slice(0, 8),
+    goal: `goal of ${id}`,
+    repo_path: "/repo",
+    repo_missing: false,
+    base_commit: "0123456789abcdef",
+    base_ref: "main",
+    dirty_at_start: false,
+    state: "running",
+    permission_mode: "accept_edits",
+    allowed_commands: [],
+    concurrency: 4,
+    model: null,
+    created_at: 1_000,
+    finished_at: null,
+    worker_counts: { queued: 0, starting: 0, running: 1, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 },
+    totals: zeroTotals,
+    last_event_id: 1,
+    ...overrides,
+  };
+}
+
+export function worker(id: string, orchestrationId: string, overrides: Partial<WorkerView> = {}): WorkerView {
+  return {
+    id,
+    orchestration_id: orchestrationId,
+    task_id: `task-${id}`,
+    position: 0,
+    title: `task ${id}`,
+    provider: "claude_code",
+    model: null,
+    state: "running",
+    failure: null,
+    hints: [],
+    branch: `orquestra/${orchestrationId.slice(0, 8)}/${id}`,
+    worktree_path: `/data/worktrees/${id}`,
+    pid: null,
+    session_id: null,
+    started_at: 1_000,
+    ended_at: null,
+    usage: zeroUsage,
+    usage_final: false,
+    cost_usd: null,
+    cost_final: false,
+    last_step: null,
+    denials: [],
+    changed_files: null,
+    exit: null,
+    bypass_permissions: false,
+    last_event_id: 1,
+    ...overrides,
+  };
+}
+
+export function entry(id: number, workerId: string, seq: number, orchestrationId = "o1"): LogEntryView {
+  return {
+    id,
+    orchestration_id: orchestrationId,
+    worker_id: workerId,
+    seq,
+    ts: 1_000 + id,
+    raw_line_seq: seq,
+    body: { source: "agent", event: { kind: "message", text: `entry ${String(seq)}` } },
+    truncated: false,
+  };
+}
+
+export function batch(overrides: Partial<LogBatch> = {}): LogBatch {
+  return { cursor: 0, entries: [], workers: [], orchestrations: [], ...overrides };
+}

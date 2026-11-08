@@ -1,0 +1,136 @@
+// Display formats (spec 9.4). Where they overlap with the CLI (crates/orquestra-cli/src/format.rs)
+// they are the same: thousands separators, "(est.)" and "(partial)" markers, durations, the
+// last-step line. Pure functions of their inputs; the current time is always a parameter.
+
+import type { LastStep } from "../bindings/LastStep";
+import type { TokenUsage } from "../bindings/TokenUsage";
+import type { Totals } from "../bindings/Totals";
+
+const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
+/** 1234567 as "1,234,567". */
+export function formatNumber(value: number): string {
+  return integer.format(value);
+}
+
+/** 1234 as "1.2K"; plain below 1,000. For cards, where space is short. */
+export function formatTokensCompact(value: number): string {
+  return value < 1000 ? formatNumber(value) : compact.format(value);
+}
+
+/** "in 1,234 / out 56", like the CLI. */
+export function formatTokens(usage: TokenUsage): string {
+  return `in ${formatNumber(usage.input)} / out ${formatNumber(usage.output)}`;
+}
+
+/** Usage of an orchestration, marked when some count is not confirmed by the provider. */
+export function formatTotalTokens(totals: Totals): string {
+  const text = formatTokens(totals.usage);
+  return totals.usage_is_estimate ? `${text} (est.)` : text;
+}
+
+/** 4 decimals under $1 (small costs matter), 2 from $1. */
+export function formatUsd(value: number): string {
+  return `$${value.toFixed(Math.abs(value) < 1 ? 4 : 2)}`;
+}
+
+/** A worker's cost: "-" when unknown, "(est.)" while it is not the provider's final number. */
+export function formatWorkerCost(cost: number | null, isFinal: boolean): string {
+  if (cost === null) {
+    return "-";
+  }
+  return isFinal ? formatUsd(cost) : `${formatUsd(cost)} (est.)`;
+}
+
+/** An orchestration's total cost, marked when an estimate (`cost_is_estimate`) or a lower bound. */
+export function formatTotalCost(totals: Totals): string {
+  if (totals.cost_usd === null) {
+    return "-";
+  }
+  const text = formatUsd(totals.cost_usd);
+  if (totals.cost_is_estimate && totals.cost_partial) {
+    return `${text} (est., partial)`;
+  }
+  if (totals.cost_is_estimate) {
+    return `${text} (est.)`;
+  }
+  return totals.cost_partial ? `${text} (partial)` : text;
+}
+
+/** "450ms" / "12.3s" / "1m 05s" / "1h 02m 05s": the CLI's choices, extended with hours. */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms));
+  if (total < 1000) {
+    return `${String(total)}ms`;
+  }
+  if (total < 60_000) {
+    return `${String(Math.floor(total / 1000))}.${String(Math.floor((total % 1000) / 100))}s`;
+  }
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  const seconds = Math.floor(total / 1000) % 60;
+  const minutes = Math.floor(total / 60_000);
+  if (minutes < 60) {
+    return `${String(minutes)}m ${pad(seconds)}s`;
+  }
+  return `${String(Math.floor(minutes / 60))}h ${pad(minutes % 60)}m ${pad(seconds)}s`;
+}
+
+/** Time a worker has run: until `endedAt`, or `now` while it is active; "-" before it started. */
+export function formatElapsed(startedAt: number | null, endedAt: number | null, now: number): string {
+  if (startedAt === null) {
+    return "-";
+  }
+  return formatDuration((endedAt ?? now) - startedAt);
+}
+
+/** The first 7 characters of a commit hash, git's default. */
+export function shortSha(sha: string): string {
+  return sha.slice(0, 7);
+}
+
+/** The first non-empty line, trimmed and cut to `max` characters; "..." marks a cut. */
+export function oneLine(text: string, max: number): string {
+  const lines = text.trim().split("\n");
+  const line = (lines.find((candidate) => candidate.trim() !== "") ?? "").trim();
+  const chars = Array.from(line);
+  return chars.length > max || lines.length > 1 ? `${chars.slice(0, max).join("")}...` : line;
+}
+
+/** What a worker did last, on one line ("said: ...", "$ command", "Tool target"). */
+export function formatLastStep(step: LastStep | null, max = 100): string {
+  if (step === null) {
+    return "";
+  }
+  switch (step.kind) {
+    case "message":
+      return `said: ${oneLine(step.text, max)}`;
+    case "command":
+      return `$ ${oneLine(step.command, max)}`;
+    case "tool_call":
+      return `${step.tool} ${oneLine(step.target, max)}`.trimEnd();
+  }
+}
+
+/** Local date and time, e.g. "Nov 7, 2026, 9:30:05 PM". `timeZone` is for tests. */
+export function formatAbsolute(ms: number, timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "medium", timeZone }).format(ms);
+}
+
+/** "just now", "5 min ago", "2 h ago", "3 d ago"; the date after 30 days. */
+export function formatRelative(ms: number, now: number): string {
+  const seconds = Math.floor((now - ms) / 1000);
+  if (seconds < 45) {
+    return "just now";
+  }
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) {
+    return `${String(minutes)} min ago`;
+  }
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) {
+    return `${String(hours)} h ago`;
+  }
+  const days = Math.round(hours / 24);
+  return days <= 30 ? `${String(days)} d ago` : formatAbsolute(ms);
+}

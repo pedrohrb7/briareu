@@ -1,0 +1,89 @@
+// The seam between the UI and the core (spec 9.2, 12). This module has no dependency on Tauri:
+// the store, the fake transport and any future transport (WebSocket, SSH relay) import it, and
+// only `bridge.ts` knows how the desktop implements it.
+
+import type { ApiError } from "../bindings/ApiError";
+import type { ApiErrorCode } from "../bindings/ApiErrorCode";
+import type { ApiRequest } from "../bindings/ApiRequest";
+import type { ApiResponse } from "../bindings/ApiResponse";
+import type { StreamMessage } from "../bindings/StreamMessage";
+import type { SubscribeRequest } from "../bindings/SubscribeRequest";
+
+export type Method = ApiRequest["method"];
+export type RequestOf<M extends Method> = Extract<ApiRequest, { method: M }>;
+export type ResultOf<M extends Method> = Extract<ApiResponse, { method: M }>["result"];
+
+/** Called when a subscription ends without the client asking for it (connection lost). */
+export type SubscriptionEnd = (error: ApiCallError | null) => void;
+
+export interface Transport {
+  call<M extends Method>(request: RequestOf<M>): Promise<ResultOf<M>>;
+  /**
+   * Starts a subscription. Messages may reach `onMessage` before the returned promise settles
+   * (catch-up is sent as soon as the core accepts the request). The returned function stops the
+   * subscription; it is idempotent and never rejects. `onEnd` fires when the transport loses
+   * the subscription on its own; the desktop transport has no such signal and never calls it.
+   */
+  subscribe(
+    request: SubscribeRequest,
+    onMessage: (message: StreamMessage) => void,
+    onEnd?: SubscriptionEnd,
+  ): Promise<() => Promise<void>>;
+  /** Host-local folder picker; `null` when cancelled. */
+  pickDirectory(): Promise<string | null>;
+}
+
+/** A failed call, carrying the typed error of the core. */
+export class ApiCallError extends Error {
+  readonly error: ApiError;
+
+  constructor(error: ApiError) {
+    super(error.message);
+    this.name = "ApiCallError";
+    this.error = error;
+  }
+}
+
+const CODES: Record<ApiErrorCode, true> = {
+  invalid_input: true,
+  repo_not_found: true,
+  repo_not_git: true,
+  repo_bare: true,
+  repo_no_commits: true,
+  dirty_tree_unconfirmed: true,
+  git_unavailable: true,
+  not_found: true,
+  conflict: true,
+  shutting_down: true,
+  internal: true,
+};
+
+export function isApiError(value: unknown): value is ApiError {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const candidate = value as Partial<Record<keyof ApiError, unknown>>;
+  return (
+    typeof candidate.code === "string" &&
+    candidate.code in CODES &&
+    typeof candidate.message === "string" &&
+    Array.isArray(candidate.fields)
+  );
+}
+
+/** Anything that went wrong in a call, as an `ApiCallError`; never an untyped throw. */
+export function toApiCallError(raw: unknown): ApiCallError {
+  if (raw instanceof ApiCallError) {
+    return raw;
+  }
+  if (isApiError(raw)) {
+    return new ApiCallError(raw);
+  }
+  let message = "unexpected error";
+  if (raw instanceof Error) {
+    message = raw.message;
+  } else if (typeof raw === "string") {
+    message = raw;
+  }
+  return new ApiCallError({ code: "internal", message, fields: [], details: null });
+}

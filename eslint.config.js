@@ -24,6 +24,24 @@ export default defineConfig([
       },
     },
   },
+  // Only src/lib/bridge.ts talks to Tauri (spec 9.2): everything else goes through Transport.
+  {
+    files: ["**/*.{ts,tsx}"],
+    ignores: ["src/lib/bridge.ts", "src/lib/bridge.test.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@tauri-apps/*"],
+              message: "Only src/lib/bridge.ts may import @tauri-apps/*. Use the Transport from src/lib/transport.ts.",
+            },
+          ],
+        },
+      ],
+    },
+  },
   {
     files: ["**/*.js"],
     extends: [js.configs.recommended],

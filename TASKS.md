@@ -6,7 +6,7 @@
 
 ## Up next
 
-- [ ] Implement phase 1 in the 17 steps of `docs/specs/2026-11-07-phase-1-workers-design.md` (Implementation order). Next: step 12, the frontend bridge and store.
+- [ ] Implement phase 1 in the 17 steps of `docs/specs/2026-11-07-phase-1-workers-design.md` (Implementation order). Next: steps 13 and 14 (app shell, orchestrations list, new orchestration screen), then 15 and 16 (board, worker panel).
 - [ ] Push the repository to GitHub so CI runs.
 
 ## Backlog
@@ -23,6 +23,7 @@
 - [x] Idea validation: technical feasibility and market review (2026-11-07) - `docs/concepts/agent-cli-contracts.md`, `docs/concepts/market-landscape.md`.
 - [x] Project scaffold (2026-11-07): Cargo workspace, Claude Code adapter tested on recorded streams, `orquestra replay` CLI, React shell, Tauri shell, CI.
 - [x] Phase 1 blockers resolved (2026-11-07): command allowlist per orchestration, `ts-rs` + `src/lib/bridge.ts`, `rusqlite` bundled with a single writer (`OPEN_QUESTIONS.md`, Resolved).
+- [x] Phase 1, step 12 (2026-11-07): frontend data layer: `Transport` (with `tauriTransport` in the only module that imports Tauri, enforced by ESLint), the app store fed by snapshots and the catch-up stream (newer rows win in any order, per-frame batching, reconnect with backoff), client-side validation and formatting, a fake transport for tests; checked against the real app.
 - [x] Design system (2026-11-07): `DESIGN_SYSTEM.md` filled and mirrored in `src/styles/tokens.css` (semantic colors, seven worker states with glyph plus label, type, spacing, layout, motion, component conventions), WCAG AA contrast measured in both themes by `npm run check:tokens`, Inter and JetBrains Mono bundled locally (about 89 kB); checked in the real WebView.
 - [x] Phase 1, step 11 (2026-11-07): Tauri transport (`api_call`, `api_subscribe` over a Channel, `api_unsubscribe`, `pick_directory` from Rust), per-command capabilities, data dir shared with the CLI, logs with daily rotation, quit confirmation when workers run, a clear dialog when the data dir is in use; checked in the real app under Xvfb.
 - [x] Phase 1, step 10 (2026-11-07): real Claude Code run of the spec's headless scenario passed; price table filled from the official page and checked against real costs; not-logged-in output recorded and the log-in hint fixed with error categories; CLI terminal output escapes control characters; a step 8 test race fixed.
