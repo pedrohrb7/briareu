@@ -1,4 +1,4 @@
-# Orquestra UI prototype (direction 2)
+# Briareu UI prototype (direction 2)
 
 The visual reference for the desktop app. Direction 2 ("quiet": dark by default with a light variant, surfaces separated by tone, state as a dot plus words, one indigo accent) was adopted on 2026-11-08 and is what spec steps 15b to 21 implement. It is plain HTML and CSS, with no React and no build step, so it can be opened, read and edited by anyone.
 
@@ -57,9 +57,9 @@ The sidebar ends with a profile switcher (avatar and name, links to `profiles.ht
 
 Marked "Proposal" in the index and on the screen. They are not planned yet: Home, Home first run, Usage, and the Settings screens (the manual theme choice, the defaults, the worktree cleanup on Storage). Language, notifications and About are decided.
 
-The first-run and profile screens are proposals for local profiles (`PRD.md` O31, planned after phase 2a): there is no account, no server and no password, because a profile is not a security boundary. `integrations` follows `PRD.md` O30 (phase 2b): Orquestra detects each agent CLI and shows its sign-in and usage but never stores credentials. Codex, the Gemini CLI, local models and MCP knowledge sources (`docs/concepts/context-providers.md`) carry their phase on the screen.
+The first-run and profile screens are proposals for local profiles (`PRD.md` O31, planned after phase 2a): there is no account, no server and no password, because a profile is not a security boundary. `integrations` follows `PRD.md` O30 (phase 2b): Briareu detects each agent CLI and shows its sign-in and usage but never stores credentials. Codex, the Gemini CLI, local models and MCP knowledge sources (`docs/concepts/context-providers.md`) carry their phase on the screen.
 
-**Settings split.** Integrations is what Orquestra connects to (agent CLIs, local models, knowledge sources). Defaults (`settings-agents.html`, the file name is kept) is what a new orchestration starts with: leader, models, parallel limit, commands. The detection list lives only in Integrations, and Defaults links to it.
+**Settings split.** Integrations is what Briareu connects to (agent CLIs, local models, knowledge sources). Defaults (`settings-agents.html`, the file name is kept) is what a new orchestration starts with: leader, models, parallel limit, commands. The detection list lives only in Integrations, and Defaults links to it.
 
 ## Rules for editing
 

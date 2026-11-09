@@ -1,0 +1,4 @@
+[briareu user_message #7]
+The user sent you this message:
+> Do not touch the database layer.
+Act on it within your rules. If it changes what should be built, propose a replan; running workers continue until it is approved.

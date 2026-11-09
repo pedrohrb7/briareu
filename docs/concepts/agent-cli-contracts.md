@@ -1,6 +1,6 @@
 # Agent CLI contracts
 
-What Orquestra relies on from each agent CLI, verified by running it or against its current docs. Re-verify after CLI upgrades: adapters break silently when these change.
+What Briareu relies on from each agent CLI, verified by running it or against its current docs. Re-verify after CLI upgrades: adapters break silently when these change.
 
 Last verified: 2026-11-07.
 
@@ -30,7 +30,7 @@ The brief is written to stdin, then stdin is closed (verified: `printf 'brief' |
 | `--allowedTools=<rule>` | The orchestration's command allowlist, one argument per rule, in permission-rule syntax: `Bash(npm test *)` matches `npm test` and `npm test -- foo` (the older `Bash(npm test:*)` suffix also works). Verified with two repeated arguments: matching commands run, any other command that needs approval is denied without blocking |
 | `--max-budget-usd` | Provider-side spend cap per run (client-side estimate; can overshoot slightly; print mode only) |
 | `--resume <id>` | Continue a session, for "request changes" and restarts |
-| `--mcp-config` | Connects the leader to Orquestra's MCP server |
+| `--mcp-config` | Connects the leader to Briareu's MCP server |
 
 Also available and relevant later: `--permission-prompt-tool` (route permission prompts to an MCP tool), `--json-schema` (structured final output), `--input-format stream-json` (multi-turn over stdin), `--include-partial-messages`, `--fork-session`, `-w/--worktree`, and `claude agents --json` (lists sessions, useful for importing outside sessions).
 
@@ -38,7 +38,7 @@ Also available and relevant later: `--permission-prompt-tool` (route permission 
 
 ### Stream format
 
-| Line | What Orquestra reads |
+| Line | What Briareu reads |
 | --- | --- |
 | `system` / `init` | `session_id`, `model`, `tools`, `claude_code_version`, `cwd`, `permissionMode` |
 | other `system` subtypes | ignored (`hook_started`, `hook_progress`, `hook_response`, `commands_changed`, ...) |
@@ -60,7 +60,7 @@ Gotchas found in real output:
 - **Costs need exact float parsing.** `total_cost_usd` values such as `0.0018191000000000001` lose a unit in the last place with serde_json's default parser; the workspace enables `float_roundtrip`.
 - **`system` / `thinking_tokens` lines** appear around model calls; the adapter ignores them like other unknown `system` subtypes.
 
-### Orquestra's MCP tools, long waits and resumed sessions
+### Briareu's MCP tools, long waits and resumed sessions
 
 Verified locally on 2026-11-08 with Claude Code 2.1.319 and haiku, for phase 2a (`docs/plans/2026-11-08-phase-2a-leader-plan.md`): a worker asking the leader a question and waiting, and a leader receiving new events. The probes used a stdlib Python MCP server over Streamable HTTP on 127.0.0.1 and the worker flags above with `--tools=Read,Glob,Grep`. Total cost about $0.005.
 
@@ -77,7 +77,7 @@ Verified locally on 2026-11-08 with Claude Code 2.1.319 and haiku, for phase 2a 
 Phase 2a step 1 (same day, same version), recorded as fixtures:
 
 - **Protocol and headers.** Claude Code's `initialize` asks for MCP protocol version `2025-11-25`, declares the client capabilities `roots` and `elicitation`, and sends `Host: 127.0.0.1:<port>` (with the port) and `User-Agent: claude-code/<version> (sdk-cli)`.
-- **A leader launch lists no edit tool.** `--tools=Read,Glob,Grep --permission-mode=acceptEdits --input-format=stream-json --allowedTools=mcp__orquestra` gives an `init` line with only `Glob`, `Grep`, `Read` and the `mcp__orquestra__*` tools.
+- **A leader launch lists no edit tool.** `--tools=Read,Glob,Grep --permission-mode=acceptEdits --input-format=stream-json --allowedTools=mcp__briareu` gives an `init` line with only `Glob`, `Grep`, `Read` and the `mcp__briareu__*` tools.
 - **Totals in one multi-turn process.** `modelUsage` is cumulative across turns, like `total_cost_usd` (output tokens 801 after the first turn, 851 after the second), while `result.usage` covers the turn only (50).
 - **`--resume` with `--input-format=stream-json` works.** The resumed process kept the session id and the context, and its totals continue the session's (`total_cost_usd` 0.00166 before, 0.00200 after; `modelUsage` output tokens 851 before, 1098 after).
 - **`tool_progress` lines** carry `type`, `tool_use_id` (`<id>-heartbeat-<n>`), `parent_tool_use_id`, `tool_name`, `elapsed_time_seconds`, `heartbeat`, `session_id` and `uuid`, every 30 s of a blocked MCP call (two lines for a 70 s wait with progress every 15 s).
@@ -89,7 +89,7 @@ Not installed locally yet; from the [non-interactive docs](https://learn.chatgpt
 
 - **Launch:** `codex exec --json --sandbox workspace-write [--model <m>] -` (the `-` reading the prompt from stdin is unverified; check when the adapter is built). `--full-auto` is no longer supported; the default sandbox is read-only. Other flags: `--output-schema`, `-o <file>`, `--ephemeral`, `--skip-git-repo-check`, `codex exec resume <id>|--last`.
 - **Events:** `thread.started`, `turn.started`, `turn.completed` (usage: `input_tokens`, `cached_input_tokens`, `output_tokens`, `reasoning_output_tokens`), `turn.failed`, `item.started` / `item.updated` / `item.completed` (agent messages, reasoning, command executions, file changes, MCP calls, web search, plan updates), `error`.
-- **Gaps:** no schema version, no USD cost and no budget flag. Orquestra prices tokens itself and enforces budgets by stopping the process. `cached_input_tokens` is a subset of `input_tokens`, so the adapter subtracts it (see `TokenUsage`).
+- **Gaps:** no schema version, no USD cost and no budget flag. Briareu prices tokens itself and enforces budgets by stopping the process. `cached_input_tokens` is a subset of `input_tokens`, so the adapter subtracts it (see `TokenUsage`).
 
 ## Recording fixtures
 
@@ -98,11 +98,15 @@ Adapters are tested on real output. To record a new Claude Code fixture:
 1. Create a throwaway repo outside the project: `git init` and one empty commit.
 2. Run the worker command above in it with a cheap model (`--model haiku`) and a small `--max-budget-usd`, redirecting stdout to a `.jsonl` file.
 3. Sanitize before committing: replace local paths and the home directory, blank hook output, reset `rate_limit_info`, drop `credential_expires_at`, and trim long `commands` / `slash_commands` lists. Match temp paths with a pattern, not the literal path: tool output can show them partly masked (for example `/tmp/claude-1000/<project>/***/scratchpad/...` inside an `npm` error). Then `grep` the file for your username, email and temp path prefixes.
-4. Save it in `crates/orquestra-core/tests/fixtures/<provider>/` and add a test in `crates/orquestra-core/tests/`.
-5. Check it end to end: `cargo run -p orquestra-cli -- replay --provider claude-code <file>`.
+4. Save it in `crates/briareu-core/tests/fixtures/<provider>/` and add a test in `crates/briareu-core/tests/`.
+5. Check it end to end: `cargo run -p briareu-cli -- replay --provider claude-code <file>`.
 
-Current Claude Code fixtures: `bash_tool.jsonl` (shell command), `write_edit.jsonl` (file tools), `model_error.jsonl` (failed run), `with_user_hooks.jsonl` (recorded without isolation flags, so it has hook lines), `permission_denied.jsonl` (allowlist `Bash(node -e:*)`: `node -e` runs, `python3 -c` is denied), `allowlist_two_rules.jsonl` (rules `Bash(node -e *)` and `Bash(npm test *)`: both run, `perl -e` is denied), `not_logged_in.jsonl` (empty `CLAUDE_CONFIG_DIR`). Phase 2a, recorded with a probe MCP server named `orquestra` that offered `get_status`, `propose_plan` and `ask_leader` to every caller (Orquestra's own server will give workers only `ask_leader`): `leader_multi_turn.jsonl` (leader flags with `--input-format=stream-json`: reads files, calls `get_status` and `propose_plan`, then a second turn after a `plan_approved` message; two `init` and two `result` lines), `leader_resumed_stream.jsonl` (the same session resumed with `--resume` and stream-json input: one turn calling `get_status`), `worker_ask_progress.jsonl` (worker flags plus the MCP server: `ask_leader` blocked 70 s with progress, two `tool_progress` lines, then edits).
+Fixtures with MCP tool calls need an MCP server. `scripts/mcp-probe.py` (Python standard library only) serves one named `briareu` over Streamable HTTP on 127.0.0.1 with a bearer token, offers `get_status`, `propose_plan` and `ask_leader` to every caller (`ask_leader` blocks 70 s and sends `notifications/progress` every 15 s), writes the `--mcp-config` file (mode 0600) and logs every request to stderr: protocol version, client, `Host`, `User-Agent` and each call's `_meta`. Start it with `python3 scripts/mcp-probe.py --config <dir>/mcp.json`, then run the leader or worker command with `--mcp-config=<dir>/mcp.json` and `--allowedTools=mcp__briareu`. For several turns, use `--input-format=stream-json` and write each user message on stdin after the previous turn's `result` line, then close stdin.
 
-End to end with the real CLI, leader mode (2026-11-08, phase 2a step 14): `orquestra lead` with haiku as leader and workers ran the spec's whole headless scenario (plan, rejection, dependencies, a message to the leader, worker questions forwarded to the user, a check, request changes, approval, cleanup, merge, Ctrl-C and resume) for about $0.31. Without `--model` a worker uses the CLI's default model (opus at the time), so Orquestra always passes the subtask's or the orchestration's model. Details in the phase 2a spec's step 14 addendum.
+Current Claude Code fixtures: `bash_tool.jsonl` (shell command), `write_edit.jsonl` (file tools), `model_error.jsonl` (failed run), `with_user_hooks.jsonl` (recorded without isolation flags, so it has hook lines), `permission_denied.jsonl` (allowlist `Bash(node -e:*)`: `node -e` runs, `python3 -c` is denied), `allowlist_two_rules.jsonl` (rules `Bash(node -e *)` and `Bash(npm test *)`: both run, `perl -e` is denied), `not_logged_in.jsonl` (empty `CLAUDE_CONFIG_DIR`). Phase 2a, recorded on 2026-11-08 with a probe MCP server that offered `get_status`, `propose_plan` and `ask_leader` to every caller (Briareu's own server gives workers only `ask_leader`), and re-recorded on 2026-11-09 with `scripts/mcp-probe.py` when the server was renamed `briareu`: `leader_multi_turn.jsonl` (leader flags with `--input-format=stream-json`: reads files, calls `get_status` and `propose_plan`, then a second turn after a `plan_approved` message; two `init` and two `result` lines), `leader_resumed_stream.jsonl` (the same session resumed with `--resume` and stream-json input: one turn calling `get_status`), `worker_ask_progress.jsonl` (worker flags plus the MCP server: `ask_leader` blocked 70 s with progress, two `tool_progress` lines, then edits).
 
-End to end with the real CLI (2026-11-07, phase 1 step 10): `orquestra run` with three haiku workers at concurrency 2 (a `Write` tool write, a shell redirect, an allowed and a denied command) succeeded in under 9 seconds for $0.0031; the shell-written file appeared in the changed files, the denial was recorded live and in the result, the user's repository stayed untouched, Ctrl-C interrupted a running worker (exit 130, `interrupted` after the restart, no process left), and a missing CLI failed with `cli_not_found`.
+Re-recording on 2026-11-09 (rename to Briareu, Claude Code 2.1.319, haiku, about $0.005 in total): every contract fact of phase 2a step 1 held. `initialize` asked for protocol `2025-11-25` with the capabilities `elicitation` and `roots`, `Host: 127.0.0.1:<port>` and `User-Agent: claude-code/2.1.319 (sdk-cli)`; each `tools/call` carried `_meta.progressToken` and `_meta["claudecode/toolUseId"]`; the leader's `init` listed only `Glob`, `Grep`, `Read` and the `mcp__briareu__*` tools; `modelUsage` was cumulative across turns (output tokens 670, then 719) and across `--resume` (951), while `result.usage` covered one turn (49 in the second); a 70 s `ask_leader` with progress every 15 s gave two `tool_progress` lines. Only the recorded numbers changed, and the tests took them.
+
+End to end with the real CLI, leader mode (2026-11-08, phase 2a step 14): `briareu lead` with haiku as leader and workers ran the spec's whole headless scenario (plan, rejection, dependencies, a message to the leader, worker questions forwarded to the user, a check, request changes, approval, cleanup, merge, Ctrl-C and resume) for about $0.31. Without `--model` a worker uses the CLI's default model (opus at the time), so Briareu always passes the subtask's or the orchestration's model. Details in the phase 2a spec's step 14 addendum.
+
+End to end with the real CLI (2026-11-07, phase 1 step 10): `briareu run` with three haiku workers at concurrency 2 (a `Write` tool write, a shell redirect, an allowed and a denied command) succeeded in under 9 seconds for $0.0031; the shell-written file appeared in the changed files, the denial was recorded live and in the result, the user's repository stayed untouched, Ctrl-C interrupted a running worker (exit 130, `interrupted` after the restart, no process left), and a missing CLI failed with `cli_not_found`.

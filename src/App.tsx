@@ -1,27 +1,34 @@
 import { useState } from "react";
 
+import { AppearanceProvider } from "./hooks/AppearanceProvider";
 import { AppStoreProvider } from "./hooks/AppStoreProvider";
 import { useAppStore } from "./hooks/useAppStore";
 import { createAppStore, type AppStore } from "./lib/appStore";
 import { tauriTransport } from "./lib/bridge";
+import type { Transport } from "./lib/transport";
 import { AppShell } from "./pages/AppShell";
 import { HomePage } from "./pages/HomePage";
 import { NewOrchestrationPage } from "./pages/NewOrchestrationPage";
 import { OrchestrationPage } from "./pages/OrchestrationPage";
 import { ToastProvider } from "./ui/Toast";
 
-/** `store` is injected by tests; the app otherwise uses a store on the desktop transport. */
-export function App({ store: injected }: { store?: AppStore }) {
+/**
+ * `store` and `host` are injected by tests; the app otherwise uses a store on the desktop transport
+ * and the same transport for the window frame.
+ */
+export function App({ store: injected, host = tauriTransport }: { store?: AppStore; host?: Pick<Transport, "setWindowTheme"> }) {
   // Creating a store connects to nothing; the provider starts it.
   const [own] = useState(() => createAppStore(tauriTransport));
   return (
-    <ToastProvider>
-      <AppStoreProvider store={injected ?? own}>
-        <AppShell>
-          <CurrentView />
-        </AppShell>
-      </AppStoreProvider>
-    </ToastProvider>
+    <AppearanceProvider host={host}>
+      <ToastProvider>
+        <AppStoreProvider store={injected ?? own}>
+          <AppShell>
+            <CurrentView />
+          </AppShell>
+        </AppStoreProvider>
+      </ToastProvider>
+    </AppearanceProvider>
   );
 }
 

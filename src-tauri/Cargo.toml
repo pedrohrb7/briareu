@@ -1,18 +1,18 @@
 [package]
-name = "orquestra-desktop"
-description = "Orquestra desktop shell: Tauri window, commands and event bridge over orquestra-core."
+name = "briareu-desktop"
+description = "Briareu desktop shell: Tauri window, commands and event bridge over briareu-core."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
 [lib]
-name = "orquestra_desktop"
+name = "briareu_desktop"
 
 [build-dependencies]
 tauri-build.workspace = true
 
 [dependencies]
-orquestra-core.workspace = true
+briareu-core.workspace = true
 serde.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true

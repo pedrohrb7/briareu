@@ -1,4 +1,0 @@
-[orquestra restarted #7]
-You were stopped and have been started again. You stopped because the agent reported an error. Orquestra recorded: Credit balance is too low
-While you were stopped nothing started and no result was accepted. Workers that were running may have finished; their results follow as messages.
-Call get_status to see where things stand. Messages that were not handled yet follow.

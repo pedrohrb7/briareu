@@ -16,5 +16,5 @@ Plans written before starting non-trivial work, one file per plan. A plan descri
 | [Phase 1 - Workers with hand-written subtasks](2026-11-07-phase-1-workers-plan.md) | Implemented |
 | [Phase 2a - Leader with Claude Code](2026-11-08-phase-2a-leader-plan.md) | Approved |
 | [Context providers](2026-11-08-context-providers-plan.md) | Draft |
-| [Rename to Briareu](2026-11-09-briareu-rename-plan.md) | Draft |
-| [Briareu brand and themes](2026-11-09-briareu-theme-plan.md) | Draft |
+| [Rename to Briareu](2026-11-09-briareu-rename-plan.md) | Implemented |
+| [Briareu brand and themes](2026-11-09-briareu-theme-plan.md) | Approved |

@@ -144,14 +144,14 @@ describe("NewOrchestrationPage: the leader", () => {
     expect(list).toHaveValue("claude_code");
   });
 
-  it("says when a CLI cannot use Orquestra's tools", async () => {
+  it("says when a CLI cannot use Briareu's tools", async () => {
     await setup({
       info: appInfo({
         leaders: [{ provider: "claude_code", label: "Claude Code", installed: true, supports_tools: false }],
       }),
     });
-    expect(screen.getByRole("option", { name: "Claude Code (cannot use Orquestra's tools)" })).toBeDisabled();
-    expect(screen.getByText("Claude Code cannot use Orquestra's tools, so it cannot lead.")).toBeVisible();
+    expect(screen.getByRole("option", { name: "Claude Code (cannot use Briareu's tools)" })).toBeDisabled();
+    expect(screen.getByText("Claude Code cannot use Briareu's tools, so it cannot lead.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   });
 

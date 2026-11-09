@@ -1,5 +1,7 @@
 # Phase 1 - Workers with hand-written subtasks: technical design
 
+> Written when the product was called Orquestra (codename); read it as Briareu.
+
 - **Date:** 2026-11-07
 - **Status:** Implemented (2026-11-08); approved 2026-11-07
 - **Related plan:** [`docs/plans/2026-11-07-phase-1-workers-plan.md`](../plans/2026-11-07-phase-1-workers-plan.md)

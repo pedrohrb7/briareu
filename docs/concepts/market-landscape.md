@@ -1,12 +1,12 @@
 # Market landscape
 
-Tools that overlap with Orquestra, what they cover and where Orquestra differs. Update in place when the landscape changes.
+Tools that overlap with Briareu, what they cover and where Briareu differs. Update in place when the landscape changes.
 
 Last reviewed: 2026-11-07 (GitHub status read that day; anything not confirmed is marked unverified).
 
 ## Independent tools
 
-| Tool | Stack | License | Overlap | Where Orquestra differs | Status |
+| Tool | Stack | License | Overlap | Where Briareu differs | Status |
 |---|---|---|---|---|---|
 | Alethe | Tauri, Rust, React, xterm.js | AGPL-3.0 | Nearly all: a lead skill hands briefs to Claude, Codex, Antigravity and Kimi workers in waves; board cards with status, cost, tokens and diff; worktrees; playbooks that switch models by budget, quota or price | Typed MCP control plane instead of a skill plus script; live dependency graph, Gantt and replay; hard budget stop | Very active, about 1.1k stars, early public release |
 | Orchestrator.inc (formerly ComposioHQ/agent-orchestrator) | TS/Go, desktop and mobile | Apache-2.0 | Planner starts one worker per worktree, 35+ agents, kanban lanes, CI and review feedback goes back to the worker | Graph, timeline and cost tracking (not mentioned) | Very active, about 14.2k stars |

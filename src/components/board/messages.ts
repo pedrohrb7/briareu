@@ -1,7 +1,7 @@
 // Copy of the orchestration view: whole sentences, one place (src/CLAUDE.md).
 
 import type { BoardColumn } from "../../lib/board";
-import { formatPlural } from "../../lib/format";
+import { formatPlural, joinFacts } from "../../lib/format";
 
 export const COLUMN_TITLES: Record<BoardColumn, string> = {
   queued: "Queued",
@@ -30,7 +30,7 @@ export const BOARD_EMPTY_LEADER = "No subtasks yet.";
 
 /** The quiet line in the board toolbar: how many run at a time, and the totals by lane. */
 export const boardSummary = (concurrency: string, queued: string, running: string, finished: string): string =>
-  `${concurrency} at a time \u00b7 ${queued} queued \u00b7 ${running} running \u00b7 ${finished} finished`;
+  joinFacts([`${concurrency} at a time`, `${queued} queued`, `${running} running`, `${finished} finished`]);
 
 /** The words of a card (the prototype's state words, lower case). */
 export const CARD_QUEUED = "queued";

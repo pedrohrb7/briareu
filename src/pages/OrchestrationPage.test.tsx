@@ -199,7 +199,7 @@ const leaderSummary = summary("o1", {
   goal: "Add a CSV export",
   mode: "leader",
   stage: "running",
-  orchestration_branch: "orquestra/add-csv-1a2b3c4d",
+  orchestration_branch: "briareu/add-csv-1a2b3c4d",
   leader: { worker_id: "lw", provider: "claude_code", model: "opus", state: "idle", usage: zeroUsage, usage_final: false, cost_usd: null, cost_final: false },
   needs_user: waiting,
 });
@@ -244,7 +244,7 @@ describe("OrchestrationPage, leader mode", () => {
   it("shows the header with the branch and plan version, Needs you, the views and the composer", async () => {
     open(servedLeader());
     const page = await screen.findByRole("region", { name: "Add a CSV export" });
-    expect(within(page).getByText("orquestra/add-csv-1a2b3c4d")).toBeInTheDocument();
+    expect(within(page).getByText("briareu/add-csv-1a2b3c4d")).toBeInTheDocument();
     expect(within(page).getByText("plan v1")).toBeInTheDocument();
     expect(within(page).getByRole("region", { name: "Needs you" })).toHaveTextContent("Export button asks: Should the export include archived sales?");
     expect(within(page).getByRole("navigation", { name: "Views" })).toBeInTheDocument();

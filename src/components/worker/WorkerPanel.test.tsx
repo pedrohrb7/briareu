@@ -98,9 +98,9 @@ describe("WorkerPanel header", () => {
   });
 
   it("shows the worktree and branch of a worker that ran, and neither for one that never started", async () => {
-    const { unmount } = await panel({ state: "succeeded", worktree_path: "/data/worktrees/ab/add-paging", branch: "orquestra/ab/add-paging" });
+    const { unmount } = await panel({ state: "succeeded", worktree_path: "/data/worktrees/ab/add-paging", branch: "briareu/ab/add-paging" });
     expect(screen.getByText("/data/worktrees/ab/add-paging")).toBeInTheDocument();
-    expect(screen.getByText("orquestra/ab/add-paging")).toBeInTheDocument();
+    expect(screen.getByText("briareu/ab/add-paging")).toBeInTheDocument();
     unmount();
     await panel({ state: "queued", started_at: null, worktree_path: "/data/worktrees/ab/add-paging" });
     expect(screen.queryByText("Worktree")).not.toBeInTheDocument();
@@ -192,16 +192,16 @@ describe("WorkerPanel header", () => {
 describe("WorkerPanel worktree and branch (rule 18)", () => {
   it("shows both, each with a copy button that copies it", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
-    const { user } = await panel({ worktree_path: "/data/worktrees/w1", branch: "orquestra/o1/add-paging" });
+    const { user } = await panel({ worktree_path: "/data/worktrees/w1", branch: "briareu/o1/add-paging" });
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 
     expect(screen.getByText("/data/worktrees/w1")).toBeInTheDocument();
-    expect(screen.getByText("orquestra/o1/add-paging")).toBeInTheDocument();
+    expect(screen.getByText("briareu/o1/add-paging")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Copy worktree path" }));
     expect(writeText).toHaveBeenLastCalledWith("/data/worktrees/w1");
     await user.click(screen.getByRole("button", { name: "Copy branch name" }));
-    expect(writeText).toHaveBeenLastCalledWith("orquestra/o1/add-paging");
+    expect(writeText).toHaveBeenLastCalledWith("briareu/o1/add-paging");
   });
 
   it("wraps a very long path instead of overflowing, and keeps all of it in the page", async () => {

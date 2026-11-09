@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import symbolUrl from "../assets/brand/briareu-simbolo.svg";
 import { ConnectionBanner } from "../components/shell/ConnectionBanner";
 import { OrchestrationList } from "../components/orchestrations/OrchestrationList";
 import { useAppStore, useAppStoreApi } from "../hooks/useAppStore";
@@ -31,19 +32,18 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className={styles.shell}>
-      <aside className={styles.sidebar} aria-label="Orquestra">
+      <aside className={styles.sidebar} aria-label="Briareu">
         <div className={styles.brandRow}>
           <button
             type="button"
             className={styles.brand}
+            aria-label="Briareu"
             onClick={() => {
               store.selectView({ kind: "home" });
             }}
           >
-            <span className={styles.mark} aria-hidden="true">
-              O
-            </span>
-            Orquestra
+            {/* The symbol alone, its colors fixed in every theme (DESIGN_SYSTEM.md, Brand). */}
+            <img className={styles.symbol} src={symbolUrl} alt="" width={24} height={24} />
           </button>
           <Button
             size="sm"

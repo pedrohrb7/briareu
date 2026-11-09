@@ -1,4 +1,4 @@
-# Design System - Orquestra
+# Design System - Briareu
 
 <!-- Source of truth for the desktop UI. src/styles/tokens.css mirrors every token below; `npm run check:tokens` fails when they differ or a contrast pair drops under WCAG AA. Change both together. -->
 
@@ -6,7 +6,7 @@ Direction 2, "quiet", adopted on 2026-11-08. The visual reference is the static 
 
 ## Principles
 
-Orquestra is a developer tool for watching many agents at once, so the UI is **quiet and dense**: information first, nothing decorative that competes with live data.
+Briareu is a developer tool for watching many agents at once, so the UI is **quiet and dense**: information first, nothing decorative that competes with live data.
 
 1. **Surfaces are separated by tone, not by borders.** The page, the sidebar, cards and buttons are four steps of one gray ramp. A hairline appears only between list rows and under the tab bar.
 2. **State is a dot plus words.** No filled badges. The dot's style (a ring, a solid dot with a halo, a diamond, a square, pause bars, a spinning arc) tells states apart without color, and the words always say it.
@@ -28,94 +28,96 @@ Minimum contrast (WCAG AA): text 4.5:1, icons, dots, focus rings and borders tha
 
 One ramp. From the page outward: `background`, `sidebar`, `surface`, `surface-raised`, `surface-strong`. Cards sit on the page, buttons and chips on a card or the page, a pressed control is one step up again.
 
-| Token | Light | Dark | Usage |
-| --- | --- | --- | --- |
-| `--color-background` | `#f7f7f8` | `#0d0e10` | Main area, form pages, the field inside a dialog or an inbox |
-| `--color-sidebar` | `#f1f1f3` | `#111215` | Sidebar and worker inspector |
-| `--color-surface` | `#ffffff` | `#16171a` | Cards, inbox, callouts, panels, filled fields |
-| `--color-surface-raised` | `#e7e7eb` | `#1c1d21` | Buttons, chips, the selected sidebar row, hovered cards |
-| `--color-surface-strong` | `#dedee3` | `#232429` | Pressed or current control, danger button, segmented control, switch track |
-| `--color-surface-overlay` | `#ffffff` | `#1c1d21` | Dialogs, toasts and popovers (white in light, so they lift off the page) |
+| Token                     | Briareu light | Briareu dark | Quiet light | Quiet dark | Usage                                                                      |
+| ------------------------- | ------------- | ------------ | ----------- | ---------- | -------------------------------------------------------------------------- |
+| `--color-background`      | `#f4efe6`     | `#14110e`    | `#f7f7f8`   | `#0d0e10`  | Main area, form pages, the field inside a dialog or an inbox               |
+| `--color-sidebar`         | `#efe9df`     | `#191512`    | `#f1f1f3`   | `#111215`  | Sidebar and worker inspector                                               |
+| `--color-surface`         | `#fbf8f2`     | `#1e1a16`    | `#ffffff`   | `#16171a`  | Cards, inbox, callouts, panels, filled fields                              |
+| `--color-surface-raised`  | `#ebe4d8`     | `#27221d`    | `#e7e7eb`   | `#1c1d21`  | Buttons, chips, the selected sidebar row, hovered cards                    |
+| `--color-surface-strong`  | `#e6dfd2`     | `#2f2923`    | `#dedee3`   | `#232429`  | Pressed or current control, danger button, segmented control, switch track |
+| `--color-surface-overlay` | `#fbf8f2`     | `#27221d`    | `#ffffff`   | `#1c1d21`  | Dialogs, toasts and popovers (white in light, so they lift off the page)   |
 
 ### Borders
 
-| Token | Light | Dark | Usage |
-| --- | --- | --- | --- |
-| `--color-border-subtle` | `#e4e4e8` | `#24262b` | Hairlines between list rows and under the tab bar (decorative, never the only cue) |
-| `--color-border-strong` | `#747987` | `#6c707a` | Rule beside command output (3:1) |
+| Token                   | Briareu light | Briareu dark | Quiet light | Quiet dark | Usage                                                                              |
+| ----------------------- | ------------- | ------------ | ----------- | ---------- | ---------------------------------------------------------------------------------- |
+| `--color-border-subtle` | `#ddd4c5`     | `#3a322a`    | `#e4e4e8`   | `#24262b`  | Hairlines between list rows and under the tab bar (decorative, never the only cue) |
+| `--color-border-strong` | `#85796b`     | `#857a6d`    | `#747987`   | `#6c707a`  | Rule beside command output (3:1)                                                   |
 
 A card or tile that is selected gets a `--border-width` border in `--color-accent` (every card has a transparent one, so nothing shifts).
 
 ### Text
 
-| Token | Light | Dark | Usage |
-| --- | --- | --- | --- |
-| `--color-text-primary` | `#16171a` | `#e6e7ea` | Titles, values, body |
-| `--color-text-secondary` | `#4d5059` | `#a1a5ad` | Descriptions, button labels on quiet buttons, event text |
-| `--color-text-tertiary` | `#5c606a` | `#8a8f98` | Metadata, timestamps, placeholders, labels (still 4.5:1) |
-| `--color-text-disabled` | `#9a9ea9` | `#555a64` | Disabled controls only; exempt from contrast, never used for information |
+| Token                    | Briareu light | Briareu dark | Quiet light | Quiet dark | Usage                                                                    |
+| ------------------------ | ------------- | ------------ | ----------- | ---------- | ------------------------------------------------------------------------ |
+| `--color-text-primary`   | `#16120f`     | `#f1ebe1`    | `#16171a`   | `#e6e7ea`  | Titles, values, body                                                     |
+| `--color-text-secondary` | `#685e53`     | `#a99e90`    | `#4d5059`   | `#a1a5ad`  | Descriptions, button labels on quiet buttons, event text                 |
+| `--color-text-tertiary`  | `#685e53`     | `#9d9284`    | `#5c606a`   | `#8a8f98`  | Metadata, timestamps, placeholders, labels (still 4.5:1)                 |
+| `--color-text-disabled`  | `#a89d8f`     | `#5f564c`    | `#9a9ea9`   | `#555a64`  | Disabled controls only; exempt from contrast, never used for information |
 
 ### Accent and focus
 
-| Token | Light | Dark | Usage |
-| --- | --- | --- | --- |
-| `--color-accent` | `#4f46e5` | `#8b85ff` | Primary button fill, links, selected border, active tab underline, "needs you" dot |
-| `--color-accent-hover` | `#4338ca` | `#a09bff` | Primary button hover and pressed |
-| `--color-accent-subtle` | `#eae9f7` | `#1c1c2d` | Text selection and accent tints on a page surface |
-| `--color-text-on-accent` | `#ffffff` | `#0d0e10` | Text on the accent fill |
-| `--color-focus-ring` | `#4f46e5` | `#a5a0ff` | Focus outline |
+| Token                    | Briareu light | Briareu dark | Quiet light | Quiet dark | Usage                                                                              |
+| ------------------------ | ------------- | ------------ | ----------- | ---------- | ---------------------------------------------------------------------------------- |
+| `--color-accent`         | `#a9451f`     | `#e06a43`    | `#4f46e5`   | `#8b85ff`  | Primary button fill, links, selected border, active tab underline, "needs you" dot |
+| `--color-accent-hover`   | `#8f3a1a`     | `#ea8460`    | `#4338ca`   | `#a09bff`  | Primary button hover and pressed                                                   |
+| `--color-accent-subtle`  | `#f2d9cc`     | `#4a2618`    | `#eae9f7`   | `#1c1c2d`  | Text selection and accent tints on a page surface                                  |
+| `--color-text-on-accent` | `#ffffff`     | `#1a0d07`    | `#ffffff`   | `#0d0e10`  | Text on the accent fill                                                            |
+| `--color-focus-ring`     | `#a9451f`     | `#e06a43`    | `#4f46e5`   | `#a5a0ff`  | Focus outline                                                                      |
 
 ### Status and state
 
 Status colors are used for words and dots; never on their own. Warning text is a dark amber in light so it passes 4.5:1.
 
-| Token | Light | Dark | Usage |
-| --- | --- | --- | --- |
-| `--color-running` | `#4f46e5` | `#a09bff` | Running and starting: dot, halo and words |
-| `--color-info` | `#0b61b8` | `#60a5fa` | Waiting for an answer, informational notes |
-| `--color-success` | `#166534` | `#4ade80` | Succeeded, added file, copied confirmation |
-| `--color-warning` | `#854d0e` | `#fbbf24` | Denied command, bypass permissions, interrupted, modified file, dirty tree |
-| `--color-danger` | `#b91c1c` | `#f87171` | Failed, errors, destructive actions, deleted file |
-| `--color-idle` | `#6b7080` | `#8a919e` | Queued and cancelled: ring or square, never words |
+| Token             | Briareu light | Briareu dark | Quiet light | Quiet dark | Usage                                                                      |
+| ----------------- | ------------- | ------------ | ----------- | ---------- | -------------------------------------------------------------------------- |
+| `--color-running` | `#1f5c99`     | `#7baee3`    | `#4f46e5`   | `#a09bff`  | Running and starting: dot, halo and words                                  |
+| `--color-info`    | `#5b2d70`     | `#dcc0ea`    | `#0b61b8`   | `#60a5fa`  | Waiting for an answer, informational notes                                 |
+| `--color-success` | `#3f6b2e`     | `#8ebb70`    | `#166534`   | `#4ade80`  | Succeeded, added file, copied confirmation                                 |
+| `--color-warning` | `#5b420f`     | `#e2b04a`    | `#854d0e`   | `#fbbf24`  | Denied command, bypass permissions, interrupted, modified file, dirty tree |
+| `--color-danger`  | `#a3203a`     | `#f27a8c`    | `#b91c1c`   | `#f87171`  | Failed, errors, destructive actions, deleted file                          |
+| `--color-idle`    | `#807467`     | `#958a7c`    | `#6b7080`   | `#8a919e`  | Queued and cancelled: ring or square, never words                          |
 
 #### Worker states
 
 The convention is a dot (or ring, or shape) in the state color followed by the state's words in the same color (or `--color-text-secondary` for `idle` states). The dot style differs for every state, so the state reads without color.
 
-| State | Dot | Words | Color | Motion | Board lane |
-| --- | --- | --- | --- | --- | --- |
-| queued | thin ring | Queued | idle | none | Queued |
-| starting | ring with a gap | Starting | running | the arc turns | Running |
-| running | solid dot with a halo | Running | running | the halo pulses | Running |
-| waiting | thick ring | Waiting | info | none | Running |
-| succeeded | solid dot | Succeeded | success | none | Done |
-| failed | diamond | Failed | danger | none | Problems |
-| cancelled | square | Cancelled | idle | none | Problems |
-| interrupted | two bars | Interrupted | warning | none | Problems |
+| State       | Dot                   | Words       | Color   | Motion          | Board lane |
+| ----------- | --------------------- | ----------- | ------- | --------------- | ---------- |
+| queued      | thin ring             | Queued      | idle    | none            | Queued     |
+| starting    | ring with a gap       | Starting    | running | the arc turns   | Running    |
+| running     | solid dot with a halo | Running     | running | the halo pulses | Running    |
+| waiting     | thick ring            | Waiting     | info    | none            | Running    |
+| succeeded   | solid dot             | Succeeded   | success | none            | Done       |
+| failed      | diamond               | Failed      | danger  | none            | Problems   |
+| cancelled   | square                | Cancelled   | idle    | none            | Problems   |
+| interrupted | two bars              | Interrupted | warning | none            | Problems   |
 
 The leader states of phase 2a (`idle`, `dormant`) reuse the queued ring (`idle`) and the cancelled square (`dormant`, worded "Dormant") until steps 18 to 21 give them their screens. Motion stops under `prefers-reduced-motion`; the static shape still differs.
 
 ### Overlay, tints and elevation
 
-| Token | Light | Dark | Usage |
-| --- | --- | --- | --- |
-| `--color-running-halo` | `rgb(79 70 229 / 0.16)` | `rgb(160 155 255 / 0.18)` | Ring around the running dot |
-| `--color-added-subtle` | `rgb(21 128 61 / 0.08)` | `rgb(74 222 128 / 0.1)` | Background of an added line or row |
-| `--color-changed-subtle` | `rgb(161 98 7 / 0.08)` | `rgb(251 191 36 / 0.1)` | Background of a changed line or row |
-| `--color-scrim` | `rgb(22 23 26 / 0.45)` | `rgb(8 9 10 / 0.7)` | Backdrop behind a dialog |
-| `--shadow-md` | `0 4px 12px rgb(22 23 26 / 0.12), 0 1px 3px rgb(22 23 26 / 0.08)` | `0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4)` | Overlaying inspector, toasts, popovers |
-| `--shadow-lg` | `0 12px 32px rgb(22 23 26 / 0.18)` | `0 16px 40px rgb(0 0 0 / 0.6)` | Dialogs |
+| Token                    | Briareu light                                                     | Briareu dark                                              | Quiet light                                                       | Quiet dark                                                | Usage                                  |
+| ------------------------ | ----------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------- |
+| `--color-running-halo`   | `rgb(31 92 153 / 0.16)`                                           | `rgb(123 174 227 / 0.18)`                                 | `rgb(79 70 229 / 0.16)`                                           | `rgb(160 155 255 / 0.18)`                                 | Ring around the running dot            |
+| `--color-added-subtle`   | `rgb(63 107 46 / 0.1)`                                            | `rgb(142 187 112 / 0.12)`                                 | `rgb(21 128 61 / 0.08)`                                           | `rgb(74 222 128 / 0.1)`                                   | Background of an added line or row     |
+| `--color-changed-subtle` | `rgb(176 128 32 / 0.1)`                                           | `rgb(226 176 74 / 0.1)`                                   | `rgb(161 98 7 / 0.08)`                                            | `rgb(251 191 36 / 0.1)`                                   | Background of a changed line or row    |
+| `--color-scrim`          | `rgb(22 18 15 / 0.45)`                                            | `rgb(10 8 6 / 0.7)`                                       | `rgb(22 23 26 / 0.45)`                                            | `rgb(8 9 10 / 0.7)`                                       | Backdrop behind a dialog               |
+| `--shadow-md`            | `0 4px 12px rgb(22 18 15 / 0.12), 0 1px 3px rgb(22 18 15 / 0.08)` | `0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4)` | `0 4px 12px rgb(22 23 26 / 0.12), 0 1px 3px rgb(22 23 26 / 0.08)` | `0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4)` | Overlaying inspector, toasts, popovers |
+| `--shadow-lg`            | `0 12px 32px rgb(22 18 15 / 0.18)`                                | `0 16px 40px rgb(0 0 0 / 0.6)`                            | `0 12px 32px rgb(22 23 26 / 0.18)`                                | `0 16px 40px rgb(0 0 0 / 0.6)`                            | Dialogs                                |
 
 Flat by default: no shadow on cards. `--shadow-md` for things that overlay (the inspector below the docked width, toasts), `--shadow-lg` for dialogs. In dark mode shadows barely show, so overlays are also one tone lighter (`--color-surface-overlay`).
 
 ## Typography
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--font-sans` | `"Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif` | UI text |
-| `--font-mono` | `"JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace` | Commands, paths, branches, SHAs, log lines, metadata line |
+| Token            | Value                                                                                                           | Usage                                                          |
+| ---------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `--font-sans`    | `"Instrument Sans Variable", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif` | UI text                                                        |
+| `--font-display` | `"Bricolage Grotesque Variable", "Instrument Sans Variable", system-ui, sans-serif`                             | Page titles, the form heading and the empty-state heading only |
+| `--font-mono`    | `"JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace`             | Commands, paths, branches, SHAs, log lines, metadata line      |
 
-- **UI:** Inter Variable (`@fontsource-variable/inter` 5.3.0, OFL-1.1), latin subset, weight axis 100-900.
+- **UI:** Instrument Sans Variable (`@fontsource-variable/instrument-sans` 5.3.0, OFL-1.1), latin subset, weight axis 400-700. It has tabular figures (`tnum`), so `.tabular` works.
+- **Display:** Bricolage Grotesque Variable (`@fontsource-variable/bricolage-grotesque` 5.3.0, OFL-1.1), latin subset, optical size and weight axes, with `font-optical-sizing: auto`. Used only on page titles, the form heading and the empty-state heading; never on body text, controls, labels or data.
 - **Monospace:** JetBrains Mono Variable (`@fontsource-variable/jetbrains-mono` 5.3.0, OFL-1.1), latin subset, weight axis 100-800.
 - Text outside the latin subset renders in the system font from the fallback stack.
 - Anti-aliasing is greyscale and `text-size-adjust` is pinned so the WebView never rescales text.
@@ -124,41 +126,41 @@ Flat by default: no shadow on cards. `--shadow-md` for things that overlay (the 
 
 The body is 13px on a 20px line. Section labels are 11px uppercase with `0.06em` tracking in `--color-text-tertiary` at `--weight-semibold`.
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--text-2xs` | `11px` | Section labels (uppercase), timestamps |
-| `--leading-2xs` | `16px` | Line height of the 11px step |
-| `--text-xs` | `12px` | Chips, state words, hints, totals, button small |
-| `--leading-xs` | `16px` | Line height of the 12px step |
-| `--text-sm` | `13px` | Default body, buttons, fields, list rows |
-| `--leading-sm` | `20px` | Line height of the body step |
-| `--text-md` | `14px` | Quoted question, emphasized sentence |
-| `--leading-md` | `22px` | Line height of the 14px step |
-| `--text-lg` | `15px` | Dialog and inspector titles, section titles |
-| `--leading-lg` | `22px` | Line height of the 15px step |
-| `--text-xl` | `17px` | Page title |
-| `--leading-xl` | `24px` | Line height of the 17px step |
-| `--text-2xl` | `22px` | Empty-state heading, form heading |
-| `--leading-2xl` | `30px` | Line height of the 22px step |
+| Token               | Value  | Usage                                                                                                    |
+| ------------------- | ------ | -------------------------------------------------------------------------------------------------------- |
+| `--text-2xs`        | `11px` | Section labels (uppercase), timestamps                                                                   |
+| `--leading-2xs`     | `16px` | Line height of the 11px step                                                                             |
+| `--text-xs`         | `12px` | Chips, state words, hints, totals, button small                                                          |
+| `--leading-xs`      | `16px` | Line height of the 12px step                                                                             |
+| `--text-sm`         | `13px` | Default body, buttons, fields, list rows                                                                 |
+| `--leading-sm`      | `20px` | Line height of the body step                                                                             |
+| `--text-md`         | `14px` | Quoted question, emphasized sentence                                                                     |
+| `--leading-md`      | `22px` | Line height of the 14px step                                                                             |
+| `--text-lg`         | `15px` | Dialog and inspector titles, section titles                                                              |
+| `--leading-lg`      | `22px` | Line height of the 15px step                                                                             |
+| `--text-xl`         | `17px` | Page title                                                                                               |
+| `--leading-xl`      | `24px` | Line height of the 17px step                                                                             |
+| `--text-2xl`        | `22px` | Empty-state heading, form heading                                                                        |
+| `--leading-2xl`     | `30px` | Line height of the 22px step                                                                             |
 | `--leading-reading` | `21px` | Line height of prose the user reads to decide: the leader's rationale and the brief of a changed subtask |
 
 ### Type scale, monospace
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--text-mono-sm` | `11px` | Event times, line numbers |
-| `--leading-mono-sm` | `16px` | Line height of the 11px step |
-| `--text-mono-md` | `12px` | Metadata line, commands, paths, raw lines, event output |
-| `--leading-mono-md` | `20px` | Line height of the 12px step |
-| `--text-mono-lg` | `13px` | Editable monospace fields (repository path, model, allowed command) |
-| `--leading-mono-lg` | `20px` | Line height of the 13px step |
+| Token               | Value  | Usage                                                               |
+| ------------------- | ------ | ------------------------------------------------------------------- |
+| `--text-mono-sm`    | `11px` | Event times, line numbers                                           |
+| `--leading-mono-sm` | `16px` | Line height of the 11px step                                        |
+| `--text-mono-md`    | `12px` | Metadata line, commands, paths, raw lines, event output             |
+| `--leading-mono-md` | `20px` | Line height of the 12px step                                        |
+| `--text-mono-lg`    | `13px` | Editable monospace fields (repository path, model, allowed command) |
+| `--leading-mono-lg` | `20px` | Line height of the 13px step                                        |
 
 ### Weights
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--weight-regular` | `400` | Body, log text |
-| `--weight-medium` | `500` | Buttons, labels, row titles |
+| Token               | Value | Usage                                          |
+| ------------------- | ----- | ---------------------------------------------- |
+| `--weight-regular`  | `400` | Body, log text                                 |
+| `--weight-medium`   | `500` | Buttons, labels, row titles                    |
 | `--weight-semibold` | `600` | Page and section titles, section labels, brand |
 
 ### Numbers
@@ -169,44 +171,44 @@ Use `.tabular` (`font-variant-numeric: tabular-nums`) on any number that updates
 
 A 4px grid with half steps (2px) for dense controls. Every margin, padding and gap is one of these.
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--space-px` | `1px` | One-pixel optical nudges the prototype draws (a highlighted word's padding) |
-| `--space-0` | `2px` | Hairline gaps (tool lines) |
-| `--space-1` | `4px` | Dot to words, icon to text |
-| `--space-1h` | `6px` | Gap inside chips and state words |
-| `--space-2` | `8px` | Default gap in a row, card stack |
-| `--space-2h` | `10px` | Gap between a dot and a title, tab rows |
-| `--space-3` | `12px` | Padding of inbox and callouts, gap between form fields |
-| `--space-3h` | `14px` | Inline padding of cards and the inbox (block padding is --space-3) |
-| `--space-4` | `16px` | Section gap, dialog gap, lane gap |
-| `--space-4h` | `18px` | Top padding of a page title |
-| `--space-5` | `20px` | Dialog padding, inspector side padding |
-| `--space-5h` | `22px` | Gap between the fields of the leader form |
-| `--space-6` | `24px` | Page side padding |
-| `--space-7` | `28px` | Gap between blocks of the empty state |
-| `--space-8` | `32px` | Form top padding |
-| `--space-10` | `40px` | Rare, large breathing room |
-| `--space-12` | `48px` | Rare |
-| `--space-16` | `64px` | Maximum, rare |
+| Token        | Value  | Usage                                                                       |
+| ------------ | ------ | --------------------------------------------------------------------------- |
+| `--space-px` | `1px`  | One-pixel optical nudges the prototype draws (a highlighted word's padding) |
+| `--space-0`  | `2px`  | Hairline gaps (tool lines)                                                  |
+| `--space-1`  | `4px`  | Dot to words, icon to text                                                  |
+| `--space-1h` | `6px`  | Gap inside chips and state words                                            |
+| `--space-2`  | `8px`  | Default gap in a row, card stack                                            |
+| `--space-2h` | `10px` | Gap between a dot and a title, tab rows                                     |
+| `--space-3`  | `12px` | Padding of inbox and callouts, gap between form fields                      |
+| `--space-3h` | `14px` | Inline padding of cards and the inbox (block padding is --space-3)          |
+| `--space-4`  | `16px` | Section gap, dialog gap, lane gap                                           |
+| `--space-4h` | `18px` | Top padding of a page title                                                 |
+| `--space-5`  | `20px` | Dialog padding, inspector side padding                                      |
+| `--space-5h` | `22px` | Gap between the fields of the leader form                                   |
+| `--space-6`  | `24px` | Page side padding                                                           |
+| `--space-7`  | `28px` | Gap between blocks of the empty state                                       |
+| `--space-8`  | `32px` | Form top padding                                                            |
+| `--space-10` | `40px` | Rare, large breathing room                                                  |
+| `--space-12` | `48px` | Rare                                                                        |
+| `--space-16` | `64px` | Maximum, rare                                                               |
 
 ## Layout
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--size-sidebar` | `248px` | Sidebar width |
-| `--size-inspector` | `440px` | Worker inspector width |
-| `--size-lane` | `220px` | Board lane minimum width |
-| `--gap-lane` | `16px` | Gap between lanes |
-| `--gap-card` | `8px` | Gap between cards in a lane |
-| `--size-row-sm` | `28px` | Dense row: changed file |
-| `--size-row` | `40px` | List row on Home |
-| `--size-row-nav` | `34px` | Sidebar row |
-| `--size-row-list` | `43px` | Row of the Home list, hairline included |
-| `--size-tab` | `36px` | Inspector tab |
-| `--size-time-col` | `56px` | Time column of the inspector's events and of the Activity timeline |
-| `--size-rail` | `18px` | Rail of the Activity timeline (the line and its dot) |
-| `--size-kv-label` | `96px` | Label column of the inspector's definition list |
+| Token              | Value   | Usage                                                              |
+| ------------------ | ------- | ------------------------------------------------------------------ |
+| `--size-sidebar`   | `248px` | Sidebar width                                                      |
+| `--size-inspector` | `440px` | Worker inspector width                                             |
+| `--size-lane`      | `220px` | Board lane minimum width                                           |
+| `--gap-lane`       | `16px`  | Gap between lanes                                                  |
+| `--gap-card`       | `8px`   | Gap between cards in a lane                                        |
+| `--size-row-sm`    | `28px`  | Dense row: changed file                                            |
+| `--size-row`       | `40px`  | List row on Home                                                   |
+| `--size-row-nav`   | `34px`  | Sidebar row                                                        |
+| `--size-row-list`  | `43px`  | Row of the Home list, hairline included                            |
+| `--size-tab`       | `36px`  | Inspector tab                                                      |
+| `--size-time-col`  | `56px`  | Time column of the inspector's events and of the Activity timeline |
+| `--size-rail`      | `18px`  | Rail of the Activity timeline (the line and its dot)               |
+| `--size-kv-label`  | `96px`  | Label column of the inspector's definition list                    |
 
 - **No header strip.** The sidebar starts with the brand row: the brand (a button to Home) and a small **New** button. Below it: Home, the Orchestrations list, the connection banner when needed. The main area fills the rest of the window.
 - **Orchestration view:** a header (title, state words, a quiet metadata line, small totals), then the board, then the worker **inspector** on the right. The inspector is `--color-sidebar`, `--size-inspector` wide, with no border.
@@ -218,111 +220,111 @@ A 4px grid with half steps (2px) for dense controls. Every margin, padding and g
 
 The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoints are window widths (custom properties cannot be used in media queries, so they are documented constants).
 
-| Name | Width | Behavior |
-| --- | --- | --- |
-| bp.compact | 960px (window minimum) | The inspector overlays the board (`--z-panel`, `--shadow-md`) |
-| bp.docked | 1200px | Sidebar, two lanes and the inspector fit: the inspector docks beside the board |
+| Name       | Width                  | Behavior                                                                       |
+| ---------- | ---------------------- | ------------------------------------------------------------------------------ |
+| bp.compact | 960px (window minimum) | The inspector overlays the board (`--z-panel`, `--shadow-md`)                  |
+| bp.docked  | 1200px                 | Sidebar, two lanes and the inspector fit: the inspector docks beside the board |
 
 ### Controls and icons
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--size-control-sm` | `26px` | Small button, view tab, lane filter (also the minimum target size) |
-| `--size-control` | `30px` | Default button |
-| `--size-control-lg` | `34px` | Fields, form buttons |
-| `--size-control-xl` | `36px` | The one call to action of an empty state |
-| `--size-icon-button` | `28px` | Square icon button |
-| `--size-icon-button-sm` | `22px` | Copy button beside a value in the inspector |
-| `--size-icon` | `16px` | Icon in an icon button |
-| `--size-icon-sm` | `14px` | Icon inside a labelled button |
-| `--size-dot` | `7px` | State dot |
-| `--size-dot-ring` | `8px` | State ring (waiting, queued) |
-| `--size-switch-width` | `30px` | Switch track width |
-| `--size-switch-height` | `18px` | Switch track height |
-| `--size-switch-knob` | `12px` | Switch knob |
+| Token                   | Value  | Usage                                                              |
+| ----------------------- | ------ | ------------------------------------------------------------------ |
+| `--size-control-sm`     | `26px` | Small button, view tab, lane filter (also the minimum target size) |
+| `--size-control`        | `30px` | Default button                                                     |
+| `--size-control-lg`     | `34px` | Fields, form buttons                                               |
+| `--size-control-xl`     | `36px` | The one call to action of an empty state                           |
+| `--size-icon-button`    | `28px` | Square icon button                                                 |
+| `--size-icon-button-sm` | `22px` | Copy button beside a value in the inspector                        |
+| `--size-icon`           | `16px` | Icon in an icon button                                             |
+| `--size-icon-sm`        | `14px` | Icon inside a labelled button                                      |
+| `--size-dot`            | `7px`  | State dot                                                          |
+| `--size-dot-ring`       | `8px`  | State ring (waiting, queued)                                       |
+| `--size-switch-width`   | `30px` | Switch track width                                                 |
+| `--size-switch-height`  | `18px` | Switch track height                                                |
+| `--size-switch-knob`    | `12px` | Switch knob                                                        |
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--measure-empty` | `440px` | Width of the empty-state column |
-| `--measure-dialog` | `400px` | Dialog width |
-| `--measure-dialog-wide` | `880px` | Wide dialog (the full text of a log entry); never wider than the window |
-| `--measure-toast` | `360px` | Toast width |
-| `--measure-form` | `760px` | Width of the form column (the manual form) |
-| `--measure-form-compact` | `640px` | Width of the form column of the leader form |
-| `--measure-home` | `792px` | Width of Home's column (the prototype's left column at 1440px) |
-| `--measure-plan` | `920px` | Width of the plan and replan review column |
-| `--measure-prose` | `760px` | Longest line of the leader's rationale |
+| Token                    | Value   | Usage                                                                   |
+| ------------------------ | ------- | ----------------------------------------------------------------------- |
+| `--measure-empty`        | `440px` | Width of the empty-state column                                         |
+| `--measure-dialog`       | `400px` | Dialog width                                                            |
+| `--measure-dialog-wide`  | `880px` | Wide dialog (the full text of a log entry); never wider than the window |
+| `--measure-toast`        | `360px` | Toast width                                                             |
+| `--measure-form`         | `760px` | Width of the form column (the manual form)                              |
+| `--measure-form-compact` | `640px` | Width of the form column of the leader form                             |
+| `--measure-home`         | `792px` | Width of Home's column (the prototype's left column at 1440px)          |
+| `--measure-plan`         | `920px` | Width of the plan and replan review column                              |
+| `--measure-prose`        | `760px` | Longest line of the leader's rationale                                  |
 
 Fixed columns of the new-orchestration forms:
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--size-col-leader` | `200px` | Leader select |
-| `--size-col-parallel` | `110px` | Parallel field of the leader form |
-| `--size-col-parallel-wide` | `120px` | Parallel field of the manual form |
-| `--size-col-index` | `20px` | Number of a subtask row |
-| `--size-col-title` | `220px` | Title of a subtask row |
-| `--size-col-actions` | `90px` | Move and remove buttons of a subtask row |
-| `--size-col-state` | `150px` | State words of a Home row |
-| `--size-col-cost` | `56px` | Cost of a Home row |
-| `--size-col-started` | `84px` | Start time of a Home row |
-| `--size-col-found` | `64px` | State of a tool on the first-run Home |
+| Token                      | Value   | Usage                                    |
+| -------------------------- | ------- | ---------------------------------------- |
+| `--size-col-leader`        | `200px` | Leader select                            |
+| `--size-col-parallel`      | `110px` | Parallel field of the leader form        |
+| `--size-col-parallel-wide` | `120px` | Parallel field of the manual form        |
+| `--size-col-index`         | `20px`  | Number of a subtask row                  |
+| `--size-col-title`         | `220px` | Title of a subtask row                   |
+| `--size-col-actions`       | `90px`  | Move and remove buttons of a subtask row |
+| `--size-col-state`         | `150px` | State words of a Home row                |
+| `--size-col-cost`          | `56px`  | Cost of a Home row                       |
+| `--size-col-started`       | `84px`  | Start time of a Home row                 |
+| `--size-col-found`         | `64px`  | State of a tool on the first-run Home    |
 
 Fixed columns of the plan review (index, model, runs, row actions) and of the replan review (ref, model, runs, change):
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--size-col-plan-index` | `24px` | Number of a subtask in the plan |
-| `--offset-plan-index` | `1px` | Drop of a subtask's number to its title's line (plan.html) |
-| `--offset-plan-index-open` | `7px` | The same drop for a row in edit mode, to the title field's text |
-| `--size-col-plan-model` | `150px` | Model of a subtask in the plan |
-| `--size-col-plan-runs` | `150px` | When a subtask runs, in the plan |
-| `--size-col-plan-actions` | `56px` | Edit and More buttons of a plan row (Done while editing) |
-| `--size-col-replan-ref` | `28px` | Ref of a subtask in the replan |
-| `--size-col-replan-model` | `130px` | Model of a subtask in the replan |
-| `--size-col-replan-runs` | `120px` | When a subtask runs, in the replan |
-| `--size-col-replan-change` | `120px` | What the replan does to a subtask |
-| `--size-col-replan-actions` | `56px` | Edit and More buttons of a replan row (the prototype draws none; editing a replan is the user's decision) |
+| Token                       | Value   | Usage                                                                                                     |
+| --------------------------- | ------- | --------------------------------------------------------------------------------------------------------- |
+| `--size-col-plan-index`     | `24px`  | Number of a subtask in the plan                                                                           |
+| `--offset-plan-index`       | `1px`   | Drop of a subtask's number to its title's line (plan.html)                                                |
+| `--offset-plan-index-open`  | `7px`   | The same drop for a row in edit mode, to the title field's text                                           |
+| `--size-col-plan-model`     | `150px` | Model of a subtask in the plan                                                                            |
+| `--size-col-plan-runs`      | `150px` | When a subtask runs, in the plan                                                                          |
+| `--size-col-plan-actions`   | `56px`  | Edit and More buttons of a plan row (Done while editing)                                                  |
+| `--size-col-replan-ref`     | `28px`  | Ref of a subtask in the replan                                                                            |
+| `--size-col-replan-model`   | `130px` | Model of a subtask in the replan                                                                          |
+| `--size-col-replan-runs`    | `120px` | When a subtask runs, in the replan                                                                        |
+| `--size-col-replan-change`  | `120px` | What the replan does to a subtask                                                                         |
+| `--size-col-replan-actions` | `56px`  | Edit and More buttons of a replan row (the prototype draws none; editing a replan is the user's decision) |
 
 Opacity:
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--opacity-dimmed` | `0.7` | A subtask that waits on another, and a queued worker |
-| `--opacity-disabled` | `0.45` | A disabled control |
+| Token                | Value  | Usage                                                |
+| -------------------- | ------ | ---------------------------------------------------- |
+| `--opacity-dimmed`   | `0.7`  | A subtask that waits on another, and a queued worker |
+| `--opacity-disabled` | `0.45` | A disabled control                                   |
 
 ## Radius and borders
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--radius-sm` | `4px` | Tags, bars, inline code |
-| `--radius-md` | `6px` | Buttons, chips, sidebar rows, view tabs |
-| `--radius-lg` | `8px` | Fields, command lines, segmented control |
-| `--radius-xl` | `10px` | Cards, inbox, callouts, panels |
-| `--radius-2xl` | `12px` | Dialogs |
-| `--radius-full` | `9999px` | Dots, switch, avatars |
-| `--border-width` | `1px` | All hairlines and field borders |
+| Token            | Value    | Usage                                    |
+| ---------------- | -------- | ---------------------------------------- |
+| `--radius-sm`    | `4px`    | Tags, bars, inline code                  |
+| `--radius-md`    | `6px`    | Buttons, chips, sidebar rows, view tabs  |
+| `--radius-lg`    | `8px`    | Fields, command lines, segmented control |
+| `--radius-xl`    | `10px`   | Cards, inbox, callouts, panels           |
+| `--radius-2xl`   | `12px`   | Dialogs                                  |
+| `--radius-full`  | `9999px` | Dots, switch, avatars                    |
+| `--border-width` | `1px`    | All hairlines and field borders          |
 
 ## Focus
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--focus-ring-width` | `2px` | Focus outline width |
+| Token                 | Value | Usage                |
+| --------------------- | ----- | -------------------- |
+| `--focus-ring-width`  | `2px` | Focus outline width  |
 | `--focus-ring-offset` | `2px` | Focus outline offset |
 
 ## Motion
 
 Motion explains a change (something entered, something selected); it never decorates. Short and quiet.
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--duration-fast` | `100ms` | Hover and press color changes |
-| `--duration-base` | `160ms` | Toast enter, tab underline |
-| `--duration-slow` | `240ms` | Inspector slide, dialog enter |
-| `--duration-loop` | `1000ms` | One turn of a looping indicator (spinner, starting arc); the running pulse takes 1.6 times as long |
-| `--ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` | State changes in place |
-| `--ease-enter` | `cubic-bezier(0, 0, 0.2, 1)` | Elements entering |
-| `--ease-exit` | `cubic-bezier(0.4, 0, 1, 1)` | Elements leaving |
+| Token             | Value                        | Usage                                                                                              |
+| ----------------- | ---------------------------- | -------------------------------------------------------------------------------------------------- |
+| `--duration-fast` | `100ms`                      | Hover and press color changes                                                                      |
+| `--duration-base` | `160ms`                      | Toast enter, tab underline                                                                         |
+| `--duration-slow` | `240ms`                      | Inspector slide, dialog enter                                                                      |
+| `--duration-loop` | `1000ms`                     | One turn of a looping indicator (spinner, starting arc); the running pulse takes 1.6 times as long |
+| `--ease-standard` | `cubic-bezier(0.2, 0, 0, 1)` | State changes in place                                                                             |
+| `--ease-enter`    | `cubic-bezier(0, 0, 0.2, 1)` | Elements entering                                                                                  |
+| `--ease-exit`     | `cubic-bezier(0.4, 0, 1, 1)` | Elements leaving                                                                                   |
 
 - Transition only `color`, `background-color`, `border-color`, `opacity`, `transform` and `box-shadow`. Never animate layout on a board that updates live.
 - Live data does not animate: a card moving to another lane, a counter changing and a new log row appear at once. Only the running halo and the starting arc loop.
@@ -330,16 +332,16 @@ Motion explains a change (something entered, something selected); it never decor
 
 ## Layers
 
-| Token | Value | Usage |
-| --- | --- | --- |
-| `--z-base` | `0` | Normal flow |
-| `--z-sticky` | `10` | Sticky tab bar, sticky form footer |
-| `--z-panel` | `20` | Inspector when it overlays the board |
-| `--z-dropdown` | `30` | Menus and popovers |
-| `--z-scrim` | `40` | Dialog backdrop |
-| `--z-dialog` | `50` | Dialogs |
-| `--z-toast` | `60` | Toasts |
-| `--z-tooltip` | `70` | Tooltips |
+| Token          | Value | Usage                                |
+| -------------- | ----- | ------------------------------------ |
+| `--z-base`     | `0`   | Normal flow                          |
+| `--z-sticky`   | `10`  | Sticky tab bar, sticky form footer   |
+| `--z-panel`    | `20`  | Inspector when it overlays the board |
+| `--z-dropdown` | `30`  | Menus and popovers                   |
+| `--z-scrim`    | `40`  | Dialog backdrop                      |
+| `--z-dialog`   | `50`  | Dialogs                              |
+| `--z-toast`    | `60`  | Toasts                               |
+| `--z-tooltip`  | `70`  | Tooltips                             |
 
 ## Components
 
@@ -347,12 +349,12 @@ Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Dialog`, `Notice`,
 
 ### Buttons
 
-| Variant | Look | Use |
-| --- | --- | --- |
-| primary | accent fill, on-accent text; hover darker | The one main action of a view (Start, New orchestration) |
-| secondary | raised fill, primary text | Other actions (Browse, Add, Copy, Retry) |
-| ghost | no fill, secondary text; hover raised fill | Cancel, toolbar and icon buttons |
-| danger | strong fill, danger text | Only actions that stop or delete; confirm in a dialog |
+| Variant   | Look                                       | Use                                                      |
+| --------- | ------------------------------------------ | -------------------------------------------------------- |
+| primary   | accent fill, on-accent text; hover darker  | The one main action of a view (Start, New orchestration) |
+| secondary | raised fill, primary text                  | Other actions (Browse, Add, Copy, Retry)                 |
+| ghost     | no fill, secondary text; hover raised fill | Cancel, toolbar and icon buttons                         |
+| danger    | strong fill, danger text                   | Only actions that stop or delete; confirm in a dialog    |
 
 - Heights: small 26, default 30, large 34 (form actions), extra large 36 (the call to action of an empty state). Padding `--space-3`, radius `--radius-md`, label `--text-sm` at `--weight-medium` (`--text-xs` small).
 - An icon-only button is a 28px square, `ghost`, `--size-icon` icon, and always has an accessible name and a `title`.
@@ -405,12 +407,12 @@ Bottom-right stack, `--z-toast`, `--measure-toast`, `--color-surface-overlay`, `
 
 Every async view has loading, error, empty and success states.
 
-| State | Convention |
-| --- | --- |
-| Empty | One left-aligned column: a title (`--text-2xl`), one sentence in secondary text, the single next action as a primary button. Calm, no illustration, no humor. |
+| State   | Convention                                                                                                                                                      |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Empty   | One left-aligned column: a title (`--text-2xl`), one sentence in secondary text, the single next action as a primary button. Calm, no illustration, no humor.   |
 | Loading | Skeleton blocks on `--color-surface` (no shimmer) for lists and the board; a spinner with a text label only for a short action. Regions set `aria-busy="true"`. |
-| Error | A callout with a danger dot, what failed in plain words, the reason in mono and a Retry button. |
-| Success | The content. Confirmations of actions use a toast. |
+| Error   | A callout with a danger dot, what failed in plain words, the reason in mono and a Retry button.                                                                 |
+| Success | The content. Confirmations of actions use a toast.                                                                                                              |
 
 ### Lists and logs
 
@@ -445,84 +447,93 @@ Every interactive element shows `:focus-visible`: `--focus-ring-width` solid `--
 
 ## Contrast
 
-Measured by `scripts/check-tokens.js` (WCAG 2.x relative luminance), light and dark. Re-run `npm run check:tokens -- --table` after any color change and paste the result here. Every row passes its minimum.
+Measured by `scripts/check-tokens.js` (WCAG 2.x relative luminance) in the four combinations of theme and mode. Re-run `npm run check:tokens -- --table` after any color change and paste the result here. Every row passes its minimum.
 
-| Foreground | Background | Role | Min | Light | Dark |
-|---|---|---|---|---|---|
-| `--color-text-primary` | `--color-background` | text | 4.5:1 | 16.74 | 15.62 |
-| `--color-text-secondary` | `--color-background` | text | 4.5:1 | 7.52 | 7.82 |
-| `--color-text-tertiary` | `--color-background` | text | 4.5:1 | 5.88 | 5.94 |
-| `--color-running` | `--color-background` | state or status words | 4.5:1 | 5.87 | 7.93 |
-| `--color-info` | `--color-background` | state or status words | 4.5:1 | 5.74 | 7.60 |
-| `--color-success` | `--color-background` | state or status words | 4.5:1 | 6.66 | 11.08 |
-| `--color-warning` | `--color-background` | state or status words | 4.5:1 | 6.40 | 11.57 |
-| `--color-danger` | `--color-background` | state or status words | 4.5:1 | 6.04 | 6.98 |
-| `--color-text-primary` | `--color-sidebar` | text | 4.5:1 | 15.89 | 15.15 |
-| `--color-text-secondary` | `--color-sidebar` | text | 4.5:1 | 7.14 | 7.58 |
-| `--color-text-tertiary` | `--color-sidebar` | text | 4.5:1 | 5.58 | 5.76 |
-| `--color-running` | `--color-sidebar` | state or status words | 4.5:1 | 5.57 | 7.69 |
-| `--color-info` | `--color-sidebar` | state or status words | 4.5:1 | 5.45 | 7.37 |
-| `--color-success` | `--color-sidebar` | state or status words | 4.5:1 | 6.32 | 10.75 |
-| `--color-warning` | `--color-sidebar` | state or status words | 4.5:1 | 6.07 | 11.22 |
-| `--color-danger` | `--color-sidebar` | state or status words | 4.5:1 | 5.74 | 6.77 |
-| `--color-text-primary` | `--color-surface` | text | 4.5:1 | 17.92 | 14.50 |
-| `--color-text-secondary` | `--color-surface` | text | 4.5:1 | 8.05 | 7.26 |
-| `--color-text-tertiary` | `--color-surface` | text | 4.5:1 | 6.29 | 5.52 |
-| `--color-running` | `--color-surface` | state or status words | 4.5:1 | 6.29 | 7.36 |
-| `--color-info` | `--color-surface` | state or status words | 4.5:1 | 6.15 | 7.05 |
-| `--color-success` | `--color-surface` | state or status words | 4.5:1 | 7.13 | 10.29 |
-| `--color-warning` | `--color-surface` | state or status words | 4.5:1 | 6.85 | 10.74 |
-| `--color-danger` | `--color-surface` | state or status words | 4.5:1 | 6.47 | 6.48 |
-| `--color-text-primary` | `--color-surface-raised` | text | 4.5:1 | 14.53 | 13.62 |
-| `--color-text-secondary` | `--color-surface-raised` | text | 4.5:1 | 6.53 | 6.82 |
-| `--color-text-tertiary` | `--color-surface-raised` | text | 4.5:1 | 5.10 | 5.18 |
-| `--color-running` | `--color-surface-raised` | state or status words | 4.5:1 | 5.10 | 6.92 |
-| `--color-info` | `--color-surface-raised` | state or status words | 4.5:1 | 4.98 | 6.62 |
-| `--color-success` | `--color-surface-raised` | state or status words | 4.5:1 | 5.78 | 9.66 |
-| `--color-warning` | `--color-surface-raised` | state or status words | 4.5:1 | 5.56 | 10.09 |
-| `--color-danger` | `--color-surface-raised` | state or status words | 4.5:1 | 5.25 | 6.09 |
-| `--color-text-primary` | `--color-surface-strong` | text | 4.5:1 | 13.37 | 12.53 |
-| `--color-text-secondary` | `--color-surface-strong` | text | 4.5:1 | 6.01 | 6.27 |
-| `--color-text-tertiary` | `--color-surface-strong` | text | 4.5:1 | 4.69 | 4.77 |
-| `--color-running` | `--color-surface-strong` | state or status words | 4.5:1 | 4.69 | 6.36 |
-| `--color-info` | `--color-surface-strong` | state or status words | 4.5:1 | 4.59 | 6.09 |
-| `--color-success` | `--color-surface-strong` | state or status words | 4.5:1 | 5.32 | 8.89 |
-| `--color-warning` | `--color-surface-strong` | state or status words | 4.5:1 | 5.11 | 9.28 |
-| `--color-danger` | `--color-surface-strong` | state or status words | 4.5:1 | 4.83 | 5.60 |
-| `--color-text-primary` | `--color-surface-overlay` | text | 4.5:1 | 17.92 | 13.62 |
-| `--color-text-secondary` | `--color-surface-overlay` | text | 4.5:1 | 8.05 | 6.82 |
-| `--color-text-tertiary` | `--color-surface-overlay` | text | 4.5:1 | 6.29 | 5.18 |
-| `--color-running` | `--color-surface-overlay` | state or status words | 4.5:1 | 6.29 | 6.92 |
-| `--color-info` | `--color-surface-overlay` | state or status words | 4.5:1 | 6.15 | 6.62 |
-| `--color-success` | `--color-surface-overlay` | state or status words | 4.5:1 | 7.13 | 9.66 |
-| `--color-warning` | `--color-surface-overlay` | state or status words | 4.5:1 | 6.85 | 10.09 |
-| `--color-danger` | `--color-surface-overlay` | state or status words | 4.5:1 | 6.47 | 6.09 |
-| `--color-accent` | `--color-background` | link text and selected border | 4.5:1 | 5.87 | 6.34 |
-| `--color-focus-ring` | `--color-background` | focus ring | 3:1 | 5.87 | 8.34 |
-| `--color-border-strong` | `--color-background` | control border | 3:1 | 4.06 | 3.90 |
-| `--color-idle` | `--color-background` | idle dot or ring | 3:1 | 4.61 | 6.09 |
-| `--color-accent` | `--color-sidebar` | link text and selected border | 4.5:1 | 5.57 | 6.15 |
-| `--color-focus-ring` | `--color-sidebar` | focus ring | 3:1 | 5.57 | 8.09 |
-| `--color-border-strong` | `--color-sidebar` | control border | 3:1 | 3.86 | 3.78 |
-| `--color-idle` | `--color-sidebar` | idle dot or ring | 3:1 | 4.38 | 5.91 |
-| `--color-accent` | `--color-surface` | link text and selected border | 4.5:1 | 6.29 | 5.89 |
-| `--color-focus-ring` | `--color-surface` | focus ring | 3:1 | 6.29 | 7.74 |
-| `--color-border-strong` | `--color-surface` | control border | 3:1 | 4.35 | 3.62 |
-| `--color-idle` | `--color-surface` | idle dot or ring | 3:1 | 4.94 | 5.65 |
-| `--color-accent` | `--color-surface-raised` | link text and selected border | 4.5:1 | 5.10 | 5.53 |
-| `--color-focus-ring` | `--color-surface-raised` | focus ring | 3:1 | 5.10 | 7.27 |
-| `--color-border-strong` | `--color-surface-raised` | control border | 3:1 | 3.53 | 3.40 |
-| `--color-idle` | `--color-surface-raised` | idle dot or ring | 3:1 | 4.00 | 5.31 |
-| `--color-accent` | `--color-surface-overlay` | link text and selected border | 4.5:1 | 6.29 | 5.53 |
-| `--color-focus-ring` | `--color-surface-overlay` | focus ring | 3:1 | 6.29 | 7.27 |
-| `--color-border-strong` | `--color-surface-overlay` | control border | 3:1 | 4.35 | 3.40 |
-| `--color-idle` | `--color-surface-overlay` | idle dot or ring | 3:1 | 4.94 | 5.31 |
-| `--color-idle` | `--color-surface-strong` | idle dot or ring | 3:1 | 3.68 | 4.89 |
-| `--color-text-primary` | `--color-accent-subtle` | selected text | 4.5:1 | 14.93 | 13.55 |
-| `--color-text-secondary` | `--color-accent-subtle` | selected text | 4.5:1 | 6.71 | 6.78 |
-| `--color-text-on-accent` | `--color-accent` | primary button | 4.5:1 | 6.29 | 6.34 |
-| `--color-text-on-accent` | `--color-accent-hover` | primary button hover | 4.5:1 | 7.90 | 7.93 |
-| `--color-accent` | `--color-accent-subtle` | accent on subtle | 4.5:1 | 5.24 | 5.50 |
+| Foreground               | Background                | Role                          | Min   | Briareu light | Briareu dark | Quiet light | Quiet dark |
+| ------------------------ | ------------------------- | ----------------------------- | ----- | ------------- | ------------ | ----------- | ---------- |
+| `--color-text-primary`   | `--color-background`      | text                          | 4.5:1 | 16.26         | 15.87        | 16.74       | 15.62      |
+| `--color-text-secondary` | `--color-background`      | text                          | 4.5:1 | 5.53          | 7.15         | 7.52        | 7.82       |
+| `--color-text-tertiary`  | `--color-background`      | text                          | 4.5:1 | 5.53          | 6.16         | 5.88        | 5.94       |
+| `--color-running`        | `--color-background`      | state or status words         | 4.5:1 | 6.01          | 8.07         | 5.87        | 7.93       |
+| `--color-info`           | `--color-background`      | state or status words         | 4.5:1 | 8.93          | 11.44        | 5.74        | 7.60       |
+| `--color-success`        | `--color-background`      | state or status words         | 4.5:1 | 5.47          | 8.50         | 6.66        | 11.08      |
+| `--color-warning`        | `--color-background`      | state or status words         | 4.5:1 | 8.22          | 9.44         | 6.40        | 11.57      |
+| `--color-danger`         | `--color-background`      | state or status words         | 4.5:1 | 6.49          | 7.11         | 6.04        | 6.98       |
+| `--color-text-primary`   | `--color-sidebar`         | text                          | 4.5:1 | 15.42         | 15.30        | 15.89       | 15.15      |
+| `--color-text-secondary` | `--color-sidebar`         | text                          | 4.5:1 | 5.25          | 6.90         | 7.14        | 7.58       |
+| `--color-text-tertiary`  | `--color-sidebar`         | text                          | 4.5:1 | 5.25          | 5.94         | 5.58        | 5.76       |
+| `--color-running`        | `--color-sidebar`         | state or status words         | 4.5:1 | 5.70          | 7.78         | 5.57        | 7.69       |
+| `--color-info`           | `--color-sidebar`         | state or status words         | 4.5:1 | 8.47          | 11.03        | 5.45        | 7.37       |
+| `--color-success`        | `--color-sidebar`         | state or status words         | 4.5:1 | 5.19          | 8.20         | 6.32        | 10.75      |
+| `--color-warning`        | `--color-sidebar`         | state or status words         | 4.5:1 | 7.80          | 9.11         | 6.07        | 11.22      |
+| `--color-danger`         | `--color-sidebar`         | state or status words         | 4.5:1 | 6.16          | 6.86         | 5.74        | 6.77       |
+| `--color-text-primary`   | `--color-surface`         | text                          | 4.5:1 | 17.57         | 14.58        | 17.92       | 14.50      |
+| `--color-text-secondary` | `--color-surface`         | text                          | 4.5:1 | 5.98          | 6.57         | 8.05        | 7.26       |
+| `--color-text-tertiary`  | `--color-surface`         | text                          | 4.5:1 | 5.98          | 5.66         | 6.29        | 5.52       |
+| `--color-running`        | `--color-surface`         | state or status words         | 4.5:1 | 6.50          | 7.41         | 6.29        | 7.36       |
+| `--color-info`           | `--color-surface`         | state or status words         | 4.5:1 | 9.64          | 10.52        | 6.15        | 7.05       |
+| `--color-success`        | `--color-surface`         | state or status words         | 4.5:1 | 5.91          | 7.82         | 7.13        | 10.29      |
+| `--color-warning`        | `--color-surface`         | state or status words         | 4.5:1 | 8.88          | 8.68         | 6.85        | 10.74      |
+| `--color-danger`         | `--color-surface`         | state or status words         | 4.5:1 | 7.01          | 6.54         | 6.47        | 6.48       |
+| `--color-text-primary`   | `--color-surface-raised`  | text                          | 4.5:1 | 14.74         | 13.29        | 14.53       | 13.62      |
+| `--color-text-secondary` | `--color-surface-raised`  | text                          | 4.5:1 | 5.01          | 5.99         | 6.53        | 6.82       |
+| `--color-text-tertiary`  | `--color-surface-raised`  | text                          | 4.5:1 | 5.01          | 5.16         | 5.10        | 5.18       |
+| `--color-running`        | `--color-surface-raised`  | state or status words         | 4.5:1 | 5.45          | 6.76         | 5.10        | 6.92       |
+| `--color-info`           | `--color-surface-raised`  | state or status words         | 4.5:1 | 8.09          | 9.58         | 4.98        | 6.62       |
+| `--color-success`        | `--color-surface-raised`  | state or status words         | 4.5:1 | 4.96          | 7.12         | 5.78        | 9.66       |
+| `--color-warning`        | `--color-surface-raised`  | state or status words         | 4.5:1 | 7.45          | 7.91         | 5.56        | 10.09      |
+| `--color-danger`         | `--color-surface-raised`  | state or status words         | 4.5:1 | 5.88          | 5.96         | 5.25        | 6.09       |
+| `--color-text-primary`   | `--color-surface-strong`  | text                          | 4.5:1 | 14.06         | 12.11        | 13.37       | 12.53      |
+| `--color-text-secondary` | `--color-surface-strong`  | text                          | 4.5:1 | 4.78          | 5.46         | 6.01        | 6.27       |
+| `--color-text-tertiary`  | `--color-surface-strong`  | text                          | 4.5:1 | 4.78          | 4.70         | 4.69        | 4.77       |
+| `--color-running`        | `--color-surface-strong`  | state or status words         | 4.5:1 | 5.20          | 6.16         | 4.69        | 6.36       |
+| `--color-info`           | `--color-surface-strong`  | state or status words         | 4.5:1 | 7.72          | 8.73         | 4.59        | 6.09       |
+| `--color-success`        | `--color-surface-strong`  | state or status words         | 4.5:1 | 4.73          | 6.49         | 5.32        | 8.89       |
+| `--color-warning`        | `--color-surface-strong`  | state or status words         | 4.5:1 | 7.10          | 7.21         | 5.11        | 9.28       |
+| `--color-danger`         | `--color-surface-strong`  | state or status words         | 4.5:1 | 5.61          | 5.43         | 4.83        | 5.60       |
+| `--color-text-primary`   | `--color-surface-overlay` | text                          | 4.5:1 | 17.57         | 13.29        | 17.92       | 13.62      |
+| `--color-text-secondary` | `--color-surface-overlay` | text                          | 4.5:1 | 5.98          | 5.99         | 8.05        | 6.82       |
+| `--color-text-tertiary`  | `--color-surface-overlay` | text                          | 4.5:1 | 5.98          | 5.16         | 6.29        | 5.18       |
+| `--color-running`        | `--color-surface-overlay` | state or status words         | 4.5:1 | 6.50          | 6.76         | 6.29        | 6.92       |
+| `--color-info`           | `--color-surface-overlay` | state or status words         | 4.5:1 | 9.64          | 9.58         | 6.15        | 6.62       |
+| `--color-success`        | `--color-surface-overlay` | state or status words         | 4.5:1 | 5.91          | 7.12         | 7.13        | 9.66       |
+| `--color-warning`        | `--color-surface-overlay` | state or status words         | 4.5:1 | 8.88          | 7.91         | 6.85        | 10.09      |
+| `--color-danger`         | `--color-surface-overlay` | state or status words         | 4.5:1 | 7.01          | 5.96         | 6.47        | 6.09       |
+| `--color-accent`         | `--color-background`      | link text and selected border | 4.5:1 | 5.15          | 5.65         | 5.87        | 6.34       |
+| `--color-focus-ring`     | `--color-background`      | focus ring                    | 3:1   | 5.15          | 5.65         | 5.87        | 8.34       |
+| `--color-border-strong`  | `--color-background`      | control border                | 3:1   | 3.71          | 4.48         | 4.06        | 3.90       |
+| `--color-idle`           | `--color-background`      | idle dot or ring              | 3:1   | 3.98          | 5.56         | 4.61        | 6.09       |
+| `--color-accent`         | `--color-sidebar`         | link text and selected border | 4.5:1 | 4.89          | 5.45         | 5.57        | 6.15       |
+| `--color-focus-ring`     | `--color-sidebar`         | focus ring                    | 3:1   | 4.89          | 5.45         | 5.57        | 8.09       |
+| `--color-border-strong`  | `--color-sidebar`         | control border                | 3:1   | 3.52          | 4.32         | 3.86        | 3.78       |
+| `--color-idle`           | `--color-sidebar`         | idle dot or ring              | 3:1   | 3.77          | 5.36         | 4.38        | 5.91       |
+| `--color-accent`         | `--color-surface`         | link text and selected border | 4.5:1 | 5.57          | 5.20         | 6.29        | 5.89       |
+| `--color-focus-ring`     | `--color-surface`         | focus ring                    | 3:1   | 5.57          | 5.20         | 6.29        | 7.74       |
+| `--color-border-strong`  | `--color-surface`         | control border                | 3:1   | 4.01          | 4.12         | 4.35        | 3.62       |
+| `--color-idle`           | `--color-surface`         | idle dot or ring              | 3:1   | 4.30          | 5.11         | 4.94        | 5.65       |
+| `--color-accent`         | `--color-surface-raised`  | link text and selected border | 4.5:1 | 4.67          | 4.74         | 5.10        | 5.53       |
+| `--color-focus-ring`     | `--color-surface-raised`  | focus ring                    | 3:1   | 4.67          | 4.74         | 5.10        | 7.27       |
+| `--color-border-strong`  | `--color-surface-raised`  | control border                | 3:1   | 3.36          | 3.75         | 3.53        | 3.40       |
+| `--color-idle`           | `--color-surface-raised`  | idle dot or ring              | 3:1   | 3.60          | 4.66         | 4.00        | 5.31       |
+| `--color-accent`         | `--color-surface-overlay` | link text and selected border | 4.5:1 | 5.57          | 4.74         | 6.29        | 5.53       |
+| `--color-focus-ring`     | `--color-surface-overlay` | focus ring                    | 3:1   | 5.57          | 4.74         | 6.29        | 7.27       |
+| `--color-border-strong`  | `--color-surface-overlay` | control border                | 3:1   | 4.01          | 3.75         | 4.35        | 3.40       |
+| `--color-idle`           | `--color-surface-overlay` | idle dot or ring              | 3:1   | 4.30          | 4.66         | 4.94        | 5.31       |
+| `--color-idle`           | `--color-surface-strong`  | idle dot or ring              | 3:1   | 3.44          | 4.24         | 3.68        | 4.89       |
+| `--color-text-primary`   | `--color-accent-subtle`   | selected text                 | 4.5:1 | 13.81         | 11.20        | 14.93       | 13.55      |
+| `--color-text-on-accent` | `--color-accent`          | primary button                | 4.5:1 | 5.90          | 5.71         | 6.29        | 6.34       |
+| `--color-text-on-accent` | `--color-accent-hover`    | primary button hover          | 4.5:1 | 7.53          | 7.21         | 7.90        | 7.93       |
+
+### Separation of state colors
+
+Colors that must be told apart differ in lightness, not only in hue (plan rule 12): CIELAB lightness (L\*) at least 6 apart for each pair below, and running and waiting also at least 20° of hue apart. The check enforces it for Briareu. Quiet keeps direction 2's values unchanged (rule 9), so its numbers are listed and not enforced; there, as everywhere, the dot's shape and the words carry the state.
+
+| Pair                   | Briareu light | Briareu dark  | Quiet light   | Quiet dark     |
+| ---------------------- | ------------- | ------------- | ------------- | -------------- |
+| running and waiting    | 10.8 L\*, 43° | 11.7 L\*, 51° | 0.6 L\*, 21°  | 1.4 L\*, 23°   |
+| warning and danger     | 6.4 L\*, 61°  | 9.1 L\*, 68°  | 1.5 L\*, 31°  | 16.6 L\*, 57°  |
+| warning and the accent | 12.6 L\*, 34° | 16.1 L\*, 37° | 2.3 L\*, 124° | 19.5 L\*, 145° |
+| danger and the accent  | 6.2 L\*, 27°  | 6.9 L\*, 31°  | 0.8 L\*, 93°  | 2.9 L\*, 88°   |
 
 ## Tooling
 

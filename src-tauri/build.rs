@@ -8,6 +8,7 @@ const COMMANDS: &[&str] = &[
     "api_unsubscribe",
     "pick_directory",
     "notify_user",
+    "set_window_theme",
 ];
 
 fn main() {

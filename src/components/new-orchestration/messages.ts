@@ -51,8 +51,8 @@ export function describeRefusal(error: ApiError): string {
 
 /** The chosen leader CLI was not found on this machine. */
 export const leaderNotFound = (label: string): string => `${label} not found. Install it, then check again.`;
-/** The chosen leader CLI is installed but cannot attach Orquestra's tools. */
-export const leaderWithoutTools = (label: string): string => `${label} cannot use Orquestra's tools, so it cannot lead.`;
+/** The chosen leader CLI is installed but cannot attach Briareu's tools. */
+export const leaderWithoutTools = (label: string): string => `${label} cannot use Briareu's tools, so it cannot lead.`;
 export const leaderChecking = (label: string): string => `Looking for ${label}...`;
 export const LEADER_CHECK_AGAIN = "Check again";
 export const LEADER_CHECK_FAILED = "Could not check for the leader CLI.";

@@ -67,4 +67,8 @@ export const tauriTransport: Transport = {
   async notifyUser(title, body) {
     await invokeTyped<null>("notify_user", { title, body });
   },
+
+  async setWindowTheme(theme) {
+    await invokeTyped<null>("set_window_theme", { theme });
+  },
 };

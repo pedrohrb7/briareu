@@ -1,8 +1,8 @@
 # Rename to Briareu
 
 - **Date:** 2026-11-09
-- **Status:** Draft
-- **Related spec:** not written yet (`docs/specs/`), after this plan is approved
+- **Status:** Implemented (2026-11-09)
+- **Related spec:** [`docs/specs/2026-11-09-briareu-rename-design.md`](../specs/2026-11-09-briareu-rename-design.md)
 
 ## Goal
 

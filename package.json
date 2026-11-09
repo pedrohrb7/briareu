@@ -1,5 +1,5 @@
 {
-  "name": "orquestra",
+  "name": "briareu",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -18,7 +18,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "5.3.0",
+    "@fontsource-variable/bricolage-grotesque": "5.3.0",
+    "@fontsource-variable/instrument-sans": "5.3.0",
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "@tanstack/react-virtual": "3.14.26",
     "@tauri-apps/api": "2.12.4",

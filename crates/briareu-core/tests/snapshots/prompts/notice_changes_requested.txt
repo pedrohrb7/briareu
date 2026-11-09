@@ -1,0 +1,4 @@
+[briareu changes_requested #7]
+The user reviewed your summary (round 1) and asks for changes:
+> The toggle needs a keyboard shortcut.
+Propose a replan on top of the orchestration branch; the accepted work stays. When the replan has run, finish with a new summary.

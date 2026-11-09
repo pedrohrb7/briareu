@@ -19,32 +19,24 @@
   justify-content: space-between;
 }
 
+/* The brand symbol. The SVG's own margin (7.9px left of the stem at this size) plus 1px puts the
+   stem in line with the nav icons below; the row stays 28px high. Clear space (twice the stem,
+   6.8px) is kept on every side by that margin and the sidebar's padding (DESIGN_SYSTEM.md, Brand). */
 .brand {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-0) var(--space-2) var(--space-0) var(--space-px);
   border: 0;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-primary);
-  font-size: var(--text-md);
-  line-height: var(--leading-sm);
-  font-weight: var(--weight-semibold);
   cursor: pointer;
 }
 
-.mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--space-5);
-  height: var(--space-5);
-  border-radius: var(--radius-md);
-  background: var(--color-accent);
-  color: var(--color-text-on-accent);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
+/* 24px box: the drawn symbol is 19.5px high (the minimum is 16px). */
+.symbol {
+  display: block;
+  width: var(--space-6);
+  height: var(--space-6);
 }
 
 /* The New button while its form is open. */

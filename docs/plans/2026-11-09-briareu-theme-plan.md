@@ -1,8 +1,8 @@
 # Briareu brand and themes
 
 - **Date:** 2026-11-09
-- **Status:** Draft
-- **Related spec:** not written yet (`docs/specs/`), after this plan is approved
+- **Status:** Approved (2026-11-09)
+- **Related spec:** [`docs/specs/2026-11-09-briareu-theme-design.md`](../specs/2026-11-09-briareu-theme-design.md)
 
 ## Goal
 
@@ -158,7 +158,7 @@ Parts of the artifact are not adopted because they conflict with the product's p
 
 ## Risks & mitigations
 
-- **The logo files are not in the repository yet.** The artifact's assets cannot be read from outside the artifact, even though it is public. Pedro exports the six SVGs from the artifact page before step 1 starts. This blocks the delivery.
+- **The logo files are not in the repository yet.** The artifact's assets cannot be read from outside the artifact, even though it is public. Pedro exports the six SVGs from the artifact page before step 1 starts. This blocks the delivery. Resolved on 2026-11-09: the six SVGs were read from the artifact's asset store with the Artifact tool and are in `src/assets/brand/`, with their checksums.
 - **Warm status colors that look alike.** Clay, danger and warning are all warm. Rule 12 separates them by lightness. Step 3 looks at the dots side by side and through a color vision deficiency simulation, not only at the ratios.
 - **Instrument Sans metrics differ from Inter's.** Rule 7 is checked at both window sizes before the fonts are accepted.
 - **Four color sets double the visual check.** The Xvfb capture in `src/CLAUDE.md` is scripted over themes, modes and sizes.

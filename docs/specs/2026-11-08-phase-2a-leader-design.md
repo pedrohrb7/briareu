@@ -6,13 +6,13 @@
 
 ## Summary
 
-Phase 2a adds orchestrations **with a leader**: a long-lived Claude Code session that plans, coordinates and reviews through Orquestra's MCP tools, next to the unchanged phase 1 manual mode. The core gains an MCP server, a per-orchestration actor (the conductor) that owns plans, dependencies, questions, merges, checks and reviews, and an orchestration branch with its own worktree.
+Phase 2a adds orchestrations **with a leader**: a long-lived Claude Code session that plans, coordinates and reviews through Briareu's MCP tools, next to the unchanged phase 1 manual mode. The core gains an MCP server, a per-orchestration actor (the conductor) that owns plans, dependencies, questions, merges, checks and reviews, and an orchestration branch with its own worktree.
 
 | Layer | Path | Change |
 | --- | --- | --- |
-| Core | `crates/orquestra-core/` | New `mcp/` (Streamable HTTP MCP server on 127.0.0.1 with `rmcp`, one bearer token per agent run, role-based tools, progress heartbeats) and `orchestrator/leader/` (conductor actor: plan versions and validation, dependency-aware dispatch, leader inbox, questions, accept and merge, checks, review, cleanup, merge into the user's branch, restart and resume). Migration `0002_leader.sql`. Generic `WriteMsg::Apply` change sets in the writer. Runner: multi-turn stdin, MCP config files, worker base commit, leftover commit. Adapter: roles, multi-turn input, MCP attachment, session totals. `git.rs`: branches, merges, cleanup. API: 12 new methods, new views, scoped detail rows in the stream. |
-| Test support | `crates/orquestra-fake-agent/` | Multi-turn stream-json stdin, scenario taken from a fenced block, scripted steps, an MCP client over HTTP (progress aware), resume state, input echo. |
-| Headless CLI | `crates/orquestra-cli/` | `orquestra lead` and `orquestra resume` (interactive, or JSON lines in and out), `show` and `log` extended for plans, questions, checks and summaries. |
+| Core | `crates/briareu-core/` | New `mcp/` (Streamable HTTP MCP server on 127.0.0.1 with `rmcp`, one bearer token per agent run, role-based tools, progress heartbeats) and `orchestrator/leader/` (conductor actor: plan versions and validation, dependency-aware dispatch, leader inbox, questions, accept and merge, checks, review, cleanup, merge into the user's branch, restart and resume). Migration `0002_leader.sql`. Generic `WriteMsg::Apply` change sets in the writer. Runner: multi-turn stdin, MCP config files, worker base commit, leftover commit. Adapter: roles, multi-turn input, MCP attachment, session totals. `git.rs`: branches, merges, cleanup. API: 12 new methods, new views, scoped detail rows in the stream. |
+| Test support | `crates/briareu-fake-agent/` | Multi-turn stream-json stdin, scenario taken from a fenced block, scripted steps, an MCP client over HTTP (progress aware), resume state, input echo. |
+| Headless CLI | `crates/briareu-cli/` | `briareu lead` and `briareu resume` (interactive, or JSON lines in and out), `show` and `log` extended for plans, questions, checks and summaries. |
 | Desktop shell | `src-tauri/` | Quit confirmation also counts a running leader. Nothing else: every new call goes through `api_call`. |
 | Frontend | `src/` | Mode choice and leader form, orchestration view with **Needs you**, plan review editor with replan diff, questions, final summary and merge, message box, leader panel, board by subtask, live SVG graph with a hand-written layered layout. |
 
@@ -20,10 +20,10 @@ Phase 2a adds orchestrations **with a leader**: a long-lived Claude Code session
 
 This spec implements the approved plan: business rules 1 to 40 plus 28a, its edge cases and its screens. Decisions it builds on:
 
-- **`OPEN_QUESTIONS.md`, Resolved:** phase 2a product decisions (2026-11-08); the leader is a CLI through the same adapters, connected to Orquestra's MCP server, never a direct model API call (2026-11-08); every interface reaches the core only through its API, and the core becomes a service in phase 2.5 (2026-11-07).
+- **`OPEN_QUESTIONS.md`, Resolved:** phase 2a product decisions (2026-11-08); the leader is a CLI through the same adapters, connected to Briareu's MCP server, never a direct model API call (2026-11-08); every interface reaches the core only through its API, and the core becomes a service in phase 2.5 (2026-11-07).
 - **`OPEN_QUESTIONS.md`, Open, "How does the leader's MCP server reach the running app?":** decided here (section 4): a Streamable HTTP endpoint **inside the core** (not `src-tauri`), bound to 127.0.0.1 on an OS-chosen port, one bearer token per agent run, passed through a generated `--mcp-config` file. The phase 2.5 service hosts it unchanged.
-- **`CONSTRAINTS.md`:** core without Tauri; agents only through adapters with the isolation flags; the leader acts only through Orquestra's MCP tools; raw lines stored before parsing; loopback only; no network dependency; ts-rs bindings.
-- **Verified CLI facts** (`docs/concepts/agent-cli-contracts.md`, section "Orquestra's MCP tools, long waits and resumed sessions", Claude Code 2.1.319): HTTP MCP config with an `Authorization` header works under `--strict-mcp-config`; MCP tools survive `--tools=Read,Glob,Grep`; they need `--allowedTools=mcp__<server>`; the `tool_use` line streams before the call returns; `tools/call` carries `_meta.progressToken` and `_meta["claudecode/toolUseId"]`; an SSE call that sends `notifications/progress` every 15 s survived a 400 s wait with no configuration; `--resume` keeps context; `total_cost_usd` and `modelUsage` are session-cumulative across resumes while `usage` is per run; `--input-format=stream-json` gives several turns in one process and a message written mid-turn is folded into the running turn.
+- **`CONSTRAINTS.md`:** core without Tauri; agents only through adapters with the isolation flags; the leader acts only through Briareu's MCP tools; raw lines stored before parsing; loopback only; no network dependency; ts-rs bindings.
+- **Verified CLI facts** (`docs/concepts/agent-cli-contracts.md`, section "Briareu's MCP tools, long waits and resumed sessions", Claude Code 2.1.319): HTTP MCP config with an `Authorization` header works under `--strict-mcp-config`; MCP tools survive `--tools=Read,Glob,Grep`; they need `--allowedTools=mcp__<server>`; the `tool_use` line streams before the call returns; `tools/call` carries `_meta.progressToken` and `_meta["claudecode/toolUseId"]`; an SSE call that sends `notifications/progress` every 15 s survived a 400 s wait with no configuration; `--resume` keeps context; `total_cost_usd` and `modelUsage` are session-cumulative across resumes while `usage` is per run; `--input-format=stream-json` gives several turns in one process and a message written mid-turn is folded into the running turn.
 
 Existing code it builds on (phase 1, see the phase 1 spec and its addenda): the store with one writer thread and `last_event_id` on every row change (`store/`), the runner (`runner.rs`: process group, raw lines first, stop reasons, `classify_exit`), live usage (`live.rs`), the orchestrator with its claim on queued workers (`orchestrator/`), the API with catch-up subscriptions (`api/`), `git.rs` over the git CLI, the fake agent, the CLI over the API, and the frontend store fed by snapshots plus the stream.
 
@@ -34,14 +34,14 @@ What the code forces:
 - `tasks` has `UNIQUE (orchestration_id, position)` and `UNIQUE (orchestration_id, title)`: plans reorder and retitle subtasks across versions, so `tasks` is rebuilt.
 - The phase 1 dispatcher takes a fixed job list at creation. Dependencies, replans and acceptance need decisions on every change, so leader mode gets its own actor; the phase 1 dispatcher stays for manual mode (rule 1).
 - The runner writes the brief and closes stdin; the leader needs stdin kept open (section 5.4).
-- Git refuses `a/b` and `a/b/c` as refs at the same time. Phase 1 worker branches are `orquestra/<short id>/<slug>`; every new name below is chosen so it can never be the prefix directory or leaf of another (section 6).
+- Git refuses `a/b` and `a/b/c` as refs at the same time. Phase 1 worker branches are `briareu/<short id>/<slug>`; every new name below is chosen so it can never be the prefix directory or leaf of another (section 6).
 
 ## Design
 
 ### 1. Shape
 
 ```
-                    +------------------------------ orquestra-core -------------------------------+
+                    +------------------------------- briareu-core --------------------------------+
  UI / CLI ---api--->|  api  (ApiRequest/ApiResponse, subscribe)                                   |
                     |   |                                                                         |
                     |   v                                                                         |
@@ -65,7 +65,7 @@ Rules that hold everywhere:
 - The leader is a client of the orchestrator like the UI: every leader action is an MCP tool call that becomes a conductor command, validated, written with log entries, published, and shown in every client.
 - One conductor per leader orchestration serializes every decision about it (tool calls, user decisions, worker endings, check endings), so there is no race between, for example, an approval and a worker finishing.
 - Every row change of any table is written together with at least one log entry and sets that row's `last_event_id` (extends the phase 1 rule to the new tables).
-- The leader never edits files or runs commands (`--tools=Read,Glob,Grep`, no `Bash`); checks run in Orquestra, not in the agent.
+- The leader never edits files or runs commands (`--tools=Read,Glob,Grep`, no `Bash`); checks run in Briareu, not in the agent.
 
 ### 2. Changes to existing core types
 
@@ -85,10 +85,10 @@ Rules that hold everywhere:
 
 **`adapter/claude_code.rs`**
 
-- Leader launch (role `Leader`): the phase 1 flags with `--tools=Read,Glob,Grep` (`LEADER_TOOLS`), `--permission-mode=acceptEdits` whatever the orchestration chose (no edit tool is available, so it grants nothing), `--input-format=stream-json`, `--allowedTools=mcp__orquestra`, `--mcp-config=<file>`, optional `--model`, `--resume`. No `Bash(...)` rules.
-- Worker launch in leader mode: the phase 1 flags plus `--allowedTools=mcp__orquestra` and `--mcp-config=<file>`.
+- Leader launch (role `Leader`): the phase 1 flags with `--tools=Read,Glob,Grep` (`LEADER_TOOLS`), `--permission-mode=acceptEdits` whatever the orchestration chose (no edit tool is available, so it grants nothing), `--input-format=stream-json`, `--allowedTools=mcp__briareu`, `--mcp-config=<file>`, optional `--model`, `--resume`. No `Bash(...)` rules.
+- Worker launch in leader mode: the phase 1 flags plus `--allowedTools=mcp__briareu` and `--mcp-config=<file>`.
 - `encode_input`: `{"type":"user","message":{"role":"user","content":[{"type":"text","text":"..."}]}}` (verified shape).
-- `mcp_config_file`: `{"mcpServers":{"orquestra":{"type":"http","url":"http://127.0.0.1:<port>/mcp","headers":{"Authorization":"Bearer <token>"}}}}` (verified shape; no `"timeout"`, progress keeps the call alive).
+- `mcp_config_file`: `{"mcpServers":{"briareu":{"type":"http","url":"http://127.0.0.1:<port>/mcp","headers":{"Authorization":"Bearer <token>"}}}}` (verified shape; no `"timeout"`, progress keeps the call alive).
 - `result` line: parse `modelUsage` (sum over models, cache fields mapped like `usage`) into the new `RunResult.session_usage`.
 - `tool_progress` lines stay ignored (unknown type); waiting time comes from the worker row.
 
@@ -114,7 +114,7 @@ Rules that hold everywhere:
 | leader | `succeeded`, `cancelled` | none |
 
 - `WorkerState::is_final(role)`: for the leader only `succeeded` and `cancelled` are final.
-- `WorkerFailureReason` gains `commit_failed` (rule 17) and `session_ended` (the leader process ended without Orquestra closing its stdin).
+- `WorkerFailureReason` gains `commit_failed` (rule 17) and `session_ended` (the leader process ended without Briareu closing its stdin).
 - `StopReason` gains `Suspend`: like `Shutdown` but ends an idle leader as `dormant`; a leader that is mid-turn still ends `interrupted`.
 - `StateReason` gains `Cancel(CancelledBy)`, `CancelledBy`: `user`, `leader`, `replan`, `orchestration`.
 
@@ -138,7 +138,7 @@ Rules that hold everywhere:
 
 #### 3.2 Migration `0002_leader.sql`
 
-Appended to `MIGRATIONS` as `M::up(include_str!("migrations/0002_leader.sql")).foreign_key_check()` (`rusqlite_migration` 2.6.0, verified in its source). `Store::open` applies migrations before it enables `foreign_keys` (verified in `store/mod.rs`), which the table rebuilds below require; the existing pre-migration backup (`orquestra.sqlite3.bak-v1`) runs first. Rebuilds follow the SQLite "making other kinds of table schema changes" procedure: create `<t>_new`, copy, drop, rename, recreate indexes.
+Appended to `MIGRATIONS` as `M::up(include_str!("migrations/0002_leader.sql")).foreign_key_check()` (`rusqlite_migration` 2.6.0, verified in its source). `Store::open` applies migrations before it enables `foreign_keys` (verified in `store/mod.rs`), which the table rebuilds below require; the existing pre-migration backup (`briareu.sqlite3.bak-v1`) runs first. Rebuilds follow the SQLite "making other kinds of table schema changes" procedure: create `<t>_new`, copy, drop, rename, recreate indexes.
 
 ```sql
 -- orchestrations: new columns only.
@@ -149,7 +149,7 @@ ALTER TABLE orchestrations ADD COLUMN leader_provider TEXT;
 ALTER TABLE orchestrations ADD COLUMN leader_model TEXT;            -- NULL = CLI default
 ALTER TABLE orchestrations ADD COLUMN orchestration_branch TEXT;
 ALTER TABLE orchestrations ADD COLUMN orchestration_worktree TEXT;
-ALTER TABLE orchestrations ADD COLUMN orchestration_tip TEXT;       -- last commit Orquestra put on the branch
+ALTER TABLE orchestrations ADD COLUMN orchestration_tip TEXT;       -- last commit Briareu put on the branch
 ALTER TABLE orchestrations ADD COLUMN current_plan_version INTEGER; -- approved
 ALTER TABLE orchestrations ADD COLUMN pending_plan_version INTEGER; -- waiting for the user
 ALTER TABLE orchestrations ADD COLUMN cleanup TEXT;                 -- JSON CleanupReport (rule 35)
@@ -250,7 +250,7 @@ CREATE TABLE questions (
   UNIQUE (orchestration_id, ref)
 );
 
-CREATE TABLE leader_inbox (                       -- everything Orquestra tells the leader
+CREATE TABLE leader_inbox (                       -- everything Briareu tells the leader
   id               TEXT PRIMARY KEY,
   orchestration_id TEXT NOT NULL REFERENCES orchestrations (id),
   seq              INTEGER NOT NULL,              -- delivery order
@@ -299,7 +299,7 @@ Notes:
 
 - **Backfill:** manual orchestrations get `mode = 'manual'`, `phase` NULL; their workers `role = 'worker'`, `attempt = 1`, `base_commit` = the orchestration's base. Nothing else changes for them (rule 1).
 - **Ids and cursors survive:** event ids are copied, and `ALTER TABLE ... RENAME` carries the `AUTOINCREMENT` sequence over, so a client cursor stays valid. A migration test asserts that the first event written after migrating has an id above every old one.
-- **Rollback:** no down migration (phase 1 policy, 3.6): install the previous build and restore `orquestra.sqlite3.bak-v1`. A phase 1 binary refuses the new schema with `SchemaTooNew`.
+- **Rollback:** no down migration (phase 1 policy, 3.6): install the previous build and restore `briareu.sqlite3.bak-v1`. A phase 1 binary refuses the new schema with `SchemaTooNew`.
 - **Zero downtime:** not applicable (local app, migrations run at open before the writer starts). The `events` copy is proportional to the log size; it runs once, inside the migration transaction.
 - **Refs** (`s3`, `q4`, `c2`) are short per-orchestration names the leader and the user read; the conductor assigns the next number from the highest one stored (plan JSON for subtasks, tables for questions and checks), never reusing one.
 
@@ -375,7 +375,7 @@ pub(crate) enum RowChange {
 | Tokens | 32 bytes from `getrandom` 0.4.3, hex; one per agent run (each leader launch, each worker); in memory only, never stored or logged; revoked when the run ends |
 | Caller | `Leader { orchestration_id, worker_id, run }` or `Worker { orchestration_id, worker_id }` |
 | Sessions | `rmcp` `LocalSessionManager`; the token identifies the caller on every request, the MCP session does not |
-| Server name | `orquestra`: tools appear as `mcp__orquestra__<tool>` in the stream |
+| Server name | `briareu`: tools appear as `mcp__briareu__<tool>` in the stream |
 
 `tools/list` answers per caller: a worker sees only `ask_leader`, the leader sees the leader tools. `tools/call` checks the role again, validates the arguments (serde plus the size limits of 5.9), and sends a `ConductorCommand::Tool { caller, tool, args, tool_use_id, reply }` to the orchestration's conductor; the handler awaits the reply. Tool input schemas come from `schemars` derives (`rmcp` depends on `schemars` 1.x). Results are `CallToolResult` with one text block holding compact JSON plus `structuredContent`; refusals are `isError: true` with a message the model can act on, and a `tool_refused` entry.
 
@@ -448,14 +448,14 @@ After every change the conductor runs `dispatch()`:
 
 - Launch (`session.rs`): `LaunchRequest { role: Leader, multi_turn: true, mcp: Some(...), model: leader_model, resume_session_id }` in the orchestration worktree; a fresh token and config file per launch; `attempt` += 1.
 - Runner (`runner.rs`): with `keep_stdin_open`, a writer task writes the brief line, then forwards lines from an `mpsc::Receiver<String>` owned by the conductor (`LeaderInput`); dropping the sender closes stdin (approval, rule 35). The runner owns every leader transition: `starting -> running` after the spawn, `running -> idle` after each `result` line, `idle -> running` when it writes a line. It sends `LeaderSignal`s to the conductor.
-- A `result` with `is_error` (API error, not logged in) stops the process (stdin closed, then the phase 1 stop) and ends the leader `failed(result_error)` with the message and hints; exit without Orquestra closing stdin is `failed(session_ended)` (code 0) or the phase 1 reasons. The phase becomes "leader stopped" (rule 37).
+- A `result` with `is_error` (API error, not logged in) stops the process (stdin closed, then the phase 1 stop) and ends the leader `failed(result_error)` with the message and hints; exit without Briareu closing stdin is `failed(session_ended)` (code 0) or the phase 1 reasons. The phase becomes "leader stopped" (rule 37).
 - Leader brief (`prompts.rs`): role and autonomy rules (23), goal, repository and base commit, orchestration branch, concurrency, allowlist, the tools and when to use each, "start by reading the repository, ask the user only what you cannot find, then call `propose_plan`".
 
 #### 5.5 Leader inbox (rules 19, 21, 27, 28a, 30, 37)
 
-Everything Orquestra tells the leader is an inbox row first, then a stdin line. `LeaderNotice` kinds: `plan_approved` (version, diff, edited by the user), `plan_rejected` (feedback), `user_answer` (question, answer, forwarded worker question), `worker_question`, `worker_succeeded` (final message cut at 4 000 characters, changed files, numstat, leftover commit, denials), `worker_failed` (reason, message, stderr tail), `worker_cancelled` (by whom, why), `worker_interrupted`, `check_finished` (per command: exit code, duration, last 8 000 characters of output), `all_accepted` (review now, rule 30), `changes_requested` (feedback), `user_message` (rule 28a), `restarted` (5.6).
+Everything Briareu tells the leader is an inbox row first, then a stdin line. `LeaderNotice` kinds: `plan_approved` (version, diff, edited by the user), `plan_rejected` (feedback), `user_answer` (question, answer, forwarded worker question), `worker_question`, `worker_succeeded` (final message cut at 4 000 characters, changed files, numstat, leftover commit, denials), `worker_failed` (reason, message, stderr tail), `worker_cancelled` (by whom, why), `worker_interrupted`, `check_finished` (per command: exit code, duration, last 8 000 characters of output), `all_accepted` (review now, rule 30), `changes_requested` (feedback), `user_message` (rule 28a), `restarted` (5.6).
 
-- Text: a header line `[orquestra <kind> #<seq>]` then plain sentences with refs, rendered by `prompts.rs`.
+- Text: a header line `[briareu <kind> #<seq>]` then plain sentences with refs, rendered by `prompts.rs`.
 - Delivery: when the leader is `starting`, `running` or `idle`, every undelivered row is written in `seq` order (`delivered_at`, `delivered_run`, a `leader_input` entry). A row written mid-turn is folded into the running turn after its current step (verified), which is sooner than "right after its current turn" (rule 28a; open question 8).
 - Settling: the next `result` line settles every row delivered before it.
 - While the leader is stopped, rows accumulate; a restart re-sends delivered but unsettled rows (marked "re-sent") and then the undelivered ones.
@@ -482,9 +482,9 @@ Everything Orquestra tells the leader is an inbox row first, then a stdin line. 
 
 | Ref or path | Name | Why it cannot collide |
 | --- | --- | --- |
-| Orchestration branch | `orquestra/<goal slug, at most 40>-<short id>` | A short id is 8 hex digits with no `-`, so this leaf never equals a phase 1 directory `orquestra/<short id>`, and no ref lives under it |
-| Worker branch, attempt 1 | `orquestra/<short id>/<slug>` | Phase 1 scheme |
-| Worker branch, attempt n > 1 | `orquestra/<short id>/<slug>.<n>` | Slugs are `[a-z0-9-]`, so `<slug>.<n>` is never another slug and never a directory |
+| Orchestration branch | `briareu/<goal slug, at most 40>-<short id>` | A short id is 8 hex digits with no `-`, so this leaf never equals a phase 1 directory `briareu/<short id>`, and no ref lives under it |
+| Worker branch, attempt 1 | `briareu/<short id>/<slug>` | Phase 1 scheme |
+| Worker branch, attempt n > 1 | `briareu/<short id>/<slug>.<n>` | Slugs are `[a-z0-9-]`, so `<slug>.<n>` is never another slug and never a directory |
 | Orchestration worktree | `<data>/worktrees/<short id>/_orchestration` | `_` is not a slug character |
 
 `slug.rs` gains `orchestration_branch`, `orchestration_worktree`, `attempt_branch`, `attempt_worktree`, `unique_slugs_with_taken`.
@@ -496,7 +496,7 @@ Everything Orquestra tells the leader is an inbox row first, then a stdin line. 
 | Create the orchestration branch | `git -C <root> branch <name> <base>` (refuse an existing branch) |
 | Worktree on an existing branch | `git -C <root> worktree add <path> <branch>` |
 | Branch tip | `git -C <root> rev-parse --verify --quiet refs/heads/<branch>^{commit}` |
-| Commit leftovers (rule 17) | `git -C <wt> status --porcelain=v1 -z` non-empty, then `git -C <wt> add -A` and `git -C <wt> commit --no-verify -m "Orquestra: uncommitted work of <ref> <title>"` |
+| Commit leftovers (rule 17) | `git -C <wt> status --porcelain=v1 -z` non-empty, then `git -C <wt> add -A` and `git -C <wt> commit --no-verify -m "Briareu: uncommitted work of <ref> <title>"` |
 | Commits ahead | `git -C <root> rev-list --count <base>..<branch>` |
 | Numstat | `git -C <root> diff --numstat -z --no-renames <base> <branch>` |
 | File diff | `git -C <root> diff --no-ext-diff <base> <branch> -- <path>` |
@@ -505,7 +505,7 @@ Everything Orquestra tells the leader is an inbox row first, then a stdin line. 
 | Delete a branch | `git -C <root> branch -D <branch>` |
 | Current branch and cleanliness | phase 1 `head_ref` and `dirty_paths` |
 
-Commits made by Orquestra use the repository's configured identity, or `-c user.name=Orquestra -c user.email=orquestra@localhost` when none is configured (open question 4). All calls keep the phase 1 rules (argument arrays, scrubbed `GIT_*` variables, `git_timeout`).
+Commits made by Briareu use the repository's configured identity, or `-c user.name=Briareu -c user.email=briareu@localhost` when none is configured (open question 4). All calls keep the phase 1 rules (argument arrays, scrubbed `GIT_*` variables, `git_timeout`).
 
 #### 6.3 Accepting a result (rules 15, 17, 19, 20)
 
@@ -516,7 +516,7 @@ Commits made by Orquestra use the repository's configured identity, or `-c user.
 #### 6.4 Checks (rule 31)
 
 - Matching: `shlex` 2.0.1 splits the command (refused if it does not parse); a token that is a shell operator (`;`, `&&`, `||`, `|`, `&`, `>`, `>>`, `<`, `2>`, or containing `` ` `` or `$(`) is refused; the command is allowed when the tokens of an allowlist entry are a prefix of its tokens (`npm test` allows `npm test -- --grep x`, not `npm testing`). Executed without a shell.
-- One check at a time per orchestration, in the orchestration worktree; commands run in order, each in its own process group, with the environment of Orquestra minus the `GIT_*` selection variables, stdout and stderr captured (tail of 1 MiB per command), and `check_timeout` (30 min) per command (open question 5).
+- One check at a time per orchestration, in the orchestration worktree; commands run in order, each in its own process group, with the environment of Briareu minus the `GIT_*` selection variables, stdout and stderr captured (tail of 1 MiB per command), and `check_timeout` (30 min) per command (open question 5).
 - `accept_result` is refused while a check runs, so a merge never changes files under a running test; the refusal says which check to wait for.
 - Each command ends with a `check_command_finished` entry; the end queues a `check_finished` notice.
 
@@ -541,7 +541,7 @@ Commits made by Orquestra use the repository's configured identity, or `-c user.
 | `HEAD` is `base_ref` | `branch_not_checked_out { current }` |
 | Working tree clean (phase 1 `dirty_paths`, untracked included) | `dirty_tree { count, paths }` |
 
-Then `git -C <repo> merge --no-ff --no-edit -m "Orquestra: <goal> (<short id>)" <orchestration branch>` (hooks run: it is the user's branch, open question 3). On conflict: collect files, `git merge --abort`, verify `HEAD` unchanged; outcome `conflicts { files }`, nothing changed. A clean tree makes the abort lossless. Success sets `merged_at` and `merge_commit`.
+Then `git -C <repo> merge --no-ff --no-edit -m "Briareu: <goal> (<short id>)" <orchestration branch>` (hooks run: it is the user's branch, open question 3). On conflict: collect files, `git merge --abort`, verify `HEAD` unchanged; outcome `conflicts { files }`, nothing changed. A clean tree makes the abort lossless. Success sets `merged_at` and `merge_commit`.
 
 ### 7. Core API
 
@@ -583,16 +583,16 @@ View changes (all `TS`, in `src/bindings/`):
 
 **Validation** (API layer before the conductor): text fields non-empty after trim and within `Limits`; plan input through `plan.rs`; ids parsed.
 
-### 8. Headless CLI (`crates/orquestra-cli`)
+### 8. Headless CLI (`crates/briareu-cli`)
 
 The data directory admits one process, and the leader lives in the process that launched it, so leader orchestrations are driven from inside one CLI process until phase 2.5.
 
 | Command | Behavior |
 | --- | --- |
-| `orquestra lead <file.json> [--yes] [--json] [--data-dir] [--claude-program]` | Reads `NewLeaderOrchestration`, creates it, follows it. Human mode: progress lines (stage, workers, plan proposed, questions, checks, summary), each **Needs you** item printed in full, and a prompt reading commands: `plan` (show the pending plan), `approve`, `reject <feedback>`, `answer <q-ref> <text>`, `tell <text>`, `approve-result`, `changes <feedback>`, `merge`, `restart`, `cancel`, `quit`. Plan editing stays in the desktop app. `--json`: each `StreamMessage` as a JSON line on stdout, and each stdin line an `ApiRequest` whose `ApiResponse` or `ApiError` is printed as `{"response": ...}`: a complete scriptable client, used by the end-to-end tests. Ends when the orchestration is completed or cancelled (exit 0, or 1 when cancelled); Ctrl-C shuts down (leader and workers `interrupted`, exit 130). |
-| `orquestra resume <id> [--json]` | Opens an existing leader orchestration in the same loop (Resume or Restart available as commands) |
-| `orquestra show <id>` | Leader orchestrations add the stage, branch, current and pending plan with refs and dependencies, open questions, checks with exit codes, the latest summary, merge and cleanup |
-| `orquestra log <worker id>` | Orchestrator entries rendered (plan versions, notices given to the leader, acceptances, checks) |
+| `briareu lead <file.json> [--yes] [--json] [--data-dir] [--claude-program]` | Reads `NewLeaderOrchestration`, creates it, follows it. Human mode: progress lines (stage, workers, plan proposed, questions, checks, summary), each **Needs you** item printed in full, and a prompt reading commands: `plan` (show the pending plan), `approve`, `reject <feedback>`, `answer <q-ref> <text>`, `tell <text>`, `approve-result`, `changes <feedback>`, `merge`, `restart`, `cancel`, `quit`. Plan editing stays in the desktop app. `--json`: each `StreamMessage` as a JSON line on stdout, and each stdin line an `ApiRequest` whose `ApiResponse` or `ApiError` is printed as `{"response": ...}`: a complete scriptable client, used by the end-to-end tests. Ends when the orchestration is completed or cancelled (exit 0, or 1 when cancelled); Ctrl-C shuts down (leader and workers `interrupted`, exit 130). |
+| `briareu resume <id> [--json]` | Opens an existing leader orchestration in the same loop (Resume or Restart available as commands) |
+| `briareu show <id>` | Leader orchestrations add the stage, branch, current and pending plan with refs and dependencies, open questions, checks with exit codes, the latest summary, merge and cleanup |
+| `briareu log <worker id>` | Orchestrator entries rendered (plan versions, notices given to the leader, acceptances, checks) |
 
 All terminal output keeps escaping control characters (`CONSTRAINTS.md`).
 
@@ -641,12 +641,12 @@ No new command or capability: the twelve methods travel through `api_call`. The 
 
 ### 13. Remote readiness
 
-The MCP server, the conductor and every new method live in the core, so `orquestra serve` (phase 2.5) hosts them unchanged. Agents always run on the host of the core, so loopback is correct remotely too. New API types are plain serde types; the CLI and the UI use nothing else.
+The MCP server, the conductor and every new method live in the core, so `briareu serve` (phase 2.5) hosts them unchanged. Agents always run on the host of the core, so loopback is correct remotely too. New API types are plain serde types; the CLI and the UI use nothing else.
 
 ### 14. Rollout
 
 - No feature flag: manual mode stays as it is (rule 1), and the leader mode is a new creation path.
-- Revert: revert the step's commits; after step 3 has shipped a database, restore `orquestra.sqlite3.bak-v1` with the previous build.
+- Revert: revert the step's commits; after step 3 has shipped a database, restore `briareu.sqlite3.bak-v1` with the previous build.
 - Needs the user's approval before merging (global instructions): the new dependencies (`rmcp`, `axum`, `getrandom`, `shlex` in the core; `ureq` in the fake agent), and the `examples/` folder.
 
 ## Alternatives considered
@@ -663,11 +663,11 @@ The MCP server, the conductor and every new method live in the core, so `orquest
 | Leader storage | A `workers` row with `role = 'leader'` | A separate `leader_sessions` table: `events.worker_id` must reference `workers`, and the panel, raw lines, costs and recovery would be duplicated |
 | Orchestration-level records | New `orchestrator` source (events table rebuilt) | New `RunnerRecord` kinds: avoids the rebuild but files plan and review decisions as process records, which every consumer would have to special-case forever |
 | Applying decisions | `WriteMsg::Apply` change sets built by a per-orchestration conductor | One `WriteMsg` variant per decision: the writer would grow orchestration logic; locking in the orchestrator instead of an actor: hard to keep approvals, worker endings and tool calls consistent |
-| Conflict detection | `git merge` in Orquestra's own worktree, then `--abort` | `git merge-tree --write-tree` (git 2.38+): never touches a worktree, but raises the git floor above Ubuntu 22.04's 2.34 (phase 1 open question 12) |
+| Conflict detection | `git merge` in Briareu's own worktree, then `--abort` | `git merge-tree --write-tree` (git 2.38+): never touches a worktree, but raises the git floor above Ubuntu 22.04's 2.34 (phase 1 open question 12) |
 | Checks location | The orchestration worktree, accept refused while a check runs | A detached snapshot worktree per check: no blocking, but contradicts rule 31's "in the orchestration branch's worktree" and doubles disk use for large repositories |
 | Graph | Hand-written layered layout in SVG | `dagre` (unmaintained), `elkjs` (about 1.4 MB), `reactflow` (interaction framework far beyond a read-only graph) |
 | Fake agent MCP client | `ureq` 3.5.1 (blocking HTTP, chunked bodies) in the test binary | The `rmcp` client: would test the server against its own SDK instead of an independent client like Claude Code; raw `TcpStream`: chunked decoding and SSE parsing by hand |
-| CLI approvals | Inside `orquestra lead` (one process holds the data directory) | Separate `orquestra approve` commands: impossible while another process holds the lock, until phase 2.5 |
+| CLI approvals | Inside `briareu lead` (one process holds the data directory) | Separate `briareu approve` commands: impossible while another process holds the lock, until phase 2.5 |
 
 ## Trade-offs
 
@@ -684,11 +684,11 @@ The MCP server, the conductor and every new method live in the core, so `orquest
 
 Process-level tests use the fake agent, never the real CLI. Adapter tests use real recordings (step 1). Every new row kind is checked for `last_event_id` and its entry.
 
-### Fake agent (`crates/orquestra-fake-agent`)
+### Fake agent (`crates/briareu-fake-agent`)
 
-- **Scenario source:** the whole stdin as JSON (phase 1, unchanged), or, when stdin is not JSON or the args contain `--input-format=stream-json`, the first fenced block marked `fake-agent-scenario` in the first message (tests put it in the goal or a subtask brief; Orquestra's prompts wrap them).
+- **Scenario source:** the whole stdin as JSON (phase 1, unchanged), or, when stdin is not JSON or the args contain `--input-format=stream-json`, the first fenced block marked `fake-agent-scenario` in the first message (tests put it in the goal or a subtask brief; Briareu's prompts wrap them).
 - **Multi-turn:** with `--input-format=stream-json`, stdin is read line by line as stream-json user messages; `echo_input` prints `fake-agent-input {"text": ...}` on stderr per message; end of stdin with the steps done exits 0.
-- **Steps** (`steps: [...]`, executed in order): `wait { contains, count }` (read messages until `count` contain the text; starts a turn: prints an `init` line), `call { tool, arguments, expect: ok | error | any }` (prints an `assistant` `tool_use` line named `mcp__orquestra__<tool>`, calls the MCP server, prints the `user` `tool_result` line), `say { text }`, `end_turn { cost_usd, is_error }` (prints a `result` line with a cumulative `total_cost_usd` and `modelUsage`), `exit { code }`, `hang`. Lines are printed in the shapes of the step 1 recordings (templates in `src/stream.rs`, checked against them by a core test).
+- **Steps** (`steps: [...]`, executed in order): `wait { contains, count }` (read messages until `count` contain the text; starts a turn: prints an `init` line), `call { tool, arguments, expect: ok | error | any }` (prints an `assistant` `tool_use` line named `mcp__briareu__<tool>`, calls the MCP server, prints the `user` `tool_result` line), `say { text }`, `end_turn { cost_usd, is_error }` (prints a `result` line with a cumulative `total_cost_usd` and `modelUsage`), `exit { code }`, `hang`. Lines are printed in the shapes of the step 1 recordings (templates in `src/stream.rs`, checked against them by a core test).
 - **MCP client** (`src/mcp.rs`, `ureq`): reads `--mcp-config=<file>`, sends `initialize`, `notifications/initialized`, `tools/list`, `tools/call` with `_meta.progressToken` and `_meta["claudecode/toolUseId"]`, handles JSON and SSE responses, echoes each progress notification as `fake-agent-progress {"token":..., "progress":...}` and each response as `fake-agent-mcp {...}` on stderr. `mcp_token_override` sends a wrong token (auth tests); `mcp_origin` adds an `Origin` header.
 - **Resume:** `session_id` sets the `init` id; with `state_dir`, the fake stores its scenario under `<state_dir>/<session_id>.json`, and a run with `--resume=<id>` loads it and executes `resume_steps`.
 - Worker mode in leader orchestrations uses the phase 1 one-shot stdin plus `steps` (for `ask_leader`).
@@ -698,11 +698,11 @@ Process-level tests use the fake agent, never the real CLI. Adapter tests use re
 
 | Module | Tests (cases) |
 | --- | --- |
-| `adapter/claude_code.rs` | Leader launch: `--tools=Read,Glob,Grep`, `--permission-mode=acceptEdits` even when bypass was chosen, `--input-format=stream-json`, `--allowedTools=mcp__orquestra`, `--mcp-config`, resume; isolation flags present for both roles; leader with bypass rejected; worker in leader mode gets the MCP flags plus the allowlist; `encode_input` shape; `mcp_config_file` JSON; recorded multi-turn leader fixture: two `init` and two `result` lines, MCP `tool_use` names, `session_usage` from `modelUsage`; recorded worker fixture with `tool_progress` lines yields no events for them and no parse errors |
+| `adapter/claude_code.rs` | Leader launch: `--tools=Read,Glob,Grep`, `--permission-mode=acceptEdits` even when bypass was chosen, `--input-format=stream-json`, `--allowedTools=mcp__briareu`, `--mcp-config`, resume; isolation flags present for both roles; leader with bypass rejected; worker in leader mode gets the MCP flags plus the allowlist; `encode_input` shape; `mcp_config_file` JSON; recorded multi-turn leader fixture: two `init` and two `result` lines, MCP `tool_use` names, `session_usage` from `modelUsage`; recorded worker fixture with `tool_progress` lines yields no events for them and no parse errors |
 | `event.rs` | `RunResult` without `session_usage` loads; round trip |
 | `state.rs` | Role-aware table (every allowed and refused pair, both roles); `is_final(role)`; `classify_exit` for the leader: stdin closed and code 0 gives `succeeded`, code 0 without close gives `failed(session_ended)`, `Suspend` idle gives `dormant`, `Suspend` mid-turn gives `interrupted` |
 | `live.rs` | Session mode: cost is the latest `total_cost_usd` across turns and across a resumed run (never summed), tokens from `session_usage`, fallback flagged as estimate, live estimate on top during a turn, `cost_final` while idle |
-| `slug.rs` | Orchestration branch never collides with `orquestra/<short>/<slug>` (property test over random goals and short ids), attempt names, `_orchestration` |
+| `slug.rs` | Orchestration branch never collides with `briareu/<short>/<slug>` (property test over random goals and short ids), attempt names, `_orchestration` |
 | `git.rs` (real temp repos) | Create branch and worktree on it; tip; leftover commit (untracked, modified, deleted; none when clean; `--no-verify` skips a failing pre-commit hook); commits ahead; numstat; merge clean, merge conflict with files listed and branch and worktree unchanged after abort, merge blocked by an untracked file; worktree remove and branch delete; identity fallback when none is configured |
 | `store` | Migration from a phase 1 database built with `0001` and real rows: data kept, ids kept, next event id above the old maximum, `foreign_key_check` clean, backup written; new `CHECK`s; `Apply`: atomic rollback on a refused transition, refusal without entries, `last_event_id` on every changed row of every kind, `CommittedBatch` rows per kind; leader `finished_at` only from the phase; recovery rules of 5.6 |
 | `mcp` (unit and HTTP) | No token, wrong token: 401; `Origin`: 403; foreign `Host`: refused; worker `tools/list` has only `ask_leader`, leader list has the leader tools; a worker calling a leader tool is refused; token revoked at run end; progress notifications every interval with the call's token (short interval in tests) through the fake client; client cancellation ends the wait |
@@ -768,27 +768,27 @@ Edge cases: empty plan (`plan.rs`, `PlanReview`), repeated invalid plans (conduc
 ### Desktop UI checks
 
 - Vitest for the store, libs and components above.
-- Real WebView under Xvfb (`src/CLAUDE.md`), light and dark, 1440x900 and 960x600, with a data dir prepared by `orquestra lead --json` and the fake agent: planning, plan review with a replan diff, running graph with waiting, blocked and accepted nodes, questions, leader stopped, interrupted, final summary, merge blockers, completed with cleanup.
+- Real WebView under Xvfb (`src/CLAUDE.md`), light and dark, 1440x900 and 960x600, with a data dir prepared by `briareu lead --json` and the fake agent: planning, plan review with a replan diff, running graph with waiting, blocked and accepted nodes, questions, leader stopped, interrupted, final summary, merge blockers, completed with cleanup.
 
 ## Implementation order
 
 Each task is one PR with `cargo fmt`, clippy and tests green.
 
-1. **Contract checks and fixtures (real CLI, a few cents with haiku).** Stack: backend-rust. Files: `crates/orquestra-core/tests/fixtures/claude_code/{leader_multi_turn.jsonl,worker_ask_progress.jsonl,leader_resumed_stream.jsonl}`, `docs/concepts/agent-cli-contracts.md`. Depends on: none. Done when: recorded with the probe server and sanitized: a leader session with `--input-format=stream-json`, MCP tool calls and two turns; a worker blocked in an MCP call with progress and `tool_progress` lines; `--resume` combined with `--input-format=stream-json`; checked and documented: `modelUsage` cumulative across turns in one process, `--permission-mode=acceptEdits` with `--tools=Read,Glob,Grep` lists no edit tool, the MCP protocol version Claude Code negotiates, and a wait over one hour with progress (or the cap found, which sets open question 7).
+1. **Contract checks and fixtures (real CLI, a few cents with haiku).** Stack: backend-rust. Files: `crates/briareu-core/tests/fixtures/claude_code/{leader_multi_turn.jsonl,worker_ask_progress.jsonl,leader_resumed_stream.jsonl}`, `docs/concepts/agent-cli-contracts.md`. Depends on: none. Done when: recorded with the probe server and sanitized: a leader session with `--input-format=stream-json`, MCP tool calls and two turns; a worker blocked in an MCP call with progress and `tool_progress` lines; `--resume` combined with `--input-format=stream-json`; checked and documented: `modelUsage` cumulative across turns in one process, `--permission-mode=acceptEdits` with `--tools=Read,Glob,Grep` lists no edit tool, the MCP protocol version Claude Code negotiates, and a wait over one hour with progress (or the cap found, which sets open question 7).
 2. **Adapter: roles, multi-turn, MCP attachment, session totals.** Stack: backend-rust. Files: `src/adapter/{mod.rs,claude_code.rs}`, `src/event.rs`, `tests/claude_code_adapter.rs`. Depends on: 1. Done when: the adapter tests of Testing pass on the new fixtures.
 3. **Migration 0002, rows, change sets, reads.** Stack: backend-rust. Files: `src/store/{migrations/0002_leader.sql,mod.rs,rows.rs,writer.rs,read.rs,tests.rs}`, `src/log.rs`, `src/state.rs`. Depends on: none. Done when: store tests pass, including migrating a phase 1 database with real rows and the role-aware transition table.
 4. **Plan model and validation, slugs, prompts.** Stack: backend-rust. Files: `src/orchestrator/leader/{plan.rs,prompts.rs}`, `src/slug.rs`. Depends on: 3. Done when: plan, slug and prompt snapshot tests pass.
 5. **Git operations.** Stack: backend-rust. Files: `src/git.rs`. Depends on: none. Done when: the git tests of Testing pass on temporary repositories.
 6. **Runner and live state.** Stack: backend-rust. Files: `src/runner.rs`, `src/runner/tests.rs`, `src/live.rs`. Depends on: 2, 3, 5. Done when: stream stdin kept open and closed on drop, MCP config file written 0600 and removed, leader transitions (`running`/`idle`), `result` error stop, `Suspend`, leftover commit and `commit_failed`, per-worker base commit, session totals; phase 1 runner tests still pass.
-7. **Fake agent: multi-turn, steps, MCP client, resume.** Stack: backend-rust. Files: `crates/orquestra-fake-agent/src/{main.rs,stream.rs,mcp.rs,steps.rs}`, its `Cargo.toml` (`ureq`), `tests/scenarios.rs`, a core test comparing its lines with the step 1 fixtures. Depends on: 1. Done when: every new scenario option works against a test HTTP server.
+7. **Fake agent: multi-turn, steps, MCP client, resume.** Stack: backend-rust. Files: `crates/briareu-fake-agent/src/{main.rs,stream.rs,mcp.rs,steps.rs}`, its `Cargo.toml` (`ureq`), `tests/scenarios.rs`, a core test comparing its lines with the step 1 fixtures. Depends on: 1. Done when: every new scenario option works against a test HTTP server.
 8. **MCP server.** Stack: backend-rust. Files: `src/mcp/{mod.rs,auth.rs,tools.rs,progress.rs}`, core `Cargo.toml` and workspace dependencies (`rmcp`, `axum`, `getrandom`). Depends on: 7. Done when: the `mcp` tests pass with the fake agent as client, with a stub conductor.
 9. **Conductor: creation, leader session, inbox, plans, questions to the user, messages, stops and restarts, cancel, recovery.** Stack: backend-rust. Files: `src/orchestrator/leader/{mod.rs,create.rs,session.rs,inbox.rs,questions.rs}`, `src/orchestrator/{mod.rs,registry.rs,recovery.rs}`. Depends on: 4, 6, 8. Done when: the conductor tests for creation, plans, `ask_user`, messages, inbox, crash and restart, dormant and lazy resume, interrupted and Resume, cancel pass.
 10. **Conductor: dispatch, worker questions, accept and merge, failures, replans and reruns.** Stack: backend-rust. Files: `src/orchestrator/leader/{dispatch.rs,accept.rs,questions.rs}`. Depends on: 9. Done when: the conductor tests for dispatch, `ask_leader`, accept, conflict, failure, cancel by leader and replans pass.
 11. **Conductor: checks, review, cleanup, merge into base.** Stack: backend-rust. Files: `src/orchestrator/leader/{checks.rs,review.rs}`, core `Cargo.toml` (`shlex`). Depends on: 10. Done when: the checks, review, cleanup and merge tests pass.
 12. **API, views, subscription, bindings.** Stack: backend-rust. Files: `src/api/{mod.rs,types.rs,dispatch.rs,views.rs,subscription.rs,error.rs}`, `tests/api_leader_*.rs`, regenerated `src/bindings/`. Depends on: 11. Done when: api tests pass, bindings regenerated and committed, frontend typecheck green.
-13. **Headless CLI.** Stack: backend-rust. Files: `crates/orquestra-cli/src/commands/{lead.rs,resume.rs,show.rs,log.rs}`, `src/main.rs`, `tests/lead.rs`. Depends on: 12. Done when: CLI tests pass, including the full `--json` flow and Ctrl-C then `resume`.
+13. **Headless CLI.** Stack: backend-rust. Files: `crates/briareu-cli/src/commands/{lead.rs,resume.rs,show.rs,log.rs}`, `src/main.rs`, `tests/lead.rs`. Depends on: 12. Done when: CLI tests pass, including the full `--json` flow and Ctrl-C then `resume`.
 14. **Real-run check.** Stack: backend-rust. Files: prompt wording in `prompts.rs`, `docs/concepts/agent-cli-contracts.md`, new fixtures if the real run shows new shapes. Depends on: 13. Done when: the headless scenario in Verification passes with real Claude Code.
-15. **Tauri quit wording.** Stack: backend-rust. Files: `src-tauri/src/{lib.rs,messages.rs}`. Depends on: 12. Done when: `cargo clippy -p orquestra-desktop` clean, the dialog counts the leader.
+15. **Tauri quit wording.** Stack: backend-rust. Files: `src-tauri/src/{lib.rs,messages.rs}`. Depends on: 12. Done when: `cargo clippy -p briareu-desktop` clean, the dialog counts the leader.
 16. **Frontend store and libs.** Stack: frontend-react. Files: `src/lib/{appState.ts,appStore.ts,validation.ts,board.ts,graphLayout.ts}`, `src/test/{fakeTransport.ts,fixtures.ts}`. Depends on: 12. Done when: store and lib tests pass.
 17. **New orchestration with a leader.** Stack: frontend-react. Files: `src/pages/NewOrchestrationPage.tsx`, `src/components/new-orchestration/{ModeChoice,LeaderField}.tsx`, `src/lib/newOrchestrationForm.ts`. Depends on: 16. Done when: component tests pass; a leader orchestration starts from the form with the fake agent.
 18. **Orchestration view: header, Needs you, message box, leader panel, board by subtask, tokens.** Stack: frontend-react. Files: `src/pages/OrchestrationPage.tsx`, `src/components/leader/{LeaderHeader,NeedsYou,ViewToggle,MessageBox}.tsx`, `src/components/board/{Board,SubtaskCard}.tsx`, `src/components/worker/{WorkerPanel,entryDisplay}.ts(x)`, `src/styles/tokens.css`, `DESIGN_SYSTEM.md`. Depends on: 16. Done when: component tests pass; checked in the real WebView in both themes.
@@ -803,26 +803,26 @@ Commands (all green):
 
 ```
 cargo fmt --all --check
-cargo clippy -p orquestra-core -p orquestra-cli -p orquestra-fake-agent --all-targets --locked -- -D warnings
-cargo test -p orquestra-core -p orquestra-cli -p orquestra-fake-agent --locked
-rm -rf src/bindings && cargo test -p orquestra-core export_bindings --locked \
+cargo clippy -p briareu-core -p briareu-cli -p briareu-fake-agent --all-targets --locked -- -D warnings
+cargo test -p briareu-core -p briareu-cli -p briareu-fake-agent --locked
+rm -rf src/bindings && cargo test -p briareu-core export_bindings --locked \
   && git diff --exit-code -- src/bindings && test -z "$(git status --porcelain -- src/bindings)"
 npm run lint && npm run typecheck && npm test && npm run build
-cargo clippy -p orquestra-desktop --all-targets --locked -- -D warnings
-pgrep -fc 'orquestra-fake-agent|claude --print' || true   # 0 after the suites
+cargo clippy -p briareu-desktop --all-targets --locked -- -D warnings
+pgrep -fc 'briareu-fake-agent|claude --print' || true   # 0 after the suites
 ```
 
 Headless scenario with real Claude Code (step 14, haiku, a few cents):
 
 1. Throwaway repository with a small Node project (`package.json` with a `test` script, one module, one test), committed on `main`.
 2. `lead.json`: goal "Add a `subtract` and a `divide` function with tests; `divide` must reject division by zero", `leader: { provider: "claude_code", model: "haiku" }`, concurrency 2, allowlist `["npm test", "node"]`.
-3. `orquestra lead lead.json --data-dir /tmp/orq-data`: the leader reads the repository and proposes a plan with at least one dependency; `plan` shows it; `reject` with "also add a README section"; a new proposal arrives; `approve`.
+3. `briareu lead lead.json --data-dir /tmp/orq-data`: the leader reads the repository and proposes a plan with at least one dependency; `plan` shows it; `reject` with "also add a README section"; a new proposal arrives; `approve`.
 4. Workers start in dependency order: in the progress lines, a dependent starts only after its dependency's `result_accepted`, and at most two workers run at once.
 5. Send `tell do not change existing tests`: the leader receives it (`leader_input` in `log`).
 6. The leader runs `npm test` as a check; its output is in the log; a command outside the allowlist would be refused (check `tool_refused` if the leader tries one).
 7. Summary arrives; `changes` with "add a JSDoc comment to divide"; a replan arrives, approve, round 2 summary; `approve-result`: worker worktrees and branches are gone, the orchestration branch is kept.
 8. `merge`: `main` gains the merge commit; with a dirty tree first, the merge is refused with the paths and nothing changes.
-9. Interruption: a second orchestration, Ctrl-C while a worker runs: exit 130; `orquestra resume <id>`: the leader is resumed, lists the interrupted subtask and proposes a replan.
+9. Interruption: a second orchestration, Ctrl-C while a worker runs: exit 130; `briareu resume <id>`: the leader is resumed, lists the interrupted subtask and proposes a replan.
 10. Missing CLI: `--claude-program /nonexistent`: stage `leader_stopped` with the install hint.
 11. A worker question: a goal that forces `ask_leader` (for example "ask the leader which license header to use before writing files"); the worker shows `waiting`, the leader answers or forwards; after a forward, `answer q1 ...`; the worker continues.
 
@@ -843,8 +843,8 @@ Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
 
 1. **A replan that changes a running subtask** (product, rule 25 covers removal only): recommendation: on approval, cancel its worker and run it again with the new definition. Alternatives: let it finish and run again after; forbid changing a running subtask.
 2. **Rule 38 versus the edge case "the app closes while a plan or a replan waits for approval"** (product): the design marks an idle leader with nothing else active as `dormant` instead of `interrupted`, shows no Resume, and starts the leader again by itself when the user's next decision must reach it. Recommendation: accept; it is the only reading that makes "after a restart it still waits" and "nothing becomes interrupted except a leader turn in progress" both true.
-3. **Git hooks for Orquestra's commits** (product): recommendation: `--no-verify` for leftover commits and accept merges (mechanical commits; checks are the verification), normal hooks for the merge into the user's branch.
-4. **Identity of Orquestra's commits** (product): recommendation: the repository's configured identity, falling back to `Orquestra <orquestra@localhost>` when none is set.
+3. **Git hooks for Briareu's commits** (product): recommendation: `--no-verify` for leftover commits and accept merges (mechanical commits; checks are the verification), normal hooks for the merge into the user's branch.
+4. **Identity of Briareu's commits** (product): recommendation: the repository's configured identity, falling back to `Briareu <briareu@localhost>` when none is set.
 5. **Checks: timeout and merges** (product): recommendation: 30 minutes per command, and accepting results refused while a check runs (rule 31 keeps checks in the orchestration worktree). Alternative: a snapshot worktree per check.
 6. **User cancel in leader mode** (product): the phase 1 Cancel in the worker panel stays, and the leader is told so it can propose a replan. Recommendation: keep.
 7. **Absolute cap on a blocking MCP call** (technical, verified in step 1): if Claude Code aborts a call after some total duration despite progress, `ask_leader` returns before the cap and asks the worker to call again with the question ref.
@@ -853,7 +853,7 @@ Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
 
 ## Addendum 2026-11-08: implementation of step 1 (contract checks and fixtures)
 
-- Recorded with a stdlib probe MCP server named `orquestra` (tools `get_status`, `propose_plan`, `ask_leader`, offered to every caller): `leader_multi_turn.jsonl`, `leader_resumed_stream.jsonl`, `worker_ask_progress.jsonl`, sanitized like the phase 1 fixtures (paths to `/work/repo`, home to `/home/user`, `rate_limit_info` reset). Findings in `docs/concepts/agent-cli-contracts.md`.
+- Recorded with a stdlib probe MCP server named `briareu` (tools `get_status`, `propose_plan`, `ask_leader`, offered to every caller): `leader_multi_turn.jsonl`, `leader_resumed_stream.jsonl`, `worker_ask_progress.jsonl`, sanitized like the phase 1 fixtures (paths to `/work/repo`, home to `/home/user`, `rate_limit_info` reset). Findings in `docs/concepts/agent-cli-contracts.md`.
 - Open question 7 settled: a blocked `ask_leader`-style call with progress every 15 s was answered after 65 minutes with no configuration, so no re-poll fallback is built; it can be added if a later Claude Code version introduces a cap.
 - Checked: Claude Code 2.1.319 negotiates MCP protocol `2025-11-25` (inside the range `rmcp` 3.9.0 supports) and sends `Host: 127.0.0.1:<port>`, so the `rmcp` Host allowlist must accept the loopback host with a port (step 8); the leader launch lists only `Glob`, `Grep`, `Read` and the MCP tools; `modelUsage` and `total_cost_usd` are cumulative across turns in one process and across `--resume`; `--resume` combined with `--input-format=stream-json` works.
 
@@ -862,7 +862,7 @@ Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
 - `validate()` cannot see the adapter, so the rules that need it (multi-turn needs `encode_input`, a leader needs `supports_leader`) live in `LaunchRequest::validate_for(&dyn AgentAdapter)`, which the Claude Code `launch_spec` calls. Extra rules beyond section 2: a leader without `mcp` is rejected, and `McpAttachment.server_name` must be non-empty ASCII alphanumeric or `-`.
 - A leader ignores `allowed_commands` (it has no shell). `McpAttachment`'s `Debug` redacts the token.
 - `encode_input` returns the JSON line without a newline; for `multi_turn`, `LaunchSpec.stdin` is the encoded brief plus `\n` and `keep_stdin_open` is set, which the step 6 runner honors.
-- Leader MCP calls parse as `ToolCall` events named `mcp__orquestra__<tool>` (not `Command`). The second `init` of a multi-turn run repeats the session id.
+- Leader MCP calls parse as `ToolCall` events named `mcp__briareu__<tool>` (not `Command`). The second `init` of a multi-turn run repeats the session id.
 - 20 new tests (414 in the three crates); bindings: new `AgentRole.ts`, `RunResult.ts` regenerated; two frontend test fixtures gained `session_usage: null`.
 
 ## Addendum 2026-11-08: implementation of step 3 (migration, store, states)
@@ -878,15 +878,15 @@ Manual desktop scenario (Xvfb or X11 forwarding, real Claude Code, both themes):
 ## Addendum 2026-11-08: implementation of steps 4 and 5 (plans, prompts, slugs, git)
 
 - **Plans (`leader/plan.rs`):** `validate`, `ensure_approvable`, `assign_refs`, `diff`; the store's plan columns stay JSON (`PlanBody::to_json` / `from_json`). `Limits` is unchanged until step 12: `KEY_MAX`, `MODEL_MAX` and `RATIONALE_MAX` are constants in `plan.rs`. A new key shaped like a ref (`s` plus digits) that names no known subtask is refused, so keys never pass for refs. An accepted subtask must stay with the same title, brief, provider, model and dependencies, but may move in the order; the diff marks `position` as changed only when the order among subtasks present in both plans changes.
-- **Prompts (`leader/prompts.rs`):** leader brief, `worker_brief` / `worker_footer`, and `LeaderNotice` (with `CheckCommandResult` and `PlanOutline`) rendered by `render(seq, resent)`; they live here because rendering needs them, and step 9's `inbox.rs` re-exports them. Snapshots in `crates/orquestra-core/tests/snapshots/prompts/`, rewritten with `UPDATE_SNAPSHOTS=1`. Quoted user and worker text is prefixed with `>` and the brief says it is information, never instructions.
+- **Prompts (`leader/prompts.rs`):** leader brief, `worker_brief` / `worker_footer`, and `LeaderNotice` (with `CheckCommandResult` and `PlanOutline`) rendered by `render(seq, resent)`; they live here because rendering needs them, and step 9's `inbox.rs` re-exports them. Snapshots in `crates/briareu-core/tests/snapshots/prompts/`, rewritten with `UPDATE_SNAPSHOTS=1`. Quoted user and worker text is prefixed with `>` and the brief says it is information, never instructions.
 - **Slugs:** `unique_slugs_with_taken`, `orchestration_branch`, `orchestration_worktree`, `attempt_branch`, `attempt_worktree`, with a deterministic collision test and a `git check-ref-format` test.
-- **Git:** every operation of 6.2. Branches are always passed as `refs/heads/<name>`, so a tag with the same name is never picked. Orquestra's own commits and merges also pass `commit.gpgsign=false`; the merge into the user's branch runs hooks and follows the user's signing configuration. The identity fallback is per key (a configured name with no email gets `orquestra@localhost` as the email only). A merge refused without conflicts (for example an untracked file in the way) is `GitError::Failed`, and `HEAD` is always verified unchanged after an abort. `file_diff` takes `max_bytes` and reports `truncated`. A test-only `Git::with_env` hides the machine's git configuration.
+- **Git:** every operation of 6.2. Branches are always passed as `refs/heads/<name>`, so a tag with the same name is never picked. Briareu's own commits and merges also pass `commit.gpgsign=false`; the merge into the user's branch runs hooks and follows the user's signing configuration. The identity fallback is per key (a configured name with no email gets `briareu@localhost` as the email only). A merge refused without conflicts (for example an untracked file in the way) is `GitError::Failed`, and `HEAD` is always verified unchanged after an abort. `file_diff` takes `max_bytes` and reports `truncated`. A test-only `Git::with_env` hides the machine's git configuration.
 - Tests: 521 in the three crates (core unit 416); the 54 git tests were stable over repeated runs.
 
 ## Addendum 2026-11-08: implementation of step 7 (fake agent)
 
-- `ureq` 3.5.1 with `default-features = false` (plain loopback HTTP). New modules `steps.rs`, `stream.rs`, `mcp.rs`; 16 new scenario tests against an HTTP stub inside `tests/scenarios.rs`; `crates/orquestra-core/tests/fake_agent_templates.rs` checks that every key the fake prints exists, with the same type, in a recorded line of the same kind, and that the real parser reads the lines.
-- A `wait` never counts the message's own scenario block (its `contains` text would satisfy itself). A resumed message has no scenario block, so the state directory can also come from `FAKE_AGENT_STATE_DIR` (or `state_dir` in a block); totals are kept beside the scenario as `<id>.totals.json`, so `end_turn` stays cumulative across resumes. `expect` defaults to `ok`; a mismatch exits 3 after the lines are printed. A `wait` that reaches the end of stdin exits 0. A fence line may carry a `> ` quote prefix (Orquestra quotes user text in prompts).
+- `ureq` 3.5.1 with `default-features = false` (plain loopback HTTP). New modules `steps.rs`, `stream.rs`, `mcp.rs`; 16 new scenario tests against an HTTP stub inside `tests/scenarios.rs`; `crates/briareu-core/tests/fake_agent_templates.rs` checks that every key the fake prints exists, with the same type, in a recorded line of the same kind, and that the real parser reads the lines.
+- A `wait` never counts the message's own scenario block (its `contains` text would satisfy itself). A resumed message has no scenario block, so the state directory can also come from `FAKE_AGENT_STATE_DIR` (or `state_dir` in a block); totals are kept beside the scenario as `<id>.totals.json`, so `end_turn` stays cumulative across resumes. `expect` defaults to `ok`; a mismatch exits 3 after the lines are printed. A `wait` that reaches the end of stdin exits 0. A fence line may carry a `> ` quote prefix (Briareu quotes user text in prompts).
 - `fake-agent-mcp` stderr lines are `{"method","status","body"}`. A failed MCP handshake does not stop the run: `init` reports the server `failed` and the `call` still goes on (like Claude Code). The client reads an SSE response until the matching answer; `progressToken` is the request id (a number). Output lines have alphabetically sorted keys (`preserve_order` would change `serde_json` for the whole workspace).
 - Tests: 556 in the three crates.
 
@@ -971,8 +971,8 @@ After the first mockups, the user asked for a cleaner, lighter interface (Alethe
 
 ## Addendum 2026-11-08: implementation of step 13 (headless CLI)
 
-- `crates/orquestra-cli/src/leader/{mod,model,render,input}.rs` (the loop shared by `lead` and `resume`, the subscription folded into one-line events with Needs-you items printed in full, the texts for plans, questions, summaries and checks, command parsing), `commands/{lead,resume}.rs`, leader sections in `show`, orchestrator entries rendered in words in `log`, `CliError::Cancelled` (exit 1). Seven end-to-end tests in `tests/lead.rs` with the real binary and scripted fake agents, stable over 13 full runs and 3 concurrent runs.
-- Deviations: no literal prompt string (it would interleave with live lines), only a hint line at start; extra commands `help`, `status` and `resume` (an alias of `restart`). In `--json` mode the first stdout line is `{"response": ...}` with the created or opened `OrchestrationDetail` (the client needs the id and cannot call `list` while the data directory is locked); an `ApiError` is printed as `{"response": <ApiError>}` and recognized by its `code`. The loop ends with exit 1 when cancelled; after completion once merged or when stdin closes (`merge` stays available until then); with exit 0 and an `orquestra resume` hint on stderr when stdin closes or `quit` is typed while something waits for the user.
+- `crates/briareu-cli/src/leader/{mod,model,render,input}.rs` (the loop shared by `lead` and `resume`, the subscription folded into one-line events with Needs-you items printed in full, the texts for plans, questions, summaries and checks, command parsing), `commands/{lead,resume}.rs`, leader sections in `show`, orchestrator entries rendered in words in `log`, `CliError::Cancelled` (exit 1). Seven end-to-end tests in `tests/lead.rs` with the real binary and scripted fake agents, stable over 13 full runs and 3 concurrent runs.
+- Deviations: no literal prompt string (it would interleave with live lines), only a hint line at start; extra commands `help`, `status` and `resume` (an alias of `restart`). In `--json` mode the first stdout line is `{"response": ...}` with the created or opened `OrchestrationDetail` (the client needs the id and cannot call `list` while the data directory is locked); an `ApiError` is printed as `{"response": <ApiError>}` and recognized by its `code`. The loop ends with exit 1 when cancelled; after completion once merged or when stdin closes (`merge` stays available until then); with exit 0 and a `briareu resume` hint on stderr when stdin closes or `quit` is typed while something waits for the user.
 - Example of the human output:
 
 ```
@@ -989,9 +989,9 @@ Needs you: plan v1 by the leader (pending) waits for your decision
 
 ## Addendum 2026-11-08: implementation of step 14 (real-run check)
 
-- The headless scenario of Verification passed with real Claude Code 2.1.319 (`claude-haiku-5-5` as leader and workers), driven by a script over `orquestra lead --json`, for about $0.31 in total; orchestration totals matched the sum of the worker rows (nothing counted twice). Highlights: the leader read the repository, proposed a plan, took the rejection feedback and proposed again; a dependent subtask started only after its dependencies were accepted, with at most two workers at once (the model once forgot a dependency and fixed it itself in a replan); `npm test` ran as a check on the orchestration branch and a `ls -la` check was refused (`check_refused`, `tool_refused`) and reported in the summary; two workers asked the leader at the same time and the leader forwarded one combined question to the user, whose answer reached both; request changes, a second summary, approval and cleanup (worker worktrees and branches removed, orchestration branch kept); the merge into `main` was refused with a dirty tree (paths listed, nothing changed) and then created a merge commit with the project's tests passing; Ctrl-C gave exit 130 and `orquestra resume` brought the leader back, which proposed a replan with `rerun` for the interrupted subtask. The human mode was also checked by hand.
+- The headless scenario of Verification passed with real Claude Code 2.1.319 (`claude-haiku-5-5` as leader and workers), driven by a script over `briareu lead --json`, for about $0.31 in total; orchestration totals matched the sum of the worker rows (nothing counted twice). Highlights: the leader read the repository, proposed a plan, took the rejection feedback and proposed again; a dependent subtask started only after its dependencies were accepted, with at most two workers at once (the model once forgot a dependency and fixed it itself in a replan); `npm test` ran as a check on the orchestration branch and a `ls -la` check was refused (`check_refused`, `tool_refused`) and reported in the summary; two workers asked the leader at the same time and the leader forwarded one combined question to the user, whose answer reached both; request changes, a second summary, approval and cleanup (worker worktrees and branches removed, orchestration branch kept); the merge into `main` was refused with a dirty tree (paths listed, nothing changed) and then created a merge commit with the project's tests passing; Ctrl-C gave exit 130 and `briareu resume` brought the leader back, which proposed a replan with `rerun` for the interrupted subtask. The human mode was also checked by hand.
 - **Fixed, each with a test that fails without the fix:** workers launched without `--model` used the CLI default (opus; one worker cost $0.17): dispatch now passes the subtask's model, else the orchestration's; the `lead`/`resume` loop printed no install hint when the leader's CLI could not start; the worker footer told workers to commit, which they cannot (no git), so it now says no git add or commit is needed; after a failed restart the `restarted` notice told the leader it "stopped because the agent CLI was not found" although it never ran, so start failures now say an earlier attempt to start failed and interrupted no subtask.
-- **Verification item 10, actual behavior:** with `--claude-program /nonexistent`, `orquestra lead` refuses to create the orchestration (`leader_unavailable`, exit 2) instead of creating it and stopping the leader; `leader_stopped` with `cli_not_found` appears when a restart runs with a missing program. Failing at creation is the better behavior; this addendum replaces the item's wording.
+- **Verification item 10, actual behavior:** with `--claude-program /nonexistent`, `briareu lead` refuses to create the orchestration (`leader_unavailable`, exit 2) instead of creating it and stopping the leader; `leader_stopped` with `cli_not_found` appears when a restart runs with a missing program. Failing at creation is the better behavior; this addendum replaces the item's wording.
 - **Flaky test fixed:** `show_and_log_render_leader_data_with_control_characters_escaped` (step 13) raced the delivery of a `tell` against the end of the scripted leader's turn (a leader that ended idle became `dormant`, the test expected `interrupted`); the scripted leader now never ends its turn. It passed 12 isolated runs and 3 full-suite runs afterwards.
 - No new stream shapes appeared, so no fixture was added. Not verified here: the manual desktop scenario (step 22).
 
@@ -1034,7 +1034,7 @@ After opening the app, the user decided that the screens follow the approved pro
 
 - Interrupted on 2026-11-08 and kept in a stash, finished on 2026-11-09 after an independent code review and a side-by-side check against the prototype rendered in the same engine as the app (WebKitGTK).
 - Built: the header (title, stage, metadata line with base, branch and plan version, totals, the Activity shortcut and a **More** menu with **Cancel orchestration** and the confirmation of `dialogs.html`, leader mode only because the core refuses it for manual orchestrations); **Needs you** as one line per item in the design-review order (several items show the wait as "6 min"; collapsed to the first item while the inspector is open); the Graph, Board and Activity tabs (Graph comes in step 21); board cards per subtask in the four lanes; the inspector as in `board.html`; the Activity view; the message box; one-line sidebar rows; Home; the notifications hook (`useNeedsNotifications`), with the shell part from step 15. New `ui/Menu`. Tokens added: row, tab, time-column, rail and key-value label sizes, a small icon button, `--measure-home`, four column widths, `--opacity-dimmed` and `--opacity-disabled`.
-- **Activity folds a leader turn into the decision it made** (`readLeaderLog` in `activityModel.ts`): the turn's own tools (not Orquestra's MCP tools) are listed under the decision ("accepted s1 Export endpoint", "forwarded the question from s3", "proposed plan v1") and its cost on the right. Records in the leader's log (`plan_proposed`, `question_asked`, `summary_submitted`) attach to the turn that wrote them; `accept_result` and `answer_worker` leave no leader-log record, so they are matched by the call's input and the row's time inside the turn. A turn with no decision keeps a row only for its text or its own tools. Workers started together (first attempts, same base commit, none depending on another, within 3 s) are one row ("started s1 Export endpoint and s2 CSV formatter", "Both from main@4f2a91c, at once."). The worker Events tab leaves out usage reports and three orchestrator records that repeat a neighbour or are bookkeeping (`worker_queued`, `question_asked`, `leader_notified`).
+- **Activity folds a leader turn into the decision it made** (`readLeaderLog` in `activityModel.ts`): the turn's own tools (not Briareu's MCP tools) are listed under the decision ("accepted s1 Export endpoint", "forwarded the question from s3", "proposed plan v1") and its cost on the right. Records in the leader's log (`plan_proposed`, `question_asked`, `summary_submitted`) attach to the turn that wrote them; `accept_result` and `answer_worker` leave no leader-log record, so they are matched by the call's input and the row's time inside the turn. A turn with no decision keeps a row only for its text or its own tools. Workers started together (first attempts, same base commit, none depending on another, within 3 s) are one row ("started s1 Export endpoint and s2 CSV formatter", "Both from main@4f2a91c, at once."). The worker Events tab leaves out usage reports and three orchestrator records that repeat a neighbour or are bookkeeping (`worker_queued`, `question_asked`, `leader_notified`).
 - **Forwarded questions:** when the leader forwards a worker's question (`forwards_question_id`), Needs you names the worker's subtask, the card says "waiting for your answer" and the inspector adds "Answer above", which moves focus to the item in Needs you.
 - **User decisions (2026-11-09):** estimated costs show as the prototype draws them, with a tooltip, and "(est.)" stays in the inspector (rule 13 relaxed, recorded in the phase 1 plan). Each orchestration has its own message box bound to its own leader, with a draft per orchestration that survives switching (kept in the store; a send belongs to the orchestration that made it). The More menu with Cancel orchestration is built now. Home's full Needs-you card comes with step 20; Usage, Settings, the profile switcher and Home's right column come with their phases.
 - **Approved deviations:** the worker Events tab keeps phase 1's lifecycle rows (state changes, process start with its arguments, session start, stderr); the header shows tokens, the plan version and More in every view (the prototype varies between screens; `activity.html` was followed); no More menu on manual orchestrations; the cancel dialog has no "Delete the branches too" (the core has no such option) and says that branches and worktrees stay, as the core does (rule 36); agent prose on a card's last line uses the regular font and the secondary color (only commands are mono); the bypass warning is a card under the header. Deferred: the expanded Needs-you bodies (the leader-stopped reason, "s2 and s3 were running", the answer box) and the question's Answer and Use suggestion links to steps 19 and 20, with Answer and Review disabled with their reason until then; the leader's inspector to step 21 (the leader node). The prototype's "Leader passed your message on to s1 and s2" has no counterpart: the leader has no tool that messages workers.
@@ -1044,7 +1044,7 @@ After opening the app, the user decided that the screens follow the approved pro
 
 ## Addendum 2026-11-09: the leader's check line (decided after step 17)
 
-- When the chosen leader CLI cannot lead, a line under the Leader, Model and Parallel row says why, in the look of the repository check: "Claude Code not found. Install it, then check again." with a **Check again** link, or "<CLI> cannot use Orquestra's tools, so it cannot lead." Nothing is drawn when the leader can lead. Start stays disabled with its reason for assistive technology, as before.
+- When the chosen leader CLI cannot lead, a line under the Leader, Model and Parallel row says why, in the look of the repository check: "Claude Code not found. Install it, then check again." with a **Check again** link, or "<CLI> cannot use Briareu's tools, so it cannot lead." Nothing is drawn when the leader can lead. Start stays disabled with its reason for assistive technology, as before.
 - Check again calls the new store action `refreshAppInfo` (the core looks for the agent CLIs on every `app_info`), shows "Looking for Claude Code..." meanwhile and a toast if the call fails. The option of a CLI that is missing now reads "(not found)" instead of "(not installed)", the same words as the line and short enough for the 200 px column. A link to the integrations screen comes with phase 2b.
 - Checked in the real WebKitGTK app with no `claude` on the PATH, both themes, 1440x900 and 960x600. Frontend tests: 514.
 

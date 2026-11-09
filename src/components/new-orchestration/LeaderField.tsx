@@ -18,7 +18,7 @@ function leaderOptionLabel(option: LeaderOption): string {
     return `${option.label} (not found)`;
   }
   if (!option.supports_tools) {
-    return `${option.label} (cannot use Orquestra's tools)`;
+    return `${option.label} (cannot use Briareu's tools)`;
   }
   return option.label;
 }

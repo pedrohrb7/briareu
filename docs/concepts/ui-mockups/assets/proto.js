@@ -1,10 +1,10 @@
-/* Orquestra prototype chrome: toolbar above the frame and the shared sidebar.
+/* Briareu prototype chrome: toolbar above the frame and the shared sidebar.
    Plain script, no modules, no fetch: works over http and from file://. */
 (function () {
   "use strict";
   var doc = document, root = doc.documentElement, body = doc.body;
   var isIndex = body.getAttribute("data-page") === "index";
-  var K_THEME = "orquestra-proto-theme", K_FIT = "orquestra-proto-fit", K_HOT = "orquestra-proto-hotspots";
+  var K_THEME = "briareu-proto-theme", K_FIT = "briareu-proto-fit", K_HOT = "briareu-proto-hotspots";
 
   function read(k) { try { return window.localStorage.getItem(k); } catch { return null; } }
   function write(k, v) { try { window.localStorage.setItem(k, v); } catch { /* storage can be blocked */ } }
@@ -54,7 +54,7 @@
       return '<a class="nav-item' + (cur ? " sel" : "") + '" href="' + href + '"' + (cur ? ' aria-current="page"' : "") + ">" + inner + "</a>";
     }
     var h = "";
-    h += '<div class="row brand-row"><a class="brand" href="home.html"><span class="mark" aria-hidden="true">O</span>Orquestra</a>';
+    h += '<div class="row brand-row"><a class="brand" href="home.html"><span class="mark" aria-hidden="true">B</span>Briareu</a>';
     h += '<a class="btn sm' + (sel === "new" ? " cur" : "") + '" href="new.html"' + (sel === "new" ? ' aria-current="page"' : "") + ">" + ICON.plus + "New</a></div>";
     h += '<nav class="side-section" aria-label="Home">' + item("home", "home.html", ICON.home + '<span class="grow">Home</span>') + "</nav>";
     h += '<nav class="side-section" aria-labelledby="side-orch"><span class="label" id="side-orch">Orchestrations</span>';
@@ -77,7 +77,7 @@
     }
     h += '<a class="side-profile" href="profiles.html" aria-label="Switch profile. Current profile: Personal"><span class="av sm" aria-hidden="true">P</span><span class="grow ell">Personal</span>' + ICON.swap + "</a>";
     el.innerHTML = h;
-    el.setAttribute("aria-label", "Orquestra");
+    el.setAttribute("aria-label", "Briareu");
   }
 
   /* ---- Toolbar ---- */

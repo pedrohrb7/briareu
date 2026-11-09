@@ -1,6 +1,0 @@
-[orquestra worker_question #7]
-The worker for s3 "Add storage" (attempt 1) asks a question, q1:
-> SQLite or PostgreSQL?
-Its context:
-> The brief does not say, and s4 reads the same tables.
-The worker waits for the answer and keeps its slot. Answer with answer_worker (question q1). If only the user can decide, call ask_user with about_question q1.

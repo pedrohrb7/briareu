@@ -1,5 +1,7 @@
 # Phase 1 - Workers with hand-written subtasks
 
+> Written when the product was called Orquestra (codename); read it as Briareu.
+
 - **Date:** 2026-11-08
 - **Delivery:** [Phase 1 plan](../plans/2026-11-07-phase-1-workers-plan.md), marked implemented ([spec](../specs/2026-11-07-phase-1-workers-design.md))
 - **Commits measured:** every part (core, CLI, fake agent, desktop shell, frontend): `a9f8282`

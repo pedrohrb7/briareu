@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 198 48" width="396" height="96">
+<g transform="translate(-17.8 -5.1) scale(0.846)"><rect x="21" y="6" width="9" height="52" rx="2" fill="#B84A27"></rect>
+<path d="M28 8.5H30A10.5 10.5 0 0 1 30 29.5H28" fill="none" stroke="#B84A27" stroke-width="5"></path>
+<path d="M29 14.5H30A4.5 4.5 0 0 1 30 23.5H29Z" fill="#B84A27"></path>
+<path d="M28 34.5H30A10.5 10.5 0 0 1 30 55.5H28" fill="none" stroke="#B84A27" stroke-width="5"></path>
+<path d="M29 40.5H30A4.5 4.5 0 0 1 30 49.5H29Z" fill="#B84A27"></path></g>
+<g transform="translate(36 0)"><g fill="none" stroke="#16120F" stroke-width="5" stroke-linecap="round">
+<path d="M2.5 6.5V37.5"></path><circle cx="12" cy="28" r="9.5"></circle>
+<path d="M31.5 18.5V37.5M31.5 28A9.5 9.5 0 0 1 41 18.5"></path>
+<path d="M50 18.5V37.5"></path>
+<circle cx="69.5" cy="28" r="9.5"></circle><path d="M79 18.5V37.5"></path>
+<path d="M89 18.5V37.5M89 28A9.5 9.5 0 0 1 98.5 18.5"></path>
+<path d="M107.5 28H126.5A9.5 9.5 0 1 0 123.72 34.72"></path>
+<path d="M136.5 18.5V28A9.5 9.5 0 0 0 155.5 28M155.5 18.5V37.5"></path>
+</g>
+<circle cx="50" cy="8.2" r="3.4" fill="#16120F"></circle></g>
+</svg>

@@ -1,17 +1,17 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/orquestra-core",
-  "crates/orquestra-cli",
-  "crates/orquestra-fake-agent",
+  "crates/briareu-core",
+  "crates/briareu-cli",
+  "crates/briareu-fake-agent",
   "src-tauri",
 ]
 # `cargo build` / `cargo test` at the root skip the Tauri shell, so the core builds without the
-# WebKitGTK system libraries. Use `-p orquestra-desktop` or `--workspace` to include it.
+# WebKitGTK system libraries. Use `-p briareu-desktop` or `--workspace` to include it.
 default-members = [
-  "crates/orquestra-core",
-  "crates/orquestra-cli",
-  "crates/orquestra-fake-agent",
+  "crates/briareu-core",
+  "crates/briareu-cli",
+  "crates/briareu-fake-agent",
 ]
 
 [workspace.package]
@@ -20,7 +20,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
-orquestra-core = { path = "crates/orquestra-core" }
+briareu-core = { path = "crates/briareu-core" }
 # Axum serves the MCP endpoint (spec 4): http1 and tokio only, no websockets, forms or query parsing.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 clap = { version = "4.6.7", features = ["derive"] }

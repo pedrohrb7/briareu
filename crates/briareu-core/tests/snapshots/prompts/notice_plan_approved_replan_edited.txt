@@ -1,0 +1,11 @@
+[briareu plan_approved #7]
+The user approved plan version 3, after editing your proposal. The version below is the one that counts.
+The plan, in start priority order:
+- s1 "Add API" (no dependencies)
+- s2 "Add UI" (depends on s1)
+Against the previous plan:
+- added: s3 "Docs"
+- removed: s4 "Old"
+- changed: s2 "Add UI" (brief, dependencies)
+- run again: s5 "Flaky"
+Workers start by themselves as soon as a slot is free and the subtasks they depend on are accepted. Wait for their results.

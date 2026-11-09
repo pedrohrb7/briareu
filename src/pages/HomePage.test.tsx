@@ -1,6 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import symbolUrl from "../assets/brand/briareu-simbolo.svg";
 import { FakeTransport } from "../test/fakeTransport";
 import { appInfo, summary, zeroTotals } from "../test/fixtures";
 import { renderWithStore } from "../test/render";
@@ -149,22 +150,32 @@ describe("AppShell", () => {
 
     await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" });
     expect(container.querySelector("header")).toBeNull();
-    const side = screen.getByRole("complementary", { name: "Orquestra" });
-    expect(within(side).getByRole("button", { name: "Orquestra" })).toBeInTheDocument();
+    const side = screen.getByRole("complementary", { name: "Briareu" });
     expect(within(side).getByRole("button", { name: "New orchestration" })).toHaveTextContent("New");
+  });
+
+  it("shows the brand symbol alone, named Briareu, as the button to Home (rule 2)", async () => {
+    shell(new FakeTransport().on("list_orchestrations", { cursor: 0, items: [] }));
+    await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" });
+
+    const brand = within(screen.getByRole("complementary", { name: "Briareu" })).getByRole("button", { name: "Briareu" });
+    const symbol = brand.querySelector("img");
+    expect(symbol).toHaveAttribute("src", symbolUrl);
+    expect(symbol).toHaveAttribute("alt", "");
+    expect(brand).toHaveTextContent(/^$/);
   });
 
   it("marks Home and the New form as the current page, and the brand goes home", async () => {
     const { user, store } = shell(new FakeTransport().on("list_orchestrations", { cursor: 0, items: [] }));
     await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" });
-    const side = within(screen.getByRole("complementary", { name: "Orquestra" }));
+    const side = within(screen.getByRole("complementary", { name: "Briareu" }));
     expect(side.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
 
     await user.click(side.getByRole("button", { name: "New orchestration" }));
     expect(side.getByRole("button", { name: "New orchestration" })).toHaveAttribute("aria-current", "page");
     expect(side.getByRole("button", { name: "Home" })).not.toHaveAttribute("aria-current");
 
-    await user.click(side.getByRole("button", { name: "Orquestra" }));
+    await user.click(side.getByRole("button", { name: "Briareu" }));
     expect(store.getState().view).toEqual({ kind: "home" });
   });
 

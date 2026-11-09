@@ -1,5 +1,7 @@
 # An agent loses its MCP session after five idle minutes and can no longer call Orquestra's tools
 
+> Written when the product was called Orquestra (codename); read it as Briareu.
+
 - **Status:** Fixed
 - **Reported:** 2026-11-09
 - **Severity:** high

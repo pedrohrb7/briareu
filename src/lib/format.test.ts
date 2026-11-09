@@ -26,7 +26,9 @@ import {
   formatTotalTokens,
   formatUsd,
   formatWorkerCost,
+  joinFacts,
   oneLine,
+  SEPARATOR,
   shortSha,
 } from "./format";
 
@@ -91,6 +93,13 @@ describe("time", () => {
 });
 
 describe("text", () => {
+  it("joins facts with a middle dot between three-per-em spaces", () => {
+    expect(SEPARATOR).toBe("\u2004\u00b7\u2004");
+    expect(joinFacts(["version 1", "2 min ago"])).toBe("version 1\u2004\u00b7\u20042 min ago");
+    expect(joinFacts(["alone"])).toBe("alone");
+    expect(joinFacts([])).toBe("");
+  });
+
   it("shortens a SHA to 7 characters", () => {
     expect(shortSha("0123456789abcdef")).toBe("0123456");
     expect(shortSha("abc")).toBe("abc");

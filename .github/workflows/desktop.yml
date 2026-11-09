@@ -72,9 +72,9 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: cargo fmt -p orquestra-desktop --check
+      - run: cargo fmt -p briareu-desktop --check
       # generate_context! embeds dist/, so the frontend must exist before clippy.
       - run: npm run build
-      - run: cargo clippy -p orquestra-desktop --all-targets --locked -- -D warnings
+      - run: cargo clippy -p briareu-desktop --all-targets --locked -- -D warnings
       # The real release configuration (custom protocol, embedded assets), without installers.
       - run: npm run tauri -- build --no-bundle -- --locked

@@ -47,9 +47,10 @@ export default defineConfig([
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },
   },
-  // The static UI prototype runs in a browser (docs/concepts/ui-mockups), not in Node.
+  // The static UI prototype (docs/concepts/ui-mockups) and the files Vite serves as they are
+  // (public/, such as the appearance boot script) run in a browser, not in Node.
   {
-    files: ["docs/**/*.js"],
+    files: ["docs/**/*.js", "public/**/*.js"],
     languageOptions: { globals: globals.browser },
   },
 ]);

@@ -136,3 +136,13 @@ describe("notifyUser", () => {
     });
   });
 });
+
+describe("setWindowTheme", () => {
+  it("invokes set_window_theme with the mode, or null to follow the system", async () => {
+    tauri.invoke.mockResolvedValue(null);
+    await tauriTransport.setWindowTheme("dark");
+    await tauriTransport.setWindowTheme(null);
+    expect(tauri.invoke).toHaveBeenNthCalledWith(1, "set_window_theme", { theme: "dark" });
+    expect(tauri.invoke).toHaveBeenNthCalledWith(2, "set_window_theme", { theme: null });
+  });
+});

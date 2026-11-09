@@ -1,0 +1,3 @@
+[briareu worker_interrupted #7]
+The worker for s2 "Add UI" (attempt 1) was interrupted because Briareu closed while it ran.
+Nothing starts again on its own. To run it again, propose a replan with rerun for this subtask.

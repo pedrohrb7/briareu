@@ -392,6 +392,74 @@ dependencies = [
 ]
 
 [[package]]
+name = "briareu-cli"
+version = "0.1.0"
+dependencies = [
+ "briareu-core",
+ "clap",
+ "dirs",
+ "nix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "briareu-core"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "getrandom 0.4.3",
+ "nix",
+ "process-wrap",
+ "rmcp",
+ "rusqlite",
+ "rusqlite_migration",
+ "serde",
+ "serde_json",
+ "shlex",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "briareu-desktop"
+version = "0.1.0"
+dependencies = [
+ "briareu-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-notification",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "briareu-fake-agent"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "brotli"
 version = "9.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2682,74 +2750,6 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
-]
-
-[[package]]
-name = "orquestra-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "dirs",
- "nix",
- "orquestra-core",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "orquestra-core"
-version = "0.1.0"
-dependencies = [
- "axum",
- "getrandom 0.4.3",
- "nix",
- "process-wrap",
- "rmcp",
- "rusqlite",
- "rusqlite_migration",
- "serde",
- "serde_json",
- "shlex",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
- "ts-rs",
- "uuid",
-]
-
-[[package]]
-name = "orquestra-desktop"
-version = "0.1.0"
-dependencies = [
- "orquestra-core",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-notification",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "orquestra-fake-agent"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "signal-hook",
- "tempfile",
- "ureq",
 ]
 
 [[package]]

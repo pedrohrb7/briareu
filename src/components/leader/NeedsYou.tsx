@@ -4,7 +4,7 @@ import type { OrchestrationId } from "../../bindings/OrchestrationId";
 import { useAppStoreApi } from "../../hooks/useAppStore";
 import { useNow } from "../../hooks/useNow";
 import type { NeedsYouItem } from "../../lib/needsYou";
-import { formatNumber, formatSpan } from "../../lib/format";
+import { formatNumber, formatSpan, SEPARATOR } from "../../lib/format";
 import { toApiCallError } from "../../lib/transport";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
@@ -150,7 +150,7 @@ export function NeedsYou({ orchestrationId, items, collapsed, onReview }: NeedsY
             <Dot kind={row.dot} />
             <span className={styles.text}>
               <span className={styles.title}>{row.title}</span>
-              {row.text === null ? null : ` ${item.kind === "plan" || item.kind === "summary" ? "· " : ""}${row.text}`}
+              {row.text === null ? null : `${item.kind === "plan" || item.kind === "summary" ? SEPARATOR : " "}${row.text}`}
             </span>
             {hidden > 0 ? <span className={styles.quiet}>{needsMore(formatNumber(hidden))}</span> : null}
             {row.since === null || !showWaits ? null : (

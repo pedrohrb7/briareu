@@ -1,5 +1,5 @@
-//! Desktop logging (spec 11): `<data>/logs/orquestra.<date>.log`, rotated daily, the 7 newest
-//! files kept. `ORQUESTRA_LOG` takes a `RUST_LOG`-style filter.
+//! Desktop logging (spec 11): `<data>/logs/briareu.<date>.log`, rotated daily, the 7 newest
+//! files kept. `BRIAREU_LOG` takes a `RUST_LOG`-style filter.
 
 use std::path::Path;
 
@@ -8,7 +8,7 @@ use tracing_appender::rolling::{InitError, RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 
 /// The environment variable holding the filter.
-pub const ENV_VAR: &str = "ORQUESTRA_LOG";
+pub const ENV_VAR: &str = "BRIAREU_LOG";
 
 /// Used when [`ENV_VAR`] is unset or invalid.
 const DEFAULT_FILTER: &str = "info";
@@ -40,7 +40,7 @@ pub fn init(data_dir: &Path, filter: Option<&str>) -> Result<WorkerGuard, LogErr
     })?;
     let appender = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
-        .filename_prefix("orquestra")
+        .filename_prefix("briareu")
         .filename_suffix("log")
         .max_log_files(FILES_KEPT)
         .build(&dir)?;
@@ -86,8 +86,8 @@ mod tests {
     #[test]
     fn a_valid_filter_is_used_and_an_invalid_one_falls_back_to_the_default() {
         assert_eq!(
-            env_filter(Some("orquestra_core=debug")).to_string(),
-            "orquestra_core=debug"
+            env_filter(Some("briareu_core=debug")).to_string(),
+            "briareu_core=debug"
         );
         assert_eq!(env_filter(Some("=[")).to_string(), DEFAULT_FILTER);
         assert_eq!(env_filter(None).to_string(), DEFAULT_FILTER);

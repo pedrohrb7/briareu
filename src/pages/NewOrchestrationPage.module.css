@@ -40,6 +40,8 @@
 }
 
 .title {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
   font-size: var(--text-xl);
   line-height: var(--leading-xl);
   font-weight: var(--weight-semibold);

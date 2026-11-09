@@ -13,7 +13,7 @@ function header(overrides: Partial<OrchestrationSummary> = {}, props: { planVers
 const leader: Partial<OrchestrationSummary> = {
   mode: "leader",
   stage: "running",
-  orchestration_branch: "orquestra/add-csv-1a2b3c4d",
+  orchestration_branch: "briareu/add-csv-1a2b3c4d",
 };
 
 describe("OrchestrationHeader", () => {
@@ -41,7 +41,7 @@ describe("OrchestrationHeader", () => {
 
   it("shows the orchestration branch and the plan version of a leader orchestration", () => {
     header(leader, { planVersion: 2 });
-    expect(screen.getByText("orquestra/add-csv-1a2b3c4d")).toBeInTheDocument();
+    expect(screen.getByText("briareu/add-csv-1a2b3c4d")).toBeInTheDocument();
     expect(screen.getByText("plan v2")).toBeInTheDocument();
     expect(screen.queryByText("manual")).toBeNull();
   });

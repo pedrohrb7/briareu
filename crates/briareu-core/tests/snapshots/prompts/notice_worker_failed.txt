@@ -1,0 +1,8 @@
+[briareu worker_failed #7]
+The worker for s2 "Add UI" (attempt 1) failed: the process exited with an error.
+Its error message:
+> exited with code 1
+The end of its error output:
+> error: not logged in
+> run `claude login`
+The subtasks that depend on s2 stay blocked and the rest of the plan keeps running. Explain the failure to the user and propose a replan, for example with rerun for s2 or a changed brief.

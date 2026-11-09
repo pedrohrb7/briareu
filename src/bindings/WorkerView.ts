@@ -72,6 +72,6 @@ cancellation: Cancellation | null,
  */
 waiting: Waiting | null, 
 /**
- * The commit Orquestra made from changes the worker left uncommitted (rule 17).
+ * The commit Briareu made from changes the worker left uncommitted (rule 17).
  */
 leftover_commit: string | null, };

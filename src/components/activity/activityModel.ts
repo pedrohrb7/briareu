@@ -8,7 +8,7 @@ import type { LogEntryView } from "../../bindings/LogEntryView";
 import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
 import type { SubtaskView } from "../../bindings/SubtaskView";
 import type { WorkerView } from "../../bindings/WorkerView";
-import { formatClockShort, formatCostShort, formatDuration, formatNumber, formatTokensShort, oneLine, shortSha } from "../../lib/format";
+import { formatClockShort, formatCostShort, formatDuration, formatNumber, formatTokensShort, oneLine, SEPARATOR, shortSha } from "../../lib/format";
 import { cancelledText, FAILURE_TEXT } from "../worker/messages";
 import * as t from "./messages";
 
@@ -64,7 +64,7 @@ export interface ActivitySource {
   leaderEntries: readonly LogEntryView[];
 }
 
-const ORQUESTRA_TOOL = /^mcp__orquestra__/;
+const BRIAREU_TOOL = /^mcp__briareu__/;
 
 /**
  * What a leader turn did, by the decision it made. `item` names the row a decision produced; the
@@ -82,7 +82,7 @@ interface Turn {
   from: number;
   to: number;
   text: string | null;
-  /** The tool calls and commands that are not Orquestra's own, as one line each. */
+  /** The tool calls and commands that are not Briareu's own, as one line each. */
   tools: string[];
   decisions: Decision[];
   trailing: string | null;
@@ -135,7 +135,7 @@ function stringField(input: unknown, key: string): string | null {
  *     logged on the worker), so the call's input names the subtask or question, and the row is
  *     accepted only when its own time falls inside the turn's window.
  * The first decision with a row adopts the turn. A turn nothing adopted keeps a row of its own when
- * the leader said something or ran a non-Orquestra tool; with neither it gets no row (its cost still
+ * the leader said something or ran a non-Briareu tool; with neither it gets no row (its cost still
  * counts in the totals).
  */
 function readLeaderLog(entries: readonly LogEntryView[]): { turns: Turn[]; standalone: ActivityItem[] } {
@@ -162,7 +162,7 @@ function readLeaderLog(entries: readonly LogEntryView[]): { turns: Turn[]; stand
         text: current.text,
         tools: current.tools,
         decisions,
-        trailing: [costText, tokenText].filter((part) => part !== null).join(" · ") || null,
+        trailing: [costText, tokenText].filter((part) => part !== null).join(SEPARATOR) || null,
       });
       decisions = [];
     }
@@ -220,8 +220,8 @@ function readLeaderLog(entries: readonly LogEntryView[]): { turns: Turn[]; stand
       }
       case "tool_call": {
         const turn = begin(entry);
-        if (ORQUESTRA_TOOL.test(event.tool)) {
-          const name = event.tool.replace(ORQUESTRA_TOOL, "");
+        if (BRIAREU_TOOL.test(event.tool)) {
+          const name = event.tool.replace(BRIAREU_TOOL, "");
           const subtask = stringField(event.input, "subtask");
           const question = stringField(event.input, "question");
           if (name === "accept_result" && subtask !== null) {

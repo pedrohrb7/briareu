@@ -1,7 +1,7 @@
 //! The commands of the frontend (spec 8). Pass-throughs: they convert between Tauri and
 //! the core's API and hold no logic of their own.
 
-use orquestra_core::api::{
+use briareu_core::api::{
     ApiError, ApiRequest, ApiResponse, StreamMessage, SubscribeRequest, SubscriptionId,
 };
 use tauri::ipc::Channel;
@@ -100,9 +100,65 @@ pub fn notify_user(app: AppHandle, title: String, body: String) {
     }
 }
 
+/// A mode the frontend forces on the native window frame. `None` in the command follows the system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowTheme {
+    Light,
+    Dark,
+}
+
+impl From<WindowTheme> for tauri::Theme {
+    fn from(theme: WindowTheme) -> Self {
+        match theme {
+            WindowTheme::Light => tauri::Theme::Light,
+            WindowTheme::Dark => tauri::Theme::Dark,
+        }
+    }
+}
+
+/// Sets the theme of the window frame (`None`: the system's; theme plan rule 20), then shows the
+/// window if it is still hidden: it starts hidden so that nothing shows before the page has
+/// applied the chosen theme (rule 17). Never when the core failed to open: the window then stays
+/// hidden behind the error dialog. Best effort: errors are logged, the frontend cannot act on them.
+#[tauri::command]
+pub fn set_window_theme(
+    window: WebviewWindow,
+    state: State<'_, Desktop>,
+    theme: Option<WindowTheme>,
+) {
+    if let Err(error) = window.set_theme(theme.map(Into::into)) {
+        tracing::info!(%error, "cannot set the window theme");
+    }
+    if state.opened() {
+        show_window(&window);
+    }
+}
+
+/// Shows the window if it is hidden. Called once the page is themed, or by the startup fallback.
+pub fn show_window(window: &WebviewWindow) {
+    if window.is_visible().unwrap_or(false) {
+        return;
+    }
+    if let Err(error) = window.show() {
+        tracing::warn!(%error, "cannot show the window");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_themes_come_from_the_frontend_in_lowercase() {
+        let light: Option<WindowTheme> = serde_json::from_str(r#""light""#).expect("light");
+        let dark: Option<WindowTheme> = serde_json::from_str(r#""dark""#).expect("dark");
+        let system: Option<WindowTheme> = serde_json::from_str("null").expect("null");
+        assert_eq!(light.map(tauri::Theme::from), Some(tauri::Theme::Light));
+        assert_eq!(dark.map(tauri::Theme::from), Some(tauri::Theme::Dark));
+        assert_eq!(system, None);
+        assert!(serde_json::from_str::<Option<WindowTheme>>(r#""dim""#).is_err());
+    }
 
     #[test]
     fn a_notification_needs_a_title() {

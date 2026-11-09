@@ -112,7 +112,7 @@ describe("EventStream, entry kinds (rule 14)", () => {
       agent(1, {
         kind: "tool_call",
         call_id: "t1",
-        tool: "mcp__orquestra__ask_leader",
+        tool: "mcp__briareu__ask_leader",
         input: { question: "Should the export include archived sales?" },
       }),
     ]);

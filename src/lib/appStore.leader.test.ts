@@ -396,7 +396,7 @@ describe("actions", () => {
 describe("merge status", () => {
   const status = (available: boolean) => ({
     target_branch: "main",
-    orchestration_branch: "orquestra/o1",
+    orchestration_branch: "briareu/o1",
     available,
     blocker: available ? null : ({ kind: "not_completed" } as const),
     merged_at: null,

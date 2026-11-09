@@ -1,8 +1,0 @@
-[orquestra user_answer #7]
-The user answered your question q2:
-> Which database should the worker for s3 use?
-The answer:
-> PostgreSQL 16
-You passed on the question q1 of the worker for s3 "Add storage". It is still waiting:
-> SQLite or PostgreSQL?
-Answer it with answer_worker (question q1).

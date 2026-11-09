@@ -13,7 +13,7 @@ describe("App", () => {
   it("shows the brand and the empty state when there are no orchestrations", async () => {
     render(<App store={createAppStore(readyTransport())} />);
 
-    expect(screen.getByText("Orquestra")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Briareu" })).toBeInTheDocument();
     expect(
       await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" }),
     ).toBeInTheDocument();
@@ -24,7 +24,7 @@ describe("App", () => {
     const transport = readyTransport();
     const { unmount } = render(<App store={createAppStore(transport)} />);
 
-    await screen.findByText("Orquestra");
+    await screen.findByRole("button", { name: "Briareu" });
     await expect.poll(() => transport.subscriptions.length).toBe(1);
     expect(transport.lastSubscription.request).toEqual({ from: 0, entries: { scope: "none" } });
 

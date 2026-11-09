@@ -82,7 +82,7 @@ export function worker(id: string, orchestrationId: string, overrides: Partial<W
     state: "running",
     failure: null,
     hints: [],
-    branch: `orquestra/${orchestrationId.slice(0, 8)}/${id}`,
+    branch: `briareu/${orchestrationId.slice(0, 8)}/${id}`,
     worktree_path: `/data/worktrees/${id}`,
     pid: null,
     session_id: null,
@@ -347,8 +347,8 @@ export function appInfo(overrides: Partial<AppInfo> = {}): AppInfo {
 /** One step of a leader turn, in the order the leader's log holds them. */
 export type TurnStep =
   | { say: string }
-  /** A tool call; `mcp__orquestra__` is added to the name of the orchestrator's own tools. */
-  | { tool: string; input: unknown; orquestra?: boolean }
+  /** A tool call; `mcp__briareu__` is added to the name of the orchestrator's own tools. */
+  | { tool: string; input: unknown; briareu?: boolean }
   | { run: string }
   | { record: OrchestratorRecord };
 
@@ -373,7 +373,7 @@ export function leaderTurn(
     if ("say" in step) {
       add({ source: "agent", event: { kind: "message", text: step.say } });
     } else if ("tool" in step) {
-      const tool = step.orquestra === true ? `mcp__orquestra__${step.tool}` : step.tool;
+      const tool = step.briareu === true ? `mcp__briareu__${step.tool}` : step.tool;
       add({ source: "agent", event: { kind: "tool_call", call_id: `call-${String(firstSeq)}-${String(index)}`, tool, input: step.input as JsonValue } });
     } else if ("run" in step) {
       add({ source: "agent", event: { kind: "command", call_id: `call-${String(firstSeq)}-${String(index)}`, command: step.run } });

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use orquestra_core::api::{ApiError, ApiErrorCode, Orquestra, WorkerState};
+use briareu_core::api::{ApiError, ApiErrorCode, Briareu, WorkerState};
 use tokio::sync::{RwLock, RwLockReadGuard};
 
 use crate::subscriptions::Subscriptions;
@@ -12,23 +12,31 @@ use crate::subscriptions::Subscriptions;
 /// with a dialog) and after it was shut down; calls then fail with `shutting_down` instead of
 /// panicking on missing state.
 pub struct Desktop {
-    core: RwLock<Option<Orquestra>>,
+    core: RwLock<Option<Briareu>>,
+    /// The core opened at startup. The window may only be shown then (theme spec 6.5).
+    opened: bool,
     pub subscriptions: Arc<Subscriptions>,
     /// A quit confirmation is on screen; a second close request must not stack another.
     asking: AtomicBool,
 }
 
 impl Desktop {
-    pub fn new(core: Option<Orquestra>) -> Self {
+    pub fn new(core: Option<Briareu>) -> Self {
         Self {
+            opened: core.is_some(),
             core: RwLock::new(core),
             subscriptions: Subscriptions::new(),
             asking: AtomicBool::new(false),
         }
     }
 
+    /// Whether the core opened at startup (it may have shut down since).
+    pub fn opened(&self) -> bool {
+        self.opened
+    }
+
     /// The core, held for reading so that a shutdown waits for the calls in flight.
-    pub async fn core(&self) -> Result<impl std::ops::Deref<Target = Orquestra> + '_, ApiError> {
+    pub async fn core(&self) -> Result<impl std::ops::Deref<Target = Briareu> + '_, ApiError> {
         RwLockReadGuard::try_map(self.core.read().await, Option::as_ref)
             .map_err(|_| core_unavailable())
     }

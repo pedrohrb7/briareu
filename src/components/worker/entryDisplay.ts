@@ -59,7 +59,7 @@ export function toolTarget(input: unknown): { key: string; value: string } | nul
   return null;
 }
 
-/** A tool's name as the stream says it: an MCP tool without its server prefix ("mcp__orquestra__ask_leader"). */
+/** A tool's name as the stream says it: an MCP tool without its server prefix ("mcp__briareu__ask_leader"). */
 function toolName(tool: string): string {
   return tool.replace(/^mcp__.+?__/, "");
 }

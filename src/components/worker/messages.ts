@@ -3,7 +3,7 @@
 
 import type { CancelledBy } from "../../bindings/CancelledBy";
 import type { WorkerState } from "../../bindings/WorkerState";
-import { formatList, formatPlural } from "../../lib/format";
+import { formatList, formatPlural, joinFacts } from "../../lib/format";
 import type { WorkerFailureReason } from "../../bindings/WorkerFailureReason";
 import type { WorkerHint } from "../../bindings/WorkerHint";
 
@@ -48,7 +48,7 @@ export const FAILURE_TEXT: Record<WorkerFailureReason, string> = {
   exit_nonzero: "The process exited with an error.",
   no_result: "The process ended without reporting a result.",
   result_error: "The agent reported an error.",
-  internal: "Orquestra hit an internal error while running this worker.",
+  internal: "Briareu hit an internal error while running this worker.",
   commit_failed: "The changes the worker left behind could not be committed.",
   session_ended: "The leader process ended on its own.",
 };
@@ -115,7 +115,7 @@ export const withDependencies = (refs: readonly string[]): string => `with ${for
 export const WAITING_YOU = "waiting for your answer";
 export const WAITING_LEADER = "waiting for the leader";
 /** A state line with the time that goes with it: "waiting for your answer . 3 min". */
-export const withTime = (words: string, time: string): string => `${words} \u00b7 ${time}`;
+export const withTime = (words: string, time: string): string => joinFacts([words, time]);
 /** The link of a question the leader forwarded: the answer is asked for in Needs you, above. */
 export const ANSWER_ABOVE = "Answer above";
 export const DENIED_LIST_LABEL = "Denied commands";

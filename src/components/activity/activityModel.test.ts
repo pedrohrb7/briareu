@@ -15,6 +15,7 @@ import {
   summary,
   worker,
 } from "../../test/fixtures";
+import { SEPARATOR } from "../../lib/format";
 import { buildActivity, matchesFilter, type ActivityItem } from "./activityModel";
 
 const base = summary("o1", { mode: "leader", stage: "running", goal: "Add a CSV export", created_at: 1_000 });
@@ -43,9 +44,9 @@ describe("buildActivity", () => {
   });
 
   it("keeps a row for a turn that said something and used tools but made no decision, with its tools and cost", () => {
-    const items = build({}, leaderTurn(1, 2_000, [{ say: "I will read the repository first.\nThen plan." }, { tool: "Read", input: { file_path: "src/server/reports.ts" } }, { tool: "get_status", input: {}, orquestra: true }], { session_cost: 0.09, tokens: 21_000 }));
+    const items = build({}, leaderTurn(1, 2_000, [{ say: "I will read the repository first.\nThen plan." }, { tool: "Read", input: { file_path: "src/server/reports.ts" } }, { tool: "get_status", input: {}, briareu: true }], { session_cost: 0.09, tokens: 21_000 }));
     const turn = items.find((item) => item.kind === "leader");
-    expect(turn).toMatchObject({ who: "Leader", dot: "idle", trailing: "$0.09 · 21k tokens" });
+    expect(turn).toMatchObject({ who: "Leader", dot: "idle", trailing: `$0.09${SEPARATOR}21k tokens` });
     expect(turn?.text).toBe("I will read the repository first....");
     // The orchestrator's own tool is not listed: only what the leader read or ran.
     expect(turn?.tools).toEqual(["read src/server/reports.ts"]);
@@ -56,12 +57,12 @@ describe("buildActivity", () => {
       ...leaderTurn(1, 2_000, [{ say: "one" }], { session_cost: 0.1, tokens: 1_000 }),
       ...leaderTurn(10, 3_000, [{ say: "two" }], { session_cost: 0.15, tokens: 1_000 }),
     ]);
-    const costs = items.filter((item) => item.kind === "leader").map((item) => item.trailing?.split(" ")[0]);
+    const costs = items.filter((item) => item.kind === "leader").map((item) => item.trailing?.split(SEPARATOR)[0]);
     expect(costs.sort()).toEqual(["$0.05", "$0.10"]);
   });
 
   it("gives no row to a turn with no words, no tool of its own and no decision, and says a turn with only tools worked", () => {
-    const quiet = leaderTurn(1, 2_000, [{ tool: "get_status", input: {}, orquestra: true }], { session_cost: 0.01, tokens: 500 });
+    const quiet = leaderTurn(1, 2_000, [{ tool: "get_status", input: {}, briareu: true }], { session_cost: 0.01, tokens: 500 });
     expect(build({}, quiet).filter((item) => item.kind === "leader")).toEqual([]);
     const tools = leaderTurn(10, 3_000, [{ tool: "Grep", input: { pattern: "x" } }], { session_cost: 0.02, tokens: 500 });
     expect(build({}, [...quiet, ...tools]).find((item) => item.kind === "leader")).toMatchObject({ text: "worked", tools: ["grep x"] });
@@ -213,16 +214,16 @@ describe("buildActivity: leader turns folded into their decisions", () => {
   const forwarded = question("o1", "q2", { id: "q-fwd", forwards_question_id: "q-s3", question: "Should the export include archived sales?", created_at: 6_700 });
 
   const readRepo = leaderTurn(1, 2_000, [{ say: "Reading the repository." }, { tool: "Read", input: { file_path: "src/server/reports.ts" } }, { tool: "Grep", input: { pattern: "SalesQuery" } }], { session_cost: 0.09, tokens: 21_000 });
-  const proposePlan = leaderTurn(10, 2_900, [{ tool: "propose_plan", input: {}, orquestra: true }, { record: { kind: "plan_proposed", version: 1, replan: false } }], { session_cost: 0.18, tokens: 27_000 });
-  const accept = leaderTurn(20, 5_000, [{ run: "git diff 4f2a91c..4c1e0b2" }, { run: "npm test" }, { tool: "accept_result", input: { subtask: "s1" }, orquestra: true }], { session_cost: 0.2, tokens: 4_000 });
-  const forward = leaderTurn(30, 6_650, [{ tool: "Read", input: { file_path: "src/client/SalesReport.tsx" } }, { tool: "ask_user", input: { question: "..." }, orquestra: true }, { record: { kind: "question_asked", question_id: "q-fwd", ref: "q2", addressed_to: "user", forwards: "q-s3" } }], { session_cost: 0.21, tokens: 2_000 });
+  const proposePlan = leaderTurn(10, 2_900, [{ tool: "propose_plan", input: {}, briareu: true }, { record: { kind: "plan_proposed", version: 1, replan: false } }], { session_cost: 0.18, tokens: 27_000 });
+  const accept = leaderTurn(20, 5_000, [{ run: "git diff 4f2a91c..4c1e0b2" }, { run: "npm test" }, { tool: "accept_result", input: { subtask: "s1" }, briareu: true }], { session_cost: 0.2, tokens: 4_000 });
+  const forward = leaderTurn(30, 6_650, [{ tool: "Read", input: { file_path: "src/client/SalesReport.tsx" } }, { tool: "ask_user", input: { question: "..." }, briareu: true }, { record: { kind: "question_asked", question_id: "q-fwd", ref: "q2", addressed_to: "user", forwards: "q-s3" } }], { session_cost: 0.21, tokens: 2_000 });
   const detailOf = (): Partial<DetailEntry> => ({ plans: [plan], subtasks: [S1, S2, S3, S4], questions: [asked, forwarded] });
   const everything = [...readRepo, ...proposePlan, ...accept, ...forward];
   const rows = () => build(detailOf(), everything, workers, run);
   const row = (key: string) => rows().find((item) => item.key === key);
 
   it("folds the turn that proposed the plan into the plan row, with its cost and no MCP tool names", () => {
-    expect(row("plan-1")).toMatchObject({ who: "Leader", text: "proposed plan v1", trailing: "$0.09 · 27k tokens", tools: [] });
+    expect(row("plan-1")).toMatchObject({ who: "Leader", text: "proposed plan v1", trailing: `$0.09${SEPARATOR}27k tokens`, tools: [] });
     expect(rows().filter((item) => item.key.startsWith("turn-")).map((item) => item.text)).toEqual(["Reading the repository."]);
   });
 
@@ -232,12 +233,12 @@ describe("buildActivity: leader turns folded into their decisions", () => {
       text: "accepted s1 Export endpoint",
       mono: "4c1e0b2",
       tools: ["git diff 4f2a91c..4c1e0b2", "npm test"],
-      trailing: "$0.02 · 4k tokens",
+      trailing: `$0.02${SEPARATOR}4k tokens`,
     });
   });
 
   it("makes 'forwarded the question from s3' the headline of the turn that forwarded it", () => {
-    expect(row("fwd-q-fwd")).toMatchObject({ who: "Leader", text: "forwarded the question from s3", tools: ["read src/client/SalesReport.tsx"], trailing: "$0.01 · 2k tokens" });
+    expect(row("fwd-q-fwd")).toMatchObject({ who: "Leader", text: "forwarded the question from s3", tools: ["read src/client/SalesReport.tsx"], trailing: `$0.01${SEPARATOR}2k tokens` });
     // The question to the user is still its own card, and the worker's question its own row.
     expect(row("q-q-fwd")).toMatchObject({ highlight: true });
     expect(row("q-q-s3")).toMatchObject({ who: "s3 Export button", text: "asked the leader" });
@@ -271,21 +272,21 @@ describe("buildActivity: leader turns folded into their decisions", () => {
 
   it("folds an answer the leader gave a worker into the 'answered' row, when the turn is the one that answered", () => {
     const answered = { ...asked, state: "answered" as const, answer: "No", answered_by: "leader" as const, answered_at: 7_005 };
-    const turn = leaderTurn(40, 7_000, [{ tool: "Read", input: { file_path: "docs/api.md" } }, { tool: "answer_worker", input: { question: "q1", answer: "No" }, orquestra: true }], { session_cost: 0.23, tokens: 1_000 });
+    const turn = leaderTurn(40, 7_000, [{ tool: "Read", input: { file_path: "docs/api.md" } }, { tool: "answer_worker", input: { question: "q1", answer: "No" }, briareu: true }], { session_cost: 0.23, tokens: 1_000 });
     const items = build({ ...detailOf(), questions: [answered, forwarded] }, [...everything, ...turn], workers, run);
-    expect(items.find((item) => item.key === "qa-q-s3")).toMatchObject({ who: "Leader", text: "answered q1", tools: ["read docs/api.md"], trailing: "$0.02 · 1k tokens" });
+    expect(items.find((item) => item.key === "qa-q-s3")).toMatchObject({ who: "Leader", text: "answered q1", tools: ["read docs/api.md"], trailing: `$0.02${SEPARATOR}1k tokens` });
   });
 
   it("does not let a refused accept_result adopt the acceptance of an earlier turn", () => {
-    const refused = leaderTurn(50, 9_000, [{ tool: "accept_result", input: { subtask: "s1" }, orquestra: true }, { run: "npm test" }], { session_cost: 0.3, tokens: 500 });
+    const refused = leaderTurn(50, 9_000, [{ tool: "accept_result", input: { subtask: "s1" }, briareu: true }, { run: "npm test" }], { session_cost: 0.3, tokens: 500 });
     const items = build(detailOf(), [...everything, ...refused], workers, run);
     expect(items.find((item) => item.key === "a-t1")?.tools).toEqual(["git diff 4f2a91c..4c1e0b2", "npm test"]);
     expect(items.find((item) => item.key === "turn-50")).toMatchObject({ text: "worked", tools: ["npm test"] });
   });
 
   it("attaches a record written just before the first agent event of its turn to that turn", () => {
-    const early = leaderTurn(10, 2_900, [{ record: { kind: "plan_proposed", version: 1, replan: false } }, { tool: "propose_plan", input: {}, orquestra: true }], { session_cost: 0.18, tokens: 27_000 });
-    expect(build({ plans: [plan] }, early, [], run).find((item) => item.key === "plan-1")?.trailing).toBe("$0.18 · 27k tokens");
+    const early = leaderTurn(10, 2_900, [{ record: { kind: "plan_proposed", version: 1, replan: false } }, { tool: "propose_plan", input: {}, briareu: true }], { session_cost: 0.18, tokens: 27_000 });
+    expect(build({ plans: [plan] }, early, [], run).find((item) => item.key === "plan-1")?.trailing).toBe(`$0.18${SEPARATOR}27k tokens`);
   });
 
   it("says a message waits because the leader is stopped, when it is", () => {

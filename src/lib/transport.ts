@@ -37,6 +37,12 @@ export interface Transport {
    * notification service.
    */
   notifyUser(title: string, body: string): Promise<void>;
+  /**
+   * Sets the native window's theme (`null`: follow the system) and shows the window if it is still
+   * hidden (it starts hidden so no other theme shows first). Best effort: resolves even where the
+   * host has no native frame.
+   */
+  setWindowTheme(theme: "light" | "dark" | null): Promise<void>;
 }
 
 /** A failed call, carrying the typed error of the core. */

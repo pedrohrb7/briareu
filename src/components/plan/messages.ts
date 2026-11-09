@@ -2,14 +2,14 @@
 
 import type { PlanDiff } from "../../bindings/PlanDiff";
 import type { PlanField } from "../../bindings/PlanField";
-import { formatList, formatPlural } from "../../lib/format";
+import { formatList, formatPlural, joinFacts } from "../../lib/format";
 
 // --- Headings ---------------------------------------------------------------------------------
 export const PLAN_HEADING = "The leader's plan";
 export const REPLAN_HEADING = "The leader proposes a change";
 export const REPLAN_STAGE = "Replan to approve";
-export const planMeta = (version: string, when: string): string => `version ${version} · ${when}`;
-export const replanMeta = (version: string, counts: readonly string[]): string => [`version ${version}`, ...counts].join(" · ");
+export const planMeta = (version: string, when: string): string => joinFacts([`version ${version}`, when]);
+export const replanMeta = (version: string, counts: readonly string[]): string => joinFacts([`version ${version}`, ...counts]);
 export const feedbackBy = (when: string): string => `You, ${when}:`;
 export const LEAVE_REVIEW = "Back to the board";
 export const LEADER_PAUSED = "The leader is paused and wakes up when you approve or send feedback.";

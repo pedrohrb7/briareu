@@ -1,4 +1,4 @@
-// Display formats (spec 9.4). Where they overlap with the CLI (crates/orquestra-cli/src/format.rs)
+// Display formats (spec 9.4). Where they overlap with the CLI (crates/briareu-cli/src/format.rs)
 // they are the same: thousands separators, "(est.)" and "(partial)" markers, durations, the
 // last-step line. Pure functions of their inputs; the current time is always a parameter.
 
@@ -182,6 +182,18 @@ export function formatTokensShort(usage: TokenUsage): string {
 }
 
 const lists = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
+
+/**
+ * Between inline facts ("version 1 · 2 min ago"): a middle dot between three-per-em spaces
+ * (U+2004), a fixed third of the font size. The UI face's word space is narrow, so plain spaces
+ * would crowd the dot at 12px.
+ */
+export const SEPARATOR = "\u2004\u00b7\u2004";
+
+/** Inline facts joined by {@link SEPARATOR}. */
+export function joinFacts(parts: readonly string[]): string {
+  return parts.join(SEPARATOR);
+}
 
 /** A list as a phrase: "s1", "s1 and s2", "s1, s2 and s3". */
 export function formatList(items: readonly string[]): string {

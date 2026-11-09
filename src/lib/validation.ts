@@ -1,6 +1,6 @@
 // Client-side mirror of spec 5.4 for instant form feedback. The core stays authoritative: it
 // validates again, and its field errors use the same paths (`tasks[2].title`). Messages match
-// crates/orquestra-core/src/orchestrator/validate.rs.
+// crates/briareu-core/src/orchestrator/validate.rs.
 
 import type { FieldError } from "../bindings/FieldError";
 import type { Limits } from "../bindings/Limits";
@@ -181,7 +181,7 @@ export function errorsByField(errors: readonly FieldError[]): ReadonlyMap<string
   return byField;
 }
 
-// --- Plans (mirror of crates/orquestra-core/src/orchestrator/leader/plan.rs, `validate`) -------
+// --- Plans (mirror of crates/briareu-core/src/orchestrator/leader/plan.rs, `validate`) ---------
 
 /** The provider of a subtask that names none. */
 export const DEFAULT_PROVIDER = "claude_code";

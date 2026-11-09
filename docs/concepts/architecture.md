@@ -1,6 +1,6 @@
 # Architecture
 
-How Orquestra fits together. What exists today is marked **built**; the rest is the target design, refined by each phase's spec.
+How Briareu fits together. What exists today is marked **built**; the rest is the target design, refined by each phase's spec.
 
 ## Shape
 
@@ -12,7 +12,7 @@ How Orquestra fits together. What exists today is marked **built**; the rest is 
 |   board, worker panel [built]                       shell    |
 |   graph, timeline, review                     (src-tauri/)   |
 |                                                      |       |
-|                         orquestra-core (crates/)     v       |
+|                           briareu-core (crates/)     v       |
 |   +------------------------------------------------------+   |
 |   | api: commands + resumable event stream       [built] |   |
 |   | orchestrator: orchestrations, tasks, queue   [built] |   |
@@ -33,9 +33,9 @@ The orchestrator is the only place where state changes. The UI (through Tauri co
 
 ## Crates
 
-- **`orquestra-core`** (**built** in phase 1: events, adapter trait, Claude Code adapter, store, git, runner, orchestrator, price table, and the public API `orquestra_core::api`). No Tauri dependency, so it builds and tests anywhere, including CI runners without WebKit. Everything but `api` is `pub(crate)`.
-- **`orquestra-cli`** (**built**: `orquestra run`, `list`, `show`, `log`, `replay`). Headless entry point on the same API and data directory as the app; also how the core gets end-to-end tests.
-- **`orquestra-fake-agent`** (**built**, tests only, never shipped). Stands in for an agent CLI: replays recorded streams with delays, hangs, exits with a code, writes files, prints long or invalid lines.
+- **`briareu-core`** (**built** in phase 1: events, adapter trait, Claude Code adapter, store, git, runner, orchestrator, price table, and the public API `briareu_core::api`). No Tauri dependency, so it builds and tests anywhere, including CI runners without WebKit. Everything but `api` is `pub(crate)`.
+- **`briareu-cli`** (**built**: `briareu run`, `list`, `show`, `log`, `replay`). Headless entry point on the same API and data directory as the app; also how the core gets end-to-end tests.
+- **`briareu-fake-agent`** (**built**, tests only, never shipped). Stands in for an agent CLI: replays recorded streams with delays, hangs, exits with a code, writes files, prints long or invalid lines.
 - **`src-tauri`** (**built**). Window setup, four Tauri commands (`api_call`, `api_subscribe`, `api_unsubscribe`, `pick_directory`) that call the core API, the quit confirmation, and a clean shutdown on quit and on SIGTERM, SIGINT and SIGHUP.
 
 ## Event log
@@ -43,7 +43,7 @@ The orchestrator is the only place where state changes. The UI (through Tauri co
 The log is the product: every view, total and replay is computed from it.
 
 1. The runner reads each worker's stdout line by line and stores the **raw line** first, with a per-worker sequence number.
-2. The worker's adapter parser turns the line into zero or more **canonical events** (`AgentEvent`, see `crates/orquestra-core/src/event.rs`). Each event references the raw line it came from.
+2. The worker's adapter parser turns the line into zero or more **canonical events** (`AgentEvent`, see `crates/briareu-core/src/event.rs`). Each event references the raw line it came from.
 3. A line that fails to parse is stored as a parse error with the raw line. It never stops the run. Since raw lines are kept, a run can be re-parsed after the adapter is fixed.
 4. The runner adds lifecycle records that adapters cannot see: spawned (pid), stderr output, exit code, cancellation.
 5. Entries go to the UI through one subscription that catches up from a cursor, then follows live; the writer commits in batches (about every 16 ms) and the store applies updates once per frame, which keeps up with 8 parallel streams.
@@ -54,7 +54,7 @@ Canonical event kinds (**built**): `session_started`, `message`, `tool_call`, `c
 - **`permission_denied` is the live signal, `completed.permission_denials` the record.** Both describe the same denials; count them from one or the other, never both.
 - **`file_changed` is a hint.** A shell command can write files without any structured trace (verified: `printf ... > hello.txt` produced no file event). The worktree's git status is the source of truth for what changed.
 
-Each canonical event and each runner record is stored as one log entry (**built**, `crates/orquestra-core/src/log.rs`):
+Each canonical event and each runner record is stored as one log entry (**built**, `crates/briareu-core/src/log.rs`):
 
 ```rust
 struct LogEntry {
@@ -74,7 +74,7 @@ Runner records cover what adapters cannot see: `state_changed`, `spawned`, `stde
 
 SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every platform runs the same SQLite version (**built**).
 
-- **Tables:** `orchestrations`, `tasks`, `workers`, `raw_lines` (exact bytes, stored before parsing) and `events` (the log entries). Schema in `crates/orquestra-core/src/store/migrations/`.
+- **Tables:** `orchestrations`, `tasks`, `workers`, `raw_lines` (exact bytes, stored before parsing) and `events` (the log entries). Schema in `crates/briareu-core/src/store/migrations/`.
 - **One writer.** A dedicated thread owns the only write connection. The runner and orchestrator send it records over a channel; it commits them in batched transactions (about every 16 ms), which keeps up with 8 streams without one transaction per line.
 - **Many readers.** Views and replay read through separate connections; WAL mode lets them read while the writer commits.
 - **Migrations** with `rusqlite_migration`, embedded in the binary and applied at startup, after a backup of the database.
@@ -101,7 +101,7 @@ SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every
 
 Product rules: `docs/plans/2026-11-08-phase-2a-leader-plan.md` (approved). The tool list below is the original sketch; the phase 2a spec will settle it (for example, approved subtasks start on their own when their dependencies are accepted, and workers get a tool to ask the leader questions).
 
-The leader is an agent CLI (Claude Code by default) connected to Orquestra's MCP server. It never spawns processes; it calls tools:
+The leader is an agent CLI (Claude Code by default) connected to Briareu's MCP server. It never spawns processes; it calls tools:
 
 | Tool | Effect |
 | --- | --- |
@@ -115,12 +115,12 @@ The transport is an open question (`OPEN_QUESTIONS.md`); the leaning is a Stream
 
 ## Service and clients (phase 2.5)
 
-Decided 2026-11-07: the core runs as a service (`orquestra serve`), locally and on the user's servers, and every interface is a client of it: the desktop app, a terminal UI (TUI), a web UI and the CLI. Phase 1 still runs the core inside the desktop app; phase 2.5 moves it into the service without changing the API.
+Decided 2026-11-07: the core runs as a service (`briareu serve`), locally and on the user's servers, and every interface is a client of it: the desktop app, a terminal UI (TUI), a web UI and the CLI. Phase 1 still runs the core inside the desktop app; phase 2.5 moves it into the service without changing the API.
 
 ```
 laptop                                          server (VPS), or the laptop itself
 +----------------------+                        +------------------------------------+
-| desktop app (Tauri)  |--+                     | orquestra serve (core service)     |
+| desktop app (Tauri)  |--+                     | briareu serve (core service)       |
 +----------------------+  |  Unix socket        |   orchestrator, runner, SQLite,    |
 | TUI (terminal)       |--+-- (local) --------->|   worktrees, worker CLIs           |
 +----------------------+  |  or SSH relay       |                                    |
@@ -129,7 +129,7 @@ laptop                                          server (VPS), or the laptop itse
                                                                                          SSH tunnel)
 ```
 
-- **The core API is the seam.** Every interface uses only commands and an event stream that resumes from a sequence number (PRD O17, built in phase 1 step 8). The messages are the `orquestra_core::api` types; how they travel (JSON-RPC over the socket or the SSH relay, WebSocket for the browser) is an open question in `OPEN_QUESTIONS.md`.
+- **The core API is the seam.** Every interface uses only commands and an event stream that resumes from a sequence number (PRD O17, built in phase 1 step 8). The messages are the `briareu_core::api` types; how they travel (JSON-RPC over the socket or the SSH relay, WebSocket for the browser) is an open question in `OPEN_QUESTIONS.md`.
 - **Many clients, one service.** The data directory admits one process (its lock), and that process is the service, so the desktop app, a TUI and a browser can follow the same run at the same time. Closing an interface detaches it; the workers keep running.
 - **Host-local things stay on their host:** repository paths, the data directory, worktrees, CLIs and their credentials. A remote orchestration points at a repository on the server, so pickers and paths in an interface are per host.
 - **Reconnecting is catching up:** a client resubscribes from the last sequence number it saw and receives everything that happened while it was away.

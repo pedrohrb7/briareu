@@ -1,0 +1,5 @@
+[briareu worker_cancelled #7]
+The worker for s2 "Add UI" (attempt 1) was cancelled by you.
+The reason:
+> Looping on the same test.
+The subtasks that depend on s2 stay blocked until a replan resolves it.

@@ -21,6 +21,8 @@
 }
 
 .heading {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
   font-size: var(--text-2xl);
   line-height: var(--leading-2xl);
   font-weight: var(--weight-semibold);
@@ -90,6 +92,8 @@
 }
 
 .title {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
   font-size: var(--text-xl);
   line-height: var(--leading-xl);
   font-weight: var(--weight-semibold);

@@ -1,60 +1,20 @@
 /*
- * Design tokens, direction 2 ("quiet"). This file mirrors DESIGN_SYSTEM.md exactly: change both
- * together, then run `npm run check:tokens` (it fails when the two differ or a contrast pair drops
- * below WCAG AA). Dark is the reference theme; both follow the system setting.
- * Light values live on :root, dark values under prefers-color-scheme: dark.
+ * Design tokens. This file mirrors DESIGN_SYSTEM.md exactly: change both together, then run
+ * `npm run check:tokens` (it fails when the two differ, a contrast pair drops below WCAG AA or two
+ * Briareu state colors get too close in lightness).
+ * Non-color tokens live on :root. Color tokens live in four blocks, one per theme and mode, chosen
+ * by the data-theme and data-mode attributes that public/appearance-boot.js and the appearance
+ * provider set on <html>. Any element can carry the attributes (the theme previews in Settings do).
  * Never hardcode a one-off value in a component: add a token here and in DESIGN_SYSTEM.md.
  */
 :root {
-  color-scheme: light dark;
-
-  /* Surfaces: tone separates areas, not borders */
-  --color-background: #f7f7f8;
-  --color-sidebar: #f1f1f3;
-  --color-surface: #ffffff;
-  --color-surface-raised: #e7e7eb;
-  --color-surface-strong: #dedee3;
-  --color-surface-overlay: #ffffff;
-
-  /* Borders */
-  --color-border-subtle: #e4e4e8;
-  --color-border-strong: #747987;
-
-  /* Text */
-  --color-text-primary: #16171a;
-  --color-text-secondary: #4d5059;
-  --color-text-tertiary: #5c606a;
-  --color-text-disabled: #9a9ea9;
-
-  /* Accent: the primary action, the selection and what needs the user */
-  --color-accent: #4f46e5;
-  --color-accent-hover: #4338ca;
-  --color-accent-subtle: #eae9f7;
-  --color-text-on-accent: #ffffff;
-  --color-focus-ring: #4f46e5;
-
-  /* Status and state colors, always shown with words */
-  --color-running: #4f46e5;
-  --color-info: #0b61b8;
-  --color-success: #166534;
-  --color-warning: #854d0e;
-  --color-danger: #b91c1c;
-  --color-idle: #6b7080;
-
-  /* Tints for the halo of a running dot and for added and changed lines */
-  --color-running-halo: rgb(79 70 229 / 0.16);
-  --color-added-subtle: rgb(21 128 61 / 0.08);
-  --color-changed-subtle: rgb(161 98 7 / 0.08);
-
-  /* Overlay and elevation */
-  --color-scrim: rgb(22 23 26 / 0.45);
-  --shadow-md: 0 4px 12px rgb(22 23 26 / 0.12), 0 1px 3px rgb(22 23 26 / 0.08);
-  --shadow-lg: 0 12px 32px rgb(22 23 26 / 0.18);
-
   /* Font families (the bundled variable faces first, then the system fallback) */
   --font-sans:
-    "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto,
+    "Instrument Sans Variable", system-ui, -apple-system, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
+  --font-display:
+    "Bricolage Grotesque Variable", "Instrument Sans Variable", system-ui,
+    sans-serif;
   --font-mono:
     "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
@@ -211,44 +171,201 @@
   --opacity-disabled: 0.45;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-background: #0d0e10;
-    --color-sidebar: #111215;
-    --color-surface: #16171a;
-    --color-surface-raised: #1c1d21;
-    --color-surface-strong: #232429;
-    --color-surface-overlay: #1c1d21;
+/* Briareu, light (the default theme; also what a page without the attributes gets) */
+:root,
+[data-theme="briareu"][data-mode="light"] {
+  color-scheme: light;
 
-    --color-border-subtle: #24262b;
-    --color-border-strong: #6c707a;
+  /* Surfaces: tone separates areas, not borders */
+  --color-background: #f4efe6;
+  --color-sidebar: #efe9df;
+  --color-surface: #fbf8f2;
+  --color-surface-raised: #ebe4d8;
+  --color-surface-strong: #e6dfd2;
+  --color-surface-overlay: #fbf8f2;
 
-    --color-text-primary: #e6e7ea;
-    --color-text-secondary: #a1a5ad;
-    --color-text-tertiary: #8a8f98;
-    --color-text-disabled: #555a64;
+  /* Borders */
+  --color-border-subtle: #ddd4c5;
+  --color-border-strong: #85796b;
 
-    --color-accent: #8b85ff;
-    --color-accent-hover: #a09bff;
-    --color-accent-subtle: #1c1c2d;
-    --color-text-on-accent: #0d0e10;
-    --color-focus-ring: #a5a0ff;
+  /* Text */
+  --color-text-primary: #16120f;
+  --color-text-secondary: #685e53;
+  --color-text-tertiary: #685e53;
+  --color-text-disabled: #a89d8f;
 
-    --color-running: #a09bff;
-    --color-info: #60a5fa;
-    --color-success: #4ade80;
-    --color-warning: #fbbf24;
-    --color-danger: #f87171;
-    --color-idle: #8a919e;
+  /* Accent: the primary action, the selection and what needs the user */
+  --color-accent: #a9451f;
+  --color-accent-hover: #8f3a1a;
+  --color-accent-subtle: #f2d9cc;
+  --color-text-on-accent: #ffffff;
+  --color-focus-ring: #a9451f;
 
-    --color-running-halo: rgb(160 155 255 / 0.18);
-    --color-added-subtle: rgb(74 222 128 / 0.1);
-    --color-changed-subtle: rgb(251 191 36 / 0.1);
+  /* Status and state colors, always shown with words */
+  --color-running: #1f5c99;
+  --color-info: #5b2d70;
+  --color-success: #3f6b2e;
+  --color-warning: #5b420f;
+  --color-danger: #a3203a;
+  --color-idle: #807467;
 
-    --color-scrim: rgb(8 9 10 / 0.7);
-    --shadow-md: 0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
-    --shadow-lg: 0 16px 40px rgb(0 0 0 / 0.6);
-  }
+  /* Tints for the halo of a running dot and for added and changed lines */
+  --color-running-halo: rgb(31 92 153 / 0.16);
+  --color-added-subtle: rgb(63 107 46 / 0.1);
+  --color-changed-subtle: rgb(176 128 32 / 0.1);
+
+  /* Overlay and elevation */
+  --color-scrim: rgb(22 18 15 / 0.45);
+  --shadow-md: 0 4px 12px rgb(22 18 15 / 0.12),
+    0 1px 3px rgb(22 18 15 / 0.08);
+  --shadow-lg: 0 12px 32px rgb(22 18 15 / 0.18);
+}
+
+/* Briareu, dark */
+[data-theme="briareu"][data-mode="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces: tone separates areas, not borders */
+  --color-background: #14110e;
+  --color-sidebar: #191512;
+  --color-surface: #1e1a16;
+  --color-surface-raised: #27221d;
+  --color-surface-strong: #2f2923;
+  --color-surface-overlay: #27221d;
+
+  /* Borders */
+  --color-border-subtle: #3a322a;
+  --color-border-strong: #857a6d;
+
+  /* Text */
+  --color-text-primary: #f1ebe1;
+  --color-text-secondary: #a99e90;
+  --color-text-tertiary: #9d9284;
+  --color-text-disabled: #5f564c;
+
+  /* Accent: the primary action, the selection and what needs the user */
+  --color-accent: #e06a43;
+  --color-accent-hover: #ea8460;
+  --color-accent-subtle: #4a2618;
+  --color-text-on-accent: #1a0d07;
+  --color-focus-ring: #e06a43;
+
+  /* Status and state colors, always shown with words */
+  --color-running: #7baee3;
+  --color-info: #dcc0ea;
+  --color-success: #8ebb70;
+  --color-warning: #e2b04a;
+  --color-danger: #f27a8c;
+  --color-idle: #958a7c;
+
+  /* Tints for the halo of a running dot and for added and changed lines */
+  --color-running-halo: rgb(123 174 227 / 0.18);
+  --color-added-subtle: rgb(142 187 112 / 0.12);
+  --color-changed-subtle: rgb(226 176 74 / 0.1);
+
+  /* Overlay and elevation */
+  --color-scrim: rgb(10 8 6 / 0.7);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.5),
+    0 1px 3px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 16px 40px rgb(0 0 0 / 0.6);
+}
+
+/* Quiet, light (direction 2's palette, unchanged) */
+[data-theme="quiet"][data-mode="light"] {
+  color-scheme: light;
+
+  /* Surfaces: tone separates areas, not borders */
+  --color-background: #f7f7f8;
+  --color-sidebar: #f1f1f3;
+  --color-surface: #ffffff;
+  --color-surface-raised: #e7e7eb;
+  --color-surface-strong: #dedee3;
+  --color-surface-overlay: #ffffff;
+
+  /* Borders */
+  --color-border-subtle: #e4e4e8;
+  --color-border-strong: #747987;
+
+  /* Text */
+  --color-text-primary: #16171a;
+  --color-text-secondary: #4d5059;
+  --color-text-tertiary: #5c606a;
+  --color-text-disabled: #9a9ea9;
+
+  /* Accent: the primary action, the selection and what needs the user */
+  --color-accent: #4f46e5;
+  --color-accent-hover: #4338ca;
+  --color-accent-subtle: #eae9f7;
+  --color-text-on-accent: #ffffff;
+  --color-focus-ring: #4f46e5;
+
+  /* Status and state colors, always shown with words */
+  --color-running: #4f46e5;
+  --color-info: #0b61b8;
+  --color-success: #166534;
+  --color-warning: #854d0e;
+  --color-danger: #b91c1c;
+  --color-idle: #6b7080;
+
+  /* Tints for the halo of a running dot and for added and changed lines */
+  --color-running-halo: rgb(79 70 229 / 0.16);
+  --color-added-subtle: rgb(21 128 61 / 0.08);
+  --color-changed-subtle: rgb(161 98 7 / 0.08);
+
+  /* Overlay and elevation */
+  --color-scrim: rgb(22 23 26 / 0.45);
+  --shadow-md: 0 4px 12px rgb(22 23 26 / 0.12),
+    0 1px 3px rgb(22 23 26 / 0.08);
+  --shadow-lg: 0 12px 32px rgb(22 23 26 / 0.18);
+}
+
+/* Quiet, dark */
+[data-theme="quiet"][data-mode="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces: tone separates areas, not borders */
+  --color-background: #0d0e10;
+  --color-sidebar: #111215;
+  --color-surface: #16171a;
+  --color-surface-raised: #1c1d21;
+  --color-surface-strong: #232429;
+  --color-surface-overlay: #1c1d21;
+
+  /* Borders */
+  --color-border-subtle: #24262b;
+  --color-border-strong: #6c707a;
+
+  /* Text */
+  --color-text-primary: #e6e7ea;
+  --color-text-secondary: #a1a5ad;
+  --color-text-tertiary: #8a8f98;
+  --color-text-disabled: #555a64;
+
+  /* Accent: the primary action, the selection and what needs the user */
+  --color-accent: #8b85ff;
+  --color-accent-hover: #a09bff;
+  --color-accent-subtle: #1c1c2d;
+  --color-text-on-accent: #0d0e10;
+  --color-focus-ring: #a5a0ff;
+
+  /* Status and state colors, always shown with words */
+  --color-running: #a09bff;
+  --color-info: #60a5fa;
+  --color-success: #4ade80;
+  --color-warning: #fbbf24;
+  --color-danger: #f87171;
+  --color-idle: #8a919e;
+
+  /* Tints for the halo of a running dot and for added and changed lines */
+  --color-running-halo: rgb(160 155 255 / 0.18);
+  --color-added-subtle: rgb(74 222 128 / 0.1);
+  --color-changed-subtle: rgb(251 191 36 / 0.1);
+
+  /* Overlay and elevation */
+  --color-scrim: rgb(8 9 10 / 0.7);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.5),
+    0 1px 3px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 16px 40px rgb(0 0 0 / 0.6);
 }
 
 /* Reduced motion: every duration collapses so transitions become instant state changes. */

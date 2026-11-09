@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use orquestra_core::api::SubscriptionId;
+use briareu_core::api::SubscriptionId;
 use tauri::async_runtime::{JoinHandle, spawn};
 
 struct Entry {
@@ -112,8 +112,8 @@ pub trait Source: Send + 'static {
     fn next_message(&mut self) -> impl Future<Output = Option<Self::Message>> + Send;
 }
 
-impl Source for orquestra_core::api::Subscription {
-    type Message = orquestra_core::api::StreamMessage;
+impl Source for briareu_core::api::Subscription {
+    type Message = briareu_core::api::StreamMessage;
 
     async fn next_message(&mut self) -> Option<Self::Message> {
         self.next().await

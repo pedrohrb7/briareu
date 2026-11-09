@@ -1,5 +1,5 @@
-//! Orquestra desktop shell. Keeps only window setup, Tauri commands and the event bridge; the
-//! orchestration logic lives in `orquestra-core`.
+//! Briareu desktop shell. Keeps only window setup, Tauri commands and the event bridge; the
+//! orchestration logic lives in `briareu-core`.
 
 mod commands;
 mod data_dir;
@@ -10,7 +10,7 @@ mod subscriptions;
 
 use std::ffi::OsString;
 
-use orquestra_core::api::{CoreConfig, Orquestra};
+use briareu_core::api::{Briareu, CoreConfig};
 use tauri::{App, AppHandle, Manager, RunEvent, Window, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::oneshot;
@@ -25,7 +25,7 @@ const EXIT_OPEN_FAILED: i32 = 1;
 pub enum StartError {
     #[error(
         "no graphical display found: DISPLAY and WAYLAND_DISPLAY are unset. \
-         Run Orquestra from a desktop session, or over SSH with X11 forwarding (ssh -X)."
+         Run Briareu from a desktop session, or over SSH with X11 forwarding (ssh -X)."
     )]
     NoDisplay,
     #[error("the window system failed to start: {0}")]
@@ -47,6 +47,7 @@ pub fn run() -> Result<i32, StartError> {
             commands::api_unsubscribe,
             commands::pick_directory,
             commands::notify_user,
+            commands::set_window_theme,
         ])
         .setup(|app| {
             #[cfg(unix)]
@@ -73,7 +74,7 @@ fn setup(app: &mut App) {
             app.manage(Desktop::new(None));
             fail_startup(
                 app.handle(),
-                &format!("Orquestra cannot find a place to keep its data.\n\n{error}"),
+                &format!("Briareu cannot find a place to keep its data.\n\n{error}"),
             );
             return;
         }
@@ -84,14 +85,15 @@ fn setup(app: &mut App) {
         Ok(guard) => {
             app.manage(LogGuard(guard));
         }
-        Err(error) => eprintln!("orquestra: logging is off: {error}"),
+        Err(error) => eprintln!("briareu: logging is off: {error}"),
     }
     tracing::info!(data_dir = %data_dir.display(), "starting");
 
     let runtime = tauri::async_runtime::handle().inner().clone();
-    match tauri::async_runtime::block_on(Orquestra::open(CoreConfig::new(&data_dir), runtime)) {
+    match tauri::async_runtime::block_on(Briareu::open(CoreConfig::new(&data_dir), runtime)) {
         Ok(core) => {
             app.manage(Desktop::new(Some(core)));
+            show_window_later(app.handle().clone());
         }
         Err(error) => {
             tracing::error!(%error, "cannot open the core");
@@ -103,6 +105,24 @@ fn setup(app: &mut App) {
             );
         }
     }
+}
+
+/// How long the window may stay hidden at startup if the frontend never shows it.
+const SHOW_FALLBACK: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The window starts hidden and the frontend shows it once the page is themed
+/// (`set_window_theme`). If that never happens (a frontend that failed to start), the window is
+/// shown anyway after [`SHOW_FALLBACK`], so the app is never invisible.
+fn show_window_later(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(SHOW_FALLBACK);
+        if let Some(window) = app.get_webview_window("main")
+            && !window.is_visible().unwrap_or(true)
+        {
+            tracing::warn!("the frontend did not show the window; showing it now");
+            commands::show_window(&window);
+        }
+    });
 }
 
 /// Shows `message` in a native dialog without blocking the event loop, then exits non-zero.
@@ -258,7 +278,7 @@ async fn quit_allowed(app: &AppHandle, desktop: &Desktop) -> bool {
         Ok(running) if running.is_idle() => return true,
         Ok(running) => messages::quit_prompt(running.leader, running.workers),
         // No core means nothing to stop.
-        Err(error) if error.code == orquestra_core::api::ApiErrorCode::ShuttingDown => {
+        Err(error) if error.code == briareu_core::api::ApiErrorCode::ShuttingDown => {
             return true;
         }
         Err(error) => {

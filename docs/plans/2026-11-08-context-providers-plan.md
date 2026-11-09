@@ -6,21 +6,21 @@
 
 ## Goal
 
-Let the user plug their own knowledge sources (notes, past decisions, conventions, a memory of earlier work) into orchestrations as context providers: MCP servers whose allowed read-only tools the leader, and optionally the workers, can call. Orquestra knows nothing about what a provider is or contains, ships with none, and works exactly as today when none is configured or reachable.
+Let the user plug their own knowledge sources (notes, past decisions, conventions, a memory of earlier work) into orchestrations as context providers: MCP servers whose allowed read-only tools the leader, and optionally the workers, can call. Briareu knows nothing about what a provider is or contains, ships with none, and works exactly as today when none is configured or reachable.
 
 ## Context
 
-The leader plans from the repository alone. The reasons behind the code, the user's preferences and what failed before usually live elsewhere, often behind an MCP server the user already runs. The explainer is `docs/concepts/context-providers.md`. The attachment model was decided on 2026-11-08 (`OPEN_QUESTIONS.md`, Resolved, "How do agents use the user's own knowledge sources?"): a gateway. Orquestra connects to each provider as an MCP client and offers the allowed tools on its own MCP server, per role, so agents only ever see Orquestra's server.
+The leader plans from the repository alone. The reasons behind the code, the user's preferences and what failed before usually live elsewhere, often behind an MCP server the user already runs. The explainer is `docs/concepts/context-providers.md`. The attachment model was decided on 2026-11-08 (`OPEN_QUESTIONS.md`, Resolved, "How do agents use the user's own knowledge sources?"): a gateway. Briareu connects to each provider as an MCP client and offers the allowed tools on its own MCP server, per role, so agents only ever see Briareu's server.
 
 This plan builds on phase 2a (`docs/plans/2026-11-08-phase-2a-leader-plan.md`):
 
-- **Orquestra's MCP server:** it already answers `tools/list` per caller (leader, worker).
+- **Briareu's MCP server:** it already answers `tools/list` per caller (leader, worker).
 - **Leader brief:** describes the leader's tools.
 - **Event log:** records every tool call.
 
 Context providers extend those three pieces; they do not change how agents are launched.
 
-It also settles the other direction, still open in `OPEN_QUESTIONS.md` ("How do external tools consume finished orchestrations?"): Orquestra pushes nothing anywhere, and external tools read through the public API.
+It also settles the other direction, still open in `OPEN_QUESTIONS.md` ("How do external tools consume finished orchestrations?"): Briareu pushes nothing anywhere, and external tools read through the public API.
 
 ## Scope
 
@@ -32,14 +32,14 @@ It also settles the other direction, still open in `OPEN_QUESTIONS.md` ("How do 
 - Offering the allowed tools to the leader and, when configured, to the workers of orchestrations with a leader.
 - Recording every provider call in the event log and showing it in the leader and worker panels.
 - Telling the leader which providers exist, what they are for, and that their content is optional and untrusted.
-- The headless CLI: listing and checking providers, choosing them in `orquestra run`.
+- The headless CLI: listing and checking providers, choosing them in `briareu run`.
 - The rule for external consumers: read through the public API, no push.
 
 **Out of scope:**
 
 - Editing the provider configuration from the UI. A file first; the UI only shows it (open question 2).
-- Writing to providers (any tool that is not read-only) and any write-back path from Orquestra to a provider.
-- Manual-mode orchestrations (phase 1): their workers have no Orquestra MCP server to reach.
+- Writing to providers (any tool that is not read-only) and any write-back path from Briareu to a provider.
+- Manual-mode orchestrations (phase 1): their workers have no Briareu MCP server to reach.
 - OAuth or interactive sign-in to providers: bearer credentials only.
 - Non-text tool results (images, embedded resources).
 - A post-completion hook for external consumers.
@@ -51,19 +51,19 @@ It also settles the other direction, still open in `OPEN_QUESTIONS.md` ("How do 
 
 1. A context provider is configured per host (the machine where the core runs) with:
    - a **name**;
-   - a **connection**: an HTTP URL, or a stdio command that Orquestra starts;
+   - a **connection**: an HTTP URL, or a stdio command that Briareu starts;
    - an optional **credential reference**: the name of an environment variable, or a command that prints the credential;
    - the **allowed tools**, an explicit list;
    - the **roles** that may use it: leader, and optionally workers;
    - a **timeout per call**, a **result size cap**, an optional **CA file**, and an optional **note for the leader**.
-2. Orquestra ships with no provider. With none configured, nothing in the product changes: no section, no check, no extra tool.
-3. A provider name is unique on its host, a lowercase slug, and never `orquestra`. It prefixes the provider's tools (`<name>_<tool>`).
-4. Orquestra never stores a provider credential. It reads it from the environment variable or the command each time it connects, keeps it in memory only, never writes it to the log, to a file or to an agent's configuration, and never passes it to an agent process.
+2. Briareu ships with no provider. With none configured, nothing in the product changes: no section, no check, no extra tool.
+3. A provider name is unique on its host, a lowercase slug, and never `briareu`. It prefixes the provider's tools (`<name>_<tool>`).
+4. Briareu never stores a provider credential. It reads it from the environment variable or the command each time it connects, keeps it in memory only, never writes it to the log, to a file or to an agent's configuration, and never passes it to an agent process.
 5. The configuration lives outside every repository, so a personal provider never ends up in a project's history.
 
 ### Availability
 
-6. Before an orchestration starts, Orquestra checks each enabled provider: it connects, authenticates and lists the provider's tools. The new orchestration form and `orquestra providers check` show the result per provider:
+6. Before an orchestration starts, Briareu checks each enabled provider: it connects, authenticates and lists the provider's tools. The new orchestration form and `briareu providers check` show the result per provider:
    - **available**, with its allowed tools;
    - **unavailable**, with the reason: unreachable, credential missing or refused, certificate not trusted, error;
    - **allowed tools the provider does not list**, as a warning.
@@ -78,24 +78,24 @@ It also settles the other direction, still open in `OPEN_QUESTIONS.md` ("How do 
    - the provider is on for the orchestration;
    - the agent's role is among the provider's roles.
 
-   The tool appears on Orquestra's own MCP server as `<provider>_<tool>`, with the provider's description.
+   The tool appears on Briareu's own MCP server as `<provider>_<tool>`, with the provider's description.
 10. Workers see provider tools only when the provider's roles include workers. The default role is leader only.
-11. Orquestra cannot verify that a tool is read-only, so the allowlist is the user's responsibility. The provider check shows each allowed tool's `readOnlyHint` annotation and warns about allowed tools the provider does not mark as read-only.
+11. Briareu cannot verify that a tool is read-only, so the allowlist is the user's responsibility. The provider check shows each allowed tool's `readOnlyHint` annotation and warns about allowed tools the provider does not mark as read-only.
 12. The leader brief lists the providers available to the run, with each provider's MCP instructions (when it sends any) and the user's note. It also says that provider tools are optional, may be missing, and return untrusted text.
 
 ### Calls
 
 13. Every provider call is an event in the orchestration's log: who called it, the provider, the tool, the duration, the outcome and the result size. The leader and worker panels show provider calls with the provider's name, and the replay includes them.
-14. A call that takes longer than the provider's timeout fails with an error the agent can read. While a call is running, Orquestra keeps the agent's request alive with progress notifications, as it does for `ask_leader`.
+14. A call that takes longer than the provider's timeout fails with an error the agent can read. While a call is running, Briareu keeps the agent's request alive with progress notifications, as it does for `ask_leader`.
 15. A result larger than the provider's size cap reaches the agent cut, marked as cut, and still valid for the agent to read.
-16. If a provider fails during an orchestration (disconnects, refuses the credential, errors), the call returns an error the agent can act on, and the orchestration continues. The provider shows as unavailable in the orchestration view. Orquestra tries to reconnect on the next call.
+16. If a provider fails during an orchestration (disconnects, refuses the credential, errors), the call returns an error the agent can act on, and the orchestration continues. The provider shows as unavailable in the orchestration view. Briareu tries to reconnect on the next call.
 17. Provider results are untrusted text: React renders them as text and the CLI escapes them, like every other agent output.
 18. Provider content is stored in the event log on the host where the core runs (with remote mode, on the server), like every other agent output.
 
 ### External consumers
 
-19. Orquestra pushes nothing to any service. Tools that want finished orchestrations read them through the public API:
-    - `orquestra list`, `show` and `log` with `--json` today;
+19. Briareu pushes nothing to any service. Tools that want finished orchestrations read them through the public API:
+    - `briareu list`, `show` and `log` with `--json` today;
     - the core service's event stream from phase 2.5.
 
     The generated bindings (`src/bindings/`) are the contract.
@@ -107,7 +107,7 @@ It also settles the other direction, still open in `OPEN_QUESTIONS.md` ("How do 
 - **Provider removed from the configuration during an orchestration:** the running orchestration keeps the providers it started with until it ends; new orchestrations no longer see it.
 - **Provider adds tools later:** new tools are not offered until the user adds them to the allowed list.
 - **Two providers expose a tool with the same name:** no clash, because tool names are prefixed by provider.
-- **Provider name equal to `orquestra`, duplicated or not a slug:** the configuration is refused with a message naming the line, and no provider loads until it is fixed.
+- **Provider name equal to `briareu`, duplicated or not a slug:** the configuration is refused with a message naming the line, and no provider loads until it is fixed.
 - **stdio provider that exits:** reported like an unreachable provider; started again at the next check or call.
 - **Provider served with a certificate from a private CA without `ca_file`:** "unavailable: certificate not trusted", with a hint about `ca_file`.
 - **Leader resumed after a restart:** gets the same providers as before, checked again.
@@ -141,7 +141,7 @@ note = "Past decisions and conventions for my projects."
 
 **Headless CLI:**
 
-- `orquestra providers` lists the configured providers, and `orquestra providers check` checks them (with `--json`).
+- `briareu providers` lists the configured providers, and `briareu providers check` checks them (with `--json`).
 - The orchestration file accepts `providers: ["notes"]` to choose which providers a run uses. Without it, every available provider is on.
 
 **What the core API is expected to add:**
@@ -150,7 +150,7 @@ note = "Past decisions and conventions for my projects."
 - the providers chosen at creation;
 - provider call events in the stream.
 
-Provider tools reach the leader and the workers through Orquestra's MCP server, per caller, like the leader tools.
+Provider tools reach the leader and the workers through Briareu's MCP server, per caller, like the leader tools.
 
 ## Risks & mitigations
 

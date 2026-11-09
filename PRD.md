@@ -1,6 +1,6 @@
-# PRD - Orquestra
+# PRD - Briareu
 
-Orquestra (codename) is a local-first desktop app (Tauri + Rust + React) where a leader agent splits a coding task and delegates the parts to worker agents (Claude Code, Codex and other CLIs), each in its own git worktree. Every worker's output is recorded in one event log, and the UI turns that log into a live delegation graph, a board, a timeline and a replay: who is doing what, what it costs and what changed in the code.
+Briareu is a local-first desktop app (Tauri + Rust + React) where a leader agent splits a coding task and delegates the parts to worker agents (Claude Code, Codex and other CLIs), each in its own git worktree. Every worker's output is recorded in one event log, and the UI turns that log into a live delegation graph, a board, a timeline and a replay: who is doing what, what it costs and what changed in the code.
 
 - **Original:** Portuguese draft by Pedro, 2026-11-06 (the `PRD ... Visualizador de orquestração de agents.md` file at the repo root). This file replaces it.
 - **Revision 2026-11-07:** translated to English, technical facts corrected after the validation (`docs/concepts/agent-cli-contracts.md`), and focus adjusted to "observable orchestration" after the market review (`docs/concepts/market-landscape.md`).
@@ -17,7 +17,7 @@ Running several coding agents in parallel today means several terminal windows a
 
 ## Positioning
 
-The space is crowded (Alethe, Orchestrator.inc, Bernstein, Agor, and first-party features in Claude Code, Codex and Cursor; see `docs/concepts/market-landscape.md`). Orquestra's angle is **observable orchestration**:
+The space is crowded (Alethe, Orchestrator.inc, Bernstein, Agor, and first-party features in Claude Code, Codex and Cursor; see `docs/concepts/market-landscape.md`). Briareu's angle is **observable orchestration**:
 
 - **The event log is the product.** Every line every CLI prints is stored raw and normalized into canonical events. The graph, the board, the timeline, the replay and the cost numbers are all views over that one log.
 - **The leader is a client, not a privileged process.** It acts only through typed MCP tools, the same orchestrator API the UI uses, so every decision is visible and controllable.
@@ -27,7 +27,7 @@ The primary goal remains learning multi-agent patterns and daily personal use, n
 
 ## Principles
 
-- **Independent.** Orquestra depends on no external service to work: no Orquestra servers, no accounts, no hosted API, no content fetched at run time. Everything it does (orchestrating, recording, showing, replaying) works with the network off. The only traffic is what each agent CLI sends to its own model provider.
+- **Independent.** Briareu depends on no external service to work: no Briareu servers, no accounts, no hosted API, no content fetched at run time. Everything it does (orchestrating, recording, showing, replaying) works with the network off. The only traffic is what each agent CLI sends to its own model provider.
 - **Offline-capable orchestration.** Agents backed by local models must be first-class, so a whole orchestration can run with no internet. Cloud agents (Claude Code, Codex with hosted models) are one option among others, not a requirement.
 - **Simple installation.** One installer per OS for the desktop app, or one self-contained binary for a server or a terminal-only machine. No Docker, no Node runtime, no database server, no separate service to set up. The only prerequisites are git and the agent CLIs the user wants to orchestrate (plus the system WebView on Linux, which the Linux packages declare).
 
@@ -71,7 +71,7 @@ The primary user is the author: a developer learning to build agents who already
 | Providers as worker | Claude Code + Codex |
 | Own use | 10 real tasks orchestrated, >= 50% of diffs accepted |
 | Replay fidelity | A finished orchestration replays to the same board, graph and totals as when it ran live |
-| Offline | With the network off, an orchestration of local-model workers runs end to end, and every feature of Orquestra itself works |
+| Offline | With the network off, an orchestration of local-model workers runs end to end, and every feature of Briareu itself works |
 | Installation | One installer (desktop) or one binary (server, terminal), no other setup step besides installing git and an agent CLI |
 
 ## Key user flows
@@ -100,7 +100,7 @@ The primary user is the author: a developer learning to build agents who already
 
 ### Flow: "Run it on my server"
 
-1. The user adds a host (an SSH destination such as `vps`) once; Orquestra connects through the user's own SSH keys and config.
+1. The user adds a host (an SSH destination such as `vps`) once; Briareu connects through the user's own SSH keys and config.
 2. They create an orchestration on that host, against a repository that lives there; workers run on the server with the server's CLIs and accounts.
 3. They close the laptop. Later they reopen the app, reconnect, and see everything that happened meanwhile, replayed from the server's event log.
 
@@ -135,17 +135,17 @@ Requirements, prioritized. Phases are each usable on their own: first workers wi
 | O14 | History and replay of past orchestrations | P1 | 3 |
 | O15 | Import Claude Code sessions run outside the app (JSONL transcripts) | P2 | 4 |
 | O17 | Core API independent of the transport: commands plus an event stream that resumes from a sequence number; the UI uses nothing else | P0 | 1 |
-| O18 | Remote hosts: run the core as a service on a server (`orquestra serve`) and connect any interface to it over SSH; switch between local and remote hosts | P1 | 2.5 |
+| O18 | Remote hosts: run the core as a service on a server (`briareu serve`) and connect any interface to it over SSH; switch between local and remote hosts | P1 | 2.5 |
 | O20 | The core always runs as a service, locally too; the desktop app starts or attaches to the local service, and several interfaces can attach to one service at the same time | P1 | 2.5 |
 | O21 | Terminal UI (TUI): board, worker panel, event stream and controls in the terminal, as a client of the core service, usable over SSH and tmux | P1 | 2.5 |
 | O22 | Web UI: the React interface in a browser, served by the core service on loopback with a token, reached through an SSH tunnel when remote | P2 | 2.5 |
 | O23 | Offline orchestration: at least one supported worker and leader agent runs on local models with no internet (which CLI is an open question) | P1 | 2b |
-| O29 | Choose the leader per orchestration among the agent CLIs that have an adapter and can use Orquestra's tools (2a offers the choice with Claude Code only) | P1 | 2b |
+| O29 | Choose the leader per orchestration among the agent CLIs that have an adapter and can use Briareu's tools (2a offers the choice with Claude Code only) | P1 | 2b |
 | O30 | Agents and integrations screen: detect the agent CLIs, show whether each is signed in through the CLI's own status command, guide installation and sign-in (each CLI keeps its own subscription and credentials), local model servers, and later the user's knowledge sources over MCP | P1 | 2b |
 | O31 | Local profiles: several profiles on one computer, each with its own orchestrations, settings and integrations, and optionally its own agent CLI configuration directories so different subscriptions stay apart; a profile picker at startup when there is more than one; no server and no password (a profile is not a security boundary; OS users are) | P2 | after 2a |
 | O25 | Interface languages: English, Brazilian Portuguese, Spanish and French in the desktop and web UI, defaulting to the system language with a manual choice kept by the app; numbers, dates and costs formatted per language | P2 | after 1 |
-| O24 | Simple installation: desktop installers per OS that work offline and contain everything (the core service included), a single self-contained `orquestra` binary for servers and terminals (CLI, TUI, service, embedded web UI), and a first-run check that reports missing git or agent CLIs | P1 | 3 |
-| O19 | See and manage Claude Code sessions running on a host outside Orquestra (local or remote) | P2 | 4 |
+| O24 | Simple installation: desktop installers per OS that work offline and contain everything (the core service included), a single self-contained `briareu` binary for servers and terminals (CLI, TUI, service, embedded web UI), and a first-run check that reports missing git or agent CLIs | P1 | 3 |
+| O19 | See and manage Claude Code sessions running on a host outside Briareu (local or remote) | P2 | 4 |
 
 Changes from the original draft: O16 is new (the log is the foundation of every view), and O14 moved from phase 4 to phase 3 because replay reads the same log the timeline does. O17 to O19 were added on 2026-11-07 for remote mode: phase 1 lays the transport-independent API (O17) so the remote phase adds a transport instead of a rewrite. O20 to O22 were added the same day for multiple interfaces: every interface is a client of one core service, which turns phase 2.5 into "Service and clients" (TUI first, web right after). O23 and O24 were added the same day with the Principles section: independence, offline orchestration and simple installation. O25 (interface languages) was added the same day for a phase after phase 1; phase 1 ships English copy written so it can be translated later. On 2026-11-08, after phase 1 was validated, phase 2 was split into 2a (the whole leader experience with Claude Code) and 2b (more agents: Codex, local models, other CLIs as leader), and O26 to O29 were added from the phase 2a decisions; the leader now accepts each worker's result into the orchestration branch, so O8 in phase 3 becomes the user's own diff review on top of it. Later that day, from the UI design review: O30 (agents and integrations screen) and O31 (local profiles, no accounts or server) were added, and the Gemini CLI joined phase 2b next to Codex.
 

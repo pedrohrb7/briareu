@@ -3,13 +3,13 @@
 
 use std::path::Path;
 
-use orquestra_core::api::OpenError;
+use briareu_core::api::OpenError;
 
 /// Title of the dialog shown when the core cannot open.
-pub const OPEN_FAILED_TITLE: &str = "Orquestra cannot start";
+pub const OPEN_FAILED_TITLE: &str = "Briareu cannot start";
 
 /// Title of the quit confirmation.
-pub const QUIT_TITLE: &str = "Quit Orquestra?";
+pub const QUIT_TITLE: &str = "Quit Briareu?";
 
 /// Button texts of the quit confirmation.
 pub const QUIT_CONFIRM: &str = "Quit and stop";
@@ -20,16 +20,16 @@ pub fn open_failed(data_dir: &Path, error: &OpenError, log_file_hint: &str) -> S
     let dir = data_dir.display();
     match error {
         OpenError::AlreadyRunning { .. } => format!(
-            "Another Orquestra, the desktop app or the orquestra command line, is already using \
+            "Another Briareu, the desktop app or the briareu command line, is already using \
              this data folder:\n\n{dir}\n\nClose it (or wait for its run to finish), then start \
-             Orquestra again."
+             Briareu again."
         ),
         OpenError::SchemaTooNew { .. } => format!(
-            "The data in {dir} was written by a newer version of Orquestra. Update Orquestra to \
+            "The data in {dir} was written by a newer version of Briareu. Update Briareu to \
              open it."
         ),
         other => format!(
-            "Orquestra could not open its data folder:\n\n{dir}\n\n{other}\n\n{log_file_hint}"
+            "Briareu could not open its data folder:\n\n{dir}\n\n{other}\n\n{log_file_hint}"
         ),
     }
 }
@@ -46,7 +46,7 @@ pub fn quit_prompt(leader: bool, workers: u32) -> String {
 }
 
 /// Shown when the number of running workers could not be read.
-pub const QUIT_PROMPT_UNKNOWN: &str = "Orquestra could not check whether workers are running. \
+pub const QUIT_PROMPT_UNKNOWN: &str = "Briareu could not check whether workers are running. \
      Quit anyway? Any running worker will be stopped.";
 
 #[cfg(test)]
@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn a_data_folder_in_use_says_what_to_do() {
         let error = OpenError::AlreadyRunning {
-            lock_path: PathBuf::from("/data/orquestra.lock"),
+            lock_path: PathBuf::from("/data/briareu.lock"),
         };
         let text = open_failed(Path::new("/data"), &error, "see the log");
         assert!(text.contains("already using this data folder"));

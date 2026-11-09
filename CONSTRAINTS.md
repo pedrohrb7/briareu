@@ -1,22 +1,22 @@
-# Constraints - Orquestra
+# Constraints - Briareu
 
 ## Technical
 
 - Desktop app on Tauri 2 (2.12.x; 3.0 is still alpha), Rust core, React + TypeScript frontend.
-- `crates/orquestra-core` must not depend on Tauri. The desktop shell (`src-tauri/`) only wires windows, commands and the event bridge.
+- `crates/briareu-core` must not depend on Tauri. The desktop shell (`src-tauri/`) only wires windows, commands and the event bridge.
 - Workers are non-interactive CLI processes launched only through an adapter (`AgentAdapter`). Adding a CLI never touches the orchestrator or the UI.
 - Every worker runs in its own git worktree on its own branch, never in the user's branch or working tree.
-- Every process that runs workers (the desktop app, `orquestra run`, later the service) stops them on every way it can end that can be caught: a confirmed quit, Ctrl-C, SIGTERM, SIGHUP. A worker never outlives its process silently; after an uncatchable end (SIGKILL, power loss) the next start stops leftovers and marks them `interrupted`.
+- Every process that runs workers (the desktop app, `briareu run`, later the service) stops them on every way it can end that can be caught: a confirmed quit, Ctrl-C, SIGTERM, SIGHUP. A worker never outlives its process silently; after an uncatchable end (SIGKILL, power loss) the next start stops leftovers and marks them `interrupted`.
 - Every stdout line of every worker is stored raw before it is parsed. Canonical events reference it, so runs can be re-parsed after an adapter fix.
 - Claude Code workers always launch with `--setting-sources project`, `--strict-mcp-config`, an explicit `--tools` allowlist and an explicit `--permission-mode`. Without them, the user's global hooks, plugins, MCP servers and orchestration tools run inside workers (verified 2026-11-07).
 - Commands a worker may run beyond its edit permissions come only from the orchestration's allowlist (Claude Code `--allowedTools` rules). Anything else that would prompt is denied, never silently approved.
 - Every type that crosses the Tauri bridge is generated with `ts-rs` into committed files that are never edited by hand. The frontend calls Tauri only through `src/lib/bridge.ts`.
 - Local state lives in SQLite through `rusqlite` with the bundled SQLite, written by a single writer thread, in WAL mode.
-- The leader agent acts only through Orquestra's MCP tools. It never launches processes itself.
+- The leader agent acts only through Briareu's MCP tools. It never launches processes itself.
 - Every interface (desktop, TUI, web, CLI) reaches the core only through its transport-independent API (commands plus an event stream resumable by sequence number). In-process shortcuts would break remote mode and multi-client use.
 - Performance floors: worker event to screen < 300 ms, >= 8 concurrent workers without UI lag, idle memory < 150 MB.
 - Platforms: Linux, macOS and Windows. Development happens on Void Linux.
-- No network dependency of Orquestra's own: no call to any external service for any feature, no assets from a CDN (fonts, scripts and styles are bundled; the CSP already blocks remote content), no download at first run. The leader and the workers are agents behind adapters, so local-model agents can fill either role.
+- No network dependency of Briareu's own: no call to any external service for any feature, no assets from a CDN (fonts, scripts and styles are bundled; the CSP already blocks remote content), no download at first run. The leader and the workers are agents behind adapters, so local-model agents can fill either role.
 - Installation is one installer per OS or one self-contained binary. The desktop app starts what it needs (from phase 2.5, the core service) by itself, without admin rights or a separate setup. Runtime prerequisites are limited to git and the agent CLIs (and the system WebView on Linux).
 
 ## Business
@@ -27,7 +27,7 @@
 
 ## Compliance and security
 
-- Nothing is sent to Orquestra servers (there are none). The only data that leaves the machine is what each CLI already sends to its provider. No telemetry.
+- Nothing is sent to Briareu servers (there are none). The only data that leaves the machine is what each CLI already sends to its provider. No telemetry.
 - The app never stores API keys or provider credentials; they stay in each CLI.
 - Permission-skipping modes (`bypassPermissions` in Claude Code, `--sandbox danger-full-access` in Codex) require an explicit opt-in per orchestration and only ever apply inside worktrees.
 - Tauri capabilities allow the frontend only the commands it needs (`src-tauri/capabilities/`).
@@ -39,7 +39,6 @@
 - Claude Code as the leader: it is the default, not a requirement (see `OPEN_QUESTIONS.md`).
 - YAML as the playbook format.
 - The server monorepo template (`services/`, Docker, compose): it does not apply to a desktop app.
-- The codename "Orquestra" and the bundle identifier `dev.orquestra.desktop`.
 
 ## See also
 

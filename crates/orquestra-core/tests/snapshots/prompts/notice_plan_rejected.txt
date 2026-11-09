@@ -1,5 +1,0 @@
-[orquestra plan_rejected #7]
-The user rejected plan version 2 with this feedback:
-> Split the UI work.
-> And skip the docs.
-Propose a new plan with propose_plan that takes it into account. If the feedback is unclear, ask the user first with ask_user.

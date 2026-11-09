@@ -1,4 +1,4 @@
-# Open Questions - Orquestra
+# Open Questions - Briareu
 
 ## Open
 
@@ -6,12 +6,12 @@
 
 - **Status:** open, decide before phase 2.5
 - **Owner:** Pedro
-- **Context:** the core always runs as a service (`orquestra serve`), locally and remotely, and every interface is a client (resolved below). The messages are the `orquestra_core::api` types (`ApiRequest`, `ApiResponse`, `StreamMessage`); this question is only about how they travel. Native clients (desktop, TUI, CLI) can use a byte stream; a browser can only use HTTP and WebSocket.
+- **Context:** the core always runs as a service (`briareu serve`), locally and remotely, and every interface is a client (resolved below). The messages are the `briareu_core::api` types (`ApiRequest`, `ApiResponse`, `StreamMessage`); this question is only about how they travel. Native clients (desktop, TUI, CLI) can use a byte stream; a browser can only use HTTP and WebSocket.
 - **Options:**
-  - Native clients: JSON-RPC over the service's Unix socket locally, and over the stdin/stdout of `ssh <host> orquestra attach` (a small relay into the remote socket) remotely. Uses the user's SSH config as is (jump hosts, agents), like git over SSH.
+  - Native clients: JSON-RPC over the service's Unix socket locally, and over the stdin/stdout of `ssh <host> briareu attach` (a small relay into the remote socket) remotely. Uses the user's SSH config as is (jump hosts, agents), like git over SSH.
   - Native clients: JSON-RPC over a Unix socket forwarded with `ssh -L` (stream-local forwarding), which some servers disable.
   - Browser: the same JSON messages over a WebSocket on the service's loopback web server; remotely through `ssh -L`.
-- **Leaning:** JSON-RPC over the Unix socket and the `ssh <host> orquestra attach` relay for native clients, and the same messages over WebSocket for the browser, so there is one message format and two framings.
+- **Leaning:** JSON-RPC over the Unix socket and the `ssh <host> briareu attach` relay for native clients, and the same messages over WebSocket for the browser, so there is one message format and two framings.
 
 ### How is the core service started, kept alive and kept compatible with its clients?
 
@@ -19,8 +19,8 @@
 - **Owner:** Pedro
 - **Context:** workers must survive the laptop disconnecting and the interfaces closing, so the service outlives every client, locally (the desktop app starts or attaches to it) and remotely (it outlives SSH sessions). Clients and the service can be different versions.
 - **Options:**
-  - A user service (systemd user unit, runit) installed by a command such as `orquestra serve --install`.
-  - Started on demand by `orquestra attach` and detached.
+  - A user service (systemd user unit, runit) installed by a command such as `briareu serve --install`.
+  - Started on demand by `briareu attach` and detached.
   - A protocol version handshake on connect, refusing incompatible versions with a clear message.
 - **Leaning:** start on demand plus an optional user service, and a version handshake from day one. Locally the desktop app starts the service itself (same binary, no admin rights, nothing to install separately), per the installation principle.
 
@@ -30,7 +30,7 @@
 - **Owner:** Pedro
 - **Context:** a browser cannot use the Unix socket or SSH, so the service runs a small web server on loopback. On a shared machine other local users can reach a loopback port, so a token is needed.
 - **Options:**
-  - A random token created at each service start, printed by `orquestra web` as a URL to open (`http://127.0.0.1:<port>/#token=...`), sent on every request; the server also checks `Origin` and `Host`.
+  - A random token created at each service start, printed by `briareu web` as a URL to open (`http://127.0.0.1:<port>/#token=...`), sent on every request; the server also checks `Origin` and `Host`.
   - The built frontend embedded in the service binary versus served from the installed app's files.
 - **Leaning:** per-start token in the URL fragment, origin and host checks, and the frontend embedded in the binary so the service is self-contained on a server.
 
@@ -63,8 +63,8 @@
 - **Options:**
   - Windows: offline installer embedding WebView2, or bootstrapper plus a separate offline build.
   - Linux: `.deb` and `.rpm` declaring the WebKitGTK dependency, plus an AppImage.
-  - Servers and terminals: a statically linked `orquestra` binary (musl on Linux) with the web UI embedded, published next to the installers.
-- **Leaning:** offline Windows installer, `.deb`, `.rpm` and AppImage, and a static `orquestra` binary per platform.
+  - Servers and terminals: a statically linked `briareu` binary (musl on Linux) with the web UI embedded, published next to the installers.
+- **Leaning:** offline Windows installer, `.deb`, `.rpm` and AppImage, and a static `briareu` binary per platform.
 
 ### How is the interface translated (PRD O25)?
 
@@ -126,9 +126,9 @@
 
 - **Status:** open; proposed resolution in `docs/plans/2026-11-08-context-providers-plan.md` (rule 19: the public API only), resolved when that plan is approved
 - **Owner:** Pedro
-- **Context:** the other direction: users who want results (summaries, replans, failures, cost and acceptance per model) in their own systems. Orquestra must not push anything to any service. Explainer: `docs/concepts/context-providers.md`, "Results for external tools".
+- **Context:** the other direction: users who want results (summaries, replans, failures, cost and acceptance per model) in their own systems. Briareu must not push anything to any service. Explainer: `docs/concepts/context-providers.md`, "Results for external tools".
 - **Options:**
-  - Read through the public API only: `orquestra list`, `show` and `log` with `--json` today, the core service's event stream from phase 2.5.
+  - Read through the public API only: `briareu list`, `show` and `log` with `--json` today, the core service's event stream from phase 2.5.
   - A post-completion hook: a user-configured command run with the orchestration's summary as JSON on stdin.
 - **Leaning:** the public API only, since its JSON is the API's own types (the generated bindings are the contract); a hook only if polling proves awkward.
 
@@ -143,9 +143,9 @@
 
 ### How do agents use the user's own knowledge sources (context providers)?
 
-- **Decision:** a gateway. Orquestra connects to each user-configured provider as an MCP client and offers the allowed tools on its own MCP server, per role, prefixed with the provider's name. Agents only ever see Orquestra's server. Agnostic both ways: Orquestra knows nothing about what a provider is or contains, and it authenticates to a provider like any MCP client, with the credential from its configuration, without depending on how the provider authorizes it. Still open for the phase plan: where the configuration lives, the default roles, limits and the per-provider timeout.
+- **Decision:** a gateway. Briareu connects to each user-configured provider as an MCP client and offers the allowed tools on its own MCP server, per role, prefixed with the provider's name. Agents only ever see Briareu's server. Agnostic both ways: Briareu knows nothing about what a provider is or contains, and it authenticates to a provider like any MCP client, with the credential from its configuration, without depending on how the provider authorizes it. Still open for the phase plan: where the configuration lives, the default roles, limits and the per-provider timeout.
 - **Date:** 2026-11-08
-- **Rationale:** the provider's token never reaches an agent process; the allowlist is enforced at `tools/list`, so agents never see tools they cannot call; every call is an orchestrator log entry; it works for every adapter that can reach Orquestra's server; nothing in phase 2a changes (`McpAttachment` stays single). Rejected: direct attachment (the token lands in each agent's config file, disallowed tools still appear and are denied, each adapter needs a list of attachments and its own permission syntax) and no integration (the user copies knowledge into goals by hand).
+- **Rationale:** the provider's token never reaches an agent process; the allowlist is enforced at `tools/list`, so agents never see tools they cannot call; every call is an orchestrator log entry; it works for every adapter that can reach Briareu's server; nothing in phase 2a changes (`McpAttachment` stays single). Rejected: direct attachment (the token lands in each agent's config file, disallowed tools still appear and are denied, each adapter needs a list of attachments and its own permission syntax) and no integration (the user copies knowledge into goals by hand).
 - **Promoted to:** `docs/concepts/context-providers.md`.
 
 ### How does the leader's MCP server reach the running app?
@@ -162,7 +162,7 @@
   2. Approval: the user approves the plan and every replan (any change to the approved plan or work outside it). Without approval the leader only accepts results, answers questions, asks the user, cancels stuck workers and requests checks.
   3. Branches: one orchestration branch per orchestration. Each worker branches from its latest commit when it starts, accepted results are merged into it, and dependent subtasks start after their dependencies are in it, so they see that code.
   4. Questions: workers ask the leader; the leader answers or passes the question on to the user. The leader may also ask the user clarifying questions before planning.
-  5. Leader choice: any agent CLI with an adapter that can use Orquestra's tools, chosen per orchestration (2a offers Claude Code only).
+  5. Leader choice: any agent CLI with an adapter that can use Briareu's tools, chosen per orchestration (2a offers Claude Code only).
   6. End: the leader runs the allowlisted checks and delivers a final summary; the user approves it (worker worktrees and branches removed, orchestration branch kept, optional merge into the user's branch when clean and conflict-free) or requests changes, which become a replan.
   7. The phase 1 manual mode stays as it is, next to the new mode with a leader.
   8. The user can send the leader a free message at any time until the orchestration ends, for information they forgot to give; anything that changes the plan still goes through a replan.
@@ -173,14 +173,14 @@
 
 ### Should the leader be a CLI (Claude Code + MCP) or a direct model API call?
 
-- **Decision:** a CLI agent through the same adapters as the workers, connected to Orquestra's MCP server, so any agent with an adapter can lead, a local-model one included (phase 2b). No direct model API call.
+- **Decision:** a CLI agent through the same adapters as the workers, connected to Briareu's MCP server, so any agent with an adapter can lead, a local-model one included (phase 2b). No direct model API call.
 - **Date:** 2026-11-08
 - **Rationale:** it reuses the user's existing CLI accounts, is observed like any worker, and keeps the independence principle (`PRD.md`, Principles): a leader tied to a hosted API would break offline use. Rejected: a direct Messages API call with tool use (needs an API key and duplicates the agent loop).
 - **Promoted to:** `docs/plans/2026-11-08-phase-2a-leader-plan.md` (rules 3 and 4), `PRD.md` (O29).
 
 ### Which interfaces control an orchestration, and where does the core run?
 
-- **Decision:** three interfaces, all clients of the same core API: the desktop app, a terminal UI (TUI) and a web UI. The core always runs as a service (`orquestra serve`), locally too: the desktop app starts or attaches to the local service, several interfaces can attach to one service at the same time, and closing an interface never stops the workers. This lands in phase 2.5, renamed "Service and clients", with the TUI as the first new client and the web UI right after it. Phase 1 stays as specified (the desktop app runs the core in-process).
+- **Decision:** three interfaces, all clients of the same core API: the desktop app, a terminal UI (TUI) and a web UI. The core always runs as a service (`briareu serve`), locally too: the desktop app starts or attaches to the local service, several interfaces can attach to one service at the same time, and closing an interface never stops the workers. This lands in phase 2.5, renamed "Service and clients", with the TUI as the first new client and the web UI right after it. Phase 1 stays as specified (the desktop app runs the core in-process).
 - **Date:** 2026-11-07
 - **Rationale:** the data directory admits one process at a time (its lock), so two interfaces can only follow the same run through a shared service; the transport-independent API of phase 1 already makes every interface a client. The TUI fits the user's daily setup (SSH and tmux into a machine without a display). Rejected: the desktop app embedding the core with a service only for remote use (a TUI and the desktop could not follow the same local run, and closing the app would interrupt the workers).
 - **Promoted to:** `PRD.md` (goal 7, O20 to O22), `CONSTRAINTS.md`, `docs/concepts/architecture.md`. Supersedes, from phase 2.5 on, the phase 1 rule that closing the app interrupts running workers: with a service, closing an interface only detaches it.
@@ -199,16 +199,16 @@
 - **Rationale:** each favors the safe, predictable behavior for a first version (no unattended spending, no silently missing files, no data loss on close) and keeps phase 1 small. Each can be revisited in phase 3.
 - **Promoted to:** `docs/plans/2026-11-07-phase-1-workers-plan.md` (addendum), the spec.
 
-### How does Orquestra orchestrate agents on a remote server?
+### How does Briareu orchestrate agents on a remote server?
 
-- **Decision:** the core runs as a daemon on the server (`orquestra serve`), owning that server's SQLite, worktrees and worker processes, and the desktop app connects to it through SSH. The daemon never listens on a network interface; it is reachable only through the user's SSH access. Remote mode is phase 2.5; phase 1 prepares for it with a transport-independent core API (PRD O17) and implements only the local transport.
+- **Decision:** the core runs as a daemon on the server (`briareu serve`), owning that server's SQLite, worktrees and worker processes, and the desktop app connects to it through SSH. The daemon never listens on a network interface; it is reachable only through the user's SSH access. Remote mode is phase 2.5; phase 1 prepares for it with a transport-independent core API (PRD O17) and implements only the local transport.
 - **Date:** 2026-11-07
 - **Rationale:** workers keep running while the laptop sleeps, and reconnecting is a catch-up from the server's event log, which the log design already supports. SSH reuses the user's keys and config, so there are no open ports and no new authentication system. Rejected: launching workers through `ssh host claude ...` from a local core (workers die with the connection, and the laptop must stay on), and a web UI served by the server (leaves the desktop model, needs its own authentication).
 - **Promoted to:** `PRD.md` (O17, O18), `CONSTRAINTS.md`, `docs/concepts/architecture.md`.
 
 ### How do workers run commands that need approval (tests, builds) without skipping permissions?
 
-- **Decision:** a command allowlist per orchestration, passed to Claude Code as `--allowedTools` rules (for example `Bash(npm test:*)`). Anything else that would prompt is denied and shown on the worker's card. Approving prompts live from the UI (through `--permission-prompt-tool` on Orquestra's MCP server) comes in phase 2, with the MCP server.
+- **Decision:** a command allowlist per orchestration, passed to Claude Code as `--allowedTools` rules (for example `Bash(npm test:*)`). Anything else that would prompt is denied and shown on the worker's card. Approving prompts live from the UI (through `--permission-prompt-tool` on Briareu's MCP server) comes in phase 2, with the MCP server.
 - **Date:** 2026-11-07
 - **Rationale:** verified with Claude Code 2.1.319: a command matching a rule runs; one outside the rules is denied immediately without blocking the run. The denial comes back three ways: a `tool_result` with `is_error: true`, a `tool_result_meta` entry with `permission_decision.decision: "reject"`, and an entry in the result's `permission_denials` with the command (fixture `permission_denied.jsonl`). Read-only commands such as `git status` and `ls` are allowed without a rule. A live approval UI would pull the MCP server into phase 1; `bypassPermissions` would let a worker do anything on the machine, not only in its worktree.
 - **Promoted to:** `CONSTRAINTS.md`, `docs/plans/2026-11-07-phase-1-workers-plan.md` (rules 9a and 20), `docs/concepts/agent-cli-contracts.md`.
@@ -236,7 +236,7 @@
 
 ### Repository structure
 
-- **Decision:** Cargo workspace with a Tauri-free core crate (`crates/orquestra-core`), a headless CLI (`crates/orquestra-cli`), a thin Tauri shell (`src-tauri/`) and the React app in `src/`.
+- **Decision:** Cargo workspace with a Tauri-free core crate (`crates/briareu-core`), a headless CLI (`crates/briareu-cli`), a thin Tauri shell (`src-tauri/`) and the React app in `src/`.
 - **Date:** 2026-11-07
 - **Rationale:** the core builds and tests without WebKit, and the CLI gives end-to-end tests without a GUI.
 - **Promoted to:** `CONSTRAINTS.md`.

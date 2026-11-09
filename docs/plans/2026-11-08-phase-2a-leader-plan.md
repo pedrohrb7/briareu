@@ -19,14 +19,14 @@ Phase 2 of `PRD.md` was split on 2026-11-08 into **2a** (this plan: the whole le
 5. The leader reviews the result and returns a final summary; the user approves it or asks for changes.
 6. The user can send the leader a message at any time, for information they forgot to give (decided at approval).
 
-It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers, worktrees, the event log, the board and the worker panel stay as they are. The leader is a client of the orchestrator like the UI (`PRD.md`, Positioning): it acts only through Orquestra's tools, so every decision is recorded and visible.
+It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers, worktrees, the event log, the board and the worker panel stay as they are. The leader is a client of the orchestrator like the UI (`PRD.md`, Positioning): it acts only through Briareu's tools, so every decision is recorded and visible.
 
 **Addendum 2026-11-08 (spec approval):** decisions that refine the rules below, from the spec's open questions, accepted by the user:
 
 - Rule 25: a replan that changes a running subtask cancels its worker on approval and runs the subtask again with the new definition.
 - Rule 28a: a message reaches the leader at once, even in the middle of a turn (after its current step), not only after the turn.
 - Rule 38: when the app closes while the leader is idle and nothing else runs (for example a plan waits for approval), the leader is `dormant`, not `interrupted`: no Resume is shown, and it starts again by itself when the user's next decision has to reach it.
-- Rule 17 and acceptances: Orquestra's own commits skip the repository's hooks; the merge into the user's branch (rule 39) runs them. Orquestra's commits use the repository's configured identity, or `Orquestra <orquestra@localhost>` when none is set.
+- Rule 17 and acceptances: Briareu's own commits skip the repository's hooks; the merge into the user's branch (rule 39) runs them. Briareu's commits use the repository's configured identity, or `Briareu <briareu@localhost>` when none is set.
 - Rule 31: each check command has a 30 minute limit, and results cannot be accepted while a check runs.
 - The user keeps the phase 1 Cancel on workers in leader mode; the leader is told.
 
@@ -45,7 +45,7 @@ It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers,
 - Plan proposal, plan editor and approval; replans with approval.
 - An orchestration branch: workers start from it, accepted results are merged into it, dependent subtasks start after their dependencies are in it.
 - Questions from workers to the leader, and from the leader to the user; free messages from the user to the leader.
-- Checks (allowlisted commands) run by Orquestra on the orchestration branch at the leader's request.
+- Checks (allowlisted commands) run by Briareu on the orchestration branch at the leader's request.
 - The final summary, approval with cleanup, requests for changes, and an optional merge into the user's branch.
 - Restarting a leader that stopped, and resuming an orchestration after the app closed.
 - The live graph (PRD O7) next to the board.
@@ -59,11 +59,11 @@ It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers,
 
 1. A new orchestration is created **with a leader** or **manual**. Manual mode is phase 1 exactly: hand-written subtasks, every worktree from the base commit, no orchestration branch, no leader.
 2. An orchestration with a leader needs a goal, a repository, a leader (CLI and model), a concurrency limit, a command allowlist and the permission choice, all with the phase 1 rules (repository checks, base commit, dirty-tree warning, allowlist, `bypassPermissions` opt-in). It has no subtasks at creation.
-3. The leader list offers only CLIs that have an adapter, are installed and can use Orquestra's tools (MCP). In 2a that is Claude Code. The form starts with the leader CLI and model of the previous orchestration with a leader; an empty model means the CLI's default model.
+3. The leader list offers only CLIs that have an adapter, are installed and can use Briareu's tools (MCP). In 2a that is Claude Code. The form starts with the leader CLI and model of the previous orchestration with a leader; an empty model means the CLI's default model.
 
 ### The leader
 
-4. Each orchestration with a leader has one leader session. It runs through the same adapter layer and isolation flags as workers (`CONSTRAINTS.md`). It can read the repository but cannot edit files or run commands: its only actions are Orquestra's leader tools.
+4. Each orchestration with a leader has one leader session. It runs through the same adapter layer and isolation flags as workers (`CONSTRAINTS.md`). It can read the repository but cannot edit files or run commands: its only actions are Briareu's leader tools.
 5. The leader's activity is recorded in the event log like a worker's (messages, tool calls, tokens, cost) and shown in a leader panel. Its tokens and cost are part of the orchestration total and also shown on their own.
 6. The concurrency limit applies to workers only; the leader does not count against it.
 7. `bypassPermissions`, when opted in, applies to workers only, never to the leader.
@@ -72,17 +72,17 @@ It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers,
 
 8. Before proposing a plan, the leader may ask the user clarifying questions (rules 26 to 28).
 9. A plan is a list of subtasks, each with a title, a brief, a provider and model, and its dependencies (other subtasks of the same plan), plus the leader's short rationale. Titles follow the phase 1 rules (non-empty, unique). Dependencies must not form a cycle. In 2a the only provider is Claude Code; the model is free text.
-10. Orquestra refuses an invalid plan from the leader (duplicate or empty titles, empty briefs, cycles, unknown dependencies, unavailable provider) and tells the leader why; the user never sees an invalid plan.
+10. Briareu refuses an invalid plan from the leader (duplicate or empty titles, empty briefs, cycles, unknown dependencies, unavailable provider) and tells the leader why; the user never sees an invalid plan.
 11. Before approving, the user can edit anything in the plan: add, remove, edit and reorder subtasks, and change briefs, models and dependencies. The same validation applies to the user's edits; approval is disabled while the plan is invalid.
 12. The user then approves the plan, rejects it with feedback (the leader proposes a new one), or cancels the orchestration.
 13. Nothing runs before a plan is approved. Plans are versioned: every proposal, edit, approval and rejection is recorded, with who made it (leader or user).
 
 ### Orchestration branch
 
-14. When an orchestration with a leader starts, Orquestra records the base commit (phase 1 rules) and creates an orchestration branch from it, with its own worktree in the data directory. Its name contains the goal's slug and the orchestration's short id.
-15. Only Orquestra writes to the orchestration branch, by merging accepted results. The leader and the workers never write to it, and Orquestra never touches the user's branch or working tree except through the explicit merge of rule 39.
+14. When an orchestration with a leader starts, Briareu records the base commit (phase 1 rules) and creates an orchestration branch from it, with its own worktree in the data directory. Its name contains the goal's slug and the orchestration's short id.
+15. Only Briareu writes to the orchestration branch, by merging accepted results. The leader and the workers never write to it, and Briareu never touches the user's branch or working tree except through the explicit merge of rule 39.
 16. Each worker runs on its own branch, created from the orchestration branch's latest commit when the worker starts.
-17. When a worker succeeds, Orquestra commits whatever it left uncommitted in its worktree, so its branch holds all of its work.
+17. When a worker succeeds, Briareu commits whatever it left uncommitted in its worktree, so its branch holds all of its work.
 
 ### Running the plan
 
@@ -109,11 +109,11 @@ It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers,
 
 29. Each worker card shows, besides its phase 1 fields, whether its result was accepted into the orchestration branch.
 30. When every subtask of the current plan has been accepted, the leader reviews the orchestration branch against the base commit.
-31. At any point the leader may ask Orquestra to run allowlisted commands (tests, builds) in the orchestration branch's worktree. Orquestra runs them and records their output in the log; commands outside the allowlist are refused.
+31. At any point the leader may ask Briareu to run allowlisted commands (tests, builds) in the orchestration branch's worktree. Briareu runs them and records their output in the log; commands outside the allowlist are refused.
 32. The leader then delivers a final summary: what each subtask did, the checks that ran and their results, known issues and its recommendation. The orchestration view shows it with the files changed on the orchestration branch.
 33. The user approves the result or requests changes with free text.
 34. Requesting changes makes the leader propose a replan on top of the orchestration branch. Once approved, it runs and ends with a new summary. There is no limit on the number of rounds.
-35. Approving ends the orchestration as `completed` and ends the leader session. Orquestra removes every worker worktree and worker branch (accepted work is already in the orchestration branch; the transcripts stay in the log) and the orchestration branch's worktree. The orchestration branch is kept.
+35. Approving ends the orchestration as `completed` and ends the leader session. Briareu removes every worker worktree and worker branch (accepted work is already in the orchestration branch; the transcripts stay in the log) and the orchestration branch's worktree. The orchestration branch is kept.
 36. The user can cancel an orchestration at any time. The leader and every worker stop, workers become `cancelled`, and branches and worktrees are kept, as in phase 1.
 
 ### Stops and restarts
@@ -123,7 +123,7 @@ It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers,
 
 ### Merging into the user's branch
 
-39. After approval, **Merge into `<branch>`** merges the orchestration branch into the branch that was checked out when the orchestration was created. It is available only when that branch is checked out now and the working tree is clean, and it only completes when the merge has no conflicts. Otherwise Orquestra explains why and changes nothing; the orchestration branch stays for the user to merge by hand. When the orchestration started from a detached `HEAD`, there is no merge action.
+39. After approval, **Merge into `<branch>`** merges the orchestration branch into the branch that was checked out when the orchestration was created. It is available only when that branch is checked out now and the working tree is clean, and it only completes when the merge has no conflicts. Otherwise Briareu explains why and changes nothing; the orchestration branch stays for the user to merge by hand. When the orchestration started from a detached `HEAD`, there is no merge action.
 
 ### Record
 

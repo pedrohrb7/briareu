@@ -1,0 +1,5 @@
+[briareu user_message #4 re-sent]
+You were restarted after this was first sent, so it is sent again. You may already have acted on it.
+The user sent you this message:
+> Hello
+Act on it within your rules. If it changes what should be built, propose a replan; running workers continue until it is approved.

@@ -35,6 +35,8 @@ export class FakeTransport implements Transport {
   directory: string | null = null;
   /** The notifications asked for, in order. */
   readonly notifications: { title: string; body: string }[] = [];
+  /** The native window themes asked for, in order (`null`: follow the system). */
+  readonly windowThemes: ("light" | "dark" | null)[] = [];
 
   private readonly handlers = new Map<Method, unknown>();
   private held: (() => void)[] | null = null;
@@ -136,6 +138,11 @@ export class FakeTransport implements Transport {
   notifyUser(title: string, body: string): Promise<void> {
     this.log.push("notify");
     this.notifications.push({ title, body });
+    return Promise.resolve();
+  }
+
+  setWindowTheme(theme: "light" | "dark" | null): Promise<void> {
+    this.windowThemes.push(theme);
     return Promise.resolve();
   }
 }
