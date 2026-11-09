@@ -14,3 +14,4 @@ Confirmed bugs that need fixing, one file per bug.
 | --- | --- | --- |
 | [The CLI reports an error when its output is piped into a command that stops reading](2026-11-08-cli-broken-pipe-error.md) | low | Open |
 | [The board's sideways scrollbar is drawn over the overlaying inspector](2026-11-09-board-scrollbar-over-inspector.md) | low | Open |
+| [An agent loses its MCP session after five idle minutes and can no longer call Orquestra's tools](2026-11-09-mcp-session-idle-timeout.md) | high | Fixed |

@@ -101,6 +101,7 @@ struct Fixture {
 fn config(interval_ms: u64) -> McpConfig {
     McpConfig {
         progress_interval: Duration::from_millis(interval_ms),
+        session_close_grace: Duration::from_millis(200),
         ..McpConfig::default()
     }
 }
@@ -942,6 +943,55 @@ async fn a_client_cancellation_ends_the_wait() {
     assert_eq!(response.status, 202);
 
     eventually("the call to be cancelled", || cancel.is_cancelled()).await;
+}
+
+// ----- Sessions -----
+
+/// Initializes a session by hand and returns its id.
+async fn open_session(fixture: &Fixture, token: &RunToken) -> String {
+    let init = exchange(
+        fixture.server.addr(),
+        &post(
+            &fixture.host(),
+            &[("Authorization", &bearer(token))],
+            &initialize_body(),
+        ),
+    )
+    .await;
+    assert_eq!(init.status, 200, "{}", init.body);
+    init.header("mcp-session-id").expect("a session id")
+}
+
+/// The 2026-11-09 bug: rmcp's default closed a session after five minutes without a request,
+/// so a leader idle while the user read its plan could no longer call `propose_plan`.
+#[tokio::test(flavor = "multi_thread")]
+async fn sessions_have_no_idle_timeout() {
+    let fixture = Fixture::start(Mode::Reply(json!({}))).await;
+    assert_eq!(fixture.server.session_idle_timeout(), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_keeps_its_session_until_its_token_is_revoked() {
+    let fixture = Fixture::start(Mode::Reply(json!({}))).await;
+    let (_, token) = fixture.leader();
+    let (_, other) = fixture.worker();
+    let session = open_session(&fixture, &token).await;
+    let kept = open_session(&fixture, &other).await;
+    assert!(fixture.server.has_session(&session).await);
+
+    token.revoke();
+    for _ in 0..250 {
+        if !fixture.server.has_session(&session).await {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        !fixture.server.has_session(&session).await,
+        "the ended run's session was not closed"
+    );
+    // Another run's session is left alone.
+    assert!(fixture.server.has_session(&kept).await);
 }
 
 // ----- Lifecycle -----

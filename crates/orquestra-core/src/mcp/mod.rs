@@ -38,8 +38,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::extract::{Request, State};
 use axum::http::request::Parts;
-use axum::middleware;
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use rmcp::ServerHandler;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, ErrorData, Implementation, ListToolsResult,
@@ -47,7 +49,9 @@ use rmcp::model::{
 };
 use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::transport::streamable_http_server::{
+    SessionId, SessionManager, StreamableHttpServerConfig, StreamableHttpService,
+};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -69,14 +73,20 @@ pub(crate) const DEFAULT_PROGRESS_INTERVAL: Duration = Duration::from_secs(15);
 pub(crate) const DEFAULT_MAX_BODY_BYTES: usize = 6 * 1024 * 1024;
 /// How long [`McpServer::shutdown`] waits for open connections before it aborts the server.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// How long a session outlives its run: the calls the run still had open answer "the run ended"
+/// when its token is revoked, and that answer has to reach the agent before the session closes.
+pub(crate) const DEFAULT_SESSION_CLOSE_GRACE: Duration = Duration::from_secs(5);
 
-/// Server settings. Tests shorten `progress_interval` and `max_body_bytes`.
+/// Server settings. Tests shorten `progress_interval`, `max_body_bytes` and
+/// `session_close_grace`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct McpConfig {
     /// `mcp_progress_interval` of the spec: how often a waiting call gets a progress notification.
     pub(crate) progress_interval: Duration,
     pub(crate) max_body_bytes: usize,
     pub(crate) limits: ArgLimits,
+    /// How long after its run ends a session is closed ([`DEFAULT_SESSION_CLOSE_GRACE`]).
+    pub(crate) session_close_grace: Duration,
 }
 
 impl Default for McpConfig {
@@ -85,6 +95,7 @@ impl Default for McpConfig {
             progress_interval: DEFAULT_PROGRESS_INTERVAL,
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
             limits: ArgLimits::default(),
+            session_close_grace: DEFAULT_SESSION_CLOSE_GRACE,
         }
     }
 }
@@ -118,11 +129,15 @@ pub(crate) trait ToolSink: Send + Sync + 'static {
     fn deliver(&self, call: ToolCall) -> Delivery<'_>;
 }
 
+/// The header that carries the MCP session id (`rmcp`'s `HEADER_SESSION_ID`, matched without case).
+const SESSION_HEADER: &str = "mcp-session-id";
+
 /// The running server. Dropping it stops it; [`shutdown`](Self::shutdown) waits for the stop.
 #[derive(Debug)]
 pub(crate) struct McpServer {
     addr: SocketAddr,
     tokens: Arc<TokenRegistry>,
+    sessions: Arc<LocalSessionManager>,
     stop: CancellationToken,
     task: Option<JoinHandle<()>>,
 }
@@ -146,18 +161,27 @@ impl McpServer {
             .enforce_origin_validation()
             .with_max_request_body_bytes(config.max_body_bytes)
             .with_cancellation_token(stop.child_token());
+        let sessions = Arc::new(session_manager());
         let service = StreamableHttpService::new(
             move || Ok(handler.clone()),
-            Arc::new(LocalSessionManager::default()),
+            Arc::clone(&sessions),
             http_config,
         );
-        let router =
-            Router::new()
-                .route_service(PATH, service)
-                .layer(middleware::from_fn_with_state(
-                    Arc::clone(&tokens),
-                    auth::authenticate,
-                ));
+        // Layers run outside in: the auth layer resolves the caller, then the session binding
+        // sees it.
+        let router = Router::new()
+            .route_service(PATH, service)
+            .layer(middleware::from_fn_with_state(
+                SessionBinding {
+                    sessions: Arc::clone(&sessions),
+                    grace: config.session_close_grace,
+                },
+                bind_session_to_run,
+            ))
+            .layer(middleware::from_fn_with_state(
+                Arc::clone(&tokens),
+                auth::authenticate,
+            ));
 
         let shutdown = stop.clone();
         let task = tokio::spawn(async move {
@@ -172,6 +196,7 @@ impl McpServer {
         Ok(Self {
             addr,
             tokens,
+            sessions,
             stop,
             task: Some(task),
         })
@@ -179,6 +204,21 @@ impl McpServer {
 
     pub(crate) fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// How long a session may go without a request before the server closes it.
+    #[cfg(test)]
+    pub(crate) fn session_idle_timeout(&self) -> Option<Duration> {
+        self.sessions.session_config.keep_alive
+    }
+
+    /// Whether the server still holds a session.
+    #[cfg(test)]
+    pub(crate) async fn has_session(&self, id: &str) -> bool {
+        self.sessions
+            .has_session(&SessionId::from(id))
+            .await
+            .unwrap_or(false)
     }
 
     /// The endpoint agents connect to.
@@ -226,6 +266,56 @@ impl Drop for McpServer {
     fn drop(&mut self) {
         self.begin_stop();
     }
+}
+
+/// `rmcp`'s session manager with no idle timeout. Its default closes a session after five minutes
+/// without a request, but an agent keeps one session for its whole process and can be idle far
+/// longer: a leader waits for the user to read its plan, a worker thinks before its next call.
+/// The agent does not open a new session when its own is gone, so its tools would stop working
+/// (bug 2026-11-09). A session lives as long as its run instead: [`bind_session_to_run`] closes
+/// it when the run's token is revoked.
+fn session_manager() -> LocalSessionManager {
+    let mut manager = LocalSessionManager::default();
+    manager.session_config.keep_alive = None;
+    manager
+}
+
+/// What [`bind_session_to_run`] needs: the sessions, and how long one outlives its run.
+#[derive(Clone)]
+struct SessionBinding {
+    sessions: Arc<LocalSessionManager>,
+    grace: Duration,
+}
+
+/// The axum layer behind [`auth::authenticate`]: when a request opens a session (it has no
+/// session id and the answer carries one), the session is closed a little after the run that
+/// opened it ends, so sessions never outlive their agent and never pile up, and the run's last
+/// answers still get out.
+async fn bind_session_to_run(
+    State(binding): State<SessionBinding>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let opens_session = !request.headers().contains_key(SESSION_HEADER);
+    let run_ended = request
+        .extensions()
+        .get::<AuthContext>()
+        .map(|auth| auth.run_ended.clone());
+    let response = next.run(request).await;
+    let opened = response
+        .headers()
+        .get(SESSION_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(SessionId::from);
+    if opens_session && let (Some(run_ended), Some(session)) = (run_ended, opened) {
+        tokio::spawn(async move {
+            run_ended.cancelled().await;
+            tokio::time::sleep(binding.grace).await;
+            // Already gone when the agent ended it itself (DELETE); nothing to do then.
+            let _ = binding.sessions.close_session(&session).await;
+        });
+    }
+    response
 }
 
 /// The `rmcp` handler. One instance per MCP session, all cloned from the same settings; the
