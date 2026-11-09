@@ -113,11 +113,11 @@
 - **Owner:** Pedro
 - **Leaning:** YAML first; a visual editor only if YAML proves painful.
 
-### Final name and license
+### License
 
 - **Status:** open
 - **Owner:** Pedro
-- **Context:** "Orquestra" is a codename, and `dev.orquestra.desktop` a placeholder bundle identifier. No license file exists yet.
+- **Context:** no license file exists yet. The name was decided on 2026-11-09 (Resolved, "Final name").
 - **Options:**
   - MIT.
   - Apache-2.0 (explicit patent grant).
@@ -133,6 +133,13 @@
 - **Leaning:** the public API only, since its JSON is the API's own types (the generated bindings are the contract); a hook only if polling proves awkward.
 
 ## Resolved
+
+### Final name
+
+- **Decision:** Briareu, after the hundred-handed giant of Greek myth ("a hundred arms, one mind": the orchestrator is the mind, the agents are the arms). "Orquestra" was a codename. The bundle identifier becomes `dev.briareu.desktop`, without a data migration. The brand identity (logo, palette, fonts, voice) comes from a Design System artifact made on claude.ai, and its palette becomes a second color theme (Briareu, the default) next to today's (Quiet).
+- **Date:** 2026-11-09
+- **Rationale:** no release exists yet, so renaming now costs only development data. Two deliveries: the rename touches the core, the CLI and CI, while the brand touches only the UI. UI copy stays in English until O25.
+- **Promoted to:** `docs/plans/2026-11-09-briareu-rename-plan.md`, `docs/plans/2026-11-09-briareu-theme-plan.md`.
 
 ### How do agents use the user's own knowledge sources (context providers)?
 

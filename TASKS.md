@@ -8,6 +8,8 @@
 
 - [ ] Run a real orchestration in the desktop app (phase 1 validation so far: the app starts and runs over SSH).
 - [ ] Push the repository to GitHub so CI runs.
+- [ ] Rename to Briareu (delivery 1 of the brand, decided 2026-11-09): approve `docs/plans/2026-11-09-briareu-rename-plan.md`, write its spec, land it between phase 2a steps as one change.
+- [ ] Briareu brand and themes (delivery 2, after the rename): approve `docs/plans/2026-11-09-briareu-theme-plan.md`, write its spec. Blocked until the six logo SVGs are exported from the brand artifact into the repository.
 
 ## Backlog
 
@@ -20,7 +22,7 @@
 - [ ] Leader MCP server with `rmcp` (phase 2a, part of its spec).
 - [ ] Service and clients (phase 2.5): `orquestra serve` locally and remotely, desktop app attaching to it, SSH relay, host switcher, then the TUI client and the web client; decide the wire protocol, the service lifecycle, web authentication and multi-client needs first (`OPEN_QUESTIONS.md`), then write the phase 2.5 plan.
 - [ ] Example task per orchestration pattern in `examples/`.
-- [ ] Choose the final name and license.
+- [ ] Choose the license (the name, Briareu, was chosen on 2026-11-09).
 - [ ] Fix the CLI's broken pipe error (`docs/backlog/bugs/2026-11-08-cli-broken-pipe-error.md`).
 - [ ] WebDriver end-to-end tests of the desktop app (`tauri-driver`, `test/e2e/`), once the screens settle.
 - [ ] Interface languages (PRD O25): English, Brazilian Portuguese, Spanish and French; decide the approach first (`OPEN_QUESTIONS.md`).
