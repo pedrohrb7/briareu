@@ -2,7 +2,7 @@
 
 ## In progress
 
-- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done and committed: steps 1-18 (15b: visual refresh to direction 2; 16: store and libs; 17: new orchestration with a leader; 18: orchestration view). Next: the no-leader-CLI warning line (decided after step 17), then steps 19-22. The approved prototype in `docs/concepts/ui-mockups/` is binding for every screen. Then 13-15, the new step 15b (visual refresh to direction 2, adopted 2026-11-08), and 16-22.
+- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done and committed: steps 1-18 (15b: visual refresh to direction 2; 16: store and libs; 17: new orchestration with a leader; 18: orchestration view). The no-leader-CLI check line (decided after step 17) is done too. Next: steps 19-22. The approved prototype in `docs/concepts/ui-mockups/` is binding for every screen. Then 13-15, the new step 15b (visual refresh to direction 2, adopted 2026-11-08), and 16-22.
 
 ## Up next
 

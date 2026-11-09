@@ -140,7 +140,7 @@ describe("NewOrchestrationPage: the leader", () => {
     await setup();
     const list = screen.getByLabelText("Leader");
     expect(within(list).getByRole("option", { name: "Claude Code" })).toBeEnabled();
-    expect(within(list).getByRole("option", { name: "Codex (not installed)" })).toBeDisabled();
+    expect(within(list).getByRole("option", { name: "Codex (not found)" })).toBeDisabled();
     expect(list).toHaveValue("claude_code");
   });
 
@@ -151,6 +151,39 @@ describe("NewOrchestrationPage: the leader", () => {
       }),
     });
     expect(screen.getByRole("option", { name: "Claude Code (cannot use Orquestra's tools)" })).toBeDisabled();
+    expect(screen.getByText("Claude Code cannot use Orquestra's tools, so it cannot lead.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  });
+
+  it("says on screen that the leader CLI was not found, and finds it after Check again", async () => {
+    const missing = { provider: "claude_code", label: "Claude Code", installed: false, supports_tools: true };
+    const { user, transport } = await setup({ info: appInfo({ leaders: [missing] }) });
+    expect(screen.getByText("Claude Code not found. Install it, then check again.")).toBeVisible();
+    await fillLeader(user);
+    expect(start()).toBeDisabled();
+
+    // The user installs it; the core looks for it again on the next app_info.
+    transport.on("app_info", appInfo({ leaders: [{ ...missing, installed: true }] }));
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => {
+      expect(screen.queryByText(/then check again/)).toBeNull();
+    });
+    expect(transport.callsTo("app_info")).toHaveLength(2);
+    expect(start()).toBeEnabled();
+  });
+
+  it("keeps the line and says so when looking again fails", async () => {
+    const missing = { provider: "claude_code", label: "Claude Code", installed: false, supports_tools: true };
+    const { user, transport } = await setup({ info: appInfo({ leaders: [missing] }) });
+    transport.fail("app_info", { code: "internal", message: "the core is busy" });
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Could not check for the leader CLI.")).toBeVisible();
+    expect(screen.getByText("Claude Code not found. Install it, then check again.")).toBeVisible();
+  });
+
+  it("draws no line when the leader can lead", async () => {
+    await setup();
+    expect(screen.queryByText(/then check again|so it cannot lead/)).toBeNull();
   });
 
   it("prefills the leader and its model from the previous orchestration with a leader", async () => {

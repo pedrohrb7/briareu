@@ -6,6 +6,7 @@ import { AllowlistEditor } from "../components/new-orchestration/AllowlistEditor
 import { DirtyTreeDialog } from "../components/new-orchestration/DirtyTreeDialog";
 import { RepositoryField } from "../components/new-orchestration/RepositoryField";
 import { LeaderField } from "../components/new-orchestration/LeaderField";
+import { LeaderNote } from "../components/new-orchestration/LeaderNote";
 import { ModeChoice } from "../components/new-orchestration/ModeChoice";
 import { SubtaskEditor } from "../components/new-orchestration/SubtaskEditor";
 import { useAppStore, useAppStoreApi } from "../hooks/useAppStore";
@@ -378,6 +379,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
                     }}
                   />
                   {parallel}
+                  <LeaderNote option={chosenLeader} />
                 </div>
                 {commands}
                 <Switch

@@ -1,0 +1,14 @@
+/* The leader's check line: the repository check's look (new.html), across the leader row. */
+.note {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--space-1h);
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+}
+
+.checking {
+  color: var(--color-text-secondary);
+}

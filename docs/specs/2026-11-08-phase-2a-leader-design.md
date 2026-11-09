@@ -1042,3 +1042,9 @@ After opening the app, the user decided that the screens follow the approved pro
 - Known gap logged: at 960x600 the board's sideways overlay scrollbar is drawn over the overlaying inspector, a WebKitGTK compositing issue that predates this step (`docs/backlog/bugs/2026-11-09-board-scrollbar-over-inspector.md`).
 - Checked in the real WebKitGTK app under Xvfb with the fake agent: both themes at 1440x900 and 960x600 (home, board with the inspector, Activity, manual orchestration, leader stopped, interrupted, the More menu and its dialog, the message box across orchestrations). Frontend tests: 511.
 
+## Addendum 2026-11-09: the leader's check line (decided after step 17)
+
+- When the chosen leader CLI cannot lead, a line under the Leader, Model and Parallel row says why, in the look of the repository check: "Claude Code not found. Install it, then check again." with a **Check again** link, or "<CLI> cannot use Orquestra's tools, so it cannot lead." Nothing is drawn when the leader can lead. Start stays disabled with its reason for assistive technology, as before.
+- Check again calls the new store action `refreshAppInfo` (the core looks for the agent CLIs on every `app_info`), shows "Looking for Claude Code..." meanwhile and a toast if the call fails. The option of a CLI that is missing now reads "(not found)" instead of "(not installed)", the same words as the line and short enough for the 200 px column. A link to the integrations screen comes with phase 2b.
+- Checked in the real WebKitGTK app with no `claude` on the PATH, both themes, 1440x900 and 960x600. Frontend tests: 514.
+

@@ -82,6 +82,11 @@ export interface AppStore {
   /** The shared clock of the elapsed times; ticks only while something is subscribed. */
   readonly clock: Clock;
   preflightRepository(path: string): Promise<RepoPreflight>;
+  /**
+   * Asks the core for its app info again (it looks for the agent CLIs on every call), for the
+   * "Check again" of a leader that was not found. Rejects with an `ApiCallError`.
+   */
+  refreshAppInfo(): Promise<void>;
   pickDirectory(): Promise<string | null>;
   /** Asks the host to draw the user's attention (a notification, never a focus change). Best effort. */
   notifyUser(title: string, body: string): Promise<void>;
@@ -620,6 +625,10 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
       return worker;
     },
     preflightRepository: (path) => transport.call({ method: "preflight_repository", params: { path } }),
+    async refreshAppInfo() {
+      const appInfo = await transport.call({ method: "app_info" });
+      set({ ...state, appInfo });
+    },
     pickDirectory: () => transport.pickDirectory(),
     notifyUser: async (title, body) => {
       try {

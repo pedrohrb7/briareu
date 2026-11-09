@@ -15,7 +15,7 @@ interface LeaderFieldProps {
 /** What a leader option reads as in the list; one that cannot lead says why, in the same line. */
 function leaderOptionLabel(option: LeaderOption): string {
   if (!option.installed) {
-    return `${option.label} (not installed)`;
+    return `${option.label} (not found)`;
   }
   if (!option.supports_tools) {
     return `${option.label} (cannot use Orquestra's tools)`;
