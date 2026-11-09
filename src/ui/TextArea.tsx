@@ -8,6 +8,8 @@ interface TextAreaProps
   extends FieldProps, Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id" | "aria-invalid" | "aria-describedby"> {
   /** `large` for prose the user reads back, such as the goal. */
   font?: "sans" | "mono" | "large";
+  /** `inset` for a field on a raised surface: the page's tone with a hairline. */
+  tone?: "filled" | "inset";
 }
 
 export function TextArea({
@@ -16,6 +18,7 @@ export function TextArea({
   hint,
   error,
   font = "sans",
+  tone = "filled",
   className,
   rows = 3,
   ...input
@@ -27,7 +30,7 @@ export function TextArea({
           {...input}
           {...control}
           rows={rows}
-          className={cx(styles.control, styles.textarea, font === "mono" && styles.mono, font === "large" && styles.large, className)}
+          className={cx(styles.control, styles.textarea, tone === "inset" && styles.inset, font === "mono" && styles.mono, font === "large" && styles.large, className)}
         />
       )}
     </Field>

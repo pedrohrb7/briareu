@@ -23,6 +23,9 @@ import { OrchestrationHeader } from "../components/board/OrchestrationHeader";
 import { OrchestrationMenu } from "../components/board/OrchestrationMenu";
 import { MessageBox } from "../components/leader/MessageBox";
 import { NeedsYou } from "../components/leader/NeedsYou";
+import { REPLAN_STAGE } from "../components/plan/messages";
+import { PlanReview } from "../components/plan/PlanReview";
+import { usePlanDraft } from "../components/plan/usePlanDraft";
 import { ViewTabs, type LeaderView } from "../components/leader/ViewTabs";
 import { WorkerPanel } from "../components/worker/WorkerPanel";
 import { shallowArrayEqual, useAppStore, useAppStoreApi } from "../hooks/useAppStore";
@@ -31,6 +34,7 @@ import {
   needsYouEqual,
   selectBoardColumns,
   selectNeedsYou,
+  selectPendingPlan,
   selectSubtaskCards,
   selectWorkersOf,
 } from "../lib/appStore";
@@ -63,7 +67,13 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
   const workers = useAppStore((state) => selectWorkersOf(state, id), shallowArrayEqual);
   const leaderId = useAppStore((state) => state.orchestrations.get(id)?.leader?.worker_id);
   const leaderLog = useAppStore((state) => (leaderId === undefined ? undefined : state.logs.get(leaderId)));
+  const pending = useAppStore((state) => (state.orchestrations.get(id)?.mode === "leader" ? selectPendingPlan(state, id) : null));
+  const draft = usePlanDraft(pending);
   const [view, setView] = useState<LeaderView>("board");
+  // The plan fills the main area: a first plan from the start, any plan once Review opened it. Stepping
+  // away (to look at the board) is remembered per version, so the next version opens again.
+  const [reviewing, setReviewing] = useState<number | null>(null);
+  const [steppedAway, setSteppedAway] = useState<number | null>(null);
   const subtaskColumns = groupCards(cards);
   const questions = detail?.questions ?? NO_MESSAGES;
   const workspace = useRef<HTMLDivElement>(null);
@@ -75,6 +85,19 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
       store.watchWorkerLog(leaderId);
     }
   }, [store, watching, leaderId]);
+
+  const review = useCallback((version: number) => {
+    setReviewing(version);
+    setSteppedAway(null);
+  }, []);
+  const leaveReview = useCallback(
+    (to: LeaderView) => {
+      setReviewing(null);
+      setSteppedAway(pending?.version ?? null);
+      setView(to);
+    },
+    [pending?.version],
+  );
 
   /** Focus goes back to the card that opened the panel. */
   const focusCard = useCallback((workerId: string) => {
@@ -166,7 +189,10 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
   const planVersion = detail?.plans.filter((plan) => plan.status === "approved").at(-1)?.version ?? null;
   const leaderStopped = summary.stage === "leader_stopped" || summary.stage === "interrupted";
   const inspectorOpen = openWorkerId !== undefined;
+  const focusedPlan =
+    pending !== null && (reviewing === pending.version || (pending.based_on === null && steppedAway !== pending.version)) ? pending : null;
   const showActivity = leaderMode && view === "activity";
+  const shownNeeds = focusedPlan === null ? needs : needs.filter((item) => !(item.kind === "plan" && item.version === focusedPlan.version));
 
   const board =
     status === "error" && cardCount === 0 ? (
@@ -197,19 +223,20 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
         summary={summary}
         goalId={goalId}
         planVersion={planVersion}
+        {...(pending !== null && pending.based_on !== null && summary.stage === "awaiting_approval" ? { statusWords: REPLAN_STAGE } : {})}
         {...(leaderMode
           ? {
               activity: {
                 current: showActivity,
                 onOpen: () => {
-                  setView("activity");
+                  leaveReview("activity");
                 },
               },
             }
           : {})}
         {...(leaderMode ? { actions: <OrchestrationMenu summary={summary} /> } : {})}
       />
-      {leaderMode ? <NeedsYou orchestrationId={id} items={needs} collapsed={inspectorOpen} /> : null}
+      {leaderMode ? <NeedsYou orchestrationId={id} items={shownNeeds} collapsed={inspectorOpen} onReview={review} /> : null}
       {/* The key handler serves everything inside: the board and the panel. */}
       <div
         ref={workspace}
@@ -217,41 +244,54 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
         onKeyDown={onKeyDown}
       >
         <div className={styles.mainColumn}>
-          {leaderMode ? (
-            <ViewTabs value={view} onChange={setView} />
-          ) : (
-            <div className={styles.views}>
-              <h2 className={styles.view}>{BOARD_LABEL_VIEW}</h2>
-              <p className={styles.summary}>
-                {boardSummary(
-                  formatNumber(summary.concurrency),
-                  formatNumber(columns.queued.length),
-                  formatNumber(columns.running.length),
-                  formatNumber(columns.done.length + columns.problems.length),
-                )}
-              </p>
-            </div>
-          )}
-          {showActivity ? (
-            <ActivityView
+          {focusedPlan !== null ? (
+            <PlanReview
               summary={summary}
-              {...(detail === undefined ? {} : { detail })}
-              workers={workers}
-              leaderEntries={leaderLog?.entries ?? NO_ENTRIES}
-              loading={leaderLog?.loading === true || (leaderId !== undefined && leaderLog === undefined)}
-              error={leaderLog?.error?.message ?? null}
-              onRetry={() => {
-                if (leaderId !== undefined) {
-                  store.reloadWorkerLog(leaderId);
-                }
+              plan={focusedPlan}
+              draft={draft}
+              onLeave={() => {
+                leaveReview("board");
               }}
             />
           ) : (
-            <div className={styles.boardBody}>{board}</div>
+            <>
+              {leaderMode ? (
+                <ViewTabs value={view} onChange={setView} />
+              ) : (
+                <div className={styles.views}>
+                  <h2 className={styles.view}>{BOARD_LABEL_VIEW}</h2>
+                  <p className={styles.summary}>
+                    {boardSummary(
+                      formatNumber(summary.concurrency),
+                      formatNumber(columns.queued.length),
+                      formatNumber(columns.running.length),
+                      formatNumber(columns.done.length + columns.problems.length),
+                    )}
+                  </p>
+                </div>
+              )}
+              {showActivity ? (
+                <ActivityView
+                  summary={summary}
+                  {...(detail === undefined ? {} : { detail })}
+                  workers={workers}
+                  leaderEntries={leaderLog?.entries ?? NO_ENTRIES}
+                  loading={leaderLog?.loading === true || (leaderId !== undefined && leaderLog === undefined)}
+                  error={leaderLog?.error?.message ?? null}
+                  onRetry={() => {
+                    if (leaderId !== undefined) {
+                      store.reloadWorkerLog(leaderId);
+                    }
+                  }}
+                />
+              ) : (
+                <div className={styles.boardBody}>{board}</div>
+              )}
+              {leaderMode && summary.stage !== "completed" && summary.stage !== "cancelled" ? (
+                <MessageBox orchestrationId={id} messages={detail?.leaderMessages ?? NO_MESSAGES} leaderStopped={leaderStopped} />
+              ) : null}
+            </>
           )}
-          {leaderMode && summary.stage !== "completed" && summary.stage !== "cancelled" ? (
-            <MessageBox orchestrationId={id} messages={detail?.leaderMessages ?? NO_MESSAGES} leaderStopped={leaderStopped} />
-          ) : null}
         </div>
         {openWorkerId === undefined ? null : (
           <div className={styles.panelSlot}>

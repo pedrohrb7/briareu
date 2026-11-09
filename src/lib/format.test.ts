@@ -6,11 +6,14 @@ import {
   formatBytes,
   formatCardTokens,
   formatClockShort,
+  formatCommaList,
   formatCostShort,
   formatSpan,
   formatStarted,
   formatList,
   formatTokensShort,
+  modelFamily,
+  shortModel,
   formatClock,
   formatPlural,
   formatDuration,
@@ -192,5 +195,25 @@ describe("the prototype's short forms", () => {
     expect(formatStarted(Date.UTC(2026, 10, 7, 23, 59, 0), now, "UTC")).toBe("yesterday");
     expect(formatStarted(Date.UTC(2026, 10, 4, 9, 0, 0), now, "UTC")).toBe("4 days ago");
     expect(formatStarted(Date.UTC(2026, 8, 1, 9, 0, 0), now, "UTC")).toMatch(/Sep 1, 2026/);
+  });
+});
+
+describe("plan words", () => {
+  it("shortens a model id the way the plan's chips do", () => {
+    expect(shortModel("claude-haiku-5-5")).toBe("haiku-5-5");
+    expect(shortModel("gpt-5")).toBe("gpt-5");
+  });
+
+  it("names a Claude model by its family for cards, and keeps other names whole", () => {
+    expect(modelFamily("claude-haiku-5-5")).toBe("haiku");
+    expect(modelFamily("claude-sonnet-5-5")).toBe("sonnet");
+    expect(modelFamily("claude-opus-5")).toBe("opus");
+    expect(modelFamily("gpt-5")).toBe("gpt-5");
+    expect(modelFamily("claude-custom-build-x")).toBe("claude-custom-build-x");
+  });
+
+  it("puts names side by side with commas", () => {
+    expect(formatCommaList(["1", "3"])).toBe("1, 3");
+    expect(formatCommaList(["s1"])).toBe("s1");
   });
 });

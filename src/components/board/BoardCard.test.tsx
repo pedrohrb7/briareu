@@ -27,7 +27,7 @@ describe("BoardCard", () => {
     const inside = within(button);
     expect(inside.getByText("Add paging to /users")).toBeInTheDocument();
     expect(inside.getByText("m1")).toBeInTheDocument();
-    expect(inside.getByText("claude-haiku-5-5")).toBeInTheDocument();
+    expect(inside.getByText("haiku")).toBeInTheDocument();
     expect(inside.getByText(/1m 05s/)).toBeInTheDocument();
     expect(inside.getByText("$0.38")).toBeInTheDocument();
     expect(inside.getByText("finished")).toBeInTheDocument();
@@ -61,7 +61,8 @@ describe("BoardCard", () => {
   it("shows a queued card with its model only, and quieter than the others", () => {
     const { button } = card({ state: "queued", started_at: null });
     expect(button).toHaveTextContent("queued, 2 at a time");
-    expect(button).toHaveTextContent("claude-haiku-5-5");
+    expect(button).toHaveTextContent("haiku");
+    expect(button).not.toHaveTextContent("claude-haiku-5-5"); // the family, as board.html writes it
     expect(button).not.toHaveTextContent("$");
   });
 

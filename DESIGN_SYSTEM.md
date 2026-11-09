@@ -140,6 +140,7 @@ The body is 13px on a 20px line. Section labels are 11px uppercase with `0.06em`
 | `--leading-xl` | `24px` | Line height of the 17px step |
 | `--text-2xl` | `22px` | Empty-state heading, form heading |
 | `--leading-2xl` | `30px` | Line height of the 22px step |
+| `--leading-reading` | `21px` | Line height of prose the user reads to decide: the leader's rationale and the brief of a changed subtask |
 
 ### Type scale, monospace
 
@@ -170,6 +171,7 @@ A 4px grid with half steps (2px) for dense controls. Every margin, padding and g
 
 | Token | Value | Usage |
 | --- | --- | --- |
+| `--space-px` | `1px` | One-pixel optical nudges the prototype draws (a highlighted word's padding) |
 | `--space-0` | `2px` | Hairline gaps (tool lines) |
 | `--space-1` | `4px` | Dot to words, icon to text |
 | `--space-1h` | `6px` | Gap inside chips and state words |
@@ -248,6 +250,8 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoint
 | `--measure-form` | `760px` | Width of the form column (the manual form) |
 | `--measure-form-compact` | `640px` | Width of the form column of the leader form |
 | `--measure-home` | `792px` | Width of Home's column (the prototype's left column at 1440px) |
+| `--measure-plan` | `920px` | Width of the plan and replan review column |
+| `--measure-prose` | `760px` | Longest line of the leader's rationale |
 
 Fixed columns of the new-orchestration forms:
 
@@ -263,6 +267,22 @@ Fixed columns of the new-orchestration forms:
 | `--size-col-cost` | `56px` | Cost of a Home row |
 | `--size-col-started` | `84px` | Start time of a Home row |
 | `--size-col-found` | `64px` | State of a tool on the first-run Home |
+
+Fixed columns of the plan review (index, model, runs, row actions) and of the replan review (ref, model, runs, change):
+
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--size-col-plan-index` | `24px` | Number of a subtask in the plan |
+| `--offset-plan-index` | `1px` | Drop of a subtask's number to its title's line (plan.html) |
+| `--offset-plan-index-open` | `7px` | The same drop for a row in edit mode, to the title field's text |
+| `--size-col-plan-model` | `150px` | Model of a subtask in the plan |
+| `--size-col-plan-runs` | `150px` | When a subtask runs, in the plan |
+| `--size-col-plan-actions` | `56px` | Edit and More buttons of a plan row (Done while editing) |
+| `--size-col-replan-ref` | `28px` | Ref of a subtask in the replan |
+| `--size-col-replan-model` | `130px` | Model of a subtask in the replan |
+| `--size-col-replan-runs` | `120px` | When a subtask runs, in the replan |
+| `--size-col-replan-change` | `120px` | What the replan does to a subtask |
+| `--size-col-replan-actions` | `56px` | Edit and More buttons of a replan row (the prototype draws none; editing a replan is the user's decision) |
 
 Opacity:
 

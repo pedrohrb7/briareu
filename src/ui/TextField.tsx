@@ -9,6 +9,8 @@ interface TextFieldProps
   extends FieldProps, Omit<InputHTMLAttributes<HTMLInputElement>, "id" | "aria-invalid" | "aria-describedby"> {
   /** `mono` for paths, branches and commands; `numeric` for a number drawn as text. */
   font?: "sans" | "mono" | "numeric";
+  /** `inset` for a field on a raised surface: the page's tone with a hairline. */
+  tone?: "filled" | "inset";
   /** A control beside the input, such as a Browse button. */
   trailing?: ReactNode;
 }
@@ -20,6 +22,7 @@ export function TextField({
   note,
   error,
   font = "sans",
+  tone = "filled",
   trailing,
   className,
   ...input
@@ -31,7 +34,7 @@ export function TextField({
           <input
             {...input}
             {...control}
-            className={cx(styles.control, styles.input, font === "mono" && styles.mono, font === "numeric" && styles.numeric, className)}
+            className={cx(styles.control, styles.input, tone === "inset" && styles.inset, font === "mono" && styles.mono, font === "numeric" && styles.numeric, className)}
           />
         );
         return trailing === undefined ? (

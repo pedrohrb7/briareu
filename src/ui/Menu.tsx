@@ -8,23 +8,37 @@ export interface MenuItem {
   label: string;
   /** Unavailable right now: it stays in the menu, can be reached, and does nothing. */
   disabled?: boolean;
+  /** Why it is unavailable, written beside the label (and part of its accessible name). */
+  reason?: string;
   tone?: "default" | "danger";
   onSelect: () => void;
 }
 
-interface MenuProps {
+interface MenuIconProps {
   /** The accessible name of the button that opens the menu. */
   label: string;
   icon: ReactNode;
   items: readonly MenuItem[];
 }
 
+interface MenuLinkProps {
+  /** The name of the menu itself; the button is named by its visible words. */
+  label: string;
+  /** The words of a link-styled button (the prototype's `.link`) that opens the menu below its start edge. */
+  linkText: string;
+  items: readonly MenuItem[];
+}
+
+type MenuProps = MenuIconProps | MenuLinkProps;
+
 /**
  * An icon button that opens a small menu. The button carries `aria-haspopup` and `aria-expanded`;
  * the arrow keys move between the items, Escape and a click outside close it, and focus goes back
  * to the button.
  */
-export function Menu({ label, icon, items }: MenuProps) {
+export function Menu(props: MenuProps) {
+  const { label, items } = props;
+  const link = "linkText" in props;
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -72,9 +86,8 @@ export function Menu({ label, icon, items }: MenuProps) {
       <button
         ref={button}
         type="button"
-        className={styles.trigger}
-        aria-label={label}
-        title={label}
+        className={link ? styles.linkTrigger : styles.trigger}
+        {...(link ? {} : { "aria-label": label, title: label })}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -82,10 +95,10 @@ export function Menu({ label, icon, items }: MenuProps) {
           setOpen(!open);
         }}
       >
-        {icon}
+        {link ? props.linkText : props.icon}
       </button>
       {open ? (
-        <div id={menuId} role="menu" aria-label={label} className={styles.menu}>
+        <div id={menuId} role="menu" aria-label={label} className={cx(styles.menu, link && styles.fromStart)}>
           {items.map((item) => (
             <button
               key={item.id}
@@ -98,10 +111,18 @@ export function Menu({ label, icon, items }: MenuProps) {
                   return;
                 }
                 setOpen(false);
+                // Focus stays on the button, so the keyboard does not start over from the page's top.
+                button.current?.focus();
                 item.onSelect();
               }}
             >
               {item.label}
+              {item.reason === undefined ? null : (
+                <>
+                  {" "}
+                  <span className={styles.reason}>{item.reason}</span>
+                </>
+              )}
             </button>
           ))}
         </div>

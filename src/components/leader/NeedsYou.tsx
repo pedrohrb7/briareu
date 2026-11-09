@@ -9,6 +9,7 @@ import { toApiCallError } from "../../lib/transport";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
 import { Dot, type DotKind } from "../../ui/Dot";
+import { replanNeedsText } from "../plan/messages";
 import { useToast } from "../../ui/toastContext";
 import styles from "./NeedsYou.module.css";
 import {
@@ -54,7 +55,7 @@ function rowOf(item: NeedsYouItem): RowModel {
       return {
         dot: "accent",
         title: item.replan ? REPLAN_TITLE : PLAN_TITLE,
-        text: planText(formatNumber(item.version)),
+        text: (item.replan && item.plan?.diff != null ? replanNeedsText(item.plan.diff) : "") || planText(formatNumber(item.version)),
         since: null,
         action: { label: ACTION_REVIEW, kind: "open" },
       };
@@ -103,6 +104,8 @@ interface NeedsYouProps {
   items: readonly NeedsYouItem[];
   /** A worker's inspector is open: one line, with the first item and its action. */
   collapsed: boolean;
+  /** Opens the plan or replan of this version for review. */
+  onReview?: (version: number) => void;
 }
 
 /**
@@ -110,7 +113,7 @@ interface NeedsYouProps {
  * expanded plan, question and summary bodies come with the views that review them. Nothing here
  * takes focus when an item appears.
  */
-export function NeedsYou({ orchestrationId, items, collapsed }: NeedsYouProps) {
+export function NeedsYou({ orchestrationId, items, collapsed, onReview }: NeedsYouProps) {
   const store = useAppStoreApi();
   const toasts = useToast();
   const reasonId = useId();
@@ -139,7 +142,9 @@ export function NeedsYou({ orchestrationId, items, collapsed }: NeedsYouProps) {
     <section className={styles.needs} aria-label={NEEDS_LABEL}>
       {shown.map((item, index) => {
         const row = rowOf(item);
-        const openNow = row.action.kind === "restart";
+        const restarts = row.action.kind === "restart";
+        const reviewable = item.kind === "plan" && onReview !== undefined;
+        const enabled = restarts || reviewable;
         return (
           <div key={item.key} className={styles.row} data-needs-key={item.key} tabIndex={-1}>
             <Dot kind={row.dot} />
@@ -157,12 +162,16 @@ export function NeedsYou({ orchestrationId, items, collapsed }: NeedsYouProps) {
               size="sm"
               variant={index === 0 ? "primary" : "secondary"}
               data-needs-action={item.key}
-              disabled={!openNow}
-              pending={openNow && restarting}
-              aria-describedby={openNow ? undefined : reasonId}
-              title={openNow ? undefined : NOT_YET}
+              disabled={!enabled}
+              pending={restarts && restarting}
+              aria-describedby={enabled ? undefined : reasonId}
+              title={enabled ? undefined : NOT_YET}
               onClick={() => {
-                void restart();
+                if (item.kind === "plan") {
+                  onReview?.(item.version);
+                } else {
+                  void restart();
+                }
               }}
             >
               {row.action.label}

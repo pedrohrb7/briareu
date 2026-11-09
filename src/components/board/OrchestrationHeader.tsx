@@ -33,6 +33,8 @@ interface OrchestrationHeaderProps {
   activity?: { current: boolean; onOpen: () => void };
   /** More buttons after the activity one (the leader orchestration's menu). */
   actions?: ReactNode;
+  /** The words of the stage when the page knows better than the stage does (a replan waiting). */
+  statusWords?: string;
 }
 
 /** "main@4f2a91c", or the bare hash when the base was a detached HEAD. */
@@ -46,7 +48,7 @@ function baseText(summary: OrchestrationSummary): string {
  * and the two callouts the prototype leaves out but the product needs: bypass permissions (rule 9)
  * and a repository that is gone.
  */
-export function OrchestrationHeader({ summary, goalId, planVersion = null, activity, actions }: OrchestrationHeaderProps) {
+export function OrchestrationHeader({ summary, goalId, planVersion = null, activity, actions, statusWords }: OrchestrationHeaderProps) {
   const status = orchestrationStatus(summary);
   const manual = summary.mode === "manual";
   const totals = summary.totals;
@@ -62,7 +64,7 @@ export function OrchestrationHeader({ summary, goalId, planVersion = null, activ
               {summary.goal}
             </h1>
             <StatusText dot={status.dot} tone={status.tone}>
-              {status.words}
+              {statusWords ?? status.words}
             </StatusText>
             {manual ? <Chip>{MODE_LABELS.manual}</Chip> : null}
           </div>

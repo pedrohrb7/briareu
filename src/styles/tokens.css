@@ -74,6 +74,7 @@
   --leading-xl: 24px;
   --text-2xl: 22px;
   --leading-2xl: 30px;
+  --leading-reading: 21px;
 
   /* Type scale, monospace */
   --text-mono-sm: 11px;
@@ -88,6 +89,7 @@
   --weight-semibold: 600;
 
   /* Spacing, 4px grid with half steps for dense controls */
+  --space-px: 1px;
   --space-0: 2px;
   --space-1: 4px;
   --space-1h: 6px;
@@ -176,6 +178,8 @@
   --measure-form: 760px;
   --measure-form-compact: 640px;
   --measure-home: 792px;
+  --measure-plan: 920px;
+  --measure-prose: 760px;
 
   /* Fixed columns of the new-orchestration forms */
   --size-col-leader: 200px;
@@ -188,6 +192,19 @@
   --size-col-cost: 56px;
   --size-col-started: 84px;
   --size-col-found: 64px;
+
+  /* Fixed columns of the plan review (plan.html) and of the replan review (replan.html) */
+  --size-col-plan-index: 24px;
+  --offset-plan-index: 1px;
+  --offset-plan-index-open: 7px;
+  --size-col-plan-model: 150px;
+  --size-col-plan-runs: 150px;
+  --size-col-plan-actions: 56px;
+  --size-col-replan-ref: 28px;
+  --size-col-replan-model: 130px;
+  --size-col-replan-runs: 120px;
+  --size-col-replan-change: 120px;
+  --size-col-replan-actions: 56px;
 
   /* Opacity of a dimmed card (a subtask that waits on another) and of a disabled control */
   --opacity-dimmed: 0.7;

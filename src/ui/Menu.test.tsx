@@ -61,4 +61,31 @@ describe("Menu", () => {
     expect(onSelect).not.toHaveBeenCalled();
     expect(screen.getByRole("menu")).toBeInTheDocument();
   });
+
+  it("gives focus back to the button after a choice", async () => {
+    const { button, user } = setup();
+    await user.click(button);
+    await user.click(screen.getByRole("menuitem", { name: "Cancel it" }));
+    expect(button).toHaveFocus();
+  });
+
+  it("can be opened by words instead of an icon, and writes why an item is unavailable beside it", async () => {
+    const user = userEvent.setup();
+    render(
+      <Menu
+        label="Dependencies of subtask 1"
+        linkText="Add a dependency"
+        items={[
+          { id: "a", label: "2 Two", onSelect: vi.fn() },
+          { id: "b", label: "3 Three", disabled: true, reason: "would create a cycle", onSelect: vi.fn() },
+        ]}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Add a dependency" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    await user.click(trigger);
+    expect(screen.getByRole("menu", { name: "Dependencies of subtask 1" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "3 Three would create a cycle" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitem", { name: "2 Two" })).toBeInTheDocument();
+  });
 });

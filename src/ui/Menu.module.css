@@ -29,6 +29,19 @@
   height: var(--size-icon);
 }
 
+/* The prototype's `.link`: accent words, no box. */
+.linkTrigger {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-accent);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  text-align: start;
+  cursor: pointer;
+}
+
 .menu {
   position: absolute;
   inset-block-start: calc(100% + var(--space-1));
@@ -73,4 +86,15 @@
 .item[aria-disabled="true"] {
   opacity: var(--opacity-disabled);
   cursor: default;
+}
+
+/* A menu opened by a link hangs from the link's start edge. */
+.fromStart {
+  inset-inline: 0 auto;
+}
+
+.reason {
+  margin-inline-start: var(--space-3);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
 }

@@ -1,0 +1,125 @@
+/* The focused view of plan.html and replan.html: the plan scrolls, the footer stays. */
+.view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-6) var(--space-4);
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: min(var(--measure-plan), 100%);
+  margin-inline: auto;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1h);
+}
+
+.replanIntro {
+  gap: var(--space-2h);
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* plan.html: 15px on the page's 20px line. */
+.heading {
+  font-size: var(--text-lg);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.meta {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+/* Not drawn in the prototype: kept from growing the title row, so the heading sits where plan.html puts it. */
+.leave {
+  margin-block: calc((var(--leading-sm) - var(--size-control-sm)) / 2);
+  margin-inline-start: auto;
+}
+
+.rationale {
+  max-width: var(--measure-prose);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-reading);
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  color: var(--color-text-tertiary);
+}
+
+/* "The leader is paused...": the idle dot with a dashed edge and quiet words, as states.html draws it. */
+.paused {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-tertiary);
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+}
+
+.newer {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.problems {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3h) var(--space-6);
+}
+
+.cancel {
+  color: var(--color-danger);
+}
+
+.cancel:hover:not(:disabled) {
+  color: var(--color-danger);
+}
+
+.status {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  text-align: end;
+}
+
+/* replan.html has no Cancel on the left, and its line starts the footer there. */
+.statusStart {
+  text-align: start;
+}

@@ -3,7 +3,7 @@ import { memo } from "react";
 import type { WorkerView } from "../../bindings/WorkerView";
 import { useNow } from "../../hooks/useNow";
 import { isTicking } from "../../lib/board";
-import { formatCostShort, formatElapsed } from "../../lib/format";
+import { formatCostShort, formatElapsed, modelFamily } from "../../lib/format";
 import { cx } from "../../ui/cx";
 import { Dot } from "../../ui/Dot";
 import { BYPASS_LABEL } from "../worker/messages";
@@ -95,7 +95,7 @@ export const BoardCard = memo(function BoardCard({ card, selected, onToggle }: B
       </span>
       {card.model === null && !ran(worker) ? null : (
         <span className={cx(styles.facts, "tabular")}>
-          {card.model === null ? null : <span className="mono">{card.model}</span>}
+          {card.model === null ? null : <span className="mono">{modelFamily(card.model)}</span>}
           {ran(worker) ? <Numbers worker={worker} /> : null}
         </span>
       )}

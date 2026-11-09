@@ -170,3 +170,12 @@ export function MoreIcon(props: SVGProps<SVGSVGElement>) {
     </Svg>
   );
 }
+
+/** A pencil, as the prototype's Edit button draws it. */
+export function PencilIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg strokeWidth="1.4" {...props}>
+      <path d="M10.5 2.5l3 3L6 13H3v-3z" />
+    </Svg>
+  );
+}

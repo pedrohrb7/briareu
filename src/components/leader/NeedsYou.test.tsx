@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { NeedsYouItem } from "../../lib/needsYou";
 import { planVersion, question, reviewSummary } from "../../test/fixtures";
@@ -105,6 +105,41 @@ describe("NeedsYou", () => {
     const button = screen.getByRole("button", { name: "Review" });
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription("Opening this is not available yet.");
+  });
+
+  it("opens a plan from Review when the page can show it, and leaves the other items to later steps", async () => {
+    const onReview = vi.fn();
+    const { user } = renderWithStore(<NeedsYou orchestrationId="o1" items={[{ ...plan, version: 3 }, fromWorker]} collapsed={false} onReview={onReview} />);
+    const [review, answer] = screen.getAllByRole("button");
+    expect(review).toBeEnabled();
+    expect(answer).toBeDisabled();
+    await user.click(review as HTMLElement);
+    expect(onReview).toHaveBeenCalledExactlyOnceWith(3);
+  });
+
+  it("says what a replan changes, from its diff", () => {
+    const diff = {
+      added: [{ ref: "s5", title: "README section" }],
+      removed: [],
+      changed: [{ ref: "s3", title: "Export button", fields: ["brief" as const] }],
+      rerun: [],
+    };
+    show([{ kind: "plan", version: 3, plan: planVersion("o1", 3, [], { diff }), replan: true, key: "plan:3" }]);
+    expect(screen.getByRole("region", { name: "Needs you" })).toHaveTextContent("Change to approve \u00b7 s3 changed, 1 added");
+  });
+
+  it("names several changed subtasks, removals and reruns", () => {
+    const diff = {
+      added: [],
+      removed: [{ ref: "s4", title: "Four" }],
+      changed: [
+        { ref: "s2", title: "Two", fields: ["title" as const] },
+        { ref: "s3", title: "Three", fields: ["brief" as const] },
+      ],
+      rerun: [{ ref: "s5", title: "Five" }],
+    };
+    show([{ kind: "plan", version: 3, plan: planVersion("o1", 3, [], { diff }), replan: true, key: "plan:3" }]);
+    expect(screen.getByRole("region", { name: "Needs you" })).toHaveTextContent("s2 and s3 changed, 1 removed, s5 to run again");
   });
 
   it("brings the leader back from the row of a stopped or interrupted leader", async () => {

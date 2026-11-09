@@ -222,3 +222,24 @@ export function formatStarted(ms: number, now: number, timeZone?: string): strin
   }
   return days <= 30 ? `${String(days)} days ago` : formatAbsolute(ms, timeZone);
 }
+
+// --- Plans ------------------------------------------------------------------------------------
+
+/** A model id as the prototype's chips write it: "claude-haiku-5-5" as "haiku-5-5". */
+export function shortModel(model: string): string {
+  return model.replace(/^claude-/, "");
+}
+
+/**
+ * A Claude model by its family, as the board's cards and the graph's nodes write it:
+ * "claude-haiku-5-5" is "haiku". Other models keep their whole name.
+ */
+export function modelFamily(model: string): string {
+  const family = /^claude-([a-z]+)(?:-\d+)*$/.exec(model)?.[1];
+  return family ?? model;
+}
+
+/** Short names side by side, as the plan's Runs column writes them: "1, 3". */
+export function formatCommaList(items: readonly string[]): string {
+  return items.join(", ");
+}

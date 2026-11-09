@@ -12,6 +12,13 @@
   line-height: var(--leading-sm);
 }
 
+/* A field that sits on a raised surface (an open row of the plan) takes the page's tone and a hairline,
+   as the prototype's plain `.input`, so it still reads as a field. */
+.inset {
+  border-color: var(--color-border-subtle);
+  background: var(--color-background);
+}
+
 .input {
   height: var(--size-control-lg);
 }

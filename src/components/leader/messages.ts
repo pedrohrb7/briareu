@@ -20,7 +20,7 @@ export const QUESTION_UNKNOWN = "has a question";
 export const ACTION_ANSWER = "Answer";
 export const SUMMARY_TITLE = "Result to approve";
 export const summaryText = (round: string): string => `round ${round}`;
-/** Reviewing a plan and answering a question open in the steps that build them. */
+/** Answering a question and reviewing the final summary open in the steps that build them. */
 export const NOT_YET = "Opening this is not available yet.";
 
 // --- Views -----------------------------------------------------------------------------------
