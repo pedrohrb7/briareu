@@ -34,6 +34,7 @@ export function Button({
     <button
       {...rest}
       type={type}
+      data-variant={variant}
       className={classes}
       aria-busy={pending ? true : undefined}
       onClick={(event) => {

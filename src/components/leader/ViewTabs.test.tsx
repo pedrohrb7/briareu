@@ -1,0 +1,34 @@
+import { screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { renderWithStore } from "../../test/render";
+import { ViewTabs } from "./ViewTabs";
+
+describe("ViewTabs", () => {
+  it("has Graph, Board and Activity, with the current view marked", () => {
+    renderWithStore(<ViewTabs value="board" onChange={vi.fn()} />);
+    const nav = screen.getByRole("navigation", { name: "Views" });
+    expect(nav).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Board" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Activity" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("keeps the Graph tab disabled, with its reason for assistive technology, until the graph exists", async () => {
+    const onChange = vi.fn();
+    const { user } = renderWithStore(<ViewTabs value="board" onChange={onChange} />);
+    const graph = screen.getByRole("button", { name: "Graph" });
+    expect(graph).toHaveAttribute("aria-disabled", "true");
+    expect(graph).toHaveAccessibleDescription("The graph view is not available yet.");
+    await user.click(graph);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("switches between Board and Activity", async () => {
+    const onChange = vi.fn();
+    const { user } = renderWithStore(<ViewTabs value="board" onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    expect(onChange).toHaveBeenCalledWith("activity");
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    expect(onChange).toHaveBeenLastCalledWith("board");
+  });
+});

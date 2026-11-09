@@ -44,7 +44,26 @@ function FullButton({
   );
 }
 
-/** One entry of the stream, with the result of its command or tool call under it. */
+/** How an entry is introduced: nothing for what an agent says or runs, words for what needs attention. */
+function introOf(entry: LogEntryView, shown: EntryDisplay): "none" | "tool" | "label" {
+  if (entry.body.source === "agent") {
+    switch (entry.body.event.kind) {
+      case "message":
+      case "command":
+        return "none";
+      case "tool_call":
+        // A worker's question to the leader is introduced in words, in the info color.
+        return shown.tone === "info" ? "label" : "tool";
+    }
+  }
+  return shown.tone === "default" || shown.tone === "muted" ? "none" : "label";
+}
+
+/**
+ * One entry of the stream as the prototype draws the inspector's events: a time and the text in
+ * quiet colors (a tool call as "read src/a.ts" in mono); only a denial, a warning or an error names
+ * itself in its tone. The result of a command or tool call sits under it.
+ */
 export const EventRow = memo(
   function EventRow({ row, onShowFull }: EventRowProps) {
     const { entry, result } = row;
@@ -52,17 +71,19 @@ export const EventRow = memo(
     const resultShown = result === null ? null : displayEntry(result);
     const body = shown.body === null ? null : previewOf(shown.body);
     const resultBody = resultShown?.body == null ? null : previewOf(resultShown.body);
+    const intro = introOf(entry, shown);
+    const tool = intro === "tool";
 
     return (
       <div className={cx(styles.row, styles[shown.tone])} data-kind={shown.label}>
         <span className={cx(styles.time, "tabular")}>{formatClock(entry.ts)}</span>
         <div className={styles.content}>
-          <div className={styles.head}>
-            <span className={cx(styles.label, styles[`label-${shown.tone}`])}>{shown.label}</span>
-            {shown.headline === null ? null : (
-              <span className={cx(styles.headline, shown.headlineMono && styles.mono)}>{shown.headline}</span>
-            )}
-          </div>
+          {intro === "label" ? <span className={cx(styles.label, styles[`label-${shown.tone}`])}>{shown.word}</span> : null}
+          {shown.headline === null && !tool ? null : (
+            <span className={cx(styles.headline, (shown.headlineMono || tool) && "mono")}>
+              {tool ? `${shown.word} ${shown.headline ?? ""}`.trimEnd() : shown.headline}
+            </span>
+          )}
           {body === null || shown.body === null ? null : <Body text={body.text} mono={shown.bodyMono} />}
           {needsFull(shown, entry) ? <FullButton shown={shown} entry={entry} onShowFull={onShowFull} /> : null}
           {result === null || resultShown === null ? null : (

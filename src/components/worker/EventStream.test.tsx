@@ -75,12 +75,12 @@ describe("EventStream, entry kinds (rule 14)", () => {
     expect(screen.getByText("Session started (model claude-haiku, CLI 2.1, 2 tools)")).toBeInTheDocument();
     expect(screen.getByText("npm test")).toBeInTheDocument(); // command
     expect(screen.getByText("npm ERR! missing script")).toBeInTheDocument(); // its output
-    expect(screen.getByText("src/a.ts")).toBeInTheDocument(); // tool call target
+    expect(screen.getByText("read src/a.ts")).toBeInTheDocument(); // tool call, as the prototype draws it
     expect(screen.getByText("export const a = 1;")).toBeInTheDocument(); // tool result
     expect(screen.getByText("Created src/b.ts")).toBeInTheDocument(); // file change
-    expect(screen.getByText("in 10 / out 5")).toBeInTheDocument(); // usage
+    expect(screen.queryByText("in 10 / out 5")).toBeNull(); // usage-only entries stay in Raw
     expect(screen.getByText("Bash: rm -rf build")).toBeInTheDocument(); // denial
-    expect(screen.getByText("Authentication error")).toBeInTheDocument(); // provider error
+    expect(screen.getByText("authentication error")).toBeInTheDocument(); // provider error
     expect(screen.getByText("Not logged in")).toBeInTheDocument();
     expect(screen.getByText("warning: deprecated flag")).toBeInTheDocument(); // stderr
     expect(screen.getByText("stderr")).toBeInTheDocument();
@@ -92,6 +92,40 @@ describe("EventStream, entry kinds (rule 14)", () => {
     expect(screen.getByText("1 file changed")).toBeInTheDocument();
     expect(screen.getByText("All done.")).toBeInTheDocument(); // final result
     expect(screen.getByText("$0.0100, 2 turns, 4.0s")).toBeInTheDocument();
+  });
+
+  it("reads tool calls as the prototype draws them", async () => {
+    stream([
+      agent(1, { kind: "tool_call", call_id: "t1", tool: "Read", input: { file_path: "src/client/SalesReport.tsx" } }),
+      agent(2, { kind: "tool_call", call_id: "t2", tool: "Grep", input: { pattern: "showArchived", path: "src/" } }),
+      agent(3, { kind: "tool_call", call_id: "t3", tool: "mcp__github__list_issues", input: { query: "bug" } }),
+    ]);
+    expect(await screen.findByText("read src/client/SalesReport.tsx")).toBeInTheDocument();
+    expect(screen.getByText('grep "showArchived" src/')).toBeInTheDocument();
+    expect(screen.getByText("list_issues bug")).toBeInTheDocument();
+    // The whole input is in the headline: no JSON under it.
+    expect(screen.queryByText(/"pattern"/)).toBeNull();
+  });
+
+  it("shows a worker's call to ask_leader as the question under 'asked the leader', not as a tool call", async () => {
+    stream([
+      agent(1, {
+        kind: "tool_call",
+        call_id: "t1",
+        tool: "mcp__orquestra__ask_leader",
+        input: { question: "Should the export include archived sales?" },
+      }),
+    ]);
+    expect(await screen.findByText("asked the leader")).toBeInTheDocument();
+    expect(screen.getByText("Should the export include archived sales?")).toBeInTheDocument();
+    expect(screen.queryByText(/mcp__/)).toBeNull();
+    expect(screen.queryByText(/"question"/)).toBeNull();
+  });
+
+  it("gives usage reports no row, and keeps the stderr lines", async () => {
+    stream([agent(1, { kind: "usage", message_id: null, usage }), runner(2, { kind: "stderr", text: "careful" }), agent(3, { kind: "usage", message_id: null, usage })]);
+    expect(await screen.findByText("careful")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
   });
 
   it("shows a command with its output in one row, and the output as monospace", async () => {

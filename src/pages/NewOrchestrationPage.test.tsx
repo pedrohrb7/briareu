@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -109,6 +109,22 @@ describe("NewOrchestrationPage: who splits the work", () => {
     expect(start()).toHaveTextContent("Start 1 worker");
 
     await user.click(screen.getByRole("button", { name: /^A leader agent/ }));
+    expect(screen.getByLabelText(GOAL)).toHaveValue("A goal");
+  });
+
+  it("follows the mode of the view while the form is open", async () => {
+    const { user, store } = await setup();
+    await user.type(screen.getByLabelText(GOAL), "A goal");
+
+    act(() => {
+      store.selectView({ kind: "new", mode: "manual" });
+    });
+    expect(screen.getByLabelText("Title of subtask 1")).toBeInTheDocument();
+
+    // The sidebar's "New" asks for the leader form again, from the manual one.
+    act(() => {
+      store.selectView({ kind: "new" });
+    });
     expect(screen.getByLabelText(GOAL)).toHaveValue("A goal");
   });
 

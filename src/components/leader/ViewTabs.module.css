@@ -1,0 +1,37 @@
+.views {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-4) var(--space-6) var(--space-2);
+}
+
+.view {
+  display: inline-flex;
+  align-items: center;
+  height: var(--size-row-sm);
+  padding: 0 var(--space-2h);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.view:hover {
+  color: var(--color-text-primary);
+}
+
+.view[aria-current="page"] {
+  background: var(--color-surface-raised);
+  color: var(--color-text-primary);
+}
+
+.disabled,
+.disabled:hover {
+  color: var(--color-text-tertiary);
+  cursor: default;
+}

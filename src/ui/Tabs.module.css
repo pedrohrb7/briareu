@@ -21,7 +21,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  height: var(--size-row-nav);
+  height: var(--size-tab);
   padding: 0;
   border: 0;
   background: transparent;

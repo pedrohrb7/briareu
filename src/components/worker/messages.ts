@@ -2,6 +2,8 @@
 // translated later (src/CLAUDE.md). Numbers in the text come from lib/format.ts.
 
 import type { CancelledBy } from "../../bindings/CancelledBy";
+import type { WorkerState } from "../../bindings/WorkerState";
+import { formatList, formatPlural } from "../../lib/format";
 import type { WorkerFailureReason } from "../../bindings/WorkerFailureReason";
 import type { WorkerHint } from "../../bindings/WorkerHint";
 
@@ -14,6 +16,24 @@ export function providerLabel(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider;
 }
 
+/** The state in lower case, for the sentence-like lines of the panel and the log. */
+export const STATE_WORDS: Record<WorkerState, string> = {
+  queued: "queued",
+  starting: "starting",
+  running: "running",
+  succeeded: "succeeded",
+  failed: "failed",
+  cancelled: "cancelled",
+  interrupted: "interrupted",
+  waiting: "waiting",
+  idle: "idle",
+  dormant: "dormant",
+};
+
+/** The log's line for a state change: "Now failed.". */
+export const nowState = (state: WorkerState): string => `Now ${STATE_WORDS[state]}.`;
+
+/** The inspector's Model row for a worker whose model was never set (the cards leave the model out). */
 export const DEFAULT_MODEL_LABEL = "Default model";
 
 /** Why a worker failed, in words (rule 11). The core's own message goes next to it where there is room. */
@@ -41,6 +61,19 @@ export const CANCEL_TEXT: Record<CancelledBy, string> = {
   orchestration: "The orchestration was cancelled.",
 };
 
+/** The same, with the reason that was given: one sentence each. */
+const CANCEL_TEXT_WITH_MESSAGE: Record<CancelledBy, (message: string) => string> = {
+  user: (message) => `You cancelled it. ${message}`,
+  leader: (message) => `The leader cancelled it. ${message}`,
+  replan: (message) => `A replan removed it. ${message}`,
+  orchestration: (message) => `The orchestration was cancelled. ${message}`,
+};
+
+/** Who cancelled a worker, with the reason when there is one. */
+export function cancelledText(by: CancelledBy, message: string | null): string {
+  return message === null ? CANCEL_TEXT[by] : CANCEL_TEXT_WITH_MESSAGE[by](message);
+}
+
 /** Rule 19: the app closed while the worker was queued or running. */
 export const INTERRUPTED_TEXT = "The app closed before this worker finished.";
 
@@ -54,8 +87,6 @@ export const INTERRUPTED_BEFORE_START = "The app closed before this worker start
 export function interruptedText(neverStarted: boolean): string {
   return neverStarted ? INTERRUPTED_BEFORE_START : INTERRUPTED_TEXT;
 }
-/** A worker that ended or runs with nothing reported (it failed before its first message). */
-export const NO_USAGE = "No usage reported";
 
 export const BYPASS_LABEL = "Bypass permissions";
 
@@ -75,6 +106,32 @@ export function hintText(hint: WorkerHint): string {
 export const PANEL_CLOSE = "Close worker panel";
 export const PANEL_NOT_FOUND = "This worker is not available.";
 export const WORKTREE_LABEL = "Worktree";
+export const ATTEMPT_LABEL = "Attempt";
+export const STARTED_FROM_LABEL = "Started from";
+export const TOKENS_LABEL = "Tokens";
+export const COST_LABEL = "Cost";
+export const THE_BASE_COMMIT = "the base commit";
+export const withDependencies = (refs: readonly string[]): string => `with ${formatList(refs)}`;
+export const WAITING_YOU = "waiting for your answer";
+export const WAITING_LEADER = "waiting for the leader";
+/** A state line with the time that goes with it: "waiting for your answer . 3 min". */
+export const withTime = (words: string, time: string): string => `${words} \u00b7 ${time}`;
+/** The link of a question the leader forwarded: the answer is asked for in Needs you, above. */
+export const ANSWER_ABOVE = "Answer above";
+export const DENIED_LIST_LABEL = "Denied commands";
+export const deniedHeading = (count: number): string =>
+  formatPlural(count, { one: "denied a command", other: "denied {count} commands" });
+/** Why a command was denied and what to do, with the orchestration's list in it (rule 20). */
+export const deniedExplanation = (count: number, list: readonly string[]): string =>
+  list.length === 0
+    ? formatPlural(count, {
+        one: "This orchestration has no allowed commands, so it was denied and the worker went on without it. The list cannot change while workers run; add it for your next run.",
+        other: "This orchestration has no allowed commands, so they were denied and the worker went on without them. The list cannot change while workers run; add them for your next run.",
+      })
+    : formatPlural(count, {
+        one: `It is not on this orchestration's list (${list.join(", ")}), so it was denied and the worker went on without it. The list cannot change while workers run; add it for your next run.`,
+        other: `They are not on this orchestration's list (${list.join(", ")}), so they were denied and the worker went on without them. The list cannot change while workers run; add them for your next run.`,
+      });
 export const BRANCH_LABEL = "Branch";
 export const MODEL_LABEL = "Model";
 export const PROVIDER_LABEL = "Provider";
@@ -105,9 +162,6 @@ export const exitText = (code: number | null, signal: number | null): string | n
 };
 
 // Denials (rule 20)
-export const DENIALS_TITLE = "Denied by the permission rules";
-export const DENIALS_HELP =
-  "These needed approval, so they were denied and the worker went on. To allow one, add it to the allowlist of a next run.";
 
 // States of the tabs
 export const EVENTS_LABEL = "Events";

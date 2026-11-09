@@ -1,6 +1,7 @@
 // Copy of the orchestration view: whole sentences, one place (src/CLAUDE.md).
 
 import type { BoardColumn } from "../../lib/board";
+import { formatPlural } from "../../lib/format";
 
 export const COLUMN_TITLES: Record<BoardColumn, string> = {
   queued: "Queued",
@@ -11,40 +12,94 @@ export const COLUMN_TITLES: Record<BoardColumn, string> = {
 
 export const BOARD_LABEL = "Workers by state";
 
-/** The name of the one view of phase 1; Graph and Activity come with the leader screens. */
 export const BOARD_LABEL_VIEW = "Board";
+
+/** The lane titles of a manual orchestration: nothing is accepted there, so a finished worker is "Finished". */
+export const MANUAL_COLUMN_TITLES: Record<BoardColumn, string> = {
+  queued: "Queued",
+  running: "Running",
+  done: "Finished",
+  problems: "Problems",
+};
 
 /** The board has no workers to group yet. */
 export const BOARD_EMPTY = "No workers yet.";
+
+/** A leader orchestration before its first plan is approved: there are no subtasks to show. */
+export const BOARD_EMPTY_LEADER = "No subtasks yet.";
 
 /** The quiet line in the board toolbar: how many run at a time, and the totals by lane. */
 export const boardSummary = (concurrency: string, queued: string, running: string, finished: string): string =>
   `${concurrency} at a time \u00b7 ${queued} queued \u00b7 ${running} running \u00b7 ${finished} finished`;
 
-/** A card with no step yet, while its process is up. */
-export const NO_STEP_YET = "Waiting for the first step...";
+/** The words of a card (the prototype's state words, lower case). */
+export const CARD_QUEUED = "queued";
+export const CARD_STARTING = "starting";
+export const CARD_RUNNING = "running";
+export const CARD_FINISHED = "finished";
+export const CARD_NOT_MERGED = "not merged";
+export const CARD_SUCCEEDED = "succeeded";
+export const CARD_ACCEPTED = "accepted";
+export const CARD_CONFLICT = "conflict";
+export const CARD_FAILED = "failed";
+export const CARD_CANCELLED = "cancelled";
+export const CARD_INTERRUPTED = "interrupted";
+export const CARD_WAITING_YOU = "waiting for your answer";
+export const CARD_WAITING_LEADER = "waiting for the leader";
+/** A subtask a pending plan version changes does not start until the user decides (rule 25). */
+export const cardHeld = (version: string): string => `held until plan v${version} is decided`;
+export const queuedAt = (concurrency: string): string => `queued, ${concurrency} at a time`;
+export const blockedBy = (refsList: string): string => `blocked by ${refsList}`;
 
 /** Rule 20: commands outside the allowlist that needed approval were denied. */
-export const DENIALS = {
-  one: "{count} denial",
-  other: "{count} denials",
-} as const;
+export const deniedText = (count: number): string =>
+  formatPlural(count, { one: "denied a command", other: "denied {count} commands" });
+
+/** The card of a worker that is not ticking and never ended (interrupted): no elapsed time to give. */
+export const NO_ELAPSED = "-";
+/** The words screen readers get in front of the time and the cost the eye reads as bare figures. */
+export const ELAPSED_LABEL = "Elapsed:";
+export const COST_LABEL = "Cost:";
+/** The tooltip of a card's cost while the worker's cost is not final. */
+export const CARD_COST_ESTIMATE = "An estimate: the provider has not reported its final cost yet.";
 
 export const HEADER_LABELS = {
   baseCommit: "Base commit",
-  repository: "Repository",
+  branch: "Orchestration branch",
   tokens: "tokens",
-  cost: "spent",
-  allowedCommands: "Allowed commands",
 } as const;
 
 export const MODE_LABELS = { manual: "manual", leader: "leader" } as const;
 
-export const GOAL_SHOW_FULL = "Show full goal";
-export const GOAL_SHOW_LESS = "Show less";
+/** The quiet line of a manual orchestration, after the base commit. */
+export const MANUAL_META = ["every worker starts from the base commit", "nothing is merged"] as const;
 
-export const ALLOWLIST_EMPTY = "None. Workers can only run read-only commands such as git status.";
-export const ALLOWLIST_FIXED = "Fixed for this orchestration.";
+export const planVersionText = (version: string): string => `plan v${version}`;
+
+export const SPENT_LABEL = "spent";
+/** The tooltip of a cost that is not final (rule 13): the figure itself is drawn plain, as the prototype does. */
+export const COST_ESTIMATE_TITLE = "An estimate: the provider has not reported its final cost yet.";
+export const COST_PARTIAL_TITLE = "A lower bound: the cost of some work is unknown.";
+export const COST_ESTIMATE_PARTIAL_TITLE = "An estimate and a lower bound: some costs are not final and some are unknown.";
+
+export const MORE_LABEL = "More";
+export const CANCEL_ORCHESTRATION = "Cancel orchestration";
+export const CANCEL_KEEP = "Keep going";
+export const CANCEL_ORCHESTRATION_FAILED = "Could not cancel the orchestration.";
+export const cancelOrchestrationTitle = (goal: string): string => `Cancel "${goal}"?`;
+/**
+ * dialogs.html, with what stays told as the core does it: cancelling stops the leader and the
+ * workers still running (counted) and keeps every branch and worktree (rule 36).
+ */
+export const cancelOrchestrationText = (workers: number): string =>
+  workers === 0
+    ? "The leader stops. The branches and worktrees keep the work done so far. This cannot be undone."
+    : formatPlural(workers, {
+        one: "The leader and {count} worker stop. The branches and worktrees keep the work done so far. This cannot be undone.",
+        other: "The leader and {count} workers stop. The branches and worktrees keep the work done so far. This cannot be undone.",
+      });
+
+export const ACTIVITY_OPEN = "Leader activity";
 
 export const BYPASS_NOTICE_TITLE = "Bypass permissions is on";
 export const BYPASS_NOTICE_TEXT =
@@ -53,9 +108,6 @@ export const BYPASS_NOTICE_TEXT =
 export const REPO_MISSING_TITLE = "Repository folder not found";
 export const repoMissingText = (path: string): string =>
   `The repository at ${path} no longer exists or is no longer a git repository. Workers that are still running will fail; finished work stays visible.`;
-
-/** "0123456 on main", or the bare hash when the base was a detached HEAD. */
-export const baseCommitText = (sha: string, ref: string | null): string => (ref === null ? sha : `${sha} on ${ref}`);
 
 export const PAGE_LOADING = "Loading orchestration...";
 export const PAGE_ERROR = "Could not open this orchestration.";

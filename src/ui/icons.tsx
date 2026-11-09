@@ -142,3 +142,31 @@ export function TrashIcon(props: SVGProps<SVGSVGElement>) {
     </Svg>
   );
 }
+
+/** A pulse line: the leader's activity. */
+export function ActivityIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <path d="M1.5 8h3l2-5 3 10 2-5h3" />
+    </Svg>
+  );
+}
+
+/** Send, as the prototype's composer draws it. */
+export function SendIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" />
+    </Svg>
+  );
+}
+
+export function MoreIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg fill="currentColor" stroke="none" {...props}>
+      <circle cx="3.5" cy="8" r="1.2" />
+      <circle cx="8" cy="8" r="1.2" />
+      <circle cx="12.5" cy="8" r="1.2" />
+    </Svg>
+  );
+}

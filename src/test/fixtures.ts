@@ -6,6 +6,8 @@ import type { LeaderMessageView } from "../bindings/LeaderMessageView";
 import type { LogBatch } from "../bindings/LogBatch";
 import type { LogEntryView } from "../bindings/LogEntryView";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
+import type { OrchestratorRecord } from "../bindings/OrchestratorRecord";
+import type { JsonValue } from "../bindings/serde_json/JsonValue";
 import type { PlanSubtaskView } from "../bindings/PlanSubtaskView";
 import type { PlanVersionView } from "../bindings/PlanVersionView";
 import type { QuestionView } from "../bindings/QuestionView";
@@ -338,4 +340,63 @@ export function appInfo(overrides: Partial<AppInfo> = {}): AppInfo {
     last_leader: null,
     ...overrides,
   };
+}
+
+// --- The leader's log ---------------------------------------------------------------------------
+
+/** One step of a leader turn, in the order the leader's log holds them. */
+export type TurnStep =
+  | { say: string }
+  /** A tool call; `mcp__orquestra__` is added to the name of the orchestrator's own tools. */
+  | { tool: string; input: unknown; orquestra?: boolean }
+  | { run: string }
+  | { record: OrchestratorRecord };
+
+/**
+ * The entries of one leader turn as the core writes them: the agent's events and the orchestrator's
+ * records in order, then a `completed` with the cost so far of the session (`session_cost`) and the
+ * tokens of the turn. Entries are 10 ms apart from `ts`; the first has the `seq` given.
+ */
+export function leaderTurn(
+  firstSeq: number,
+  ts: number,
+  steps: readonly TurnStep[],
+  done: { session_cost: number; tokens: number; text?: string | null },
+  workerId = "leader-w",
+): LogEntryView[] {
+  const entries: LogEntryView[] = [];
+  const add = (body: LogEntryView["body"]): void => {
+    const seq = firstSeq + entries.length;
+    entries.push(entryWith(seq, body, { ts: ts + entries.length * 10 }, workerId));
+  };
+  steps.forEach((step, index) => {
+    if ("say" in step) {
+      add({ source: "agent", event: { kind: "message", text: step.say } });
+    } else if ("tool" in step) {
+      const tool = step.orquestra === true ? `mcp__orquestra__${step.tool}` : step.tool;
+      add({ source: "agent", event: { kind: "tool_call", call_id: `call-${String(firstSeq)}-${String(index)}`, tool, input: step.input as JsonValue } });
+    } else if ("run" in step) {
+      add({ source: "agent", event: { kind: "command", call_id: `call-${String(firstSeq)}-${String(index)}`, command: step.run } });
+    } else {
+      add({ source: "orchestrator", record: step.record });
+    }
+  });
+  const usage = { input: done.tokens, output: 0, cache_read: 0, cache_write: 0 };
+  add({ source: "agent", event: { kind: "usage", message_id: null, usage } });
+  add({
+    source: "agent",
+    event: {
+      kind: "completed",
+      is_error: false,
+      text: done.text ?? null,
+      session_id: null,
+      cost_usd: done.session_cost,
+      usage,
+      num_turns: 1,
+      duration_ms: 1,
+      permission_denials: [],
+      session_usage: null,
+    },
+  });
+  return entries;
 }

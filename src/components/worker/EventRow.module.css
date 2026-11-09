@@ -1,7 +1,7 @@
-/* A time column and the content beside it; rows are quiet, only the label carries a tone. */
+/* The prototype's .ev: a time column and the content beside it, all quiet. */
 .row {
   display: grid;
-  grid-template-columns: calc(var(--space-12) + var(--space-1)) minmax(0, 1fr);
+  grid-template-columns: var(--size-time-col) minmax(0, 1fr);
   column-gap: var(--space-3);
   padding: var(--space-2) var(--space-5);
   font-size: var(--text-sm);
@@ -12,16 +12,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2);
-  max-width: 100%;
+  gap: var(--space-0);
   min-width: 0;
 }
 
@@ -30,19 +21,26 @@
   font-family: var(--font-mono);
   font-size: var(--text-mono-sm);
   line-height: var(--leading-mono-sm);
-  padding-top: var(--space-0);
+  padding-top: 1px;
 }
 
 .label {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   line-height: var(--leading-sm);
-  font-weight: var(--weight-medium);
 }
 
 .label-stderr,
 .label-error {
   color: var(--color-danger);
+}
+
+.label-info {
+  color: var(--color-info);
+}
+
+.info .body {
+  color: var(--color-text-primary);
 }
 
 .label-warning,
@@ -52,14 +50,9 @@
 
 .headline {
   min-width: 0;
+  max-width: 100%;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
-}
-
-.mono {
-  font-family: var(--font-mono);
-  font-size: var(--text-mono-md);
-  line-height: var(--leading-mono-md);
 }
 
 .body {
@@ -84,18 +77,18 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--space-1);
+  gap: var(--space-0);
   max-width: 100%;
   min-width: 0;
   padding-inline-start: var(--space-3);
-  border-inline-start: var(--focus-ring-width) solid var(--color-border-strong);
+  border-inline-start: var(--border-width) solid var(--color-border-subtle);
 }
 
 .showFull {
   margin-inline-start: calc(var(--space-3) * -1);
 }
 
-/* Muted rows (state changes, usage, process facts) stay quiet. */
+/* State changes, usage and process facts stay quieter still. */
 .muted .headline {
   color: var(--color-text-tertiary);
 }

@@ -25,7 +25,10 @@ export function App({ store: injected }: { store?: AppStore }) {
   );
 }
 
-/** The view switch: no router, the store holds which screen is open (spec 9.3). */
+/**
+ * The view switch: no router, the store holds which screen is open (spec 9.3). The orchestration
+ * page is keyed by id so its local state (tab, filters, restart flag) starts over per orchestration.
+ */
 function CurrentView() {
   const view = useAppStore((state) => state.view);
   switch (view.kind) {
@@ -34,6 +37,6 @@ function CurrentView() {
     case "new":
       return <NewOrchestrationPage />;
     case "orchestration":
-      return <OrchestrationPage id={view.id} />;
+      return <OrchestrationPage key={view.id} id={view.id} />;
   }
 }

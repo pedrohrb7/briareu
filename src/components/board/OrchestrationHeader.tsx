@@ -1,153 +1,154 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
-import { formatTotalCost, formatTotalTokens, shortSha } from "../../lib/format";
-import { Button } from "../../ui/Button";
-import { cx } from "../../ui/cx";
+import { formatCostShort, formatNumber, formatTokensShort, shortSha } from "../../lib/format";
 import { Chip } from "../../ui/Chip";
+import { cx } from "../../ui/cx";
+import { ActivityIcon } from "../../ui/icons";
 import { Notice } from "../../ui/Notice";
-import { OrchestrationStateText } from "../orchestrations/OrchestrationStateText";
+import { StatusText } from "../../ui/StateText";
+import { costTitle } from "./costTitle";
+import { orchestrationStatus } from "../orchestrations/status";
 import styles from "./OrchestrationHeader.module.css";
 import {
-  ALLOWLIST_EMPTY,
-  ALLOWLIST_FIXED,
-  baseCommitText,
+  ACTIVITY_OPEN,
   BYPASS_NOTICE_TEXT,
   BYPASS_NOTICE_TITLE,
-  GOAL_SHOW_FULL,
-  GOAL_SHOW_LESS,
   HEADER_LABELS,
+  MANUAL_META,
   MODE_LABELS,
+  planVersionText,
   REPO_MISSING_TITLE,
   repoMissingText,
+  SPENT_LABEL,
 } from "./messages";
-
-/** The goal, two lines at most; a button shows the rest of a long one. */
-function Goal({ id, text }: { id: string; text: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const [clamped, setClamped] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  useLayoutEffect(() => {
-    const element = heading.current;
-    if (element === null || expanded) {
-      return;
-    }
-    const measure = (): void => {
-      setClamped(element.scrollHeight > element.clientHeight + 1);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") {
-      return;
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-    };
-  }, [text, expanded]);
-
-  return (
-    <div className={styles.goalBlock}>
-      <h1 id={id} ref={heading} className={cx(styles.goal, !expanded && styles.clamp)}>
-        {text}
-      </h1>
-      {clamped || expanded ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className={styles.toggle}
-          aria-expanded={expanded}
-          onClick={() => {
-            setExpanded(!expanded);
-          }}
-        >
-          {expanded ? GOAL_SHOW_LESS : GOAL_SHOW_FULL}
-        </Button>
-      ) : null}
-    </div>
-  );
-}
 
 interface OrchestrationHeaderProps {
   summary: OrchestrationSummary;
   /** The id of the heading, so the page can label itself with the goal. */
   goalId: string;
+  /** The approved plan version in force; leader mode. */
+  planVersion?: number | null;
+  /** The icon button that opens the Activity view (leader mode). */
+  activity?: { current: boolean; onOpen: () => void };
+  /** More buttons after the activity one (the leader orchestration's menu). */
+  actions?: ReactNode;
 }
 
-/** Goal, base commit, state, totals with their markers, allowlist (rule 9a), bypass and missing-repository notices. */
-export function OrchestrationHeader({ summary, goalId }: OrchestrationHeaderProps) {
-  const commands = summary.allowed_commands;
-  const allowlistId = useId();
+/** "main@4f2a91c", or the bare hash when the base was a detached HEAD. */
+function baseText(summary: OrchestrationSummary): string {
+  const sha = shortSha(summary.base_commit);
+  return summary.base_ref === null ? sha : `${summary.base_ref}@${sha}`;
+}
+
+/**
+ * The title, the state, the quiet monospace line and the small totals, as running.html draws them,
+ * and the two callouts the prototype leaves out but the product needs: bypass permissions (rule 9)
+ * and a repository that is gone.
+ */
+export function OrchestrationHeader({ summary, goalId, planVersion = null, activity, actions }: OrchestrationHeaderProps) {
+  const status = orchestrationStatus(summary);
+  const manual = summary.mode === "manual";
+  const totals = summary.totals;
+  // Nothing spent yet: no totals at all, instead of "- spent  0 tokens".
+  const spent = (totals.cost_usd !== null && totals.cost_usd > 0) || formatTokensShort(totals.usage) !== "0";
+  const title = costTitle(totals);
   return (
-    <header className={styles.header}>
-      <div className={styles.top}>
+    <>
+      <header className={styles.top}>
         <div className={styles.titleBlock}>
           <div className={styles.titleRow}>
-            {/* Keyed by the goal so a different goal starts collapsed. */}
-            <Goal key={summary.goal} id={goalId} text={summary.goal} />
-            <span className={styles.state}>
-              <OrchestrationStateText summary={summary} />
-              <Chip>{MODE_LABELS[summary.mode]}</Chip>
-            </span>
+            <h1 id={goalId} className={styles.title} title={summary.goal}>
+              {summary.goal}
+            </h1>
+            <StatusText dot={status.dot} tone={status.tone}>
+              {status.words}
+            </StatusText>
+            {manual ? <Chip>{MODE_LABELS.manual}</Chip> : null}
           </div>
-          <dl className={styles.meta}>
-            <div className={styles.fact}>
-              <dt className="visually-hidden">{HEADER_LABELS.baseCommit}</dt>
-              <dd className="mono" title={summary.base_commit}>
-                {baseCommitText(shortSha(summary.base_commit), summary.base_ref)}
-              </dd>
-            </div>
-            <span className={styles.sep} aria-hidden="true">
-              &middot;
+          <p className={styles.meta}>
+            <span className={styles.fact} title={summary.base_commit}>
+              <span className="visually-hidden">{HEADER_LABELS.baseCommit} </span>
+              {baseText(summary)}
             </span>
-            <div className={cx(styles.fact, styles.repository)}>
-              <dt className="visually-hidden">{HEADER_LABELS.repository}</dt>
-              <dd className={cx("mono", styles.path)} title={summary.repo_path}>
-                {summary.repo_path}
-              </dd>
-            </div>
-          </dl>
+            {manual ? (
+              MANUAL_META.map((text) => (
+                <span key={text} className={styles.group}>
+                  <span className={styles.sep} aria-hidden="true">
+                    &middot;
+                  </span>
+                  <span className={styles.fact}>{text}</span>
+                </span>
+              ))
+            ) : (
+              <>
+                {summary.orchestration_branch === null ? null : (
+                  <>
+                    <span className={styles.sep} aria-hidden="true">
+                      &rarr;
+                    </span>
+                    <span className={cx(styles.fact, styles.branch)} title={summary.orchestration_branch}>
+                      <span className="visually-hidden">{HEADER_LABELS.branch} </span>
+                      {summary.orchestration_branch}
+                    </span>
+                  </>
+                )}
+                {planVersion === null ? null : (
+                  <>
+                    <span className={styles.sep} aria-hidden="true">
+                      &middot;
+                    </span>
+                    <span className={styles.fact}>{planVersionText(formatNumber(planVersion))}</span>
+                  </>
+                )}
+              </>
+            )}
+          </p>
         </div>
-        <dl className={styles.tally}>
-          <div className={styles.total}>
-            <dd className="tabular">{formatTotalCost(summary.totals)}</dd>
-            <dt>{HEADER_LABELS.cost}</dt>
-          </div>
-          <div className={styles.total}>
-            <dd className="tabular">{formatTotalTokens(summary.totals)}</dd>
-            <dt>{HEADER_LABELS.tokens}</dt>
-          </div>
-        </dl>
-      </div>
-
-      <section className={styles.allowlist} aria-labelledby={allowlistId} title={ALLOWLIST_FIXED}>
-        <h2 id={allowlistId} className={styles.allowlistTitle}>
-          {HEADER_LABELS.allowedCommands}
-        </h2>
-        {commands.length === 0 ? (
-          <p className={styles.allowlistEmpty}>{ALLOWLIST_EMPTY}</p>
-        ) : (
-          <ul className={styles.commands}>
-            {commands.map((command) => (
-              <li key={command} className={cx("mono", styles.command)}>
-                {command}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {summary.permission_mode === "bypass_permissions" ? (
-        <Notice tone="warning" title={BYPASS_NOTICE_TITLE}>
-          <p>{BYPASS_NOTICE_TEXT}</p>
-        </Notice>
+        <div className={styles.tally}>
+          {spent ? (
+            <dl className={styles.totals}>
+              <div className={styles.total}>
+                <dt>{SPENT_LABEL}</dt>
+                <dd className="tabular" {...(title === undefined ? {} : { title })}>
+                  {formatCostShort(totals.cost_usd)}
+                </dd>
+              </div>
+              <div className={styles.total}>
+                <dt>{HEADER_LABELS.tokens}</dt>
+                <dd className="tabular">{formatTokensShort(totals.usage)}</dd>
+              </div>
+            </dl>
+          ) : null}
+          {activity === undefined ? null : (
+            <button
+              type="button"
+              className={styles.iconButton}
+              aria-label={ACTIVITY_OPEN}
+              title={ACTIVITY_OPEN}
+              aria-current={activity.current ? "page" : undefined}
+              onClick={activity.onOpen}
+            >
+              <ActivityIcon />
+            </button>
+          )}
+          {actions}
+        </div>
+      </header>
+      {summary.permission_mode === "bypass_permissions" || summary.repo_missing ? (
+        <div className={styles.callouts}>
+          {summary.permission_mode === "bypass_permissions" ? (
+            <Notice tone="warning" title={BYPASS_NOTICE_TITLE}>
+              <p>{BYPASS_NOTICE_TEXT}</p>
+            </Notice>
+          ) : null}
+          {summary.repo_missing ? (
+            <Notice tone="danger" title={REPO_MISSING_TITLE} role="status">
+              <p>{repoMissingText(summary.repo_path)}</p>
+            </Notice>
+          ) : null}
+        </div>
       ) : null}
-      {summary.repo_missing ? (
-        <Notice tone="danger" title={REPO_MISSING_TITLE} role="status">
-          <p>{repoMissingText(summary.repo_path)}</p>
-        </Notice>
-      ) : null}
-    </header>
+    </>
   );
 }

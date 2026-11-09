@@ -5,8 +5,12 @@ import { OrchestrationList } from "../components/orchestrations/OrchestrationLis
 import { useAppStore, useAppStoreApi } from "../hooks/useAppStore";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/cx";
+import { Dot } from "../ui/Dot";
 import { HomeIcon, PlusIcon } from "../ui/icons";
+import { formatPlural } from "../lib/format";
+import { useNeedsNotifications } from "../hooks/useNeedsNotifications";
 import styles from "./AppShell.module.css";
+import { WORKERS_RUNNING } from "./shell.messages";
 
 /**
  * The sidebar (brand row with New, connection banner, Home, the orchestrations) and the main area
@@ -14,8 +18,16 @@ import styles from "./AppShell.module.css";
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const store = useAppStoreApi();
+  useNeedsNotifications();
   const creating = useAppStore((state) => state.view.kind === "new");
   const home = useAppStore((state) => state.view.kind === "home");
+  const running = useAppStore((state) => {
+    let total = 0;
+    for (const summary of state.orchestrations.values()) {
+      total += summary.worker_counts.running + summary.worker_counts.starting;
+    }
+    return total;
+  });
 
   return (
     <div className={styles.shell}>
@@ -61,6 +73,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className={styles.listArea}>
           <OrchestrationList />
         </div>
+        {running > 0 ? (
+          <p className={styles.running}>
+            <Dot kind="running" />
+            {formatPlural(running, WORKERS_RUNNING)}
+          </p>
+        ) : null}
       </aside>
       <main className={styles.main}>{children}</main>
     </div>

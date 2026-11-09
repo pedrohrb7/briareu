@@ -1,8 +1,11 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkerView } from "../../bindings/WorkerView";
-import { batch, entry, rawLine, worker } from "../../test/fixtures";
+import type { NeedsYouItem } from "../../lib/needsYou";
+import { batch, entry, question, rawLine, worker } from "../../test/fixtures";
+import { NeedsYou } from "../leader/NeedsYou";
 import { mockLayout } from "../../test/layout";
 import { renderForWorker, serveWorker } from "../../test/workerPanel";
 import { WorkerPanel } from "./WorkerPanel";
@@ -16,10 +19,17 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "clipboard");
 });
 
-async function panel(overrides: Partial<WorkerView> = {}, onClose = vi.fn()) {
+async function panel(overrides: Partial<WorkerView> = {}, onClose = vi.fn(), questions: Parameters<typeof serveWorker>[1] = {}, beside: ReactElement | null = null) {
   const w = worker("w1", "o1", { title: "Add paging", model: "claude-haiku-5-5", ...overrides });
-  const transport = serveWorker(w, { entries: [entry(1, "w1", 1)], lines: [rawLine("w1", 1)] });
-  const ui = renderForWorker(<WorkerPanel workerId="w1" onClose={onClose} />, w, transport);
+  const transport = serveWorker(w, { entries: [entry(1, "w1", 1)], lines: [rawLine("w1", 1)], ...questions });
+  const ui = renderForWorker(
+    <>
+      {beside}
+      <WorkerPanel workerId="w1" onClose={onClose} />
+    </>,
+    w,
+    transport,
+  );
   await screen.findByRole("heading", { name: "Add paging" });
   return { ...ui, transport, onClose };
 }
@@ -32,14 +42,59 @@ describe("WorkerPanel header", () => {
     expect(screen.getByRole("heading", { name: "Add paging" })).toHaveFocus();
   });
 
-  it("shows the state, provider and model, and the time, tokens and cost", async () => {
-    await panel({ state: "succeeded", ended_at: 66_000, started_at: 1_000, usage: { input: 5, output: 6, cache_read: 0, cache_write: 0 }, usage_final: true, cost_usd: 0.5, cost_final: true });
-    expect(screen.getByText("Succeeded")).toBeInTheDocument();
+  it("says the state in words with the time, and lists model, provider, attempt, tokens and cost", async () => {
+    await panel({ state: "succeeded", ended_at: 66_000, started_at: 1_000, attempt: 2, usage: { input: 5, output: 6, cache_read: 0, cache_write: 0 }, usage_final: true, cost_usd: 0.5, cost_final: true });
+    expect(screen.getByText(/^succeeded \u00b7 1m 05s$/)).toBeInTheDocument();
     expect(screen.getByText("Claude Code")).toBeInTheDocument();
     expect(screen.getByText("claude-haiku-5-5")).toBeInTheDocument();
-    expect(screen.getByText(/1m 05s/)).toBeInTheDocument();
+    expect(screen.getByText("Attempt")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
     expect(screen.getByText("in 5 / out 6")).toBeInTheDocument();
     expect(screen.getByText("$0.5000")).toBeInTheDocument();
+  });
+
+  describe("a worker waiting on a question to the leader", () => {
+    const ask = question("o1", "q1", {
+      id: "question-q1",
+      addressed_to: "leader",
+      asked_by: { worker_id: "w1", role: "worker", subtask_ref: "s3", subtask_title: "Add paging" },
+      question: "Should the export include archived sales?",
+    });
+    const forward = question("o1", "q2", { id: "question-q2", forwards_question_id: "question-q1", question: "Should the export include archived sales?" });
+    const waiting = { state: "waiting", waiting: { question_id: "question-q1", since: Date.now() - 3 * 60_000 } } as const;
+
+    it("waits for the leader, with the question and no link, until the leader forwards it", async () => {
+      await panel(waiting, vi.fn(), { questions: [ask] });
+      expect(await screen.findByText(/^waiting for the leader \u00b7 3 min$/)).toBeInTheDocument();
+      expect(screen.getByText("Should the export include archived sales?")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Answer above" })).toBeNull();
+    });
+
+    it("waits for your answer once forwarded, and 'Answer above' moves focus to that item in Needs you", async () => {
+      const item: NeedsYouItem = { kind: "question", ref: "q2", question: forward, origin: ask, key: "question:q2" };
+      const { user } = await panel(waiting, vi.fn(), { questions: [ask, forward] }, <NeedsYou orchestrationId="o1" items={[item]} collapsed />);
+      expect(await screen.findByText(/^waiting for your answer \u00b7 3 min$/)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Answer above" }));
+      // The Answer action is not available until its step lands, so the row takes the focus.
+      expect(document.activeElement).toHaveAttribute("data-needs-key", "question:q2");
+    });
+
+    it("goes back to waiting for the leader once the forwarded question was answered", async () => {
+      await panel(waiting, vi.fn(), { questions: [ask, { ...forward, state: "answered", answer: "No" }] });
+      expect(await screen.findByText(/^waiting for the leader/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Answer above" })).toBeNull();
+    });
+  });
+
+  it("says what a waiting worker asks, and who it waits for", async () => {
+    await panel({ state: "waiting", waiting: { question_id: "question-q1", since: 1_000 } });
+    expect(screen.getByText(/^waiting for your answer \u00b7 /)).toBeInTheDocument();
+  });
+
+  it("shows where the worker started from, and the dependencies of a subtask", async () => {
+    await panel({ state: "running", base_commit: "4c1e0b2aaaaaaaa" });
+    expect(screen.getByText("4c1e0b2")).toBeInTheDocument();
+    expect(screen.getByText("the base commit")).toBeInTheDocument();
   });
 
   it("shows the worktree and branch of a worker that ran, and neither for one that never started", async () => {
@@ -105,10 +160,25 @@ describe("WorkerPanel header", () => {
     expect(screen.getByText("Bypass permissions")).toBeInTheDocument();
   });
 
-  it("lists the denied commands (rule 20)", async () => {
+  it("says a command was denied, shows it, and says it is not on the orchestration's list (rule 20)", async () => {
     await panel({ denials: [{ call_id: "c", tool: "Bash", summary: "python3 -c 'print(42)'", input: {} }] });
-    const denied = screen.getByRole("region", { name: /Denied by the permission rules/ });
-    expect(within(denied).getByText("python3 -c 'print(42)'")).toBeInTheDocument();
+    expect(screen.getByText("denied a command")).toBeInTheDocument();
+    expect(screen.getByText("python3 -c 'print(42)'")).toBeInTheDocument();
+    expect(screen.getByText(/has no allowed commands, so it was denied and the worker went on without it/)).toBeInTheDocument();
+  });
+
+  it("lists several denials as a list, with the explanation in the plural", async () => {
+    const denial = (summary: string) => ({ call_id: null, tool: "Bash", summary, input: {} });
+    await panel({ denials: [denial("rm x"), denial("curl y")] });
+    const list = screen.getByRole("list", { name: "Denied commands" });
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["rm x", "curl y"]);
+    expect(screen.getByText(/so they were denied and the worker went on without them/)).toBeInTheDocument();
+  });
+
+  it("counts several denials", async () => {
+    const denial = { call_id: null, tool: "Bash", summary: "rm x", input: {} };
+    await panel({ denials: [denial, denial] });
+    expect(screen.getByText("denied 2 commands")).toBeInTheDocument();
   });
 
   it("says when the worker is not available", async () => {
@@ -185,7 +255,7 @@ describe("WorkerPanel Cancel (rule 17)", () => {
         ...batch({ cursor: 50, workers: [worker("w1", "o1", { title: "Add paging", state: "cancelled", ended_at: 9_000, last_event_id: 3 })] }),
       });
     });
-    expect(await screen.findByText("Cancelled")).toBeInTheDocument();
+    expect(await screen.findByText("cancelled", { exact: false })).toBeInTheDocument();
     expect(screen.queryByText("Cancelling...")).toBeNull();
   });
 

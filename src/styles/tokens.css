@@ -147,6 +147,11 @@
   --size-row-sm: 28px;
   --size-row: 40px;
   --size-row-nav: 34px;
+  --size-row-list: 43px;
+  --size-tab: 36px;
+  --size-time-col: 56px;
+  --size-rail: 18px;
+  --size-kv-label: 96px;
 
   /* Controls and icons */
   --size-control-sm: 26px;
@@ -154,6 +159,7 @@
   --size-control-lg: 34px;
   --size-control-xl: 36px;
   --size-icon-button: 28px;
+  --size-icon-button-sm: 22px;
   --size-icon: 16px;
   --size-icon-sm: 14px;
   --size-dot: 7px;
@@ -169,6 +175,7 @@
   --measure-toast: 360px;
   --measure-form: 760px;
   --measure-form-compact: 640px;
+  --measure-home: 792px;
 
   /* Fixed columns of the new-orchestration forms */
   --size-col-leader: 200px;
@@ -177,6 +184,14 @@
   --size-col-index: 20px;
   --size-col-title: 220px;
   --size-col-actions: 90px;
+  --size-col-state: 150px;
+  --size-col-cost: 56px;
+  --size-col-started: 84px;
+  --size-col-found: 64px;
+
+  /* Opacity of a dimmed card (a subtask that waits on another) and of a disabled control */
+  --opacity-dimmed: 0.7;
+  --opacity-disabled: 0.45;
 }
 
 @media (prefers-color-scheme: dark) {

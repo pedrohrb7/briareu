@@ -6,6 +6,7 @@ import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
 import { Dot } from "../../ui/Dot";
 import { Skeleton } from "../../ui/Skeleton";
+import { LIST_HEADING, LIST_LOAD_ERROR, LIST_LOADING, LIST_NONE, LIST_RETRY } from "./messages";
 import { OrchestrationRow } from "./OrchestrationRow";
 import styles from "./OrchestrationList.module.css";
 
@@ -26,7 +27,7 @@ export function OrchestrationList() {
       <div className={styles.message} role="alert">
         <p className={styles.problem}>
           <Dot kind="danger" />
-          <span>Could not load orchestrations.</span>
+          <span>{LIST_LOAD_ERROR}</span>
         </p>
         {reason === undefined ? null : <p className={styles.reason}>{reason}</p>}
         <Button
@@ -35,7 +36,7 @@ export function OrchestrationList() {
             store.retry();
           }}
         >
-          Try again
+          {LIST_RETRY}
         </Button>
       </div>
     );
@@ -43,7 +44,7 @@ export function OrchestrationList() {
 
   if (!loaded) {
     return (
-      <div className={styles.skeletons} aria-busy="true" aria-label="Loading orchestrations" role="status">
+      <div className={styles.skeletons} aria-busy="true" aria-label={LIST_LOADING} role="status">
         {Array.from({ length: SKELETON_ROWS }, (_, index) => (
           <div className={styles.skeletonRow} key={index}>
             <Skeleton />
@@ -57,8 +58,8 @@ export function OrchestrationList() {
   if (items.length === 0) {
     return (
       <section className={styles.section}>
-        <h2 className={cx("label", styles.heading)}>Orchestrations</h2>
-        <p className={styles.empty}>Your orchestrations will appear here.</p>
+        <h2 className={cx("label", styles.heading)}>{LIST_HEADING}</h2>
+        <p className={styles.empty}>{LIST_NONE}</p>
       </section>
     );
   }
@@ -66,7 +67,7 @@ export function OrchestrationList() {
   return (
     <nav className={styles.section} aria-labelledby={headingId}>
       <h2 id={headingId} className={cx("label", styles.heading)}>
-        Orchestrations
+        {LIST_HEADING}
       </h2>
       <ul className={styles.list}>
         {items.map((summary) => (

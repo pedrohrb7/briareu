@@ -1,10 +1,26 @@
 import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { batch, entry, summary, worker, emptyLeaderDetail } from "../test/fixtures";
+import {
+  batch,
+  emptyLeaderDetail,
+  entry,
+  entryWith,
+  leaderMessage,
+  leaderWorker,
+  planSubtask,
+  planVersion,
+  question,
+  subtask,
+  summary,
+  worker,
+  zeroUsage,
+} from "../test/fixtures";
 import { FakeTransport } from "../test/fakeTransport";
 import { mockLayout } from "../test/layout";
 import { readyTransport, renderWithStore } from "../test/render";
+import type { NeedsUser } from "../bindings/NeedsUser";
+import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
 import { OrchestrationPage } from "./OrchestrationPage";
 
 let restoreLayout: () => void;
@@ -42,14 +58,14 @@ describe("OrchestrationPage", () => {
     expect(within(page).getByRole("heading", { level: 1, name: "Ship the feature" })).toBeInTheDocument();
 
     const running = within(page).getByRole("region", { name: /^Running/ });
-    expect(within(running).getByRole("button", { name: "Add paging, Running" })).toBeInTheDocument();
-    expect(within(within(page).getByRole("region", { name: /^Problems/ })).getByRole("button", { name: "Fix tests, Failed" })).toBeInTheDocument();
-    expect(within(within(page).getByRole("region", { name: /^Queued/ })).getByRole("button", { name: "Update docs, Queued" })).toBeInTheDocument();
+    expect(within(running).getByRole("button", { name: "m1 Add paging, running" })).toBeInTheDocument();
+    expect(within(within(page).getByRole("region", { name: /^Problems/ })).getByRole("button", { name: "m2 Fix tests, failed" })).toBeInTheDocument();
+    expect(within(within(page).getByRole("region", { name: /^Queued/ })).getByRole("button", { name: "m3 Update docs, queued, 4 at a time" })).toBeInTheDocument();
   });
 
   it("moves a card to another lane as the worker changes, in place", async () => {
     const { transport } = open();
-    await screen.findByRole("button", { name: "Add paging, Running" });
+    await screen.findByRole("button", { name: "m1 Add paging, running" });
 
     act(() => {
       transport.lastSubscription.push({
@@ -58,8 +74,8 @@ describe("OrchestrationPage", () => {
       });
     });
 
-    const succeeded = await screen.findByRole("region", { name: /^Done/ });
-    expect(await within(succeeded).findByRole("button", { name: "Add paging, Succeeded" })).toBeInTheDocument();
+    const succeeded = await screen.findByRole("region", { name: /^Finished/ });
+    expect(await within(succeeded).findByRole("button", { name: "m1 Add paging, finished" })).toBeInTheDocument();
     // The lane that emptied is gone, not shown empty.
     expect(screen.queryByRole("region", { name: /^Running/ })).toBeNull();
   });
@@ -100,14 +116,14 @@ describe("OrchestrationPage", () => {
 
     transport.on("get_orchestration", { cursor: 5, summary: summary("o1", { goal: "Ship the feature" }), tasks: [], workers, ...emptyLeaderDetail });
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Add paging, Running" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "m1 Add paging, running" })).toBeInTheDocument();
   });
 });
 
 describe("OrchestrationPage worker panel", () => {
   it("opens the panel of a card, and a second click on the same card closes it", async () => {
     const { user } = open();
-    const card = await screen.findByRole("button", { name: "Add paging, Running" });
+    const card = await screen.findByRole("button", { name: "m1 Add paging, running" });
 
     await user.click(card);
     const panel = await screen.findByRole("complementary", { name: "Add paging" });
@@ -121,17 +137,17 @@ describe("OrchestrationPage worker panel", () => {
 
   it("switches the panel when another card is chosen", async () => {
     const { user } = open();
-    await user.click(await screen.findByRole("button", { name: "Add paging, Running" }));
+    await user.click(await screen.findByRole("button", { name: "m1 Add paging, running" }));
     await screen.findByRole("complementary", { name: "Add paging" });
 
-    await user.click(screen.getByRole("button", { name: "Fix tests, Failed" }));
+    await user.click(screen.getByRole("button", { name: "m2 Fix tests, failed" }));
     expect(await screen.findByRole("complementary", { name: "Fix tests" })).toBeInTheDocument();
     expect(screen.getAllByRole("complementary")).toHaveLength(1);
   });
 
   it("closes with Escape and returns focus to the card that opened it", async () => {
     const { user } = open();
-    const card = await screen.findByRole("button", { name: "Add paging, Running" });
+    const card = await screen.findByRole("button", { name: "m1 Add paging, running" });
     card.focus();
     await user.keyboard("{Enter}");
     const title = await screen.findByRole("heading", { name: "Add paging" });
@@ -144,7 +160,7 @@ describe("OrchestrationPage worker panel", () => {
 
   it("closes with the close button and returns focus to the card", async () => {
     const { user } = open();
-    const card = await screen.findByRole("button", { name: "Add paging, Running" });
+    const card = await screen.findByRole("button", { name: "m1 Add paging, running" });
     await user.click(card);
     await user.click(await screen.findByRole("button", { name: "Close worker panel" }));
     expect(screen.queryByRole("complementary")).toBeNull();
@@ -153,7 +169,7 @@ describe("OrchestrationPage worker panel", () => {
 
   it("does not close the panel when Escape closes a dialog inside it", async () => {
     const { user } = open();
-    await user.click(await screen.findByRole("button", { name: "Add paging, Running" }));
+    await user.click(await screen.findByRole("button", { name: "m1 Add paging, running" }));
     await user.click(await screen.findByRole("button", { name: "Cancel worker" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
@@ -164,7 +180,7 @@ describe("OrchestrationPage worker panel", () => {
 
   it("keeps the panel open while events arrive and rows update", async () => {
     const { user, transport } = open();
-    await user.click(await screen.findByRole("button", { name: "Add paging, Running" }));
+    await user.click(await screen.findByRole("button", { name: "m1 Add paging, running" }));
     expect(await screen.findByText("entry 1")).toBeInTheDocument();
 
     act(() => {
@@ -172,5 +188,204 @@ describe("OrchestrationPage worker panel", () => {
     });
     expect(await screen.findByText("entry 2")).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "Add paging" })).toBeInTheDocument();
+  });
+});
+
+// --- Leader mode ------------------------------------------------------------------------------
+
+const waiting: NeedsUser = { plan_version: null, questions: ["q1"], review: null, leader_action: null };
+const nothing: NeedsUser = { plan_version: null, questions: [], review: null, leader_action: null };
+const leaderSummary = summary("o1", {
+  goal: "Add a CSV export",
+  mode: "leader",
+  stage: "running",
+  orchestration_branch: "orquestra/add-csv-1a2b3c4d",
+  leader: { worker_id: "lw", provider: "claude_code", model: "opus", state: "idle", usage: zeroUsage, usage_final: false, cost_usd: null, cost_final: false },
+  needs_user: waiting,
+});
+const leaderRows = [
+  leaderWorker("lw", "o1"),
+  worker("w1", "o1", { task_id: "task-s1", title: "Export endpoint", state: "succeeded", position: 0 }),
+  worker("w2", "o1", { task_id: "task-s2", title: "CSV formatter", state: "running", position: 1 }),
+  worker("w3", "o1", { task_id: "task-s3", title: "Export button", state: "waiting", position: 2, waiting: { question_id: "question-q1", since: 1_000 } }),
+];
+const leaderDetail = {
+  cursor: 5,
+  summary: leaderSummary,
+  tasks: [],
+  workers: leaderRows,
+  subtasks: [
+    subtask("s1", { title: "Export endpoint", status: "accepted", latest_worker_id: "w1", accepted: { worker_id: "w1", at: 5, commit: "4c1e0b2aaaa" } }),
+    subtask("s2", { title: "CSV formatter", status: "active", latest_worker_id: "w2" }),
+    subtask("s3", { title: "Export button", status: "active", latest_worker_id: "w3", dependsOn: ["s1"] }),
+    subtask("s4", { title: "Endpoint tests", status: "planned", blocked_by: ["s3"], dependsOn: ["s3"] }),
+  ],
+  plans: [planVersion("o1", 1, [planSubtask("s1")], { status: "approved" })],
+  questions: [
+    question("o1", "q1", {
+      asked_by: { worker_id: "w3", role: "worker", subtask_ref: "s3", subtask_title: "Export button" },
+      question: "Should the export include archived sales?",
+    }),
+  ],
+  checks: [],
+  summaries: [],
+  leader_messages: [],
+};
+
+function servedLeader(): FakeTransport {
+  return readyTransport()
+    .on("list_orchestrations", { cursor: 1, items: [leaderSummary] })
+    .on("get_orchestration", leaderDetail)
+    .on("get_worker_log", { entries: [], last_seq: 0, more: false })
+    .on("get_raw_lines", { lines: [], more: false });
+}
+
+describe("OrchestrationPage, leader mode", () => {
+  it("shows the header with the branch and plan version, Needs you, the views and the composer", async () => {
+    open(servedLeader());
+    const page = await screen.findByRole("region", { name: "Add a CSV export" });
+    expect(within(page).getByText("orquestra/add-csv-1a2b3c4d")).toBeInTheDocument();
+    expect(within(page).getByText("plan v1")).toBeInTheDocument();
+    expect(within(page).getByRole("region", { name: "Needs you" })).toHaveTextContent("Export button asks: Should the export include archived sales?");
+    expect(within(page).getByRole("navigation", { name: "Views" })).toBeInTheDocument();
+    expect(within(page).getByRole("button", { name: "Board" })).toHaveAttribute("aria-current", "page");
+    expect(within(page).getByRole("form", { name: "Message the leader" })).toBeInTheDocument();
+  });
+
+  it("shows one card per subtask in its lane, in the prototype's words", async () => {
+    open(servedLeader());
+    const queued = await screen.findByRole("region", { name: /^Queued/ });
+    expect(within(queued).getByText("Endpoint tests")).toBeInTheDocument();
+    expect(within(queued).getByText("blocked by s3")).toBeInTheDocument();
+    expect(within(queued).queryByRole("button")).toBeNull(); // nothing to inspect before a worker exists
+    const running = screen.getByRole("region", { name: /^Running/ });
+    expect(within(running).getByRole("button", { name: "s2 CSV formatter, running" })).toBeInTheDocument();
+    expect(within(running).getByRole("button", { name: "s3 Export button, waiting for your answer" })).toBeInTheDocument();
+    const done = screen.getByRole("region", { name: /^Done/ });
+    expect(within(done).getByRole("button", { name: "s1 Export endpoint, accepted" })).toBeInTheDocument();
+  });
+
+  it("collapses Needs you to one line while an inspector is open, and opens the inspector of a card", async () => {
+    const { user } = open(servedLeader());
+    await user.click(await screen.findByRole("button", { name: "s3 Export button, waiting for your answer" }));
+    expect(await screen.findByRole("complementary", { name: "Export button" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Needs you" })).getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("keeps the Graph tab disabled and opens Activity from its tab and from the header's icon", async () => {
+    const { user } = open(servedLeader());
+    await screen.findByRole("button", { name: "s2 CSV formatter, running" });
+    expect(screen.getByRole("button", { name: "Graph" })).toHaveAttribute("aria-disabled", "true");
+
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    expect(await screen.findByRole("region", { name: "Activity, newest first" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Activity" })).toHaveAttribute("aria-current", "page");
+
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    expect(screen.queryByRole("region", { name: "Activity, newest first" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Leader activity" }));
+    expect(await screen.findByRole("region", { name: "Activity, newest first" })).toBeInTheDocument();
+  });
+
+  it("pages in the leader's log when Activity opens, and shows what it holds", async () => {
+    const transport = servedLeader().on("get_worker_log", {
+      entries: [entryWith(1, { source: "agent", event: { kind: "message", text: "I will read the repository." } }, { ts: 9_000 }, "lw")],
+      last_seq: 1,
+      more: false,
+    });
+    const { user } = open(transport);
+    await screen.findByRole("button", { name: "s2 CSV formatter, running" });
+    expect(transport.callsTo("get_worker_log")).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    expect(await screen.findByText("I will read the repository.")).toBeInTheDocument();
+    expect(transport.callsTo("get_worker_log")[0]).toMatchObject({ params: { worker_id: "lw" } });
+  });
+
+  it("sends a message to the leader from the composer", async () => {
+    const transport = servedLeader().on("send_leader_message", leaderMessage("o1", 1, { text: "Use SalesQuery" }));
+    const { user } = open(transport);
+    await user.type(await screen.findByRole("textbox", { name: "Message the leader" }), "Use SalesQuery{Enter}");
+    await expect.poll(() => transport.callsTo("send_leader_message")).toHaveLength(1);
+  });
+
+  it("has no composer once the orchestration completed or was cancelled", async () => {
+    const done: OrchestrationSummary = { ...leaderSummary, stage: "completed", state: "finished", needs_user: nothing };
+    const transport = servedLeader().on("get_orchestration", { ...leaderDetail, summary: done }).on("list_orchestrations", { cursor: 1, items: [done] });
+    open(transport);
+    await screen.findByRole("button", { name: "s2 CSV formatter, running" });
+    expect(screen.queryByRole("form", { name: "Message the leader" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+  });
+
+  it("says there are no subtasks before the first plan is approved", async () => {
+    const planning: OrchestrationSummary = { ...leaderSummary, stage: "planning", needs_user: nothing };
+    const transport = servedLeader()
+      .on("get_orchestration", { ...leaderDetail, summary: planning, subtasks: [], plans: [], questions: [], workers: [leaderWorker("lw", "o1")] })
+      .on("list_orchestrations", { cursor: 1, items: [planning] });
+    open(transport);
+    expect(await screen.findByText("No subtasks yet.")).toBeInTheDocument();
+    expect(screen.getByText("Planning")).toBeInTheDocument();
+  });
+
+  it("warns about bypass permissions on the orchestration and on every card (rule 9)", async () => {
+    const bypass: OrchestrationSummary = { ...leaderSummary, permission_mode: "bypass_permissions" };
+    const transport = servedLeader()
+      .on("get_orchestration", { ...leaderDetail, summary: bypass, workers: leaderRows.map((row) => ({ ...row, bypass_permissions: true })) })
+      .on("list_orchestrations", { cursor: 1, items: [bypass] });
+    open(transport);
+    await screen.findByRole("button", { name: "s2 CSV formatter, running" });
+    expect(screen.getByText("Bypass permissions is on")).toBeInTheDocument();
+    expect(screen.getAllByText("Bypass permissions").length).toBeGreaterThanOrEqual(3);
+    // A subtask that has no worker yet shows it too: the orchestration decides, not the worker.
+    expect(within(screen.getByRole("region", { name: /^Queued/ })).getByText("Bypass permissions")).toBeInTheDocument();
+  });
+
+  it("has a More menu after the activity icon, which cancels the orchestration after asking", async () => {
+    const transport = servedLeader().on("cancel_orchestration", { ...leaderDetail, summary: { ...leaderSummary, stage: "cancelled", needs_user: nothing } });
+    const { user } = open(transport);
+    const header = (await screen.findByRole("region", { name: "Add a CSV export" })).querySelector("header") as HTMLElement;
+    const buttons = within(header).getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(["Leader activity", "More"]);
+    await user.click(buttons[1] as HTMLElement);
+    await user.click(screen.getByRole("menuitem", { name: "Cancel orchestration" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel orchestration" }));
+    expect(transport.callsTo("cancel_orchestration")).toEqual([{ method: "cancel_orchestration", params: { orchestration_id: "o1" } }]);
+  });
+
+  it("says a worker waits for your answer once the leader forwarded its question, in the card, the inbox and the inspector", async () => {
+    const asked = question("o1", "q1", {
+      id: "question-q1",
+      addressed_to: "leader",
+      asked_by: { worker_id: "w3", role: "worker", subtask_ref: "s3", subtask_title: "Export button" },
+      question: "Should the export include archived sales?",
+    });
+    const forward = question("o1", "q2", { id: "question-q2", forwards_question_id: "question-q1", question: "Should the export include archived sales?" });
+    const forwarding = { ...leaderSummary, needs_user: { ...waiting, questions: ["q2"] } };
+    const transport = servedLeader()
+      .on("get_orchestration", { ...leaderDetail, summary: forwarding, questions: [asked, forward] })
+      .on("list_orchestrations", { cursor: 1, items: [forwarding] });
+    const { user } = open(transport);
+    const card = await screen.findByRole("button", { name: "s3 Export button, waiting for your answer" });
+    expect(screen.getByRole("region", { name: "Needs you" })).toHaveTextContent("Export button asks: Should the export include archived sales?");
+    await user.click(card);
+    const inspector = await screen.findByRole("complementary", { name: "Export button" });
+    expect(within(inspector).getByText(/^waiting for your answer/)).toBeInTheDocument();
+    await user.click(within(inspector).getByRole("button", { name: "Answer above" }));
+    expect(document.activeElement).toHaveAttribute("data-needs-key", "question:q2");
+  });
+});
+
+describe("OrchestrationPage, manual mode", () => {
+  it("has no inbox, no view tabs and no composer: just the Board with its summary line", async () => {
+    open();
+    await screen.findByRole("button", { name: "m1 Add paging, running" });
+    expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Views" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Message the leader" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "Board" })).toBeInTheDocument();
+    expect(screen.getByText("4 at a time · 1 queued · 1 running · 1 finished")).toBeInTheDocument();
+    // The core refuses to cancel a manual orchestration, so there is no menu for it.
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
   });
 });

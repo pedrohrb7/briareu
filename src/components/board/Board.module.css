@@ -18,8 +18,6 @@
 }
 
 .laneTitle {
-  display: flex;
-  align-items: baseline;
   flex: none;
   padding: var(--space-1) var(--space-0);
 }
@@ -37,7 +35,7 @@
   gap: var(--gap-card);
   min-height: 0;
   margin: 0;
-  padding: var(--space-0);
+  padding: 0;
   overflow-y: auto;
   list-style: none;
 }

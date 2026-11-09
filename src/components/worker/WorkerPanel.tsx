@@ -2,34 +2,44 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import type { WorkerView } from "../../bindings/WorkerView";
 import { useAppStore, useAppStoreApi } from "../../hooks/useAppStore";
-import { isCancellable, neverStarted } from "../../lib/board";
-import { formatNumber } from "../../lib/format";
+import { isCancellable, isTicking, neverStarted } from "../../lib/board";
+import { formatCardTokens, formatElapsed, formatNumber, formatSpan, formatWorkerCost, shortSha } from "../../lib/format";
+import { useNow } from "../../hooks/useNow";
+import { forwardOf } from "../../lib/needsYou";
 import { ApiCallError, toApiCallError } from "../../lib/transport";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
+import { LinkButton } from "../../ui/LinkButton";
 import { CopyButton } from "../../ui/CopyButton";
 import { Dialog } from "../../ui/Dialog";
 import { Dot } from "../../ui/Dot";
 import { CloseIcon, StopIcon } from "../../ui/icons";
-import { Notice } from "../../ui/Notice";
-import { NoteText, StateText } from "../../ui/StateText";
+import { StatusText } from "../../ui/StateText";
 import { Tabs, type TabItem } from "../../ui/Tabs";
 import { useToast } from "../../ui/toastContext";
+import { focusNeedsItem } from "../leader/needsFocus";
 import { ChangedFiles } from "./ChangedFiles";
-import { DenialsList } from "./DenialsList";
 import { EventStream } from "./EventStream";
 import {
+  ANSWER_ABOVE,
+  ATTEMPT_LABEL,
   BRANCH_LABEL,
   BYPASS_LABEL,
   CANCEL_ALREADY_ENDED,
   CANCEL_DIALOG_KEEP,
   CANCEL_DIALOG_TITLE,
   CANCEL_FAILED,
+  cancelledText,
+  CANCELLED_BEFORE_START,
   CANCEL_WORKER,
   CANCELLING,
   cancelDialogText,
   COPY_BRANCH,
   COPY_WORKTREE,
+  COST_LABEL,
+  DENIED_LIST_LABEL,
+  deniedExplanation,
+  deniedHeading,
   DEFAULT_MODEL_LABEL,
   exitText,
   FAILURE_TEXT,
@@ -43,12 +53,20 @@ import {
   TAB_EVENTS,
   TAB_FILES,
   TAB_LIST_LABEL,
+  STARTED_FROM_LABEL,
+  STATE_WORDS,
   TAB_RAW,
+  THE_BASE_COMMIT,
+  TOKENS_LABEL,
+  WAITING_FOR_SLOT,
+  WAITING_LEADER,
+  WAITING_YOU,
+  withDependencies,
+  withTime,
   WORKTREE_LABEL,
 } from "./messages";
 import { RawLines } from "./RawLines";
 import styles from "./WorkerPanel.module.css";
-import { WorkerNumbers } from "./WorkerNumbers";
 
 type TabId = "events" | "raw" | "files";
 
@@ -102,10 +120,56 @@ interface LoadedProps {
   onClose: () => void;
 }
 
+/** The state words and the time that goes with them, ticking while the worker's clock runs. */
+function ElapsedLine({ worker, words }: { worker: WorkerView; words: string }) {
+  const now = useNow();
+  return <>{withTime(words, formatElapsed(worker.started_at, worker.ended_at, now))}</>;
+}
+
+function WaitedLine({ since, words }: { since: number; words: string }) {
+  const now = useNow();
+  return <>{withTime(words, formatSpan(now - since))}</>;
+}
+
+/** The words of the state panel's first line: what the worker is doing or what happened to it. */
+function stateLine(worker: WorkerView, waitingForYou: boolean): { tone: "run" | "wait" | "ok" | "fail" | "warn" | "quiet"; text: string } {
+  switch (worker.state) {
+    case "waiting":
+      return { tone: "wait", text: waitingForYou ? WAITING_YOU : WAITING_LEADER };
+    case "failed":
+      return { tone: "fail", text: STATE_WORDS.failed };
+    case "succeeded":
+      return { tone: "ok", text: STATE_WORDS.succeeded };
+    case "interrupted":
+      return { tone: "warn", text: STATE_WORDS.interrupted };
+    case "starting":
+    case "running":
+    case "idle":
+      return { tone: "run", text: STATE_WORDS[worker.state] };
+    case "queued":
+    case "cancelled":
+    case "dormant":
+      return { tone: "quiet", text: STATE_WORDS[worker.state] };
+  }
+}
+
+const TONE_CLASS = { run: "running", wait: "info", ok: "success", fail: "danger", warn: "warning", quiet: "quiet" } as const;
+
 function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
   const [tab, setTab] = useState<TabId>("events");
+  const summary = useAppStore((state) => state.orchestrations.get(worker.orchestration_id));
+  const detail = useAppStore((state) => state.details.get(worker.orchestration_id));
   const exit = worker.exit === null ? null : exitText(worker.exit.code, worker.exit.signal);
   const failure = worker.state === "failed" ? worker.failure : null;
+  const subtask = detail?.subtasks.find((candidate) => candidate.id === worker.task_id) ?? null;
+  const asked = detail?.questions.find((question) => question.id === worker.waiting?.question_id) ?? null;
+  // A question to the leader that it forwarded to the user is waiting for the user's answer.
+  const forwarded = asked === null ? null : forwardOf(detail?.questions ?? [], asked.id);
+  const line = stateLine(worker, asked?.addressed_to !== "leader" || forwarded !== null);
+  const ref = subtask?.ref ?? (worker.position === null ? "" : `m${String(worker.position + 1)}`);
+  const ran = !(worker.state === "queued" || neverStarted(worker));
+  const dependencies = subtask?.depends_on.map((link) => link.ref) ?? [];
+  const startedFrom = worker.role === "leader" ? null : (worker.base_commit ?? summary?.base_commit ?? null);
 
   const tabs: TabItem<TabId>[] = [
     { id: "events", label: TAB_EVENTS },
@@ -121,10 +185,11 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
     <>
       <div className={styles.summary}>
         <div className={styles.titleRow}>
-          <Dot kind={worker.state} />
+          <Dot kind={worker.denials.length > 0 && worker.state === "running" ? "warning" : worker.state} />
           <h2 id={titleId} ref={title} tabIndex={-1} className={styles.title} title={worker.title}>
             {worker.title}
           </h2>
+          {ref === "" ? null : <span className={cx("mono", styles.ref)}>{ref}</span>}
           <div className={styles.actions}>
             <CancelControl worker={worker} />
             <CloseButton onClose={onClose} />
@@ -132,43 +197,96 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
         </div>
 
         <div className={styles.status}>
-          <StateText state={worker.state} />
-          {worker.bypass_permissions ? <NoteText tone="warning">{BYPASS_LABEL}</NoteText> : null}
-          <WorkerNumbers worker={worker} className={styles.numbers} />
-        </div>
-
-        {failure === null ? null : (
-          <Notice tone="danger" title={FAILURE_TEXT[failure.reason]}>
-            {failure.message === null ? null : <p className={styles.mono}>{failure.message}</p>}
-            {exit === null || failure.message !== null ? null : <p>{exit}</p>}
-          </Notice>
-        )}
-        {worker.state === "interrupted" ? (
-          <Notice tone="warning" title={interruptedText(neverStarted(worker))} />
-        ) : null}
-        {worker.hints.map((hint) => (
-          <Notice key={hint.kind} tone="info">
-            <p>{hintText(hint)}</p>
-          </Notice>
-        ))}
-
-        <DenialsList denials={worker.denials} />
-
-        <dl className={styles.kv}>
-          <div className={styles.entry}>
-            <dt>{MODEL_LABEL}</dt>
-            <dd className={styles.value}>{worker.model === null ? DEFAULT_MODEL_LABEL : worker.model}</dd>
-          </div>
-          <div className={styles.entry}>
-            <dt>{PROVIDER_LABEL}</dt>
-            <dd className={styles.value}>{providerLabel(worker.provider)}</dd>
-          </div>
-          {worker.state === "queued" || neverStarted(worker) ? null : (
+          <span className={cx(styles.statusText, styles[TONE_CLASS[line.tone]])}>
+            {worker.state === "waiting" && worker.waiting !== null ? (
+              <WaitedLine since={worker.waiting.since} words={line.text} />
+            ) : isTicking(worker.state) && worker.started_at !== null ? (
+              <ElapsedLine worker={worker} words={line.text} />
+            ) : ran && worker.started_at !== null && worker.ended_at !== null ? (
+              withTime(line.text, formatElapsed(worker.started_at, worker.ended_at, 0))
+            ) : (
+              line.text
+            )}
+          </span>
+          {asked === null ? null : <p className={styles.statusText}>{asked.question}</p>}
+          {forwarded === null ? null : (
+            <LinkButton
+              className={styles.answerAbove}
+              onClick={() => {
+                focusNeedsItem(`question:${forwarded.ref}`);
+              }}
+            >
+              {ANSWER_ABOVE}
+            </LinkButton>
+          )}
+          {worker.state === "queued" ? <p className={styles.quiet}>{WAITING_FOR_SLOT}</p> : null}
+          {worker.state === "cancelled" && neverStarted(worker) ? <p className={styles.quiet}>{CANCELLED_BEFORE_START}</p> : null}
+          {worker.state === "cancelled" && worker.cancellation !== null ? (
+            <p className={styles.quiet}>{cancelledText(worker.cancellation.by, worker.cancellation.message)}</p>
+          ) : null}
+          {failure === null ? null : (
             <>
-              <Location label={WORKTREE_LABEL} value={worker.worktree_path} copyLabel={COPY_WORKTREE} />
-              <Location label={BRANCH_LABEL} value={worker.branch} copyLabel={COPY_BRANCH} />
+              <p className={styles.quiet}>{FAILURE_TEXT[failure.reason]}</p>
+              {failure.message === null ? null : <p className={cx(styles.quiet, styles.mono)}>{failure.message}</p>}
+              {exit === null || failure.message !== null ? null : <p className={styles.quiet}>{exit}</p>}
             </>
           )}
+          {worker.state === "interrupted" ? <p className={styles.quiet}>{interruptedText(neverStarted(worker))}</p> : null}
+          {worker.hints.map((hint) => (
+            <p key={hint.kind} className={styles.quiet}>
+              {hintText(hint)}
+            </p>
+          ))}
+          {worker.bypass_permissions ? (
+            <StatusText tone="warning" dot="warning">
+              {BYPASS_LABEL}
+            </StatusText>
+          ) : null}
+        </div>
+
+        {worker.denials.length === 0 ? null : (
+          <div className={styles.status}>
+            <span className={cx(styles.statusText, styles.warning)}>{deniedHeading(worker.denials.length)}</span>
+            <ul className={styles.denials} aria-label={DENIED_LIST_LABEL}>
+              {worker.denials.map((denial, index) => (
+                // A denial has no id of its own (the call id can be missing), so its place in the list is its key.
+                <li key={`${String(index)}-${denial.call_id ?? ""}`} className={styles.command} title={denial.summary}>
+                  <span>{denial.summary}</span>
+                </li>
+              ))}
+            </ul>
+            <p className={styles.quiet}>{deniedExplanation(worker.denials.length, summary?.allowed_commands ?? [])}</p>
+          </div>
+        )}
+
+        <dl className={styles.kv}>
+          <dt>{MODEL_LABEL}</dt>
+          <dd className={cx(styles.value, "mono")}>{worker.model ?? subtask?.model ?? DEFAULT_MODEL_LABEL}</dd>
+          <dt>{PROVIDER_LABEL}</dt>
+          <dd className={styles.value}>{providerLabel(worker.provider)}</dd>
+          <dt>{ATTEMPT_LABEL}</dt>
+          <dd className={cx(styles.value, "tabular")}>{formatNumber(worker.attempt)}</dd>
+          {startedFrom === null || !ran ? null : (
+            <>
+              <dt>{STARTED_FROM_LABEL}</dt>
+              <dd className={styles.value}>
+                <span className="mono">{shortSha(startedFrom)}</span>
+                <span className={styles.tertiary}>
+                  {dependencies.length > 0 ? withDependencies(dependencies) : THE_BASE_COMMIT}
+                </span>
+              </dd>
+            </>
+          )}
+          {ran ? (
+            <>
+              <dt>{TOKENS_LABEL}</dt>
+              <dd className={cx(styles.value, "tabular")}>{formatCardTokens(worker.usage, worker.usage_final)}</dd>
+              <dt>{COST_LABEL}</dt>
+              <dd className={cx(styles.value, "tabular")}>{formatWorkerCost(worker.cost_usd, worker.cost_final)}</dd>
+              <Location label={BRANCH_LABEL} value={worker.branch} copyLabel={COPY_BRANCH} />
+              <Location label={WORKTREE_LABEL} value={worker.worktree_path} copyLabel={COPY_WORKTREE} />
+            </>
+          ) : null}
         </dl>
       </div>
 
@@ -183,15 +301,15 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
 
 function Location({ label, value, copyLabel }: { label: string; value: string; copyLabel: string }) {
   return (
-    <div className={styles.entry}>
+    <>
       <dt>{label}</dt>
-      <dd className={cx(styles.value, styles.mono)}>
+      <dd className={cx(styles.value, "mono")}>
         <span className={styles.path} title={value}>
           {value}
         </span>
-        <CopyButton value={value} label={copyLabel} />
+        <CopyButton value={value} label={copyLabel} variant="inline" />
       </dd>
-    </div>
+    </>
   );
 }
 

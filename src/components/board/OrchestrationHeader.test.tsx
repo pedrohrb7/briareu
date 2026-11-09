@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -6,58 +6,98 @@ import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
 import { summary, zeroTotals } from "../../test/fixtures";
 import { OrchestrationHeader } from "./OrchestrationHeader";
 
-function header(overrides: Partial<OrchestrationSummary> = {}) {
-  return render(<OrchestrationHeader summary={summary("o1", overrides)} goalId="goal" />);
+function header(overrides: Partial<OrchestrationSummary> = {}, props: { planVersion?: number | null; activity?: { current: boolean; onOpen: () => void } } = {}) {
+  return render(<OrchestrationHeader summary={summary("o1", overrides)} goalId="goal" {...props} />);
 }
 
+const leader: Partial<OrchestrationSummary> = {
+  mode: "leader",
+  stage: "running",
+  orchestration_branch: "orquestra/add-csv-1a2b3c4d",
+};
+
 describe("OrchestrationHeader", () => {
-  it("shows the goal, the base commit (short SHA and ref) and the state", () => {
+  it("shows the goal, the state words and the base as ref@sha, as the prototype's quiet line", () => {
     header({ goal: "Fix the login bug", base_commit: "0123456789abcdef", base_ref: "main", state: "running" });
     expect(screen.getByRole("heading", { level: 1, name: "Fix the login bug" })).toHaveAttribute("id", "goal");
-    const commit = screen.getByText("0123456 on main");
-    expect(commit).toHaveAttribute("title", "0123456789abcdef");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("title", "Fix the login bug");
+    expect(screen.getByText("main@0123456")).toHaveAttribute("title", "0123456789abcdef");
     expect(screen.getByText("Running")).toBeInTheDocument();
   });
 
-  it("shows a detached base commit without a ref, and a finished orchestration as finished", () => {
+  it("shows a detached base commit without a ref, and a finished manual orchestration as finished", () => {
     header({ base_ref: null, state: "finished" });
     expect(screen.getByText("0123456")).toBeInTheDocument();
     expect(screen.getByText("Finished")).toBeInTheDocument();
   });
 
-  it("shows tokens and cost as final when every number is final", () => {
-    header({
-      totals: { ...zeroTotals, usage: { input: 1234, output: 56, cache_read: 0, cache_write: 0 }, cost_usd: 0.5 },
-    });
-    expect(screen.getByText("in 1,234 / out 56")).toBeInTheDocument();
-    expect(screen.getByText("$0.5000")).toBeInTheDocument();
+  it("marks a manual orchestration and says what that means in the quiet line", () => {
+    header();
+    expect(screen.getByText("manual")).toBeInTheDocument();
+    expect(screen.getByText("every worker starts from the base commit")).toBeInTheDocument();
+    expect(screen.getByText("nothing is merged")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Leader activity" })).toBeNull();
   });
 
-  it("marks totals that are estimates (rule 13) and costs that are only a lower bound", () => {
-    header({
-      totals: {
-        usage: { input: 10, output: 5, cache_read: 0, cache_write: 0 },
-        cost_usd: 0.25,
-        usage_is_estimate: true,
-        cost_is_estimate: true,
-        cost_partial: true,
-      },
-    });
-    expect(screen.getByText("in 10 / out 5 (est.)")).toBeInTheDocument();
-    expect(screen.getByText("$0.2500 (est., partial)")).toBeInTheDocument();
+  it("shows the orchestration branch and the plan version of a leader orchestration", () => {
+    header(leader, { planVersion: 2 });
+    expect(screen.getByText("orquestra/add-csv-1a2b3c4d")).toBeInTheDocument();
+    expect(screen.getByText("plan v2")).toBeInTheDocument();
+    expect(screen.queryByText("manual")).toBeNull();
   });
 
-  it("shows the allowlist read-only (rule 9a), or says it is empty", () => {
-    const { unmount } = header({ allowed_commands: ["npm test", "cargo test"] });
-    const list = screen.getByRole("list");
-    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["npm test", "cargo test"]);
-    expect(screen.getByRole("region", { name: "Allowed commands" })).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: /add|remove|edit/i })).toBeNull();
+  it("says the stage of a leader orchestration in words", () => {
+    const { unmount } = header({ ...leader, stage: "awaiting_approval" });
+    expect(screen.getByText("Plan to approve")).toBeInTheDocument();
     unmount();
+    header({ ...leader, stage: "leader_stopped" });
+    expect(screen.getByText("Leader stopped")).toBeInTheDocument();
+  });
 
-    header({ allowed_commands: [] });
-    expect(screen.getByText(/^None\. Workers can only run read-only commands/)).toBeInTheDocument();
+  it("shows the totals as small text: cost spent and a short token count", () => {
+    header({
+      totals: { ...zeroTotals, usage: { input: 1234, output: 56, cache_read: 390_000, cache_write: 0 }, cost_usd: 0.43 },
+    });
+    expect(screen.getByText("$0.43")).toBeInTheDocument();
+    expect(screen.getByText("spent")).toBeInTheDocument();
+    expect(screen.getByText("391k")).toBeInTheDocument();
+    expect(screen.getByText("tokens")).toBeInTheDocument();
+  });
+
+  it("draws the cost plain and says in a tooltip when it is an estimate or a lower bound (rule 13)", () => {
+    const { unmount } = header({ totals: { ...zeroTotals, cost_usd: 0.25, cost_is_estimate: true, cost_partial: true } });
+    expect(screen.getByText("spent")).toBeInTheDocument();
+    expect(screen.queryByText(/est\./)).toBeNull();
+    expect(screen.getByText("$0.25")).toHaveAttribute("title", expect.stringMatching(/estimate/));
+    unmount();
+    const final = header({ totals: { ...zeroTotals, cost_usd: 0.25 } });
+    expect(final.container.querySelector("dd[title]")).toBeNull();
+  });
+
+  it("shows no totals when nothing has been spent yet", () => {
+    header({ totals: { ...zeroTotals, cost_usd: null } });
+    expect(screen.queryByText("spent")).toBeNull();
+    expect(screen.queryByText("tokens")).toBeNull();
+    expect(screen.queryByRole("term")).toBeNull();
+  });
+
+  it("shows the totals once there are tokens, even while the cost is unknown", () => {
+    header({ totals: { ...zeroTotals, cost_usd: null, usage: { input: 5, output: 6, cache_read: 0, cache_write: 0 } } });
+    expect(screen.getByText("-")).toBeInTheDocument();
+    expect(screen.getByText("11")).toBeInTheDocument();
+  });
+
+  it("opens the Activity view from its icon button, and says when it is the current one", async () => {
+    const onOpen = vi.fn();
+    const user = userEvent.setup();
+    const { unmount } = header(leader, { activity: { current: false, onOpen } });
+    const button = screen.getByRole("button", { name: "Leader activity" });
+    expect(button).not.toHaveAttribute("aria-current");
+    await user.click(button);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    unmount();
+    header(leader, { activity: { current: true, onOpen } });
+    expect(screen.getByRole("button", { name: "Leader activity" })).toHaveAttribute("aria-current", "page");
   });
 
   it("warns when bypass permissions is on (rule 9), and only then", () => {
@@ -79,33 +119,8 @@ describe("OrchestrationHeader", () => {
     expect(screen.queryByText("Repository folder not found")).toBeNull();
   });
 
-  it("keeps a very long goal and path inside the header (the full text stays in the tooltip)", () => {
-    header({ goal: "g".repeat(3000), repo_path: `/work/${"deep/".repeat(60)}repo` });
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("g".repeat(3000));
-    expect(screen.getByTitle(/\/work\/deep/)).toBeInTheDocument();
-  });
-});
-
-describe("OrchestrationHeader, a long goal", () => {
-  it("offers the rest of a goal that does not fit in two lines, and folds it back", async () => {
-    const scroll = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(200);
-    const client = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(84);
-    const user = userEvent.setup();
-    header({ goal: "A very long goal. ".repeat(100) });
-
-    const show = await screen.findByRole("button", { name: "Show full goal" });
-    expect(show).toHaveAttribute("aria-expanded", "false");
-    await user.click(show);
-    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
-    await user.click(screen.getByRole("button", { name: "Show less" }));
-    expect(screen.getByRole("button", { name: "Show full goal" })).toBeInTheDocument();
-
-    scroll.mockRestore();
-    client.mockRestore();
-  });
-
-  it("offers nothing for a goal that fits", () => {
-    header({ goal: "Short goal" });
-    expect(screen.queryByRole("button", { name: /goal|less/i })).toBeNull();
+  it("keeps a very long goal on one line, with the whole text in the tooltip", () => {
+    header({ goal: "g".repeat(3000) });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("title", "g".repeat(3000));
   });
 });

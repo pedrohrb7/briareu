@@ -1,4 +1,4 @@
-/* First run: one left-aligned column, set down from the top of the window. */
+/* First run, as home-empty.html draws it: one left-aligned column, set down from the top. */
 .emptyPage {
   display: flex;
   justify-content: center;
@@ -31,19 +31,62 @@
   color: var(--color-text-secondary);
 }
 
+.found {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  width: 100%;
+}
+
+.foundHeading {
+  padding-bottom: var(--space-1h);
+}
+
+.foundRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2h);
+  height: var(--size-control-xl);
+}
+
+.foundName {
+  flex: 1;
+  min-width: 0;
+}
+
+.version {
+  color: var(--color-text-tertiary);
+}
+
+.foundState {
+  width: var(--size-col-found);
+  font-size: var(--text-xs);
+}
+
+.ok {
+  color: var(--color-success);
+}
+
+.fail {
+  color: var(--color-danger);
+}
+
+.local {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
 /* Home with orchestrations. */
 .home {
   display: flex;
   flex-direction: column;
-  gap: var(--space-7);
-  max-width: var(--measure-form);
-  padding: var(--space-4h) var(--space-6) var(--space-8);
 }
 
 .header {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  padding: var(--space-4h) var(--space-6) var(--space-3h);
 }
 
 .title {
@@ -54,34 +97,95 @@
 }
 
 .meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1h);
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
   font-size: var(--text-mono-md);
   line-height: var(--leading-mono-md);
 }
 
-.block {
+.sep {
+  color: var(--color-border-subtle);
+  font-family: var(--font-sans);
+}
+
+.content {
   display: flex;
   flex-direction: column;
+  gap: var(--space-7);
+  width: 100%;
+  max-width: calc(var(--measure-home) + var(--space-6) * 2);
+  padding: var(--space-2) var(--space-6) var(--space-8);
+}
+
+.block,
+.startBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.startBlock {
   gap: var(--space-2h);
 }
 
-.recent {
+.sectionLabel {
+  padding: 0 var(--space-0);
+}
+
+.recentLabel {
+  padding-bottom: var(--space-1h);
+}
+
+.count {
+  margin-inline-start: var(--space-1);
+}
+
+.inbox {
   display: flex;
   flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3h) var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.inboxHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2h);
+  min-width: 0;
+  font-weight: var(--weight-medium);
+}
+
+.inboxGoal {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.needs {
+  color: var(--color-text-secondary);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) var(--size-col-state) var(--size-col-cost) var(--size-col-started);
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  min-height: var(--size-row);
-  padding: var(--space-2h) var(--space-1);
+  min-height: var(--size-row-list);
+  padding: 0 var(--space-1);
   border: 0;
   border-top: var(--border-width) solid var(--color-border-subtle);
-  border-radius: 0;
   background: transparent;
   color: var(--color-text-primary);
   text-align: start;
@@ -92,6 +196,13 @@
   background: var(--color-surface);
 }
 
+.rowTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .goal {
   overflow: hidden;
   font-weight: var(--weight-medium);
@@ -99,8 +210,16 @@
   white-space: nowrap;
 }
 
+.words {
+  justify-self: start;
+}
+
 .cost {
-  min-width: calc(var(--space-12) + var(--space-8));
   color: var(--color-text-secondary);
+  text-align: end;
+}
+
+.started {
+  color: var(--color-text-tertiary);
   text-align: end;
 }

@@ -36,6 +36,7 @@ import {
   initialState,
   mergeLeaderRow,
   patchLog,
+  patchComposer,
   patchMerge,
   patchRaw,
   upsertSummaries,
@@ -62,6 +63,11 @@ export interface AppStore {
   cancelWorker(workerId: WorkerId): Promise<WorkerView>;
   /** Fetches the orchestration again, for the Retry button of its error state. */
   reloadOrchestration(id: OrchestrationId): void;
+  /**
+   * Starts keeping the log of a worker without opening its inspector (the Activity view reads
+   * the leader's). Kept until the focus moves to another orchestration.
+   */
+  watchWorkerLog(workerId: WorkerId): void;
   /** Pages the log of a worker again from the entries held, for the Retry of the Events tab. */
   reloadWorkerLog(workerId: WorkerId): void;
   /**
@@ -77,6 +83,8 @@ export interface AppStore {
   readonly clock: Clock;
   preflightRepository(path: string): Promise<RepoPreflight>;
   pickDirectory(): Promise<string | null>;
+  /** Asks the host to draw the user's attention (a notification, never a focus change). Best effort. */
+  notifyUser(title: string, body: string): Promise<void>;
 
   // Leader orchestrations (spec 7). Each rejects with an `ApiCallError`; the detail results are
   // merged into the state before they return.
@@ -87,6 +95,13 @@ export interface AppStore {
   rejectPlan(params: RejectPlanParams): Promise<OrchestrationDetail>;
   answerQuestion(params: AnswerQuestionParams): Promise<QuestionView>;
   sendLeaderMessage(params: SendLeaderMessageParams): Promise<LeaderMessageView>;
+  /** Keeps the text typed in the message box of an orchestration (per orchestration, in memory). */
+  setMessageDraft(id: OrchestrationId, text: string): void;
+  /**
+   * Sends the draft of an orchestration. Pending, error and clearing the draft apply to that
+   * orchestration only, wherever the user is by then. A second call during a send is ignored.
+   */
+  sendMessageDraft(id: OrchestrationId, text: string): Promise<void>;
   approveResult(params: ApproveResultParams): Promise<OrchestrationDetail>;
   requestChanges(params: RequestChangesParams): Promise<OrchestrationDetail>;
   /** A blocker is a normal result (`blocker`, `conflicts`), not an error. */
@@ -140,7 +155,10 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
   let frame: number | undefined;
   let frameTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const loadingLogs = new Set<WorkerId>();
+  // Logs are dropped when the focus moves to another orchestration (`logsEpoch` moves with them). A
+  // page requested before that must not land in the fresh, empty log of the same worker.
+  let logsEpoch = 0;
+  const loadingLogs = new Map<WorkerId, number>();
   const logAgain = new Set<WorkerId>();
   const loadingRaw = new Set<WorkerId>();
   const rawAgain = new Set<WorkerId>();
@@ -319,13 +337,19 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
 
   // --- Logs ----------------------------------------------------------------------------------
 
-  /** Pages a worker's log from the `lastSeq` held. Calls during a load ask for one more round. */
+  /**
+   * Pages a worker's log from the `lastSeq` held. Calls during a load ask for one more round. A
+   * load started before the logs were dropped gives up at its next step and leaves the field to
+   * the newer one.
+   */
   async function loadLog(workerId: WorkerId): Promise<void> {
-    if (loadingLogs.has(workerId)) {
+    const mine = logsEpoch;
+    if (loadingLogs.get(workerId) === mine) {
       logAgain.add(workerId);
       return;
     }
-    loadingLogs.add(workerId);
+    loadingLogs.set(workerId, mine);
+    logAgain.delete(workerId);
     set(patchLog(state, workerId, { loading: true, error: null }));
     try {
       do {
@@ -340,16 +364,23 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
             method: "get_worker_log",
             params: { worker_id: workerId, after_seq: after, limit: PAGE_LIMIT },
           });
+          if (mine !== logsEpoch) {
+            return;
+          }
           set(applyLogPage(state, workerId, page));
           more = page.more;
         }
       } while (logAgain.has(workerId));
     } catch (error) {
-      set(patchLog(state, workerId, { error: toApiCallError(error).error }));
+      if (mine === logsEpoch) {
+        set(patchLog(state, workerId, { error: toApiCallError(error).error }));
+      }
     } finally {
-      loadingLogs.delete(workerId);
-      logAgain.delete(workerId);
-      set(patchLog(state, workerId, { loading: false }));
+      if (loadingLogs.get(workerId) === mine) {
+        loadingLogs.delete(workerId);
+        logAgain.delete(workerId);
+        set(patchLog(state, workerId, { loading: false }));
+      }
     }
   }
 
@@ -481,6 +512,9 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
   function selectView(view: View): void {
     const changedFocus = focusOf(state.view) !== focusOf(view);
     const changedWorker = openWorkerOf(state.view) !== openWorkerOf(view);
+    if (changedFocus) {
+      logsEpoch += 1;
+    }
     set({
       ...state,
       view,
@@ -557,6 +591,12 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     reloadOrchestration(id) {
       void focusOrchestration(id);
     },
+    watchWorkerLog(workerId) {
+      if (!state.logs.has(workerId)) {
+        set({ ...state, logs: new Map(state.logs).set(workerId, emptyLog) });
+        void loadLog(workerId);
+      }
+    },
     reloadWorkerLog(workerId) {
       if (state.logs.has(workerId)) {
         void loadLog(workerId);
@@ -581,6 +621,13 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     },
     preflightRepository: (path) => transport.call({ method: "preflight_repository", params: { path } }),
     pickDirectory: () => transport.pickDirectory(),
+    notifyUser: async (title, body) => {
+      try {
+        await transport.notifyUser(title, body);
+      } catch {
+        // A notification is best effort; the inbox shows the item anyway.
+      }
+    },
     async createLeaderOrchestration(input) {
       return takeDetail(await request({ method: "create_leader_orchestration", params: input }));
     },
@@ -607,6 +654,24 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
       const message = await request({ method: "send_leader_message", params });
       set(mergeLeaderRow(state, message.orchestration_id, { leader_messages: [message] }));
       return message;
+    },
+    setMessageDraft(id, text) {
+      set(patchComposer(state, id, { text }));
+    },
+    async sendMessageDraft(id, text) {
+      if (state.composers.get(id)?.pending === true) {
+        return;
+      }
+      set(patchComposer(state, id, { pending: true, error: null }));
+      try {
+        const message = await request({ method: "send_leader_message", params: { orchestration_id: id, text } });
+        set(mergeLeaderRow(state, message.orchestration_id, { leader_messages: [message] }));
+        // Typing on during the send keeps what was typed.
+        const keep = (state.composers.get(id)?.text ?? "").trim() !== text;
+        set(patchComposer(state, id, { pending: false, ...(keep ? {} : { text: "" }) }));
+      } catch (raw) {
+        set(patchComposer(state, id, { pending: false, error: toApiCallError(raw).error }));
+      }
     },
     async approveResult(params) {
       return takeDetail(await request({ method: "approve_result", params }));
@@ -692,16 +757,22 @@ export function selectNeedsYou(state: AppState, id: OrchestrationId): NeedsYouIt
     return [];
   }
   const entry = state.details.get(id);
-  return needsKeys(needs).map((item): NeedsYouItem => {
+  return needsKeys(needs, entry?.plans).map((item): NeedsYouItem => {
     switch (item.kind) {
       case "leader":
         return item;
-      case "plan": {
-        const plan = entry?.plans.find((candidate) => candidate.version === item.version) ?? null;
-        return { ...item, plan, replan: plan === null ? (entry?.plans.some((p) => p.status === "approved") ?? false) : plan.based_on !== null };
+      case "plan":
+        return { ...item, plan: entry?.plans.find((candidate) => candidate.version === item.version) ?? null };
+      case "question": {
+        const question = entry?.questions.find((candidate) => candidate.ref === item.ref) ?? null;
+        const forwarded = question?.forwards_question_id ?? null;
+        return {
+          ...item,
+          question,
+          // The worker's question this one forwards: it names who is really asking.
+          origin: forwarded === null ? null : (entry?.questions.find((candidate) => candidate.id === forwarded) ?? null),
+        };
       }
-      case "question":
-        return { ...item, question: entry?.questions.find((candidate) => candidate.ref === item.ref) ?? null };
       case "summary":
         return { ...item, summary: entry?.summaries.find((candidate) => candidate.id === item.summaryId) ?? null };
     }
@@ -721,7 +792,7 @@ export function needsYouEqual(a: readonly NeedsYouItem[], b: readonly NeedsYouIt
         case "plan":
           return other.kind === "plan" && item.plan === other.plan && item.replan === other.replan;
         case "question":
-          return other.kind === "question" && item.question === other.question;
+          return other.kind === "question" && item.question === other.question && item.origin === other.origin;
         case "summary":
           return other.kind === "summary" && item.summary === other.summary;
         case "leader":

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { copyText } from "../lib/clipboard";
 import { Button } from "./Button";
+import { cx } from "./cx";
 import { CheckIcon, CopyIcon } from "./icons";
 import { useToast } from "./toastContext";
 import styles from "./CopyButton.module.css";
@@ -13,8 +14,8 @@ interface CopyButtonProps {
   value: string;
   /** The accessible name, naming the thing copied: "Copy worktree path". */
   label: string;
-  /** `icon` is a small icon button beside a value; `button` is a labelled button for a footer. */
-  variant?: "icon" | "button";
+  /** `icon` is a small icon button beside a value, `inline` a smaller one for a definition list; `button` is a labelled button for a footer. */
+  variant?: "icon" | "inline" | "button";
 }
 
 /**
@@ -46,8 +47,8 @@ export function CopyButton({ value, label, variant = "icon" }: CopyButtonProps) 
   }
 
   return (
-    <span className={styles.copy}>
-      {variant === "icon" ? (
+    <span className={cx(styles.copy, variant === "inline" && styles.inline)}>
+      {variant !== "button" ? (
         <Button
           variant="ghost"
           size="sm"

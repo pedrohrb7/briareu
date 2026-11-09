@@ -200,6 +200,11 @@ A 4px grid with half steps (2px) for dense controls. Every margin, padding and g
 | `--size-row-sm` | `28px` | Dense row: changed file |
 | `--size-row` | `40px` | List row on Home |
 | `--size-row-nav` | `34px` | Sidebar row |
+| `--size-row-list` | `43px` | Row of the Home list, hairline included |
+| `--size-tab` | `36px` | Inspector tab |
+| `--size-time-col` | `56px` | Time column of the inspector's events and of the Activity timeline |
+| `--size-rail` | `18px` | Rail of the Activity timeline (the line and its dot) |
+| `--size-kv-label` | `96px` | Label column of the inspector's definition list |
 
 - **No header strip.** The sidebar starts with the brand row: the brand (a button to Home) and a small **New** button. Below it: Home, the Orchestrations list, the connection banner when needed. The main area fills the rest of the window.
 - **Orchestration view:** a header (title, state words, a quiet metadata line, small totals), then the board, then the worker **inspector** on the right. The inspector is `--color-sidebar`, `--size-inspector` wide, with no border.
@@ -225,6 +230,7 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoint
 | `--size-control-lg` | `34px` | Fields, form buttons |
 | `--size-control-xl` | `36px` | The one call to action of an empty state |
 | `--size-icon-button` | `28px` | Square icon button |
+| `--size-icon-button-sm` | `22px` | Copy button beside a value in the inspector |
 | `--size-icon` | `16px` | Icon in an icon button |
 | `--size-icon-sm` | `14px` | Icon inside a labelled button |
 | `--size-dot` | `7px` | State dot |
@@ -241,6 +247,7 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoint
 | `--measure-toast` | `360px` | Toast width |
 | `--measure-form` | `760px` | Width of the form column (the manual form) |
 | `--measure-form-compact` | `640px` | Width of the form column of the leader form |
+| `--measure-home` | `792px` | Width of Home's column (the prototype's left column at 1440px) |
 
 Fixed columns of the new-orchestration forms:
 
@@ -252,6 +259,17 @@ Fixed columns of the new-orchestration forms:
 | `--size-col-index` | `20px` | Number of a subtask row |
 | `--size-col-title` | `220px` | Title of a subtask row |
 | `--size-col-actions` | `90px` | Move and remove buttons of a subtask row |
+| `--size-col-state` | `150px` | State words of a Home row |
+| `--size-col-cost` | `56px` | Cost of a Home row |
+| `--size-col-started` | `84px` | Start time of a Home row |
+| `--size-col-found` | `64px` | State of a tool on the first-run Home |
+
+Opacity:
+
+| Token | Value | Usage |
+| --- | --- | --- |
+| `--opacity-dimmed` | `0.7` | A subtask that waits on another, and a queued worker |
+| `--opacity-disabled` | `0.45` | A disabled control |
 
 ## Radius and borders
 

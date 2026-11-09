@@ -23,43 +23,32 @@
 .titleRow {
   display: flex;
   align-items: center;
-  gap: var(--space-2h);
+  gap: var(--space-2);
 }
 
 .title {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   font-size: var(--text-lg);
   line-height: var(--leading-lg);
   font-weight: var(--weight-semibold);
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
+/* The title takes focus when the panel opens so a screen reader starts there; it is not a control. */
 .title:focus {
   outline: none;
 }
 
-.title:focus-visible {
-  outline: var(--focus-ring-width) solid var(--color-focus-ring);
-  outline-offset: var(--focus-ring-offset);
-}
-
-.status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
-}
-
-.numbers {
-  min-width: 0;
+.ref {
+  flex: none;
+  color: var(--color-text-tertiary);
 }
 
 .actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-0);
+  display: contents;
 }
 
 .cancelling {
@@ -68,29 +57,61 @@
   line-height: var(--leading-sm);
 }
 
+/* What the worker is doing or what happened to it: the prototype's state panel. */
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3h);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.statusText {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.quiet {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  padding: var(--space-1h) var(--space-1h) var(--space-1h) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-background);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
+}
+
+.command span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mono {
   font-family: var(--font-mono);
   font-size: var(--text-mono-md);
   line-height: var(--leading-mono-md);
 }
 
-/* Model, provider, worktree and branch: label and value side by side. */
+/* The prototype's .kv: label and value side by side. */
 .kv {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1h);
+  display: grid;
+  grid-template-columns: var(--size-kv-label) minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
   margin: 0;
   font-size: var(--text-xs);
 }
 
-.entry {
-  display: grid;
-  grid-template-columns: calc(var(--space-16) + var(--space-8)) minmax(0, 1fr);
-  align-items: center;
-  column-gap: var(--space-3);
-}
-
-.entry dt {
+.kv dt {
   color: var(--color-text-tertiary);
 }
 
@@ -107,4 +128,42 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tertiary {
+  color: var(--color-text-tertiary);
+}
+
+.running {
+  color: var(--color-running);
+}
+
+.info {
+  color: var(--color-info);
+}
+
+.success {
+  color: var(--color-success);
+}
+
+.danger {
+  color: var(--color-danger);
+}
+
+.warning {
+  color: var(--color-warning);
+}
+
+.answerAbove {
+  align-self: flex-start;
+  font-size: var(--text-sm);
+}
+
+.denials {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }

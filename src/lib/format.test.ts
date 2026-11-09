@@ -5,6 +5,12 @@ import {
   formatAbsolute,
   formatBytes,
   formatCardTokens,
+  formatClockShort,
+  formatCostShort,
+  formatSpan,
+  formatStarted,
+  formatList,
+  formatTokensShort,
   formatClock,
   formatPlural,
   formatDuration,
@@ -14,10 +20,8 @@ import {
   formatRelative,
   formatTokens,
   formatTokensCompact,
-  formatTotalCost,
   formatTotalTokens,
   formatUsd,
-  workerCountParts,
   formatWorkerCost,
   oneLine,
   shortSha,
@@ -55,16 +59,6 @@ describe("cost", () => {
     expect(formatWorkerCost(null, true)).toBe("-");
     expect(formatWorkerCost(0.5, true)).toBe("$0.5000");
     expect(formatWorkerCost(0.5, false)).toBe("$0.5000 (est.)");
-  });
-
-  it("marks totals by cost_is_estimate and cost_partial, not by usage_is_estimate", () => {
-    const total = (cost_is_estimate: boolean, cost_partial: boolean, usage_is_estimate = false) =>
-      formatTotalCost({ ...zeroTotals, cost_usd: 0.5, cost_is_estimate, cost_partial, usage_is_estimate });
-    expect(total(false, false, true)).toBe("$0.5000");
-    expect(total(true, false)).toBe("$0.5000 (est.)");
-    expect(total(false, true)).toBe("$0.5000 (partial)");
-    expect(total(true, true)).toBe("$0.5000 (est., partial)");
-    expect(formatTotalCost({ ...zeroTotals, cost_partial: true })).toBe("-");
   });
 });
 
@@ -114,22 +108,6 @@ describe("text", () => {
   });
 });
 
-describe("workerCountParts", () => {
-  const none = { queued: 0, starting: 0, running: 0, waiting: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 };
-
-  it("lists only the states that have workers, most active first", () => {
-    expect(workerCountParts({ ...none, failed: 1, running: 2, succeeded: 3 })).toEqual([
-      { state: "running", count: 2 },
-      { state: "succeeded", count: 3 },
-      { state: "failed", count: 1 },
-    ]);
-  });
-
-  it("is empty when there are no workers", () => {
-    expect(workerCountParts(none)).toEqual([]);
-  });
-});
-
 describe("worker card formats", () => {
   const usage = { input: 1234, output: 56, cache_read: 0, cache_write: 0 };
 
@@ -157,5 +135,62 @@ describe("worker card formats", () => {
     expect(formatPlural(2, forms)).toBe("2 denials");
     expect(formatPlural(0, forms)).toBe("0 denials");
     expect(formatPlural(1500, forms)).toBe("1,500 denials");
+  });
+});
+
+describe("the prototype's short forms", () => {
+  const usage = (input: number, output = 0, cache_read = 0, cache_write = 0) => ({ input, output, cache_read, cache_write });
+  it("draws a cost in cents, and keeps the digits of a cost that cents would hide", () => {
+    expect(formatCostShort(0.43)).toBe("$0.43");
+    expect(formatCostShort(1.984)).toBe("$1.98");
+    expect(formatCostShort(0.01)).toBe("$0.01");
+    expect(formatCostShort(0.0018)).toBe("$0.0018");
+    expect(formatCostShort(0)).toBe("$0.00");
+    expect(formatCostShort(null)).toBe("-");
+  });
+
+  it("adds the four token counts into one lower-case short number", () => {
+    expect(formatTokensShort(usage(0))).toBe("0");
+    expect(formatTokensShort(usage(999))).toBe("999");
+    expect(formatTokensShort(usage(1000))).toBe("1k");
+    expect(formatTokensShort(usage(1500))).toBe("1.5k");
+    expect(formatTokensShort(usage(1000, 200, 389_000, 800))).toBe("391k");
+    expect(formatTokensShort(usage(2_400_000))).toBe("2.4M");
+  });
+
+  it("rounds before it picks the unit", () => {
+    expect(formatTokensShort(usage(9_949))).toBe("9.9k");
+    expect(formatTokensShort(usage(9_960))).toBe("10k");
+    expect(formatTokensShort(usage(999_499))).toBe("999k");
+    expect(formatTokensShort(usage(999_500))).toBe("1M");
+    expect(formatTokensShort(usage(999_600))).toBe("1M");
+    expect(formatTokensShort(usage(1_000_000))).toBe("1M");
+  });
+
+  it("writes a list of refs as a phrase", () => {
+    expect(formatList(["s1"])).toBe("s1");
+    expect(formatList(["s1", "s2"])).toBe("s1 and s2");
+    expect(formatList(["s1", "s2", "s3"])).toBe("s1, s2 and s3");
+  });
+
+  it("says how long something waited in whole minutes, hours or days", () => {
+    expect(formatSpan(10_000)).toBe("under 1 min");
+    expect(formatSpan(3 * 60_000 + 20_000)).toBe("3 min");
+    expect(formatSpan(125 * 60_000)).toBe("2 h");
+    expect(formatSpan(49 * 3_600_000)).toBe("2 d");
+    expect(formatSpan(-5)).toBe("under 1 min");
+  });
+
+  it("formats a time of day without seconds", () => {
+    expect(formatClockShort(Date.UTC(2026, 10, 7, 13, 32, 59), "UTC")).toBe("13:32");
+    expect(formatClockShort(Date.UTC(2026, 10, 7, 0, 5, 0), "UTC")).toBe("00:05");
+  });
+
+  it("says when something started: the time today, yesterday, days ago, then the date", () => {
+    const now = Date.UTC(2026, 10, 8, 15, 0, 0);
+    expect(formatStarted(Date.UTC(2026, 10, 8, 13, 20, 0), now, "UTC")).toBe("13:20");
+    expect(formatStarted(Date.UTC(2026, 10, 7, 23, 59, 0), now, "UTC")).toBe("yesterday");
+    expect(formatStarted(Date.UTC(2026, 10, 4, 9, 0, 0), now, "UTC")).toBe("4 days ago");
+    expect(formatStarted(Date.UTC(2026, 8, 1, 9, 0, 0), now, "UTC")).toMatch(/Sep 1, 2026/);
   });
 });

@@ -21,15 +21,19 @@ describe("StateText", () => {
     expect(screen.getByText("Interrupted")).toBeInTheDocument();
   });
 
-  it("gives every state a dot of its own shape", () => {
-    const shapes = ALL.map((state) => {
+  it("draws the prototype's dots: one per kind of state, a ring for a worker that has not run", () => {
+    const shapeOf = (state: WorkerState): string => {
       const { container, unmount } = render(<StateText state={state} />);
-      const dot = container.querySelector("[aria-hidden='true']");
-      const shape = dot?.className ?? "";
+      const shape = container.querySelector("[aria-hidden='true']")?.className ?? "";
       unmount();
       return shape;
-    });
-    expect(new Set(shapes).size).toBe(ALL.length);
+    };
+    const kinds = ["running", "waiting", "succeeded", "failed", "interrupted", "queued"] as const;
+    expect(new Set(kinds.map(shapeOf)).size).toBe(kinds.length);
+    // Queued and cancelled are both the quiet ring; the words tell them apart.
+    expect(shapeOf("cancelled")).toBe(shapeOf("queued"));
+    expect(shapeOf("starting")).toBe(shapeOf("running"));
+    expect(ALL.every((state) => shapeOf(state) !== "")).toBe(true);
   });
 
   it("takes other words for the same state", () => {

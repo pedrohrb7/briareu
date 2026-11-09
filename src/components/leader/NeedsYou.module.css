@@ -1,0 +1,49 @@
+/* Under the title: one line per item, as states.html draws several items at once. */
+.needs {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1h);
+  margin: 0 var(--space-6);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2h);
+  padding: var(--space-2h) var(--space-3) var(--space-2h) var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  color: var(--color-text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.quiet {
+  flex: none;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+/* A row takes focus when another part of the view points at it ("Answer above"); it is not a control. */
+.row:focus {
+  outline: none;
+}
+
+.row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}

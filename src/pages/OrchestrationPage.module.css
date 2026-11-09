@@ -13,7 +13,12 @@
   min-height: 0;
 }
 
-.boardArea {
+/* The prototype sets the workspace 8px lower when the inspector is open or the view has no inbox. */
+.spaced {
+  margin-top: var(--space-2);
+}
+
+.mainColumn {
   display: flex;
   flex: 1;
   flex-direction: column;

@@ -4,7 +4,6 @@
 
 import type { LastStep } from "../bindings/LastStep";
 import type { TokenUsage } from "../bindings/TokenUsage";
-import type { WorkerCounts } from "../bindings/WorkerCounts";
 import type { Totals } from "../bindings/Totals";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -42,21 +41,6 @@ export function formatWorkerCost(cost: number | null, isFinal: boolean): string 
     return "-";
   }
   return isFinal ? formatUsd(cost) : `${formatUsd(cost)} (est.)`;
-}
-
-/** An orchestration's total cost, marked when an estimate (`cost_is_estimate`) or a lower bound. */
-export function formatTotalCost(totals: Totals): string {
-  if (totals.cost_usd === null) {
-    return "-";
-  }
-  const text = formatUsd(totals.cost_usd);
-  if (totals.cost_is_estimate && totals.cost_partial) {
-    return `${text} (est., partial)`;
-  }
-  if (totals.cost_is_estimate) {
-    return `${text} (est.)`;
-  }
-  return totals.cost_partial ? `${text} (partial)` : text;
 }
 
 /** "450ms" / "12.3s" / "1m 05s" / "1h 02m 05s": the CLI's choices, extended with hours. */
@@ -136,13 +120,6 @@ export function formatRelative(ms: number, now: number): string {
   return days <= 30 ? `${String(days)} d ago` : formatAbsolute(ms);
 }
 
-const COUNT_ORDER = ["running", "waiting", "starting", "queued", "succeeded", "failed", "cancelled", "interrupted"] as const;
-
-/** The states that have workers with their counts, most active first. The words are the caller's. */
-export function workerCountParts(counts: WorkerCounts): { state: (typeof COUNT_ORDER)[number]; count: number }[] {
-  return COUNT_ORDER.filter((state) => counts[state] > 0).map((state) => ({ state, count: counts[state] }));
-}
-
 /** A worker card's tokens, "in 1.2K / out 340"; "(est.)" until the provider's totals arrive. */
 export function formatCardTokens(usage: TokenUsage, isFinal: boolean): string {
   const text = `in ${formatTokensCompact(usage.input)} / out ${formatTokensCompact(usage.output)}`;
@@ -177,4 +154,71 @@ const plurals = new Intl.PluralRules("en-US");
 export function formatPlural(count: number, forms: { one: string; other: string }): string {
   const form = plurals.select(count) === "one" ? forms.one : forms.other;
   return form.replace("{count}", formatNumber(count));
+}
+
+// --- The prototype's short forms (direction 2): small costs and token counts, spans, clock times --
+
+/** A cost as the cards and totals draw it: "$0.43"; more digits only when cents would hide it ("$0.0018"). */
+export function formatCostShort(value: number | null): string {
+  if (value === null) {
+    return "-";
+  }
+  if (value === 0 || Math.abs(value) >= 0.01) {
+    return `$${value.toFixed(2)}`;
+  }
+  return `$${value.toFixed(4)}`;
+}
+
+/** "391k", "1.2M": all four counts of a usage together, lower-case like the prototype; plain below 1,000. */
+export function formatTokensShort(usage: TokenUsage): string {
+  const total = usage.input + usage.output + usage.cache_read + usage.cache_write;
+  const trim = (value: number): string => value.toFixed(value < 10 ? 1 : 0).replace(/\.0$/, "");
+  if (total < 1000) {
+    return formatNumber(total);
+  }
+  // Round first, then pick the unit: 999,600 is "1M", never "1000k".
+  const thousands = trim(total / 1000);
+  return Number(thousands) < 1000 ? `${thousands}k` : `${trim(total / 1_000_000)}M`;
+}
+
+const lists = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
+
+/** A list as a phrase: "s1", "s1 and s2", "s1, s2 and s3". */
+export function formatList(items: readonly string[]): string {
+  return lists.format(items);
+}
+
+/** How long something has waited, whole minutes: "under 1 min", "3 min", "2 h", "3 d". */
+export function formatSpan(ms: number): string {
+  const minutes = Math.floor(Math.max(0, ms) / 60_000);
+  if (minutes < 1) {
+    return "under 1 min";
+  }
+  if (minutes < 60) {
+    return `${String(minutes)} min`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${String(hours)} h` : `${String(Math.floor(hours / 24))} d`;
+}
+
+/** Time of day without seconds, 24 hours: "13:32". The activity timeline uses it. `timeZone` is for tests. */
+export function formatClockShort(ms: number, timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(ms);
+}
+
+/** When something started, for the Home list: the time today, "yesterday", "4 days ago", then the date. */
+export function formatStarted(ms: number, now: number, timeZone?: string): string {
+  const day = (value: number): number => {
+    const parts = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "numeric", day: "numeric", timeZone }).formatToParts(value);
+    const part = (type: string): number => Number(parts.find((candidate) => candidate.type === type)?.value ?? 0);
+    return Math.floor(Date.UTC(part("year"), part("month") - 1, part("day")) / 86_400_000);
+  };
+  const days = day(now) - day(ms);
+  if (days <= 0) {
+    return formatClockShort(ms, timeZone);
+  }
+  if (days === 1) {
+    return "yesterday";
+  }
+  return days <= 30 ? `${String(days)} days ago` : formatAbsolute(ms, timeZone);
 }

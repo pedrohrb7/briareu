@@ -27,7 +27,8 @@ export type Connection = "connecting" | "catching_up" | "live" | "error";
 
 export type View =
   | { kind: "home" }
-  | { kind: "new" }
+  /** `mode: "manual"` opens the form with the subtasks written by hand (Home's second action). */
+  | { kind: "new"; mode?: "manual" }
   | { kind: "orchestration"; id: OrchestrationId; workerId?: WorkerId };
 
 export interface DetailEntry {
@@ -108,6 +109,18 @@ export interface RawLinesState {
   error: ApiError | null;
 }
 
+/**
+ * The message box of one orchestration. It lives here, not in the component, so a draft survives
+ * switching away and a send in flight stays with the orchestration that started it.
+ */
+export interface ComposerState {
+  text: string;
+  pending: boolean;
+  error: ApiError | null;
+}
+
+export const emptyComposer: ComposerState = { text: "", pending: false, error: null };
+
 export interface AppState {
   /** Everything with an id up to here is reflected in the state. Never moved by a detail snapshot. */
   cursor: number;
@@ -125,6 +138,8 @@ export interface AppState {
   rawLines: ReadonlyMap<WorkerId, RawLinesState>;
   /** Merge availability of the orchestration in focus, once its summary area asked for it. */
   mergeStatus: ReadonlyMap<OrchestrationId, MergeState>;
+  /** The message boxes by orchestration; an absent entry is an empty box. */
+  composers: ReadonlyMap<OrchestrationId, ComposerState>;
   view: View;
 }
 
@@ -140,6 +155,7 @@ export const initialState: AppState = {
   logs: new Map(),
   rawLines: new Map(),
   mergeStatus: new Map(),
+  composers: new Map(),
   view: { kind: "home" },
 };
 
@@ -481,4 +497,16 @@ export function patchRaw(state: AppState, workerId: WorkerId, patch: Partial<Raw
 export function patchMerge(state: AppState, id: OrchestrationId, patch: Partial<MergeState>): AppState {
   const held = state.mergeStatus.get(id) ?? emptyMergeState;
   return { ...state, mergeStatus: new Map(state.mergeStatus).set(id, { ...held, ...patch }) };
+}
+
+/** Changes the message box of an orchestration; an entry that returns to empty is dropped. */
+export function patchComposer(state: AppState, id: OrchestrationId, patch: Partial<ComposerState>): AppState {
+  const next = { ...(state.composers.get(id) ?? emptyComposer), ...patch };
+  const composers = new Map(state.composers);
+  if (next.text === "" && !next.pending && next.error === null) {
+    composers.delete(id);
+  } else {
+    composers.set(id, next);
+  }
+  return { ...state, composers };
 }

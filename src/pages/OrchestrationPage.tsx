@@ -1,12 +1,18 @@
-import { useCallback, useId, useRef, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import type { OrchestrationId } from "../bindings/OrchestrationId";
-import { Board, BoardSkeleton } from "../components/board/Board";
+import { ActivityView } from "../components/activity/ActivityView";
+import { Board, BoardSkeleton, type Lane } from "../components/board/Board";
+import { subtaskCardModel, workerCard } from "../components/board/cardModel";
 import {
+  BOARD_EMPTY,
+  BOARD_EMPTY_LEADER,
   BOARD_ERROR,
   BOARD_LABEL_VIEW,
   boardSummary,
   BOARD_RETRY,
+  COLUMN_TITLES,
+  MANUAL_COLUMN_TITLES,
   PAGE_BACK,
   PAGE_ERROR,
   PAGE_LOADING,
@@ -14,16 +20,32 @@ import {
   PAGE_NOT_FOUND_HELP,
 } from "../components/board/messages";
 import { OrchestrationHeader } from "../components/board/OrchestrationHeader";
+import { OrchestrationMenu } from "../components/board/OrchestrationMenu";
+import { MessageBox } from "../components/leader/MessageBox";
+import { NeedsYou } from "../components/leader/NeedsYou";
+import { ViewTabs, type LeaderView } from "../components/leader/ViewTabs";
 import { WorkerPanel } from "../components/worker/WorkerPanel";
-import { useAppStore, useAppStoreApi } from "../hooks/useAppStore";
-import { boardColumnsEqual, selectBoardColumns } from "../lib/appStore";
-import { BOARD_COLUMNS } from "../lib/board";
+import { shallowArrayEqual, useAppStore, useAppStoreApi } from "../hooks/useAppStore";
+import {
+  boardColumnsEqual,
+  needsYouEqual,
+  selectBoardColumns,
+  selectNeedsYou,
+  selectSubtaskCards,
+  selectWorkersOf,
+} from "../lib/appStore";
+import { BOARD_COLUMNS, cardsEqual, groupCards } from "../lib/board";
 import { formatNumber } from "../lib/format";
 import { Button } from "../ui/Button";
+import { cx } from "../ui/cx";
 import { AlertIcon } from "../ui/icons";
 import { Notice } from "../ui/Notice";
 import { Spinner } from "../ui/Spinner";
 import styles from "./OrchestrationPage.module.css";
+
+const SUBTASK_LANES = BOARD_COLUMNS;
+const NO_ENTRIES: never[] = [];
+const NO_MESSAGES: never[] = [];
 
 /**
  * The orchestration view: header, board and, beside or over it, the worker panel. The store holds
@@ -36,7 +58,23 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
   const detail = useAppStore((state) => state.details.get(id));
   const openWorkerId = useAppStore((state) => (state.view.kind === "orchestration" ? state.view.workerId : undefined));
   const columns = useAppStore((state) => selectBoardColumns(state, id), boardColumnsEqual);
+  const cards = useAppStore((state) => selectSubtaskCards(state, id), cardsEqual);
+  const needs = useAppStore((state) => selectNeedsYou(state, id), needsYouEqual);
+  const workers = useAppStore((state) => selectWorkersOf(state, id), shallowArrayEqual);
+  const leaderId = useAppStore((state) => state.orchestrations.get(id)?.leader?.worker_id);
+  const leaderLog = useAppStore((state) => (leaderId === undefined ? undefined : state.logs.get(leaderId)));
+  const [view, setView] = useState<LeaderView>("board");
+  const subtaskColumns = groupCards(cards);
+  const questions = detail?.questions ?? NO_MESSAGES;
   const workspace = useRef<HTMLDivElement>(null);
+
+  // The Activity view reads the leader's log; it is paged in when that view is first shown.
+  const watching = view === "activity";
+  useEffect(() => {
+    if (watching && leaderId !== undefined) {
+      store.watchWorkerLog(leaderId);
+    }
+  }, [store, watching, leaderId]);
 
   /** Focus goes back to the card that opened the panel. */
   const focusCard = useCallback((workerId: string) => {
@@ -111,51 +149,109 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
     );
   }
 
-  const workerCount = BOARD_COLUMNS.reduce((sum, column) => sum + columns[column].length, 0);
+  const leaderMode = summary.mode === "leader";
   const status = detail?.status ?? "loading";
+  const lanes: Lane[] = leaderMode
+    ? SUBTASK_LANES.filter((column) => subtaskColumns[column].length > 0).map((column) => ({
+        id: column,
+        title: COLUMN_TITLES[column],
+        cards: subtaskColumns[column].map((card) => subtaskCardModel(card, questions, summary.permission_mode === "bypass_permissions")),
+      }))
+    : BOARD_COLUMNS.filter((column) => columns[column].length > 0).map((column) => ({
+        id: column,
+        title: MANUAL_COLUMN_TITLES[column],
+        cards: columns[column].map((worker) => workerCard(worker, summary.concurrency, questions)),
+      }));
+  const cardCount = lanes.reduce((sum, lane) => sum + lane.cards.length, 0);
+  const planVersion = detail?.plans.filter((plan) => plan.status === "approved").at(-1)?.version ?? null;
+  const leaderStopped = summary.stage === "leader_stopped" || summary.stage === "interrupted";
+  const inspectorOpen = openWorkerId !== undefined;
+  const showActivity = leaderMode && view === "activity";
+
+  const board =
+    status === "error" && cardCount === 0 ? (
+      <div className={styles.boardError}>
+        <Notice tone="danger" title={BOARD_ERROR} role="alert">
+          {detail?.error === null || detail === undefined ? null : <p className={styles.reason}>{detail.error.message}</p>}
+        </Notice>
+        <div>
+          <Button
+            icon={<AlertIcon />}
+            onClick={() => {
+              store.reloadOrchestration(id);
+            }}
+          >
+            {BOARD_RETRY}
+          </Button>
+        </div>
+      </div>
+    ) : status === "loading" && cardCount === 0 ? (
+      <BoardSkeleton />
+    ) : (
+      <Board lanes={lanes} selectedWorkerId={openWorkerId} onToggleWorker={toggleWorker} emptyText={leaderMode ? BOARD_EMPTY_LEADER : BOARD_EMPTY} />
+    );
 
   return (
     <section className={styles.page} aria-labelledby={goalId}>
-      <OrchestrationHeader summary={summary} goalId={goalId} />
+      <OrchestrationHeader
+        summary={summary}
+        goalId={goalId}
+        planVersion={planVersion}
+        {...(leaderMode
+          ? {
+              activity: {
+                current: showActivity,
+                onOpen: () => {
+                  setView("activity");
+                },
+              },
+            }
+          : {})}
+        {...(leaderMode ? { actions: <OrchestrationMenu summary={summary} /> } : {})}
+      />
+      {leaderMode ? <NeedsYou orchestrationId={id} items={needs} collapsed={inspectorOpen} /> : null}
       {/* The key handler serves everything inside: the board and the panel. */}
-      <div ref={workspace} className={styles.workspace} onKeyDown={onKeyDown}>
-        <div className={styles.boardArea}>
-          <div className={styles.views}>
-            <h2 className={styles.view}>{BOARD_LABEL_VIEW}</h2>
-            <p className={styles.summary}>
-              {boardSummary(
-                formatNumber(summary.concurrency),
-                formatNumber(columns.queued.length),
-                formatNumber(columns.running.length),
-                formatNumber(columns.done.length + columns.problems.length),
-              )}
-            </p>
-          </div>
-          <div className={styles.boardBody}>
-            {status === "error" && workerCount === 0 ? (
-              <div className={styles.boardError}>
-                <Notice tone="danger" title={BOARD_ERROR} role="alert">
-                  {detail?.error === null || detail === undefined ? null : (
-                    <p className={styles.reason}>{detail.error.message}</p>
-                  )}
-                </Notice>
-                <div>
-                  <Button
-                    icon={<AlertIcon />}
-                    onClick={() => {
-                      store.reloadOrchestration(id);
-                    }}
-                  >
-                    {BOARD_RETRY}
-                  </Button>
-                </div>
-              </div>
-            ) : status === "loading" && workerCount === 0 ? (
-              <BoardSkeleton />
-            ) : (
-              <Board columns={columns} selectedWorkerId={openWorkerId} onToggleWorker={toggleWorker} />
-            )}
-          </div>
+      <div
+        ref={workspace}
+        className={cx(styles.workspace, (inspectorOpen || !leaderMode) && styles.spaced)}
+        onKeyDown={onKeyDown}
+      >
+        <div className={styles.mainColumn}>
+          {leaderMode ? (
+            <ViewTabs value={view} onChange={setView} />
+          ) : (
+            <div className={styles.views}>
+              <h2 className={styles.view}>{BOARD_LABEL_VIEW}</h2>
+              <p className={styles.summary}>
+                {boardSummary(
+                  formatNumber(summary.concurrency),
+                  formatNumber(columns.queued.length),
+                  formatNumber(columns.running.length),
+                  formatNumber(columns.done.length + columns.problems.length),
+                )}
+              </p>
+            </div>
+          )}
+          {showActivity ? (
+            <ActivityView
+              summary={summary}
+              {...(detail === undefined ? {} : { detail })}
+              workers={workers}
+              leaderEntries={leaderLog?.entries ?? NO_ENTRIES}
+              loading={leaderLog?.loading === true || (leaderId !== undefined && leaderLog === undefined)}
+              error={leaderLog?.error?.message ?? null}
+              onRetry={() => {
+                if (leaderId !== undefined) {
+                  store.reloadWorkerLog(leaderId);
+                }
+              }}
+            />
+          ) : (
+            <div className={styles.boardBody}>{board}</div>
+          )}
+          {leaderMode && summary.stage !== "completed" && summary.stage !== "cancelled" ? (
+            <MessageBox orchestrationId={id} messages={detail?.leaderMessages ?? NO_MESSAGES} leaderStopped={leaderStopped} />
+          ) : null}
         </div>
         {openWorkerId === undefined ? null : (
           <div className={styles.panelSlot}>

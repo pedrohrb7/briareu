@@ -11,13 +11,14 @@ interface SwitchProps {
   /** `center` aligns the track with the label and hint; `top` with the label's first line. */
   align?: "center" | "top";
   disabled?: boolean;
+  className?: string;
 }
 
 /** A boolean setting: a checkbox exposed as a switch, its hint linked as the description. */
-export function Switch({ checked, onChange, label, hint, align = "center", disabled }: SwitchProps) {
+export function Switch({ checked, onChange, label, hint, align = "center", disabled, className }: SwitchProps) {
   const id = useId();
   return (
-    <label className={cx(styles.row, align === "top" && styles.top)}>
+    <label className={cx(styles.row, align === "top" && styles.top, className)}>
       <input
         type="checkbox"
         role="switch"

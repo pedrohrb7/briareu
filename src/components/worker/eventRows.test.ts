@@ -31,6 +31,17 @@ describe("buildEventRows", () => {
     ]);
   });
 
+  it("leaves out the orchestrator records that repeat the row next to them, and keeps the others", () => {
+    const queued = entryWith(1, { source: "orchestrator", record: { kind: "worker_queued", ref: "s3", attempt: 1, base_commit: "abc" } });
+    const asked = entryWith(2, {
+      source: "orchestrator",
+      record: { kind: "question_asked", question_id: "q", ref: "q1", addressed_to: "leader", forwards: null },
+    });
+    const accepted = entryWith(3, { source: "orchestrator", record: { kind: "result_accepted", commit: "def" } });
+    const notified = entryWith(4, { source: "orchestrator", record: { kind: "leader_notified", notice_kind: "worker_succeeded", inbox_id: "i1" } });
+    expect(buildEventRows([queued, message(2), asked, accepted, notified]).map((row) => row.entry.seq)).toEqual([2, 3]);
+  });
+
   it("returns no rows for no entries", () => {
     expect(buildEventRows([])).toEqual([]);
   });

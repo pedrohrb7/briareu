@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { FakeTransport } from "../test/fakeTransport";
-import { summary, zeroTotals } from "../test/fixtures";
+import { appInfo, summary, zeroTotals } from "../test/fixtures";
 import { renderWithStore } from "../test/render";
 import { AppShell } from "./AppShell";
 import { HomePage } from "./HomePage";
@@ -16,22 +16,43 @@ function shell(transport: FakeTransport) {
   );
 }
 
-describe("HomePage", () => {
-  it("is a first-run empty state with one call to action and no illustration", async () => {
+const none = { queued: 0, starting: 0, running: 0, waiting: 0, succeeded: 0, failed: 0, cancelled: 0, interrupted: 0 };
+
+describe("HomePage, first run", () => {
+  it("is the prototype's empty state: a title, one sentence and one call to action, no illustration", async () => {
     const { user, store } = renderWithStore(<HomePage />);
 
     expect(await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" })).toBeInTheDocument();
+    expect(screen.getByText(/Give a goal to a leader agent, or write the subtasks yourself\. Nothing runs until you approve\./)).toBeInTheDocument();
     expect(document.querySelector("svg:not([aria-hidden])")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Start your first orchestration" }));
+    await user.click(screen.getByRole("button", { name: "New orchestration" }));
     expect(store.getState().view).toEqual({ kind: "new" });
   });
 
-  it("lists the recent orchestrations with state words and cost, and opens one", async () => {
+  it("lists what was found on this computer, from the tool check, and says what is missing", async () => {
+    const transport = new FakeTransport()
+      .on("list_orchestrations", { cursor: 0, items: [] })
+      .on("app_info", appInfo({ tools: { git_version: "git version 2.47.0", claude_found: false } }));
+    renderWithStore(<HomePage />, transport);
+
+    const found = await screen.findByRole("heading", { level: 2, name: "Found on this computer" });
+    await screen.findByText("2.47.0");
+    const section = found.parentElement as HTMLElement;
+    expect(within(section).getByText("git")).toBeInTheDocument();
+    expect(within(section).getByText("found")).toBeInTheDocument();
+    expect(within(section).getByText("Claude Code")).toBeInTheDocument();
+    expect(within(section).getByText("not found")).toBeInTheDocument();
+    expect(screen.getByText("Everything stays on this computer.")).toBeInTheDocument();
+  });
+});
+
+describe("HomePage", () => {
+  it("lists the recent orchestrations with state words, cost and start, and opens one", async () => {
     const transport = new FakeTransport().on("list_orchestrations", {
       cursor: 2,
       items: [
-        summary("a", { goal: "Alpha goal", created_at: 2, totals: { ...zeroTotals, cost_usd: 0.5 } }),
-        summary("b", { goal: "Beta goal", created_at: 1, state: "finished" }),
+        summary("a", { goal: "Alpha goal", created_at: Date.now(), totals: { ...zeroTotals, cost_usd: 0.5 } }),
+        summary("b", { goal: "Beta goal", created_at: 1, state: "finished", worker_counts: { ...none, succeeded: 1 } }),
       ],
     });
     const { user, store } = renderWithStore(<HomePage />, transport);
@@ -39,12 +60,86 @@ describe("HomePage", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
     expect(screen.getByText("1 orchestration running")).toBeInTheDocument();
     const alpha = screen.getByRole("button", { name: /Alpha goal/ });
-    expect(alpha).toHaveTextContent("Running");
-    expect(alpha).toHaveTextContent("$0.5000");
-    expect(screen.getByRole("button", { name: /Beta goal/ })).toHaveTextContent("Finished");
+    expect(alpha).toHaveTextContent("running");
+    expect(alpha).toHaveTextContent("$0.50");
+    expect(alpha).toHaveTextContent("manual");
+    expect(alpha).toHaveTextContent(/started \d\d:\d\d/);
+    expect(screen.getByRole("button", { name: /Beta goal/ })).toHaveTextContent("finished");
 
     await user.click(alpha);
     expect(store.getState().view).toEqual({ kind: "orchestration", id: "a" });
+  });
+
+  it("puts what needs the user first, and says how many orchestrations wait", async () => {
+    const waiting = { plan_version: null, questions: ["q1"], review: null, leader_action: null };
+    const transport = new FakeTransport().on("list_orchestrations", {
+      cursor: 2,
+      items: [
+        summary("a", { goal: "Alpha goal", created_at: 2, mode: "leader", stage: "running", needs_user: waiting }),
+        summary("b", { goal: "Beta goal", created_at: 1 }),
+      ],
+    });
+    const { user, store } = renderWithStore(<HomePage />, transport);
+
+    expect(await screen.findByText("1 needs you")).toBeInTheDocument();
+    const needs = screen.getByRole("heading", { level: 2, name: /^Needs you/ }).parentElement as HTMLElement;
+    expect(within(needs).getByText("Alpha goal")).toBeInTheDocument();
+    expect(within(needs).getByText("A question is waiting")).toBeInTheDocument();
+    await user.click(within(needs).getByRole("button", { name: "Open the orchestration" }));
+    expect(store.getState().view).toEqual({ kind: "orchestration", id: "a" });
+    expect(within(screen.getByRole("button", { name: /Alpha goal.*question waiting/ })).getByText("question waiting")).toBeInTheDocument();
+  });
+
+  it("agrees the count of orchestrations that need you, and formats it", async () => {
+    const waiting = { plan_version: 1, questions: [], review: null, leader_action: null };
+    const transport = new FakeTransport().on("list_orchestrations", {
+      cursor: 2,
+      items: [
+        summary("a", { goal: "Alpha goal", created_at: 2, mode: "leader", stage: "awaiting_approval", needs_user: waiting }),
+        summary("b", { goal: "Beta goal", created_at: 1, mode: "leader", stage: "awaiting_approval", needs_user: waiting }),
+      ],
+    });
+    renderWithStore(<HomePage />, transport);
+    expect(await screen.findByText("2 need you")).toBeInTheDocument();
+  });
+
+  it("draws a cost plain and says in a tooltip when it is not final", async () => {
+    const transport = new FakeTransport().on("list_orchestrations", {
+      cursor: 2,
+      items: [
+        summary("a", { goal: "Alpha goal", created_at: 2, totals: { ...zeroTotals, cost_usd: 0.43, cost_is_estimate: true } }),
+        summary("b", { goal: "Beta goal", created_at: 1, totals: { ...zeroTotals, cost_usd: 0.1 } }),
+      ],
+    });
+    renderWithStore(<HomePage />, transport);
+    expect(await screen.findByText("$0.43")).toHaveAttribute("title", expect.stringMatching(/estimate/));
+    expect(screen.getByText("$0.10")).not.toHaveAttribute("title");
+    expect(screen.queryByText(/est\./)).toBeNull();
+  });
+
+  it("marks a manual orchestration with the mode chip", async () => {
+    const transport = new FakeTransport().on("list_orchestrations", { cursor: 1, items: [summary("a", { goal: "Alpha goal" })] });
+    renderWithStore(<HomePage />, transport);
+    expect(await screen.findByText("manual")).toBeInTheDocument();
+  });
+
+  it("starts a leader orchestration or one written by hand from Start", async () => {
+    const transport = new FakeTransport().on("list_orchestrations", { cursor: 1, items: [summary("a")] });
+    const { user, store } = renderWithStore(<HomePage />, transport);
+
+    await user.click(await screen.findByRole("button", { name: "New orchestration" }));
+    expect(store.getState().view).toEqual({ kind: "new" });
+    store.selectView({ kind: "home" });
+    await user.click(screen.getByRole("button", { name: "Write the subtasks myself" }));
+    expect(store.getState().view).toEqual({ kind: "new", mode: "manual" });
+  });
+
+  it("leaves out the usage and agent CLI panels, which the product does not have yet", async () => {
+    const transport = new FakeTransport().on("list_orchestrations", { cursor: 1, items: [summary("a")] });
+    renderWithStore(<HomePage />, transport);
+    await screen.findByRole("heading", { level: 1, name: "Home" });
+    expect(screen.queryByText("Last 7 days")).toBeNull();
+    expect(screen.queryByText("Agent CLIs")).toBeNull();
   });
 });
 
@@ -62,13 +157,38 @@ describe("AppShell", () => {
   it("marks Home and the New form as the current page, and the brand goes home", async () => {
     const { user, store } = shell(new FakeTransport().on("list_orchestrations", { cursor: 0, items: [] }));
     await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" });
-    expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    const side = within(screen.getByRole("complementary", { name: "Orquestra" }));
+    expect(side.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page");
 
-    await user.click(screen.getByRole("button", { name: "New orchestration" }));
-    expect(screen.getByRole("button", { name: "New orchestration" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "Home" })).not.toHaveAttribute("aria-current");
+    await user.click(side.getByRole("button", { name: "New orchestration" }));
+    expect(side.getByRole("button", { name: "New orchestration" })).toHaveAttribute("aria-current", "page");
+    expect(side.getByRole("button", { name: "Home" })).not.toHaveAttribute("aria-current");
 
-    await user.click(screen.getByRole("button", { name: "Orquestra" }));
+    await user.click(side.getByRole("button", { name: "Orquestra" }));
     expect(store.getState().view).toEqual({ kind: "home" });
+  });
+
+  it("ends the sidebar with a line of how many workers run, and leaves it out when none do", async () => {
+    const transport = new FakeTransport().on("list_orchestrations", {
+      cursor: 2,
+      items: [
+        summary("a", { created_at: 2, worker_counts: { ...none, running: 2, starting: 1, queued: 3 } }),
+        summary("b", { created_at: 1, worker_counts: { ...none, running: 1 } }),
+      ],
+    });
+    shell(transport);
+    expect(await screen.findByText("4 workers running")).toBeInTheDocument();
+  });
+
+  it("says one worker in the singular and shows no line at all for none", async () => {
+    const one = new FakeTransport().on("list_orchestrations", { cursor: 1, items: [summary("a", { worker_counts: { ...none, running: 1 } })] });
+    const { unmount } = shell(one);
+    expect(await screen.findByText("1 worker running")).toBeInTheDocument();
+    unmount();
+
+    const idle = new FakeTransport().on("list_orchestrations", { cursor: 1, items: [summary("a", { worker_counts: { ...none, succeeded: 1 } })] });
+    shell(idle);
+    await screen.findByRole("heading", { level: 1, name: "Home" });
+    expect(screen.queryByText(/workers? running/)).toBeNull();
   });
 });

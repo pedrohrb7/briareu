@@ -9,13 +9,14 @@ import type { OrchestratorRecord } from "../../bindings/OrchestratorRecord";
 import type { RunnerRecord } from "../../bindings/RunnerRecord";
 import type { WorkerFailureReason } from "../../bindings/WorkerFailureReason";
 import { formatDuration, formatNumber, formatPlural, formatTokens, formatUsd } from "../../lib/format";
-import { STATE_LABELS } from "../../ui/stateLabels";
-import { CANCEL_TEXT, FAILURE_TEXT, INTERRUPTED_TEXT } from "./messages";
+import { CANCEL_TEXT, FAILURE_TEXT, INTERRUPTED_TEXT, nowState } from "./messages";
 
-export type RowTone = "default" | "muted" | "stderr" | "warning" | "error" | "denied";
+export type RowTone = "default" | "muted" | "stderr" | "warning" | "error" | "denied" | "info";
 
 export interface EntryDisplay {
   label: string;
+  /** How the stream introduces the row in words (lower case); the label itself when it has no variant. */
+  word: string;
   tone: RowTone;
   /** One line next to the label. */
   headline: string | null;
@@ -28,10 +29,11 @@ export interface EntryDisplay {
 function display(
   label: string,
   tone: RowTone,
-  parts: Partial<Pick<EntryDisplay, "headline" | "headlineMono" | "body" | "bodyMono">> = {},
+  parts: Partial<Pick<EntryDisplay, "word" | "headline" | "headlineMono" | "body" | "bodyMono">> = {},
 ): EntryDisplay {
   return {
     label,
+    word: parts.word ?? label,
     tone,
     headline: parts.headline ?? null,
     headlineMono: parts.headlineMono ?? false,
@@ -57,14 +59,46 @@ export function toolTarget(input: unknown): { key: string; value: string } | nul
   return null;
 }
 
+/** A tool's name as the stream says it: an MCP tool without its server prefix ("mcp__orquestra__ask_leader"). */
+function toolName(tool: string): string {
+  return tool.replace(/^mcp__.+?__/, "");
+}
+
+const SEARCH_TOOLS = new Set(["grep", "glob"]);
+
+/** `"showArchived" src/`: what a search tool looked for, and where. */
+function searchHeadline(input: unknown): string | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    return null;
+  }
+  const record = input as Record<string, unknown>;
+  const pattern = record["pattern"];
+  if (typeof pattern !== "string" || pattern === "") {
+    return null;
+  }
+  const path = record["path"];
+  return typeof path === "string" && path !== "" ? `"${pattern}" ${path}` : `"${pattern}"`;
+}
+
 function toolCall(event: Extract<AgentEvent, { kind: "tool_call" }>): EntryDisplay {
+  const name = toolName(event.tool);
+  if (name === "ask_leader") {
+    // A worker asking the leader: the question reads as the prototype draws it, under "asked the leader".
+    const question = typeof event.input === "object" && event.input !== null ? (event.input as Record<string, unknown>)["question"] : null;
+    return display("Asked the leader", "info", {
+      word: "asked the leader",
+      body: typeof question === "string" ? question : JSON.stringify(event.input, null, 2),
+    });
+  }
+  const search = SEARCH_TOOLS.has(name.toLowerCase()) ? searchHeadline(event.input) : null;
   const target = toolTarget(event.input);
   const keys = typeof event.input === "object" && event.input !== null ? Object.keys(event.input) : [];
   const json = JSON.stringify(event.input, null, 2);
   // A call whose whole input is its target needs no JSON under the headline.
-  const onlyTarget = target !== null && keys.length === 1;
-  return display(event.tool, "default", {
-    headline: target?.value ?? null,
+  const onlyTarget = search !== null ? keys.every((key) => key === "pattern" || key === "path") : target !== null && keys.length === 1;
+  return display(name, "default", {
+    word: name.toLowerCase(),
+    headline: search ?? target?.value ?? null,
     headlineMono: true,
     body: onlyTarget || json === "{}" ? null : json,
     bodyMono: true,
@@ -89,7 +123,7 @@ function agent(event: AgentEvent): EntryDisplay {
       return display("Command", "default", { body: event.command, bodyMono: true });
     case "tool_result":
       return event.is_error
-        ? display("Error output", "error", { body: event.output, bodyMono: true })
+        ? display("Error output", "error", { word: "error output", body: event.output, bodyMono: true })
         : display("Output", "default", { body: event.output, bodyMono: true });
     case "file_changed":
       return display("File", "default", {
@@ -100,18 +134,19 @@ function agent(event: AgentEvent): EntryDisplay {
       return display("Usage", "muted", { headline: formatTokens(event.usage) });
     case "permission_denied":
       return display("Denied", "denied", {
+        word: "denied",
         headline: `${event.tool}: ${event.summary}`,
         headlineMono: true,
         body: "This needed approval, so it was denied and the worker went on.",
       });
     case "error": {
-      const category =
+      const [label, word] =
         event.category === "authentication"
-          ? "Authentication error"
+          ? (["Authentication error", "authentication error"] as const)
           : event.category === "model_unavailable"
-            ? "Model unavailable"
-            : "Provider error";
-      return display(category, "error", { body: event.message });
+            ? (["Model unavailable", "model unavailable"] as const)
+            : (["Provider error", "provider error"] as const);
+      return display(label, "error", { word, body: event.message });
     }
     case "completed": {
       const facts = [
@@ -120,6 +155,7 @@ function agent(event: AgentEvent): EntryDisplay {
         event.duration_ms === null ? null : formatDuration(event.duration_ms),
       ].filter((fact) => fact !== null);
       return display(event.is_error ? "Finished with an error" : "Finished", event.is_error ? "error" : "default", {
+        word: event.is_error ? "finished with an error" : "finished",
         headline: facts.length > 0 ? facts.join(", ") : null,
         body: event.text,
       });
@@ -141,7 +177,7 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
       // "Now failed. The process exited with an error." with the core's detail (an exit code, or the
       // agent's own error, which can be several sentences) on its own line below.
       return display("State", "muted", {
-        headline: [`Now ${STATE_LABELS[record.state].toLowerCase()}.`, reason].filter((part) => part !== null).join(" "),
+        headline: [nowState(record.state), reason].filter((part) => part !== null).join(" "),
         body: record.message,
       });
     }
@@ -152,9 +188,10 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
         bodyMono: true,
       });
     case "stderr":
-      return display("stderr", "stderr", { body: record.text, bodyMono: true });
+      return display("stderr", "stderr", { word: "stderr", body: record.text, bodyMono: true });
     case "parse_error":
       return display("warning", "warning", {
+        word: "warning",
         headline: rawLineSeq === null ? null : `Raw line ${formatNumber(rawLineSeq)} could not be read`,
         body: record.message,
         bodyMono: true,
@@ -178,6 +215,7 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
       });
     case "changed_files_error":
       return display("warning", "warning", {
+        word: "warning",
         headline: "Could not list the changed files",
         body: record.message,
         bodyMono: true,
@@ -188,10 +226,11 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
       });
     case "orphan_unverified":
       return display("warning", "warning", {
+        word: "warning",
         headline: `A process from an earlier run (id ${String(record.pid)}) may still be running`,
       });
     case "internal_error":
-      return display("Internal error", "error", { body: record.message, bodyMono: true });
+      return display("Internal error", "error", { word: "internal error", body: record.message, bodyMono: true });
   }
 }
 

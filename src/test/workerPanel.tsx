@@ -4,6 +4,7 @@
 import type { ReactElement } from "react";
 
 import type { LogEntryView } from "../bindings/LogEntryView";
+import type { QuestionView } from "../bindings/QuestionView";
 import type { RawLineView } from "../bindings/RawLineView";
 import type { WorkerView } from "../bindings/WorkerView";
 import { FakeTransport } from "./fakeTransport";
@@ -15,9 +16,11 @@ interface Options {
   lines?: RawLineView[];
   /** Pages of raw lines to serve one by one; `lines` is served as a single page otherwise. */
   rawPages?: RawLineView[][];
+  /** The questions of the orchestration (a waiting worker's, and the one the leader forwards). */
+  questions?: QuestionView[];
 }
 
-export function serveWorker(worker: WorkerView, { entries = [], lines = [], rawPages }: Options = {}): FakeTransport {
+export function serveWorker(worker: WorkerView, { entries = [], lines = [], rawPages, questions = [] }: Options = {}): FakeTransport {
   const pages = rawPages ?? [lines];
   return readyTransport()
     .on("get_orchestration", {
@@ -25,6 +28,7 @@ export function serveWorker(worker: WorkerView, { entries = [], lines = [], rawP
       summary: summary(worker.orchestration_id),
       tasks: [],
       ...emptyLeaderDetail,
+      questions,
       workers: [worker],
     })
     .on("get_worker_log", { entries, last_seq: entries.at(-1)?.seq ?? 0, more: false })

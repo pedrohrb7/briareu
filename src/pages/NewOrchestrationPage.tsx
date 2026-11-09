@@ -1,4 +1,4 @@
-import { useMemo, useReducer, useRef, useState, type SyntheticEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type SyntheticEvent, type KeyboardEvent } from "react";
 
 import type { ApiError } from "../bindings/ApiError";
 import type { RepoPreflight } from "../bindings/RepoPreflight";
@@ -19,6 +19,7 @@ import {
   toNewLeaderOrchestration,
   toNewOrchestration,
 } from "../lib/newOrchestrationForm";
+import type { View } from "../lib/appState";
 import { formatNumber } from "../lib/format";
 import { toApiCallError } from "../lib/transport";
 import type { LeaderOption } from "../bindings/LeaderOption";
@@ -46,6 +47,11 @@ const dirtyOf = (repository: RepoPreflight): DirtyConfirmation => ({
   paths: repository.dirty_paths,
 });
 
+/** The mode the view asks for: Home's second action opens the form with the subtasks by hand. */
+function modeOf(view: View): "leader" | "manual" {
+  return view.kind === "new" && view.mode === "manual" ? "manual" : "leader";
+}
+
 /** The start button's words: the manual form says how many workers it starts. */
 function startLabel(mode: "leader" | "manual", subtasks: number): string {
   if (mode === "leader" || subtasks === 0) {
@@ -64,7 +70,19 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
   const limits = useAppStore((state) => state.appInfo?.limits) ?? DEFAULT_LIMITS;
   const leaders = useAppStore((state) => state.appInfo?.leaders) ?? NO_LEADERS;
   const lastLeader = useAppStore((state) => state.appInfo?.last_leader) ?? null;
-  const [form, dispatch] = useReducer(formReducer, DEFAULT_LIMITS, initialForm);
+  const view = useAppStore((state) => state.view);
+  const [form, dispatch] = useReducer(formReducer, DEFAULT_LIMITS, (limits) =>
+    modeOf(view) === "manual" ? formReducer(initialForm(limits), { type: "mode", value: "manual" }) : initialForm(limits),
+  );
+  // Every selection of this view (the sidebar's "New", Home's second action) sets the mode, even
+  // while the form is already open; what was typed stays.
+  const seenView = useRef(view);
+  useEffect(() => {
+    if (seenView.current !== view) {
+      seenView.current = view;
+      dispatch({ type: "mode", value: modeOf(view) });
+    }
+  }, [view]);
   const preflight = useRepositoryPreflight(form.repoPath, preflightDelayMs);
   const [submitting, setSubmitting] = useState(false);
   const submittingNow = useRef(false);

@@ -5,6 +5,7 @@ import { FakeTransport } from "../test/fakeTransport";
 import {
   batch,
   check,
+  entry,
   leaderMessage,
   leaderWorker,
   planSubtask,
@@ -247,6 +248,110 @@ describe("actions", () => {
     await store.sendLeaderMessage({ orchestration_id: "o1", text: "hi" });
     expect(store.getState().details.get("o1")?.questions[0]?.answer).toBe("yes");
     expect(store.getState().details.get("o1")?.leaderMessages).toHaveLength(1);
+  });
+
+  it("keeps the log of a worker without opening it, once, and pages it from the start", async () => {
+    const { store, transport } = setup();
+    await focused(store, transport);
+    transport.on("get_worker_log", { entries: [], last_seq: 0, more: false });
+    store.watchWorkerLog("lw");
+    store.watchWorkerLog("lw");
+    await settle();
+    expect(store.getState().logs.has("lw")).toBe(true);
+    expect(transport.callsTo("get_worker_log")).toEqual([{ method: "get_worker_log", params: { worker_id: "lw", after_seq: 0, limit: 1000 } }]);
+    expect(store.getState().view).toMatchObject({ kind: "orchestration", id: "o1" });
+    expect(store.getState().view).not.toHaveProperty("workerId");
+  });
+
+  it("drops a page that was asked for before the focus moved away and back", async () => {
+    const { store, transport } = setup();
+    await focused(store, transport);
+    // Page 1 of the old log is here (more follows); page 2, after seq 3, is still in flight.
+    type Page = { entries: ReturnType<typeof entry>[]; last_seq: number; more: boolean };
+    const waiting: { after: number; resolve: (page: Page) => void }[] = [];
+    let first = true;
+    transport.on("get_worker_log", (request) => {
+      if (first) {
+        first = false;
+        return { entries: [entry(1, "lw", 1), entry(2, "lw", 2), entry(3, "lw", 3)], last_seq: 3, more: true };
+      }
+      return new Promise<Page>((resolve) => waiting.push({ after: request.params.after_seq, resolve }));
+    });
+    store.watchWorkerLog("lw");
+    await settle();
+    expect(waiting.map((call) => call.after)).toEqual([3]);
+
+    // Away and back: the log is dropped and watched again, empty; its first page is in flight too.
+    store.selectView({ kind: "home" });
+    store.selectView({ kind: "orchestration", id: "o1" });
+    await settle();
+    store.watchWorkerLog("lw");
+    await settle();
+    expect(waiting.map((call) => call.after)).toEqual([3, 0]);
+
+    // The stale page 2 arrives first: it must not land after the fresh, empty log.
+    waiting[0]?.resolve({ entries: [entry(4, "lw", 4), entry(5, "lw", 5)], last_seq: 5, more: false });
+    await settle();
+    expect(store.getState().logs.get("lw")?.entries).toEqual([]);
+    waiting[1]?.resolve({ entries: [1, 2, 3, 4, 5].map((seq) => entry(seq, "lw", seq)), last_seq: 5, more: false });
+    await settle();
+    const log = store.getState().logs.get("lw");
+    expect(log?.entries.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect(log?.loading).toBe(false);
+  });
+
+  describe("message drafts", () => {
+    it("keeps a draft per orchestration", () => {
+      const { store } = setup();
+      store.setMessageDraft("o1", "for the first");
+      store.setMessageDraft("o2", "for the second");
+      expect(store.getState().composers.get("o1")?.text).toBe("for the first");
+      expect(store.getState().composers.get("o2")?.text).toBe("for the second");
+      store.setMessageDraft("o1", "");
+      expect(store.getState().composers.has("o1")).toBe(false);
+    });
+
+    it("sends the draft of the orchestration it was made for and clears only that one", async () => {
+      const { store, transport } = setup();
+      let release: () => void = () => undefined;
+      transport.on("send_leader_message", (request) => {
+        return new Promise((resolve) => {
+          release = () => {
+            resolve(leaderMessage(request.params.orchestration_id, 1, { text: request.params.text }));
+          };
+        });
+      });
+      store.setMessageDraft("o1", "first");
+      store.setMessageDraft("o2", "second");
+      const sending = store.sendMessageDraft("o1", "first");
+      expect(store.getState().composers.get("o1")?.pending).toBe(true);
+      expect(store.getState().composers.get("o2")?.pending).toBe(false);
+      await settle();
+      release();
+      await sending;
+      expect(transport.callsTo("send_leader_message")).toEqual([
+        { method: "send_leader_message", params: { orchestration_id: "o1", text: "first" } },
+      ]);
+      expect(store.getState().composers.get("o1")).toBeUndefined();
+      expect(store.getState().composers.get("o2")?.text).toBe("second");
+    });
+
+    it("keeps the draft and the reason on the orchestration whose send failed", async () => {
+      const { store, transport } = setup();
+      transport.fail("send_leader_message", { code: "conflict", message: "the orchestration ended" });
+      store.setMessageDraft("o1", "hello");
+      await store.sendMessageDraft("o1", "hello");
+      expect(store.getState().composers.get("o1")).toMatchObject({ text: "hello", pending: false, error: { message: "the orchestration ended" } });
+      expect(store.getState().composers.get("o2")).toBeUndefined();
+    });
+  });
+
+  it("asks the host to notify, and never fails when it cannot", async () => {
+    const { store, transport } = setup();
+    await store.notifyUser("Plan to approve", "Add a CSV export");
+    expect(transport.notifications).toEqual([{ title: "Plan to approve", body: "Add a CSV export" }]);
+    vi.spyOn(transport, "notifyUser").mockRejectedValueOnce(new Error("no service"));
+    await expect(store.notifyUser("x", "y")).resolves.toBeUndefined();
   });
 
   it("fetches a plan version whole and keeps it", async () => {

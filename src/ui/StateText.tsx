@@ -45,3 +45,25 @@ export function NoteText({ tone, children, className }: { tone: NoteTone; childr
     </span>
   );
 }
+
+export type StatusTone = "quiet" | "running" | "info" | "success" | "warning" | "danger" | "accent";
+
+/** Any dot with words in a chosen tone: an orchestration's stage, a card's note. */
+export function StatusText({
+  dot,
+  tone,
+  children,
+  className,
+}: {
+  dot?: DotKind;
+  tone: StatusTone;
+  children: string;
+  className?: string;
+}) {
+  return (
+    <span className={cx(styles.state, styles[tone], className)}>
+      {dot === undefined ? null : <Dot kind={dot} />}
+      {children}
+    </span>
+  );
+}

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { NeedsUser } from "../bindings/NeedsUser";
-import { newNeedsItems, needsKeys } from "./needsYou";
+import { planVersion } from "../test/fixtures";
+import { isReplan, newNeedsItems, needsKeys } from "./needsYou";
 
 const none: NeedsUser = { plan_version: null, questions: [], review: null, leader_action: null };
 
@@ -39,5 +40,27 @@ describe("newNeedsItems", () => {
 
   it("counts everything as new when nothing was known", () => {
     expect(newNeedsItems(null, { ...none, review: "s" })).toHaveLength(1);
+  });
+});
+
+describe("isReplan", () => {
+  const first = planVersion("o1", 1, [], { status: "approved" });
+  const second = planVersion("o1", 2, [], { status: "pending", based_on: 1 });
+  const retry = planVersion("o1", 2, [], { status: "pending", based_on: null });
+
+  it("goes by based_on when the row is held", () => {
+    expect(isReplan([first, second], 2)).toBe(true);
+    expect(isReplan([planVersion("o1", 1, [], { status: "rejected" }), retry], 2)).toBe(false);
+  });
+
+  it("goes by an approved plan when the row is not held yet, and by the version without any plan rows", () => {
+    expect(isReplan([first], 2)).toBe(true);
+    expect(isReplan([], 1)).toBe(false);
+    expect(isReplan(undefined, 2)).toBe(true);
+  });
+
+  it("puts the answer on the plan key", () => {
+    const keys = needsKeys({ ...none, plan_version: 2 }, [first, second]);
+    expect(keys[0]).toMatchObject({ kind: "plan", replan: true });
   });
 });

@@ -3,3 +3,14 @@
   position: relative;
   display: inline-flex;
 }
+
+/* The prototype's small copy button beside a branch name: 22px square, 14px icon. */
+.inline button {
+  width: var(--size-icon-button-sm);
+  height: var(--size-icon-button-sm);
+}
+
+.inline svg {
+  width: var(--size-icon-sm);
+  height: var(--size-icon-sm);
+}
