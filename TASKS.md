@@ -1,20 +1,44 @@
 # Tasks - Briareu
 
+## Workflow
+
+One feature at a time, carried end to end before the next: plan, spec, prototype, implementation, local end-to-end test, delivery (`CLAUDE.md`, Workflow). Bugs and refactors are delivered the same way, one or a small batch at a time.
+
 ## In progress
 
-- [ ] Nothing in progress. Phase 2a is complete; the next work is the next approved plan (the drafted ones wait for approval: apply the work to my folder, context providers, agents with the user's own configuration).
+- [ ] Nothing in progress. Next: the first item of v1.1.
 
-## Up next
+## v1.1 - close the open work
 
-- [ ] Run a real orchestration in the desktop app (phase 1 validation so far: the app starts and runs over SSH).
+v1 is what is delivered (phases 1 and 2a). v1.1 closes what was open before it, in this order.
+
+1. Bugs (`docs/backlog/bugs/`):
+   - [ ] The CLI reports an error when its output is piped into a command that stops reading (`2026-11-08-cli-broken-pipe-error.md`).
+   - [ ] The board's sideways scrollbar is drawn over the overlaying inspector (`2026-11-09-board-scrollbar-over-inspector.md`).
+   - [ ] The cancel orchestration dialog puts the whole goal in its title (`2026-11-09-cancel-dialog-title-whole-goal.md`).
+   - [ ] Succeeded, failed and interrupted dots have the same shape (`2026-11-09-dot-shapes-not-distinct.md`).
+   - [ ] The remove control of a command chip covers the end of the command (`2026-11-10-command-chip-remove-covers-text.md`).
+2. Refactors (`docs/backlog/refactor/`):
+   - [ ] Update the lint tooling past the minimatch advisory (`2026-11-07-minimatch-advisory-in-lint-tooling.md`).
+3. Plans, each through spec, prototype, implementation and test before the next:
+   - [ ] Apply the work to my folder (`docs/plans/2026-11-09-apply-to-my-folder-plan.md`, Draft, no open questions): worktrees stay outside the repository, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes, never a commit or a push; Undo last apply; agents' remote git commands blocked by default.
+   - [ ] Agents with the user's own configuration (`docs/plans/2026-11-10-agent-configuration-plan.md`, Draft, questions answered): per agent CLI and per orchestration, Isolated or My configuration, with a per-CLI default and a permission choice; changes `CONSTRAINTS.md`.
+   - [ ] Context providers (`docs/plans/2026-11-08-context-providers-plan.md`, Draft): answer its open questions first. Builds on the phase 2a MCP server.
+
+## v2
+
+- [ ] The improvement points the user found testing the app; the user brings them when v2 starts.
+- [ ] The backlog entries marked "(after v1)" in `docs/backlog/bugs/` and `docs/backlog/refactor/`.
+
+## Other tasks
+
 - [ ] Push the repository to GitHub so CI runs.
 - [ ] Check the appearance on a real desktop session: System mode following a live switch of the platform's dark preference (rule 15), and the window frame following Light and Dark on macOS and Windows (rule 20). Not verifiable under Xvfb; see the addendum of `docs/specs/2026-11-09-briareu-theme-design.md`.
 
-## Backlog
+## Later phases
 
-- [ ] Agents with the user's own configuration (requested 2026-11-10): plan drafted (`docs/plans/2026-11-10-agent-configuration-plan.md`, Draft): per agent CLI and per orchestration, Isolated (today) or My configuration (skills, agents, `CLAUDE.md`, plugins, hooks, MCP servers), with a per-CLI default and a choice between the user's permission rules and the allowlist alone; changes `CONSTRAINTS.md` when approved. Open questions answered 2026-11-10. Next: draw the form field, notice and inspector section in the prototype, approve the plan, then write the spec (its first step checks the Claude Code facts the plan lists).
-- [ ] Apply the work to my folder (requested 2026-11-09 after testing with `project-poc`): plan drafted (`docs/plans/2026-11-09-apply-to-my-folder-plan.md`, Draft): worktrees stay outside the repository, the leader merges results one by one, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes on their current branch, never a commit or a push, the user's edits combined or kept with conflict markers (all or nothing), Undo last apply, manual orchestrations included, agents' remote git commands blocked by default with an opt-in. No open questions left: approve it, then write the spec.
-- [ ] Context providers: plan drafted (`docs/plans/2026-11-08-context-providers-plan.md`, Draft); answer its open questions and approve it, then write the spec. Builds on the phase 2a MCP server.
+Not scheduled in a version yet; each becomes a plan when its turn comes.
+
 - [ ] Worktree browser (idea, 2026-11-08): a sidebar with the file tree of a worker's worktree and of the orchestration branch, not only the changed files, with read-only file preview. Viewing only, so it stays clear of the "Code editor or IDE" non-goal (`PRD.md`). Candidate for phase 3, next to the diff review (O8); add it to the PRD when it is planned.
 - [ ] Gemini CLI adapter (phase 2b, decided 2026-11-08): verify its headless JSON output, record fixtures, map its events; split into a multi-provider plan if many providers make phase 2b too big.
 - [ ] Local profiles (PRD O31): profile picker and creation, per-profile data directory and agent CLI configuration directories (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`); plan it after phase 2a.
@@ -23,7 +47,6 @@
 - [ ] Service and clients (phase 2.5): `briareu serve` locally and remotely, desktop app attaching to it, SSH relay, host switcher, then the TUI client and the web client; decide the wire protocol, the service lifecycle, web authentication and multi-client needs first (`OPEN_QUESTIONS.md`), then write the phase 2.5 plan.
 - [ ] Example task per orchestration pattern in `examples/` (the leader pattern has `examples/leader-feature/` since phase 2a).
 - [ ] Choose the license (the name, Briareu, was chosen on 2026-11-09).
-- [ ] Fix the CLI's broken pipe error (`docs/backlog/bugs/2026-11-08-cli-broken-pipe-error.md`).
 - [ ] WebDriver end-to-end tests of the desktop app (`tauri-driver`, `test/e2e/`), once the screens settle.
 - [ ] Interface languages (PRD O25): English, Brazilian Portuguese, Spanish and French; decide the approach first (`OPEN_QUESTIONS.md`).
 

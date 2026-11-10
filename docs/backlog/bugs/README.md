@@ -17,4 +17,6 @@ Confirmed bugs that need fixing, one file per bug.
 | [The cancel orchestration dialog puts the whole goal in its title](2026-11-09-cancel-dialog-title-whole-goal.md) | medium | Open |
 | [Succeeded, failed and interrupted dots have the same shape](2026-11-09-dot-shapes-not-distinct.md) | medium | Open |
 | [The remove control of a command chip covers the end of the command](2026-11-10-command-chip-remove-covers-text.md) | low | Open |
+| [The leader calls its tools without the MCP prefix because the brief names them that way](2026-11-10-leader-prompt-unprefixed-tool-names.md) | low | Open (after v1) |
+| [A worker in bypass mode writes files outside its worktree](2026-11-10-bypass-worker-writes-outside-worktree.md) | medium | Open (after v1) |
 | [An agent loses its MCP session after five idle minutes and can no longer call Orquestra's tools](2026-11-09-mcp-session-idle-timeout.md) | high | Fixed |

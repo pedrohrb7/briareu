@@ -32,6 +32,12 @@ Two GitHub Actions workflows, path-filtered: `.github/workflows/core.yml` (crate
 
 `docs/` follows the project-docs structure: `plans/` (product side, business rules) and `specs/` (technical side, implementation order), written with `@planner` and executed with `/implement`. Bugs and refactors go to `docs/backlog/`. `docs/concepts/` holds the architecture, the verified CLI contracts and the market review.
 
+## Workflow
+
+- One feature at a time, carried end to end before the next one starts: plan, spec, prototype (in `docs/concepts/ui-mockups/`, approved by the user), implementation, local end-to-end test in the real app, delivery. Features run in parallel only when agents can carry each one through every stage on its own.
+- Bugs and refactors from `docs/backlog/` are delivered the same way, one or a small batch at a time.
+- `TASKS.md` holds the roadmap by version (v1.1, v2, later phases); take the next item in its order. A new idea gets at most one line there until the user asks for a plan.
+
 ## Documentation language
 
 - Docs: English
