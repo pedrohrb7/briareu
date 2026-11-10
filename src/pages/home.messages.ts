@@ -1,7 +1,5 @@
 // Copy of Home: whole sentences, one place (src/CLAUDE.md).
 
-import type { NeedsKey } from "../lib/needsYou";
-
 export const HOME_TITLE = "Home";
 export const HOME_NOTHING_RUNNING = "Nothing is running";
 export const HOME_RUNNING = { one: "{count} orchestration running", other: "{count} orchestrations running" } as const;
@@ -23,17 +21,3 @@ export const TOOL_FOUND = "found";
 export const TOOL_MISSING = "not found";
 
 export const startedText = (when: string): string => `started ${when}`;
-
-/** What waits for the user in an orchestration, one sentence per item. */
-export function needsText(item: NeedsKey): string {
-  switch (item.kind) {
-    case "leader":
-      return item.action === "resume" ? "Interrupted when the app closed" : "The leader stopped";
-    case "plan":
-      return "A plan to approve";
-    case "question":
-      return "A question is waiting";
-    case "summary":
-      return "The result to approve";
-  }
-}

@@ -64,6 +64,12 @@ export interface AppStore {
   /** Fetches the orchestration again, for the Retry button of its error state. */
   reloadOrchestration(id: OrchestrationId): void;
   /**
+   * Fetches an orchestration's rows once, without focusing or subscribing to it: Home shows the
+   * question that waits in an orchestration that is not open. Errors are ignored; Home falls back
+   * to the summary's words.
+   */
+  peekOrchestration(id: OrchestrationId): void;
+  /**
    * Starts keeping the log of a worker without opening its inspector (the Activity view reads
    * the leader's). Kept until the focus moves to another orchestration.
    */
@@ -595,6 +601,18 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     clock,
     reloadOrchestration(id) {
       void focusOrchestration(id);
+    },
+    peekOrchestration(id) {
+      const run = epoch;
+      transport.call({ method: "get_orchestration", params: { id } }).then(
+        (detail) => {
+          // The focused orchestration keeps its own loading; only rows that are newer replace held ones.
+          if (run === epoch && focusOf(state.view) !== id) {
+            set(applyDetail(state, detail));
+          }
+        },
+        () => undefined,
+      );
     },
     watchWorkerLog(workerId) {
       if (!state.logs.has(workerId)) {

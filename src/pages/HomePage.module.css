@@ -165,7 +165,10 @@
 }
 
 .inboxGoal {
+  min-width: 0;
   overflow: hidden;
+  color: var(--color-text-tertiary);
+  font-weight: var(--weight-regular);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -226,4 +229,35 @@
 .started {
   color: var(--color-text-tertiary);
   text-align: end;
+}
+
+/* home.html's card: who asks, the goal beside it, the wait at the end. */
+.inboxWho {
+  flex: none;
+  color: var(--color-text-secondary);
+  font-weight: var(--weight-regular);
+}
+
+.inboxTitle {
+  color: var(--color-text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.inboxQuiet {
+  flex: none;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+.grow {
+  flex: 1;
+}
+
+.quote {
+  color: var(--color-text-primary);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  overflow-wrap: anywhere;
 }

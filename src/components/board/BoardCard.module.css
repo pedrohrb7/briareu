@@ -108,3 +108,14 @@ button.card:hover {
 .accent {
   color: var(--color-accent);
 }
+
+/* A node of the delegation graph (running.html): the card's content, a little tighter, placed by the layout. */
+.node {
+  position: absolute;
+  gap: var(--space-1h);
+}
+
+/* The graph dims a blocked node more than the board dims its card, as running.html draws it. */
+.dimmedNode {
+  opacity: var(--opacity-graph-dimmed);
+}

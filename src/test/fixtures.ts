@@ -282,7 +282,7 @@ export function reviewSummary(
     orchestration_id: orchestrationId,
     round,
     plan_version: 1,
-    body: { subtasks: [], checks: [], known_issues: "", recommendation: "Merge it." },
+    body: { subtasks: [], checks: [], known_issues: "", verdict: "ready", recommendation: "Merge it." },
     changed_files: [],
     branch_commit: "abcdef0",
     state: "pending",

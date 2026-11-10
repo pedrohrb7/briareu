@@ -247,6 +247,7 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoint
 | ---------- | ---------------------- | ------------------------------------------------------------------------------ |
 | bp.compact | 960px (window minimum) | The inspector overlays the board (`--z-panel`, `--shadow-md`)                  |
 | bp.docked  | 1200px                 | Sidebar, two lanes and the inspector fit: the inspector docks beside the board |
+| bp.docked  | 1200px                 | The final summary and the completed result show their side column beside the main one; below, after it |
 
 ### Controls and icons
 
@@ -276,6 +277,7 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoint
 | `--measure-form-compact` | `640px` | Width of the form column of the leader form                             |
 | `--measure-home`         | `792px` | Width of Home's column (the prototype's left column at 1440px)          |
 | `--measure-plan`         | `920px` | Width of the plan and replan review column                              |
+| `--measure-result`       | `1040px` | Width of the final summary and the completed result, two columns        |
 | `--measure-prose`        | `760px` | Longest line of the leader's rationale                                  |
 
 Fixed columns of the new-orchestration forms:
@@ -304,6 +306,10 @@ Fixed columns of the plan review (index, model, runs, row actions) and of the re
 | `--size-col-plan-runs`      | `150px` | When a subtask runs, in the plan                                                                          |
 | `--size-col-plan-actions`   | `56px`  | Edit and More buttons of a plan row (Done while editing)                                                  |
 | `--size-col-replan-ref`     | `28px`  | Ref of a subtask in the replan                                                                            |
+| `--size-col-result-side`    | `340px` | Right column of the final summary and the completed result (checks, files, what happened)                 |
+| `--size-col-did-ref`        | `28px`  | Ref of a subtask in "What each subtask did"                                                               |
+| `--size-col-did-title`      | `150px` | Title of a subtask in "What each subtask did"                                                             |
+| `--size-col-timeline-time`  | `44px`  | Time column of "What happened" on the completed result                                                    |
 | `--size-col-replan-model`   | `130px` | Model of a subtask in the replan                                                                          |
 | `--size-col-replan-runs`    | `120px` | When a subtask runs, in the replan                                                                        |
 | `--size-col-replan-change`  | `120px` | What the replan does to a subtask                                                                         |
@@ -315,6 +321,17 @@ Opacity:
 | -------------------- | ------ | ---------------------------------------------------- |
 | `--opacity-dimmed`   | `0.7`  | A subtask that waits on another, and a queued worker |
 | `--opacity-disabled` | `0.45` | A disabled control                                   |
+
+The delegation graph (`running.html`). Node width, row height and the gaps between columns and rows are the layout's (`DEFAULT_METRICS` in `src/lib/graphLayout.ts`), because the layout computes positions from them; they are not CSS tokens.
+
+| Token                         | Value   | Use                                                              |
+| ----------------------------- | ------- | ---------------------------------------------------------------- |
+| `--size-graph-grid`           | `20px`  | Spacing of the dotted field behind the graph                     |
+| `--stroke-graph-edge`         | `1.2px` | Width of every edge                                              |
+| `--dash-graph-leader-edge`    | `3 4`   | Dashes of an edge from the leader to a subtask with no dependency |
+| `--opacity-graph-edge`        | `0.8`   | A dependency edge and its arrow                                  |
+| `--opacity-graph-leader-edge` | `0.6`   | An edge from the leader                                          |
+| `--opacity-graph-dimmed`      | `0.55`  | A blocked node, and the pending plan drawn before its approval   |
 
 ## Radius and borders
 
@@ -401,11 +418,11 @@ A `Dot` (state shape) followed by words, `--text-xs`, gap `--space-1h`. Used in 
 
 ### Inbox and callouts
 
-A callout is a `--radius-xl` block on `--color-surface` with a status dot, a title in `--weight-medium` and plain text under it. Failures, hints, warnings and denials use it; the dot color carries the tone and the words carry the meaning. It replaces the tinted banners of phase 1. The inbox ("Needs you", steps 16 to 21) is the same block with the accent dot.
+A callout is a `--radius-xl` block on `--color-surface` with a status dot, a title in `--weight-medium` and plain text under it. Failures, hints, warnings and denials use it; the dot color carries the tone and the words carry the meaning. It replaces the tinted banners of phase 1. The inbox ("Needs you", steps 16 to 21) is the same block with the accent dot. A single question or a stopped leader opens in place (who asks, the question, the suggestion and the answer box; or the reason and Restart leader or Resume); several items are one line each, and Answer opens that question where its row was. A plan, a replan and the final summary open as focused views with a sticky footer. `Notice` takes the `success` tone too, for a verdict that is ready and a branch that is merged.
 
 ### View tabs and tabs
 
-- **View tabs** (Graph, Board, Activity): text buttons 28px high, `--color-text-tertiary`, current one on `--color-surface-raised` with primary text, `aria-pressed` or `aria-current`.
+- **View tabs** (Graph, Board, Activity; Graph first in a leader orchestration, with the counts of its subtasks at the end of the row): text buttons 28px high, `--color-text-tertiary`, current one on `--color-surface-raised` with primary text, `aria-pressed` or `aria-current`.
 - **Tabs** (the inspector): the ARIA tabs pattern with roving tabindex; Left/Right/Home/End. 36px high, 20px apart, the current one in primary text with a 2px accent underline. Counts next to a label are `.tabular`.
 
 ### Segmented control

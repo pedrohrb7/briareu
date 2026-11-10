@@ -5,7 +5,7 @@ import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
 import { formatNumber, formatPlural } from "../../lib/format";
 import { cx } from "../../ui/cx";
 import { Dot } from "../../ui/Dot";
-import { ROW_NEEDS, ROW_REPO_MISSING, rowState } from "./messages";
+import { ROW_NEEDS, ROW_NOT_MERGED, ROW_REPO_MISSING, rowState } from "./messages";
 import styles from "./OrchestrationRow.module.css";
 import { orchestrationStatus } from "./status";
 
@@ -17,7 +17,8 @@ interface OrchestrationRowProps {
 
 /**
  * One orchestration in the sidebar, one line as the prototype draws it: a dot, the goal and, in
- * leader mode, how many items wait for the user. The state is also said in words for assistive technology.
+ * leader mode, how many items wait for the user, or "not merged" once completed (completed.html). The state
+ * is also said in words for assistive technology.
  */
 export const OrchestrationRow = memo(function OrchestrationRow({ summary, selected, onSelect }: OrchestrationRowProps) {
   const status = orchestrationStatus(summary);
@@ -43,6 +44,11 @@ export const OrchestrationRow = memo(function OrchestrationRow({ summary, select
           <span className={cx(styles.count, "tabular")} aria-hidden="true">
             {formatNumber(status.needs)}
           </span>
+        </>
+      ) : status.notMerged ? (
+        <>
+          {" "}
+          <span className={styles.count}>{ROW_NOT_MERGED}</span>
         </>
       ) : null}
       {summary.repo_missing ? (

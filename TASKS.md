@@ -2,7 +2,7 @@
 
 ## In progress
 
-- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done: steps 1-19 (15b: visual refresh to direction 2; 16: store and libs; 17: new orchestration with a leader; 18: orchestration view; 19: plan review and replan diff), the no-leader-CLI check line, and the fix of MCP sessions closing after five idle minutes. Next: step 20 (questions, final summary, merge, restart and resume, sidebar marker), 21 (graph) and 22 (example, docs and end-to-end check). The approved prototype in `docs/concepts/ui-mockups/` is binding for every screen.
+- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done: steps 1-21 (15b: visual refresh to direction 2; 16: store and libs; 17: new orchestration with a leader; 18: orchestration view; 19: plan review and replan diff; 20: questions, final summary, merge, restart and resume, sidebar marker, with the summary's verdict and line counts; 21: the delegation graph and the leader's inspector), the no-leader-CLI check line, and the fix of MCP sessions closing after five idle minutes. Next: step 22 (example, docs and end-to-end check), which closes phase 2a. The approved prototype in `docs/concepts/ui-mockups/` is binding for every screen.
 
 ## Up next
 
@@ -12,6 +12,7 @@
 
 ## Backlog
 
+- [ ] Agents with the user's own configuration (requested 2026-11-10): plan drafted (`docs/plans/2026-11-10-agent-configuration-plan.md`, Draft): per agent CLI and per orchestration, Isolated (today) or My configuration (skills, agents, `CLAUDE.md`, plugins, hooks, MCP servers), with a per-CLI default and a choice between the user's permission rules and the allowlist alone; changes `CONSTRAINTS.md` when approved. Open questions answered 2026-11-10. Next: draw the form field, notice and inspector section in the prototype, approve the plan, then write the spec (its first step checks the Claude Code facts the plan lists).
 - [ ] Apply the work to my folder (requested 2026-11-09 after testing with `project-poc`): plan drafted (`docs/plans/2026-11-09-apply-to-my-folder-plan.md`, Draft): worktrees stay outside the repository, the leader merges results one by one, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes on their current branch, never a commit or a push, the user's edits combined or kept with conflict markers (all or nothing), Undo last apply, manual orchestrations included, agents' remote git commands blocked by default with an opt-in. No open questions left: approve it, then write the spec.
 - [ ] Context providers: plan drafted (`docs/plans/2026-11-08-context-providers-plan.md`, Draft); answer its open questions and approve it, then write the spec. Builds on the phase 2a MCP server.
 - [ ] Worktree browser (idea, 2026-11-08): a sidebar with the file tree of a worker's worktree and of the orchestration branch, not only the changed files, with read-only file preview. Viewing only, so it stays clear of the "Code editor or IDE" non-goal (`PRD.md`). Candidate for phase 3, next to the diff review (O8); add it to the PRD when it is planned.
@@ -28,6 +29,7 @@
 
 ## Done
 
+- [x] CI runs only when code changes (2026-11-10): both workflows ignore Markdown files (`!**/*.md`), so docs-only changes, including the `CLAUDE.md` and README files inside code folders, run no CI.
 - [x] Docs checked against the code (2026-11-10): the Portuguese PRD draft removed; `README.md`, `PRD.md` and `docs/concepts/architecture.md` brought up to phase 2a steps 1-19 (leader, MCP server, `briareu lead` and `resume`, 22 API methods, six Tauri commands).
 - [x] Briareu brand and themes (2026-11-09): plan and spec `docs/specs/2026-11-09-briareu-theme-design.md` implemented: the brand symbol, app icon and README logo; Instrument Sans and Bricolage Grotesque; the Briareu and Quiet themes in light and dark with a four-way token check; the appearance choice applied before the first paint; the Settings screen (`Ctrl+,`). Checked in the WebView over both themes, both modes and both sizes. Two older bugs found on the way are in `docs/backlog/bugs/`.
 - [x] Rename to Briareu (2026-11-09): plan and spec `docs/specs/2026-11-09-briareu-rename-design.md` implemented as one change: crates `briareu-*`, CLI `briareu`, `BRIAREU_*` variables, data folder `dev.briareu.desktop`, branches `briareu/*`, MCP server `briareu`, three MCP fixtures re-recorded with the new `scripts/mcp-probe.py`, docs renamed (closed records keep a codename note). Verified with every suite, a real `briareu lead` run with haiku, and the desktop app in the WebView in both modes at both sizes.

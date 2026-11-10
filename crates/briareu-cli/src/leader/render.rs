@@ -4,7 +4,7 @@
 
 use briareu_core::api::{
     CheckState, CheckView, CleanupReport, OrchestrationStage, Party, PlanField, PlanStatus,
-    PlanVersionView, QuestionView, ReviewSummaryView, SubtaskStatus, SubtaskView,
+    PlanVersionView, QuestionView, ReviewSummaryView, SubtaskStatus, SubtaskView, SummaryVerdict,
 };
 
 use crate::format;
@@ -245,6 +245,9 @@ pub fn check_lines(check: &CheckView) -> Vec<String> {
 /// A summary in full: what each subtask did, the checks behind it, known issues and files.
 pub fn summary_lines(summary: &ReviewSummaryView, checks: &[&CheckView]) -> Vec<String> {
     let mut lines = Vec::new();
+    if let Some(verdict) = summary.body.verdict {
+        lines.push(format!("  Verdict: {}", verdict_words(verdict)));
+    }
     lines.push(format!(
         "  Recommendation: {}",
         format::one_line(&summary.body.recommendation, 200)
@@ -280,9 +283,22 @@ pub fn summary_lines(summary: &ReviewSummaryView, checks: &[&CheckView]) -> Vec<
         summary
             .changed_files
             .iter()
-            .map(|file| format!("    {} {}", file.status, file.path)),
+            .map(|file| match (file.added, file.removed) {
+                (Some(added), Some(removed)) => {
+                    format!("    {} {} +{added} -{removed}", file.status, file.path)
+                }
+                _ => format!("    {} {}", file.status, file.path),
+            }),
     );
     lines
+}
+
+fn verdict_words(verdict: SummaryVerdict) -> &'static str {
+    match verdict {
+        SummaryVerdict::Ready => "ready to merge",
+        SummaryVerdict::ReadyWithIssues => "ready, with known issues",
+        SummaryVerdict::NotReady => "not ready to merge",
+    }
 }
 
 /// `cleanup: 2 worktrees removed, 1 branch deleted`, then one line per error.

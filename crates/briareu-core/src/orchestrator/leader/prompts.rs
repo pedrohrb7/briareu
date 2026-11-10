@@ -127,7 +127,7 @@ pub(crate) fn leader_brief(input: &LeaderBriefInput<'_>) -> String {
         "6. Plans sent for a replan list every subtask, not only the changes. Accepted subtasks must stay in the plan, unchanged. Use the ref of an existing subtask as its key.",
     );
     line(
-        "7. When every subtask is accepted, review the result: read the merged code in your working directory and, if useful, run_checks. Then call submit_summary with what each subtask did, the checks you used, the known issues and your recommendation. Briareu refuses accept_result while a check runs, and each check command has a limit of 30 minutes.",
+        "7. When every subtask is accepted, review the result: read the merged code in your working directory and, if useful, run_checks. Then call submit_summary with what each subtask did, the checks you used, the known issues, your verdict (ready, ready_with_issues or not_ready) and your recommendation. Briareu refuses accept_result while a check runs, and each check command has a limit of 30 minutes.",
     );
     line(
         "8. If the user asks for changes after your summary, propose a replan on top of the orchestration branch. There is no limit on the rounds.",
@@ -167,7 +167,7 @@ pub(crate) fn leader_brief(input: &LeaderBriefInput<'_>) -> String {
         "- run_checks { commands }: run allowlisted commands in the orchestration branch's worktree. The results arrive as a message.",
     );
     line(
-        "- submit_summary { subtasks, checks, known_issues, recommendation }: deliver the final summary once every subtask is accepted.",
+        "- submit_summary { subtasks, checks, known_issues, verdict, recommendation }: deliver the final summary once every subtask is accepted.",
     );
     line("");
     line(

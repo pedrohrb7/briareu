@@ -26,7 +26,7 @@ describe("orchestrationStatus", () => {
     expect(words("awaiting_approval")).toBe("Plan to approve");
     expect(words("running")).toBe("Running");
     expect(words("reviewing")).toBe("Checking the result");
-    expect(words("awaiting_review")).toBe("Result to approve");
+    expect(words("awaiting_review")).toBe("Result to review");
     expect(words("completed")).toBe("Completed");
     expect(words("cancelled")).toBe("Cancelled");
     expect(words("leader_stopped")).toBe("Leader stopped");
@@ -45,6 +45,13 @@ describe("orchestrationStatus", () => {
     expect(asking.listDot).toBe("waiting");
     const merged = orchestrationStatus(summary("o", { ...leader, stage: "completed", merge: { commit: "abc", at: 1 } }));
     expect(merged.listWords).toBe("merged");
+  });
+
+  it("says a completed orchestration is not merged until it is, unless it started detached", () => {
+    expect(orchestrationStatus(summary("o", { ...leader, stage: "completed", base_ref: "main", merge: null })).notMerged).toBe(true);
+    expect(orchestrationStatus(summary("o", { ...leader, stage: "completed", base_ref: "main", merge: { commit: "abc", at: 1 } })).notMerged).toBe(false);
+    expect(orchestrationStatus(summary("o", { ...leader, stage: "completed", base_ref: null, merge: null })).notMerged).toBe(false);
+    expect(orchestrationStatus(summary("o", { ...leader, stage: "running", base_ref: "main" })).notMerged).toBe(false);
   });
 
   it("shows the warning dot while the repository is missing", () => {

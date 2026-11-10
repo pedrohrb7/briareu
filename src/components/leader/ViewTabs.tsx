@@ -1,49 +1,42 @@
+import type { ReactNode } from "react";
+
 import { cx } from "../../ui/cx";
 import styles from "./ViewTabs.module.css";
-import { GRAPH_UNAVAILABLE, VIEW_ACTIVITY, VIEW_BOARD, VIEW_GRAPH, VIEWS_LABEL } from "./messages";
-import { useId } from "react";
+import { VIEW_ACTIVITY, VIEW_BOARD, VIEW_GRAPH, VIEWS_LABEL } from "./messages";
 
-export type LeaderView = "board" | "activity";
+export type LeaderView = "graph" | "board" | "activity";
 
 interface ViewTabsProps {
   value: LeaderView;
   onChange: (view: LeaderView) => void;
+  /** At the end of the row: the graph's counts, or "Back to the result" of a completed orchestration. */
+  trailing?: ReactNode;
 }
 
-/**
- * Graph, Board and Activity as text tabs. The graph comes in a later step: its tab is there as
- * drawn but disabled, with the reason for assistive technology.
- */
-export function ViewTabs({ value, onChange }: ViewTabsProps) {
-  const reasonId = useId();
+const VIEWS: { id: LeaderView; label: string }[] = [
+  { id: "graph", label: VIEW_GRAPH },
+  { id: "board", label: VIEW_BOARD },
+  { id: "activity", label: VIEW_ACTIVITY },
+];
+
+/** Graph, Board and Activity as text tabs, as running.html draws them. */
+export function ViewTabs({ value, onChange, trailing }: ViewTabsProps) {
   return (
     <nav className={styles.views} aria-label={VIEWS_LABEL}>
-      <button type="button" className={cx(styles.view, styles.disabled)} aria-disabled="true" aria-describedby={reasonId}>
-        {VIEW_GRAPH}
-      </button>
-      <span id={reasonId} className="visually-hidden">
-        {GRAPH_UNAVAILABLE}
-      </span>
-      <button
-        type="button"
-        className={styles.view}
-        aria-current={value === "board" ? "page" : undefined}
-        onClick={() => {
-          onChange("board");
-        }}
-      >
-        {VIEW_BOARD}
-      </button>
-      <button
-        type="button"
-        className={styles.view}
-        aria-current={value === "activity" ? "page" : undefined}
-        onClick={() => {
-          onChange("activity");
-        }}
-      >
-        {VIEW_ACTIVITY}
-      </button>
+      {VIEWS.map((view) => (
+        <button
+          key={view.id}
+          type="button"
+          className={cx(styles.view)}
+          aria-current={value === view.id ? "page" : undefined}
+          onClick={() => {
+            onChange(view.id);
+          }}
+        >
+          {view.label}
+        </button>
+      ))}
+      {trailing === undefined ? null : <span className={styles.trailing}>{trailing}</span>}
     </nav>
   );
 }

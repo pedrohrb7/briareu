@@ -21,8 +21,14 @@ import {
 } from "../components/board/messages";
 import { OrchestrationHeader } from "../components/board/OrchestrationHeader";
 import { OrchestrationMenu } from "../components/board/OrchestrationMenu";
+import { graphCounts } from "../components/graph/counts";
+import { GraphView } from "../components/graph/GraphView";
+import viewStyles from "../components/leader/ViewTabs.module.css";
+import { CompletedView } from "../components/leader/CompletedView";
 import { MessageBox } from "../components/leader/MessageBox";
+import { BACK_TO_RESULT } from "../components/leader/messages";
 import { NeedsYou } from "../components/leader/NeedsYou";
+import { SummaryReview } from "../components/leader/SummaryReview";
 import { REPLAN_STAGE } from "../components/plan/messages";
 import { PlanReview } from "../components/plan/PlanReview";
 import { usePlanDraft } from "../components/plan/usePlanDraft";
@@ -31,8 +37,10 @@ import { WorkerPanel } from "../components/worker/WorkerPanel";
 import { shallowArrayEqual, useAppStore, useAppStoreApi } from "../hooks/useAppStore";
 import {
   boardColumnsEqual,
+  graphEqual,
   needsYouEqual,
   selectBoardColumns,
+  selectGraph,
   selectNeedsYou,
   selectPendingPlan,
   selectSubtaskCards,
@@ -50,6 +58,7 @@ import styles from "./OrchestrationPage.module.css";
 const SUBTASK_LANES = BOARD_COLUMNS;
 const NO_ENTRIES: never[] = [];
 const NO_MESSAGES: never[] = [];
+const NO_CHECKS: never[] = [];
 
 /**
  * The orchestration view: header, board and, beside or over it, the worker panel. The store holds
@@ -67,13 +76,20 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
   const workers = useAppStore((state) => selectWorkersOf(state, id), shallowArrayEqual);
   const leaderId = useAppStore((state) => state.orchestrations.get(id)?.leader?.worker_id);
   const leaderLog = useAppStore((state) => (leaderId === undefined ? undefined : state.logs.get(leaderId)));
+  const leaderWorker = useAppStore((state) => (leaderId === undefined ? undefined : state.workers.get(leaderId)));
   const pending = useAppStore((state) => (state.orchestrations.get(id)?.mode === "leader" ? selectPendingPlan(state, id) : null));
   const draft = usePlanDraft(pending);
-  const [view, setView] = useState<LeaderView>("board");
+  const graph = useAppStore((state) => selectGraph(state, id), graphEqual);
+  // The graph is the leader orchestration's first view (spec 10).
+  const [view, setView] = useState<LeaderView>("graph");
   // The plan fills the main area: a first plan from the start, any plan once Review opened it. Stepping
   // away (to look at the board) is remembered per version, so the next version opens again.
   const [reviewing, setReviewing] = useState<number | null>(null);
   const [steppedAway, setSteppedAway] = useState<number | null>(null);
+  // The final summary fills the main area too, until the user steps away from that round.
+  const [summaryAway, setSummaryAway] = useState<string | null>(null);
+  // A completed orchestration opens on its result; "Open the graph and every event" leaves it.
+  const [resultAway, setResultAway] = useState(false);
   const subtaskColumns = groupCards(cards);
   const questions = detail?.questions ?? NO_MESSAGES;
   const workspace = useRef<HTMLDivElement>(null);
@@ -90,13 +106,18 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
     setReviewing(version);
     setSteppedAway(null);
   }, []);
+  const reviewSummary = useCallback(() => {
+    setSummaryAway(null);
+  }, []);
   const leaveReview = useCallback(
     (to: LeaderView) => {
       setReviewing(null);
       setSteppedAway(pending?.version ?? null);
+      setSummaryAway(summary?.needs_user.review ?? null);
+      setResultAway(true);
       setView(to);
     },
-    [pending?.version],
+    [pending?.version, summary?.needs_user.review],
   );
 
   /** Focus goes back to the card that opened the panel. */
@@ -191,8 +212,18 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
   const inspectorOpen = openWorkerId !== undefined;
   const focusedPlan =
     pending !== null && (reviewing === pending.version || (pending.based_on === null && steppedAway !== pending.version)) ? pending : null;
+  const pendingReview =
+    summary.needs_user.review === null ? null : (detail?.summaries.find((candidate) => candidate.id === summary.needs_user.review && candidate.state === "pending") ?? null);
+  const focusedSummary = focusedPlan === null && pendingReview !== null && summaryAway !== pendingReview.id ? pendingReview : null;
+  const showResult = leaderMode && summary.stage === "completed" && !resultAway;
   const showActivity = leaderMode && view === "activity";
-  const shownNeeds = focusedPlan === null ? needs : needs.filter((item) => !(item.kind === "plan" && item.version === focusedPlan.version));
+  const shownNeeds = needs.filter(
+    (item) =>
+      !(focusedPlan !== null && item.kind === "plan" && item.version === focusedPlan.version) &&
+      !(focusedSummary !== null && item.kind === "summary" && item.summaryId === focusedSummary.id),
+  );
+  const interruptedRefs =
+    summary.stage === "interrupted" ? cards.filter((card) => card.worker?.state === "interrupted").map((card) => card.subtask.ref) : [];
 
   const board =
     status === "error" && cardCount === 0 ? (
@@ -236,7 +267,22 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
           : {})}
         {...(leaderMode ? { actions: <OrchestrationMenu summary={summary} /> } : {})}
       />
-      {leaderMode ? <NeedsYou orchestrationId={id} items={shownNeeds} collapsed={inspectorOpen} onReview={review} /> : null}
+      {leaderMode ? (
+        <NeedsYou
+          orchestrationId={id}
+          items={shownNeeds}
+          collapsed={inspectorOpen}
+          onReview={review}
+          onReviewSummary={reviewSummary}
+          onExpand={closePanel}
+          onActivity={() => {
+            leaveReview("activity");
+          }}
+          summary={summary}
+          leader={leaderWorker}
+          interruptedRefs={interruptedRefs}
+        />
+      ) : null}
       {/* The key handler serves everything inside: the board and the panel. */}
       <div
         ref={workspace}
@@ -253,10 +299,47 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
                 leaveReview("board");
               }}
             />
+          ) : focusedSummary !== null ? (
+            <SummaryReview
+              summary={summary}
+              review={focusedSummary}
+              checks={detail?.checks ?? NO_CHECKS}
+              onLeave={() => {
+                leaveReview("board");
+              }}
+            />
+          ) : showResult ? (
+            <CompletedView
+              summary={summary}
+              detail={detail}
+              onOpenActivity={() => {
+                leaveReview("activity");
+              }}
+            />
           ) : (
             <>
               {leaderMode ? (
-                <ViewTabs value={view} onChange={setView} />
+                <ViewTabs
+                  value={view}
+                  onChange={setView}
+                  {...(summary.stage === "completed"
+                    ? {
+                        trailing: (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setResultAway(false);
+                            }}
+                          >
+                            {BACK_TO_RESULT}
+                          </Button>
+                        ),
+                      }
+                    : view === "graph" && cards.length > 0
+                      ? { trailing: <span className={viewStyles.counts}>{graphCounts(cards)}</span> }
+                      : {})}
+                />
               ) : (
                 <div className={styles.views}>
                   <h2 className={styles.view}>{BOARD_LABEL_VIEW}</h2>
@@ -284,6 +367,8 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
                     }
                   }}
                 />
+              ) : leaderMode && view === "graph" ? (
+                <GraphView summary={summary} graph={graph} questions={questions} selectedWorkerId={openWorkerId} onToggleWorker={toggleWorker} />
               ) : (
                 <div className={styles.boardBody}>{board}</div>
               )}

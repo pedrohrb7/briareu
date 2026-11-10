@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import symbolUrl from "../assets/brand/briareu-simbolo.svg";
 import { FakeTransport } from "../test/fakeTransport";
-import { appInfo, summary, zeroTotals } from "../test/fixtures";
-import { renderWithStore } from "../test/render";
+import { appInfo, question, summary, zeroTotals } from "../test/fixtures";
+import { detail, renderWithStore } from "../test/render";
 import { AppShell } from "./AppShell";
 import { HomePage } from "./HomePage";
 
@@ -80,15 +80,45 @@ describe("HomePage", () => {
         summary("b", { goal: "Beta goal", created_at: 1 }),
       ],
     });
+    // Home is not subscribed to "a": it fetches its rows once to show the question.
+    const alpha = summary("a", { goal: "Alpha goal", created_at: 2, mode: "leader", stage: "running", needs_user: waiting });
+    transport.on("get_orchestration", {
+      ...detail("a", "Alpha goal"),
+      summary: alpha,
+      questions: [
+        question("a", "q1", {
+          asked_by: { worker_id: "w3", role: "worker", subtask_ref: "s3", subtask_title: "Export button" },
+          question: "Should the export include archived sales?",
+          created_at: Date.now() - 3 * 60_000,
+        }),
+      ],
+    });
     const { user, store } = renderWithStore(<HomePage />, transport);
 
     expect(await screen.findByText("1 needs you")).toBeInTheDocument();
     const needs = screen.getByRole("heading", { level: 2, name: /^Needs you/ }).parentElement as HTMLElement;
-    expect(within(needs).getByText("Alpha goal")).toBeInTheDocument();
-    expect(within(needs).getByText("A question is waiting")).toBeInTheDocument();
-    await user.click(within(needs).getByRole("button", { name: "Open the orchestration" }));
+    expect(await within(needs).findByText("Should the export include archived sales?")).toBeInTheDocument();
+    expect(needs).toHaveTextContent(/Export button asks\s*\u00b7 Alpha goal/);
+    expect(within(needs).getByText("waiting 3 min")).toBeInTheDocument();
+    expect(transport.callsTo("get_orchestration")[0]).toEqual({ method: "get_orchestration", params: { id: "a" } });
+    await user.click(within(needs).getByRole("button", { name: "Answer" }));
     expect(store.getState().view).toEqual({ kind: "orchestration", id: "a" });
     expect(within(screen.getByRole("button", { name: /Alpha goal.*question waiting/ })).getByText("question waiting")).toBeInTheDocument();
+  });
+
+  it("brings an interrupted leader back from Home, without opening the orchestration", async () => {
+    const resume = { plan_version: null, questions: [], review: null, leader_action: "resume" as const };
+    const alpha = summary("a", { goal: "Alpha goal", created_at: 2, mode: "leader", stage: "interrupted", needs_user: resume });
+    const transport = new FakeTransport()
+      .on("list_orchestrations", { cursor: 2, items: [alpha] })
+      .on("get_orchestration", { ...detail("a", "Alpha goal"), summary: alpha })
+      .on("restart_leader", { ...detail("a", "Alpha goal"), summary: { ...alpha, stage: "running", needs_user: { ...resume, leader_action: null } } });
+    const { user, store } = renderWithStore(<HomePage />, transport);
+    const needs = (await screen.findByRole("heading", { level: 2, name: /^Needs you/ })).parentElement as HTMLElement;
+    expect(needs).toHaveTextContent("Interrupted when the app closed");
+    await user.click(within(needs).getByRole("button", { name: "Resume" }));
+    expect(transport.callsTo("restart_leader")).toEqual([{ method: "restart_leader", params: { orchestration_id: "a" } }]);
+    expect(store.getState().view).toEqual({ kind: "home" });
   });
 
   it("agrees the count of orchestrations that need you, and formats it", async () => {

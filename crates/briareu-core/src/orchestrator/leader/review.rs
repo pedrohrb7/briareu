@@ -23,8 +23,8 @@ use super::tools::ToolFailure;
 use super::{Conductor, ConductorCommand, LeaderError, Model, Res};
 use crate::git::{Git, Hooks, MergeOutcome};
 use crate::id::{OrchestrationId, SummaryId};
-use crate::log::OrchestratorRecord;
-use crate::mcp::tools::SubmitSummaryArgs;
+use crate::log::{BranchFile, ChangedFile, OrchestratorRecord};
+use crate::mcp::tools::{SubmitSummaryArgs, VerdictArg};
 use crate::orchestrator::dispatch::repo_present;
 use crate::orchestrator::{FieldError, Inner, Orchestrator, OrchestratorError};
 use crate::state::StopReason;
@@ -55,6 +55,19 @@ pub struct SummarySubtask {
     pub summary: String,
 }
 
+/// The leader's verdict on the result it summarizes (rule 32).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SummaryVerdict {
+    /// The work is done and the checks back it.
+    Ready,
+    /// It can be merged; the known issues say what is left.
+    ReadyWithIssues,
+    /// It should not be merged as it is.
+    NotReady,
+}
+
 /// The body of a review summary (rule 32), stored as JSON in `review_summaries.body`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
@@ -63,6 +76,9 @@ pub struct SummaryBody {
     /// Refs of the checks that back the summary.
     pub checks: Vec<String>,
     pub known_issues: String,
+    /// `None` only in a summary stored before the verdict existed.
+    #[serde(default)]
+    pub verdict: Option<SummaryVerdict>,
     pub recommendation: String,
 }
 
@@ -277,17 +293,21 @@ impl Conductor {
             return refuse("the orchestration has no branch or plan".to_owned());
         };
         let repo = PathBuf::from(&orchestration.repo_path);
-        let changed_files = self
-            .inner
-            .git
+        let git = &self.inner.git;
+        let changed = git
             .changed_files_between(&repo, &orchestration.base_commit, &branch)
             .await?;
+        let counts = git
+            .numstat(&repo, &orchestration.base_commit, &branch)
+            .await?;
+        let changed_files = branch_files(changed, counts);
 
         let summary_id = SummaryId::new();
         let body = SummaryBody {
             subtasks,
             checks: args.checks,
             known_issues: args.known_issues,
+            verdict: Some(args.verdict.into()),
             recommendation: args.recommendation,
         };
         let round = u32::try_from(self.model.summaries.len()).unwrap_or(u32::MAX) + 1;
@@ -839,6 +859,40 @@ async fn leader_id(
         .find(|worker| worker.role == crate::state::WorkerRole::Leader)
         .map(|worker| worker.id)
         .ok_or_else(|| LeaderError::NotLeaderOrchestration(id).into())
+}
+
+/// The changed files with their line counts. Both lists come from the same two commits without
+/// rename detection, so a path is in both; one missing from `counts` keeps no counts.
+fn branch_files(
+    changed: Vec<ChangedFile>,
+    counts: Vec<crate::git::NumstatEntry>,
+) -> Vec<BranchFile> {
+    let mut counts: std::collections::HashMap<String, (Option<u64>, Option<u64>)> = counts
+        .into_iter()
+        .map(|entry| (entry.path, (entry.added, entry.removed)))
+        .collect();
+    changed
+        .into_iter()
+        .map(|file| {
+            let (added, removed) = counts.remove(&file.path).unwrap_or((None, None));
+            BranchFile {
+                path: file.path,
+                status: file.status,
+                added,
+                removed,
+            }
+        })
+        .collect()
+}
+
+impl From<VerdictArg> for SummaryVerdict {
+    fn from(verdict: VerdictArg) -> Self {
+        match verdict {
+            VerdictArg::Ready => Self::Ready,
+            VerdictArg::ReadyWithIssues => Self::ReadyWithIssues,
+            VerdictArg::NotReady => Self::NotReady,
+        }
+    }
 }
 
 /// The first line of the goal, cut for a commit subject.

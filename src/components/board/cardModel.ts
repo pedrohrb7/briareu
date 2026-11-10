@@ -39,6 +39,8 @@ export interface CardNote {
   style: "words" | "step" | "prose";
   /** Quiet words after the note ("not merged"). */
   extra: string | null;
+  /** `extra` is a commit or a path, in the monospace face (a graph node's "accepted 4c1e0b2"). */
+  extraMono?: boolean;
 }
 
 export interface CardModel {

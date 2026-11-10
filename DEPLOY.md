@@ -17,7 +17,7 @@ Briareu is a desktop app. Nothing is deployed to servers; "shipping" means produ
 | `desktop.yml` | `frontend` | `npm run lint`, `typecheck`, `test`, `build` | PRs and pushes to `main` touching the frontend, the shell, the core or the workflow |
 | `desktop.yml` | `shell` | On Ubuntu: Tauri system libraries, `cargo fmt --check`, frontend build, clippy, and `tauri build --no-bundle` (the real release configuration, without installers) | same |
 
-No artifacts are uploaded and nothing is published.
+Both workflows ignore Markdown files (`!**/*.md`), so a change to docs only, including the `CLAUDE.md` and README files inside the code folders, runs no CI. No artifacts are uploaded and nothing is published.
 
 ## Distributing a release
 

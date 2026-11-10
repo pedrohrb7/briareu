@@ -19,3 +19,4 @@ Plans written before starting non-trivial work, one file per plan. A plan descri
 | [Rename to Briareu](2026-11-09-briareu-rename-plan.md) | Implemented |
 | [Briareu brand and themes](2026-11-09-briareu-theme-plan.md) | Implemented |
 | [Apply the work to my folder](2026-11-09-apply-to-my-folder-plan.md) | Draft |
+| [Agents with the user's own configuration](2026-11-10-agent-configuration-plan.md) | Draft |

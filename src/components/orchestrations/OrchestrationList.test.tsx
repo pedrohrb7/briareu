@@ -75,6 +75,16 @@ describe("OrchestrationList", () => {
     expect(row).toHaveTextContent("2");
   });
 
+  it("says a completed orchestration is not merged yet, as completed.html's sidebar does", async () => {
+    const transport = new FakeTransport().on("list_orchestrations", {
+      cursor: 1,
+      items: [summary("o1", { goal: "Ship it", mode: "leader", stage: "completed", base_ref: "main", merge: null })],
+    });
+    renderWithStore(<OrchestrationList />, transport);
+    const row = await screen.findByRole("button", { name: /Ship it/ });
+    expect(row).toHaveAccessibleName("Ship it Status: completed. not merged");
+  });
+
   it("says a missing repository for assistive technology", async () => {
     const transport = new FakeTransport().on("list_orchestrations", {
       cursor: 1,

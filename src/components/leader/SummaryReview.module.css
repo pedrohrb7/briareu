@@ -1,0 +1,225 @@
+/* The focused view of summary.html: two columns scroll, the footer stays. */
+.view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-6) var(--space-4);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--size-col-result-side);
+  gap: var(--space-8);
+  align-content: start;
+  width: min(var(--measure-result), 100%);
+  margin-inline: auto;
+}
+
+/* Below bp.docked the side column has no room beside the main one: it follows it. */
+@media (max-width: 1199.98px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.main,
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4h);
+  min-width: 0;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1h);
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* summary.html: 15px on the page's 20px line, as the plan's heading. */
+.heading {
+  font-size: var(--text-lg);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.meta {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+/* Not drawn in the prototype: kept from growing the title row, as in the plan view. */
+.leave {
+  margin-block: calc((var(--leading-sm) - var(--size-control-sm)) / 2);
+  margin-inline-start: auto;
+}
+
+.prose {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-tertiary);
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+}
+
+.label {
+  padding-bottom: var(--space-1h);
+}
+
+.sideLabel {
+  padding-bottom: var(--space-1);
+}
+
+/* One subtask: ref, title, what it did; a hairline above each, as .did draws it. */
+.did {
+  display: grid;
+  grid-template-columns: var(--size-col-did-ref) var(--size-col-did-title) minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2h) 0;
+  border-top: var(--border-width) solid var(--color-border-subtle);
+}
+
+.ref {
+  color: var(--color-text-tertiary);
+}
+
+.didTitle {
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.issues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1h);
+}
+
+.checks {
+  display: flex;
+  flex-direction: column;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-control);
+}
+
+.command {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.duration {
+  flex: none;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.failed {
+  flex: none;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+}
+
+/* One changed file, as .fl draws it: the status letter, the path, the line counts. */
+.file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2h);
+  height: var(--size-row-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.letter {
+  flex: none;
+  width: var(--space-3);
+  font-weight: var(--weight-semibold);
+}
+
+.added {
+  color: var(--color-success);
+}
+
+.modified,
+.type_changed {
+  color: var(--color-warning);
+}
+
+.deleted {
+  color: var(--color-danger);
+}
+
+.path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.counts {
+  flex: none;
+  color: var(--color-text-tertiary);
+}
+
+.footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3h) var(--space-6);
+}
+
+.status {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+}
+
+/* The check output dialog, as the full entry dialog draws a log entry's text. */
+.output {
+  max-height: 60vh;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  color: var(--color-text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

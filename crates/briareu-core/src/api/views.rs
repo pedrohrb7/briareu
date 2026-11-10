@@ -799,6 +799,7 @@ impl Rows {
                 subtasks: Vec::new(),
                 checks: Vec::new(),
                 known_issues: String::new(),
+                verdict: None,
                 recommendation: String::new(),
             }
         });

@@ -35,6 +35,11 @@ It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers,
 - **Suggested answers (rules 27 and 28):** when the leader passes a question on to the user, or asks one, it may attach a suggested answer. The question card offers "Use the leader's suggestion", which fills the answer box; the user still sends it.
 - **Notifications (moved into scope):** when something new needs the user (a plan or replan to review, a question, the final summary, the leader stopped, an interrupted orchestration) and the app window is not focused, the app shows a system notification and asks for the window's attention (taskbar highlight). Clicking the notification opens the orchestration. Notifications never steal focus. Over SSH with X11 forwarding only the attention request reaches the user's screen, since system notifications go to the remote machine's session.
 
+**Addendum 2026-11-10 (step 20, final summary as the prototype draws it):** two refinements of rule 32 decided by the user:
+
+- **Verdict:** the leader's summary carries a verdict, one of ready, ready with known issues, or not ready, shown as the title of its recommendation ("Ready to merge"). It is required when the leader submits the summary.
+- **Line counts:** each file changed on the orchestration branch is shown with the lines added and removed.
+
 ## Scope
 
 **In scope:**

@@ -107,6 +107,8 @@ export const PANEL_CLOSE = "Close worker panel";
 export const PANEL_NOT_FOUND = "This worker is not available.";
 export const WORKTREE_LABEL = "Worktree";
 export const ATTEMPT_LABEL = "Attempt";
+/** The leader's inspector counts its runs: a restarted or resumed leader is a new run. */
+export const RUNS_LABEL = "Runs";
 export const STARTED_FROM_LABEL = "Started from";
 export const TOKENS_LABEL = "Tokens";
 export const COST_LABEL = "Cost";

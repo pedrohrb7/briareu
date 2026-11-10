@@ -23,6 +23,7 @@ import { EventStream } from "./EventStream";
 import {
   ANSWER_ABOVE,
   ATTEMPT_LABEL,
+  RUNS_LABEL,
   BRANCH_LABEL,
   BYPASS_LABEL,
   CANCEL_ALREADY_ENDED,
@@ -169,16 +170,22 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
   const ref = subtask?.ref ?? (worker.position === null ? "" : `m${String(worker.position + 1)}`);
   const ran = !(worker.state === "queued" || neverStarted(worker));
   const dependencies = subtask?.depends_on.map((link) => link.ref) ?? [];
-  const startedFrom = worker.role === "leader" ? null : (worker.base_commit ?? summary?.base_commit ?? null);
+  // The leader's inspector (spec 10, "Leader panel"): its events and raw output, no files and no Cancel.
+  const leader = worker.role === "leader";
+  const startedFrom = leader ? null : (worker.base_commit ?? summary?.base_commit ?? null);
 
   const tabs: TabItem<TabId>[] = [
     { id: "events", label: TAB_EVENTS },
     { id: "raw", label: TAB_RAW },
-    {
-      id: "files",
-      label: TAB_FILES,
-      ...(worker.changed_files === null ? {} : { badge: formatNumber(worker.changed_files.length) }),
-    },
+    ...(leader
+      ? []
+      : [
+          {
+            id: "files" as const,
+            label: TAB_FILES,
+            ...(worker.changed_files === null ? {} : { badge: formatNumber(worker.changed_files.length) }),
+          },
+        ]),
   ];
 
   return (
@@ -191,7 +198,7 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
           </h2>
           {ref === "" ? null : <span className={cx("mono", styles.ref)}>{ref}</span>}
           <div className={styles.actions}>
-            <CancelControl worker={worker} />
+            {leader ? null : <CancelControl worker={worker} />}
             <CloseButton onClose={onClose} />
           </div>
         </div>
@@ -264,7 +271,7 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
           <dd className={cx(styles.value, "mono")}>{worker.model ?? subtask?.model ?? DEFAULT_MODEL_LABEL}</dd>
           <dt>{PROVIDER_LABEL}</dt>
           <dd className={styles.value}>{providerLabel(worker.provider)}</dd>
-          <dt>{ATTEMPT_LABEL}</dt>
+          <dt>{leader ? RUNS_LABEL : ATTEMPT_LABEL}</dt>
           <dd className={cx(styles.value, "tabular")}>{formatNumber(worker.attempt)}</dd>
           {startedFrom === null || !ran ? null : (
             <>
@@ -283,8 +290,12 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
               <dd className={cx(styles.value, "tabular")}>{formatCardTokens(worker.usage, worker.usage_final)}</dd>
               <dt>{COST_LABEL}</dt>
               <dd className={cx(styles.value, "tabular")}>{formatWorkerCost(worker.cost_usd, worker.cost_final)}</dd>
-              <Location label={BRANCH_LABEL} value={worker.branch} copyLabel={COPY_BRANCH} />
-              <Location label={WORKTREE_LABEL} value={worker.worktree_path} copyLabel={COPY_WORKTREE} />
+              {leader ? null : (
+                <>
+                  <Location label={BRANCH_LABEL} value={worker.branch} copyLabel={COPY_BRANCH} />
+                  <Location label={WORKTREE_LABEL} value={worker.worktree_path} copyLabel={COPY_WORKTREE} />
+                </>
+              )}
             </>
           ) : null}
         </dl>

@@ -59,6 +59,7 @@ fn summary_args(subtasks: &[&str], checks: &[&str]) -> Value {
         "subtasks": subtasks.iter().map(|s| json!({"subtask": s, "summary": format!("{s} done")})).collect::<Vec<_>>(),
         "checks": checks,
         "known_issues": "none",
+        "verdict": "ready",
         "recommendation": "merge",
     })
 }
@@ -429,7 +430,7 @@ async fn review_rounds_approval_and_cleanup() {
                     end_turn(),
                     wait_for("all_accepted"),
                     // A subtask missing, an unknown check, a subtask that is not in the plan.
-                    call_error("submit_summary", json!({"subtasks": [{"subtask": "s9", "summary": "x"}], "checks": ["c9"], "known_issues": "-", "recommendation": "r"})),
+                    call_error("submit_summary", json!({"subtasks": [{"subtask": "s9", "summary": "x"}], "checks": ["c9"], "known_issues": "-", "verdict": "ready", "recommendation": "r"})),
                     call("run_checks", json!({"commands": ["./ok.sh pass"]})),
                     end_turn(),
                     wait_for("check_finished"),
@@ -460,8 +461,14 @@ async fn review_rounds_approval_and_cleanup() {
     assert_eq!(first.body["checks"], json!(["c1"]));
     assert_eq!(first.body["subtasks"][0]["ref"], "s1");
     assert_eq!(first.body["subtasks"][0]["title"], "Add model");
+    assert_eq!(first.body["verdict"], "ready");
     assert_eq!(first.changed_files.len(), 1);
     assert_eq!(first.changed_files[0].path, "model.txt");
+    // Line counts come from numstat between the base and the branch: one new line.
+    assert_eq!(
+        (first.changed_files[0].added, first.changed_files[0].removed),
+        (Some(1), Some(0))
+    );
     assert_eq!(
         Some(first.branch_commit.as_str()),
         h.orchestration(id).orchestration_tip.as_deref()

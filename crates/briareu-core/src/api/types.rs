@@ -12,7 +12,7 @@ use ts_rs::TS;
 
 use crate::event::TokenUsage;
 use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
-use crate::log::{ChangedFile, EntryBody, LastStep, WorkerHint};
+use crate::log::{BranchFile, ChangedFile, EntryBody, LastStep, WorkerHint};
 use crate::orchestrator::{CleanupReport, Limits, MergeBlocker, PlanDiff, PlanInput, SummaryBody};
 use crate::state::{CancelledBy, WorkerRole, WorkerState};
 use crate::store::rows::{
@@ -643,7 +643,7 @@ pub struct ReviewSummaryView {
     pub plan_version: u32,
     pub body: SummaryBody,
     /// The orchestration branch against the base commit.
-    pub changed_files: Vec<ChangedFile>,
+    pub changed_files: Vec<BranchFile>,
     /// The tip the summary describes.
     pub branch_commit: String,
     pub state: SummaryState,

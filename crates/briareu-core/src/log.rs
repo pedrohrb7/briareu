@@ -358,6 +358,20 @@ pub struct ChangedFile {
     pub status: ChangedFileStatus,
 }
 
+/// One file that differs on the orchestration branch, with its line counts (rule 32).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BranchFile {
+    pub path: String,
+    pub status: ChangedFileStatus,
+    /// Lines added; `None` for a binary file, and in a summary stored before line counts.
+    #[serde(default)]
+    pub added: Option<u64>,
+    /// Lines removed; `None` as for `added`.
+    #[serde(default)]
+    pub removed: Option<u64>,
+}
+
 /// Advice the worker panel shows next to a failure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]

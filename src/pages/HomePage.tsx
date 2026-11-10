@@ -1,11 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
+import { ASKS, askedThroughLeader, needsMore, RESTART_FAILED, waitingFor } from "../components/leader/messages";
+import { rowOf } from "../components/leader/needsRow";
+import { useNow } from "../hooks/useNow";
+import { toApiCallError } from "../lib/transport";
+import { useToast } from "../ui/toastContext";
 
 import { shallowArrayEqual, useAppStore, useAppStoreApi } from "../hooks/useAppStore";
 import { costTitle } from "../components/board/costTitle";
 import { MODE_LABELS } from "../components/board/messages";
 import { orchestrationStatus } from "../components/orchestrations/status";
-import { selectOrchestrationList } from "../lib/appStore";
-import { formatCostShort, formatNumber, formatPlural, formatStarted } from "../lib/format";
+import { needsYouEqual, selectNeedsYou, selectOrchestrationList } from "../lib/appStore";
+import { formatCostShort, formatNumber, formatPlural, formatSpan, formatStarted, SEPARATOR } from "../lib/format";
 import { needsKeys } from "../lib/needsYou";
 import { Button } from "../ui/Button";
 import { Chip } from "../ui/Chip";
@@ -28,7 +35,6 @@ import {
   HOME_RUNNING,
   HOME_START_HEADING,
   HOME_TITLE,
-  needsText,
   startedText,
   TOOL_CLAUDE,
   TOOL_FOUND,
@@ -105,34 +111,15 @@ export function HomePage() {
               {HOME_NEEDS_HEADING}
               <span className={cx(styles.count, "tabular")}>{formatNumber(waiting.length)}</span>
             </h2>
-            {waiting.map((item) => {
-              const status = orchestrationStatus(item);
-              return (
-                <div key={item.id} className={styles.inbox}>
-                  <div className={styles.inboxHead}>
-                    <Dot kind={status.listDot} />
-                    <span className={styles.inboxGoal} title={item.goal}>
-                      {item.goal}
-                    </span>
-                  </div>
-                  <ul className={styles.needs}>
-                    {needsKeys(item.needs_user).map((key) => (
-                      <li key={key.key}>{needsText(key)}</li>
-                    ))}
-                  </ul>
-                  <div className={styles.actions}>
-                    <Button
-                      variant="primary"
-                      onClick={() => {
-                        store.selectView({ kind: "orchestration", id: item.id });
-                      }}
-                    >
-                      {HOME_OPEN}
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
+            {waiting.map((item) => (
+              <NeedsCard
+                key={item.id}
+                summary={item}
+                onOpen={() => {
+                  store.selectView({ kind: "orchestration", id: item.id });
+                }}
+              />
+            ))}
           </section>
         )}
         <section className={styles.startBlock} aria-labelledby="home-start">
@@ -195,6 +182,91 @@ export function HomePage() {
       </div>
     </section>
   );
+}
+
+/**
+ * The first thing an orchestration needs, as home.html draws it: who asks and what, beside the
+ * goal, with the question itself, then the action and "Open the orchestration". Answer and
+ * Review open the orchestration; Restart leader and Resume act here.
+ * The question's words come from a one-off fetch of the orchestration, which is not open here.
+ */
+function NeedsCard({ summary, onOpen }: { summary: OrchestrationSummary; onOpen: () => void }) {
+  const store = useAppStoreApi();
+  const toasts = useToast();
+  const [restarting, setRestarting] = useState(false);
+  const items = useAppStore((state) => selectNeedsYou(state, summary.id), needsYouEqual);
+  const wanted = needsKeys(summary.needs_user)
+    .map((key) => key.key)
+    .join(",");
+  useEffect(() => {
+    store.peekOrchestration(summary.id);
+  }, [store, summary.id, wanted]);
+
+  const first = items[0];
+  if (first === undefined) {
+    return null;
+  }
+  const row = rowOf(first);
+  const question = first.kind === "question" ? first.question : null;
+  const more = items.length - 1;
+  return (
+    <div className={styles.inbox}>
+      <div className={styles.inboxHead}>
+        <Dot kind={row.dot} />
+        <span className={styles.inboxWho}>
+          <span className={styles.inboxTitle}>{row.title}</span>
+          {question !== null
+            ? ` ${first.kind === "question" && first.origin !== null ? askedThroughLeader : ASKS}`
+            : row.text === null
+              ? null
+              : `${first.kind === "plan" || first.kind === "summary" ? SEPARATOR : " "}${row.text}`}
+        </span>
+        <span className={styles.inboxGoal} title={summary.goal}>
+          &middot; {summary.goal}
+        </span>
+        <span className={styles.grow} />
+        {more > 0 ? <span className={styles.inboxQuiet}>{needsMore(formatNumber(more))}</span> : null}
+        {row.since === null ? null : (
+          <span className={cx(styles.inboxQuiet, "tabular")}>
+            <Waiting since={row.since} />
+          </span>
+        )}
+      </div>
+      {question === null ? null : <p className={styles.quote}>{question.question}</p>}
+      <div className={styles.actions}>
+        <Button
+          variant="primary"
+          pending={restarting}
+          onClick={() => {
+            if (row.action.kind !== "restart") {
+              onOpen();
+              return;
+            }
+            // Restart leader and Resume act here, as in the orchestration's inbox.
+            setRestarting(true);
+            store
+              .restartLeader(summary.id)
+              .catch((raw: unknown) => {
+                toasts.push({ tone: "error", message: RESTART_FAILED, detail: toApiCallError(raw).error.message });
+              })
+              .finally(() => {
+                setRestarting(false);
+              });
+          }}
+        >
+          {row.action.label}
+        </Button>
+        <Button variant="ghost" onClick={onOpen}>
+          {HOME_OPEN}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Waiting({ since }: { since: number }) {
+  const now = useNow();
+  return <>{waitingFor(formatSpan(now - since))}</>;
 }
 
 function Found({ name, version, found }: { name: string; version: string | null; found: boolean }) {

@@ -75,8 +75,8 @@ describe("WorkerPanel header", () => {
       const { user } = await panel(waiting, vi.fn(), { questions: [ask, forward] }, <NeedsYou orchestrationId="o1" items={[item]} collapsed />);
       expect(await screen.findByText(/^waiting for your answer \u00b7 3 min$/)).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Answer above" }));
-      // The Answer action is not available until its step lands, so the row takes the focus.
-      expect(document.activeElement).toHaveAttribute("data-needs-key", "question:q2");
+      // Collapsed beside the inspector, the item is a row: its Answer takes the focus.
+      expect(document.activeElement).toHaveAttribute("data-needs-action", "question:q2");
     });
 
     it("goes back to waiting for the leader once the forwarded question was answered", async () => {

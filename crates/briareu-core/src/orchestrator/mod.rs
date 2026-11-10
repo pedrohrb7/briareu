@@ -62,7 +62,7 @@ pub(crate) use self::leader::plan::{PlanBody, diff as plan_diff, held_refs};
 pub(crate) use self::leader::prompts::CheckCommandResult;
 pub(crate) use self::leader::review::MergeResult;
 pub use self::leader::review::{
-    CleanupError, CleanupReport, MergeBlocker, SummaryBody, SummarySubtask,
+    CleanupError, CleanupReport, MergeBlocker, SummaryBody, SummarySubtask, SummaryVerdict,
 };
 pub(crate) use self::leader::{LeaderError, NewLeaderOrchestration};
 pub(crate) use self::recovery::RecoveryReport;

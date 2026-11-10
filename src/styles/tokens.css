@@ -140,6 +140,7 @@
   --measure-form-compact: 640px;
   --measure-home: 792px;
   --measure-plan: 920px;
+  --measure-result: 1040px;
   --measure-prose: 760px;
 
   /* Fixed columns of the new-orchestration forms */
@@ -162,6 +163,10 @@
   --size-col-plan-runs: 150px;
   --size-col-plan-actions: 56px;
   --size-col-replan-ref: 28px;
+  --size-col-result-side: 340px;
+  --size-col-did-ref: 28px;
+  --size-col-did-title: 150px;
+  --size-col-timeline-time: 44px;
   --size-col-replan-model: 130px;
   --size-col-replan-runs: 120px;
   --size-col-replan-change: 120px;
@@ -170,6 +175,14 @@
   /* Opacity of a dimmed card (a subtask that waits on another) and of a disabled control */
   --opacity-dimmed: 0.7;
   --opacity-disabled: 0.45;
+
+  /* The delegation graph (running.html); node sizes and gaps are the layout's, in lib/graphLayout.ts */
+  --size-graph-grid: 20px;
+  --stroke-graph-edge: 1.2px;
+  --dash-graph-leader-edge: 3 4;
+  --opacity-graph-edge: 0.8;
+  --opacity-graph-leader-edge: 0.6;
+  --opacity-graph-dimmed: 0.55;
 }
 
 /* Briareu, light (the default theme; also what a page without the attributes gets) */

@@ -480,6 +480,7 @@ fn summary_call(subtasks: &[(&str, &str)], checks: &[&str]) -> Value {
                 .collect::<Vec<_>>(),
             "checks": checks,
             "known_issues": "-",
+            "verdict": "ready",
             "recommendation": "ok",
         }),
     )

@@ -30,13 +30,13 @@ pub use self::types::*;
 use crate::git::Git;
 pub use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
 pub use crate::log::{
-    ChangedFile, ChangedFileStatus, EntryBody, LastStep, OrchestratorRecord, RunnerRecord,
-    WorkerHint,
+    BranchFile, ChangedFile, ChangedFileStatus, EntryBody, LastStep, OrchestratorRecord,
+    RunnerRecord, WorkerHint,
 };
 pub use crate::orchestrator::{
     CleanupError, CleanupReport, ConcurrencyLimits, DiffChange, DiffSubtask, FieldError, Limits,
     MergeBlocker, NewOrchestration, NewTask, PlanDiff, PlanField, PlanInput, PlanSubtaskInput,
-    SummaryBody, SummarySubtask,
+    SummaryBody, SummarySubtask, SummaryVerdict,
 };
 use crate::orchestrator::{
     NewLeaderOrchestration as CoreNewLeaderOrchestration, Orchestrator, OrchestratorConfig,

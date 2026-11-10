@@ -13,14 +13,14 @@ describe("ViewTabs", () => {
     expect(screen.getByRole("button", { name: "Activity" })).not.toHaveAttribute("aria-current");
   });
 
-  it("keeps the Graph tab disabled, with its reason for assistive technology, until the graph exists", async () => {
+  it("opens the Graph, and marks the view that is shown", async () => {
     const onChange = vi.fn();
-    const { user } = renderWithStore(<ViewTabs value="board" onChange={onChange} />);
-    const graph = screen.getByRole("button", { name: "Graph" });
-    expect(graph).toHaveAttribute("aria-disabled", "true");
-    expect(graph).toHaveAccessibleDescription("The graph view is not available yet.");
-    await user.click(graph);
-    expect(onChange).not.toHaveBeenCalled();
+    const { user } = renderWithStore(<ViewTabs value="graph" onChange={onChange} />);
+    expect(screen.getByRole("button", { name: "Graph" })).toHaveAttribute("aria-current", "page");
+    await user.click(screen.getByRole("button", { name: "Board" }));
+    expect(onChange).toHaveBeenCalledWith("board");
+    await user.click(screen.getByRole("button", { name: "Graph" }));
+    expect(onChange).toHaveBeenLastCalledWith("graph");
   });
 
   it("switches between Board and Activity", async () => {

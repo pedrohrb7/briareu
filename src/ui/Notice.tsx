@@ -4,7 +4,7 @@ import { Dot } from "./Dot";
 import { cx } from "./cx";
 import styles from "./Notice.module.css";
 
-export type NoticeTone = "info" | "warning" | "danger";
+export type NoticeTone = "info" | "success" | "warning" | "danger";
 
 interface NoticeProps {
   tone: NoticeTone;

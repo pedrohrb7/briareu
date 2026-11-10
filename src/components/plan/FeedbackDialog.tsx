@@ -16,8 +16,30 @@ import {
   SEND_FEEDBACK,
 } from "./messages";
 
+/** The words of the dialog; the plan's feedback by default, the final summary's "Request changes" too. */
+export interface FeedbackCopy {
+  title: string;
+  label: string;
+  placeholder: string;
+  hint: string;
+  empty: string;
+  tooLong: (limit: string) => string;
+  send: string;
+}
+
+const PLAN_COPY: FeedbackCopy = {
+  title: FEEDBACK_TITLE,
+  label: FEEDBACK_LABEL,
+  placeholder: FEEDBACK_PLACEHOLDER,
+  hint: FEEDBACK_HINT,
+  empty: FEEDBACK_EMPTY,
+  tooLong: feedbackTooLong,
+  send: SEND_FEEDBACK,
+};
+
 interface FeedbackDialogProps {
   open: boolean;
+  copy?: FeedbackCopy;
   /** The text typed so far, kept by the caller so that closing the dialog does not lose it. */
   text: string;
   onTextChange: (text: string) => void;
@@ -31,11 +53,11 @@ interface FeedbackDialogProps {
 }
 
 /** Feedback for the leader, who then proposes another plan: required text, Ctrl+Enter sends. */
-export function FeedbackDialog({ open, text, onTextChange, limit = DEFAULT_LIMITS.feedback_max, pending, error, onSend, onClose }: FeedbackDialogProps) {
+export function FeedbackDialog({ open, copy = PLAN_COPY, text, onTextChange, limit = DEFAULT_LIMITS.feedback_max, pending, error, onSend, onClose }: FeedbackDialogProps) {
   const [tried, setTried] = useState(false);
   const trimmed = text.trim();
   const problem =
-    trimmed === "" ? FEEDBACK_EMPTY : Array.from(trimmed).length > limit ? feedbackTooLong(formatNumber(limit)) : undefined;
+    trimmed === "" ? copy.empty : Array.from(trimmed).length > limit ? copy.tooLong(formatNumber(limit)) : undefined;
 
   function send(): void {
     if (pending) {
@@ -58,7 +80,7 @@ export function FeedbackDialog({ open, text, onTextChange, limit = DEFAULT_LIMIT
   return (
     <Dialog
       open={open}
-      title={FEEDBACK_TITLE}
+      title={copy.title}
       onClose={() => {
         if (!pending) {
           onClose();
@@ -70,15 +92,15 @@ export function FeedbackDialog({ open, text, onTextChange, limit = DEFAULT_LIMIT
             {FEEDBACK_KEEP}
           </Button>
           <Button variant="primary" pending={pending} onClick={send}>
-            {SEND_FEEDBACK}
+            {copy.send}
           </Button>
         </>
       }
     >
       <TextArea
-        label={FEEDBACK_LABEL}
-        hint={FEEDBACK_HINT}
-        placeholder={FEEDBACK_PLACEHOLDER}
+        label={copy.label}
+        hint={copy.hint}
+        placeholder={copy.placeholder}
         rows={5}
         value={text}
         error={error ?? (tried ? problem : undefined)}

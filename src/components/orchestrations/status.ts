@@ -24,6 +24,8 @@ export interface OrchestrationStatus {
   listTone: StatusTone;
   /** How many items wait for the user. */
   needs: number;
+  /** A completed leader orchestration whose branch is not merged into the user's branch yet. */
+  notMerged: boolean;
 }
 
 const STAGES: Record<OrchestrationStage, { dot: DotKind; tone: StatusTone }> = {
@@ -47,7 +49,7 @@ export function orchestrationStatus(summary: OrchestrationSummary): Orchestratio
     const dot: DotKind = running ? "running" : hasProblems(summary) ? "warning" : "success";
     const tone: StatusTone = running ? "running" : hasProblems(summary) ? "warning" : "success";
     const shown: DotKind = summary.repo_missing ? "warning" : dot;
-    return { words, dot, tone, sideDot: shown, listDot: shown, listWords, listTone: tone, needs };
+    return { words, dot, tone, sideDot: shown, listDot: shown, listWords, listTone: tone, needs, notMerged: false };
   }
   const stage = STAGES[summary.stage];
   const merged = summary.stage === "completed" && summary.merge !== null;
@@ -64,5 +66,6 @@ export function orchestrationStatus(summary: OrchestrationSummary): Orchestratio
     listWords,
     listTone,
     needs,
+    notMerged: summary.stage === "completed" && summary.merge === null && summary.base_ref !== null,
   };
 }

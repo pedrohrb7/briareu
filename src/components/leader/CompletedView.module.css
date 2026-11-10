@@ -1,0 +1,135 @@
+/* completed.html: two columns, the merge on the left and what happened on the right. */
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-6) var(--space-4);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--size-col-result-side);
+  gap: var(--space-8);
+  align-content: start;
+  width: min(var(--measure-result), 100%);
+  margin-inline: auto;
+}
+
+/* Below bp.docked the side column has no room beside the main one: it follows it. */
+@media (max-width: 1199.98px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sideLabel {
+  padding-bottom: var(--space-1h);
+}
+
+.prose {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-tertiary);
+}
+
+.inlineStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-tertiary);
+}
+
+.errors {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* "Merge into main": 15px on the page's 20px line. */
+.mergeSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.heading {
+  font-size: var(--text-lg);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.monoLine {
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* The command to merge by hand, as .cmd draws it. */
+.cmd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1h) var(--space-1h) var(--space-1h) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.cmdText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One line of what happened, as .tl draws it. */
+.line {
+  display: grid;
+  grid-template-columns: var(--size-col-timeline-time) minmax(0, 1fr);
+  gap: var(--space-2h);
+  padding: calc(var(--space-1h) + var(--space-px)) 0;
+}
+
+.time {
+  padding-top: var(--space-px);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+
+.everything {
+  align-self: flex-start;
+  margin-top: var(--space-1h);
+}

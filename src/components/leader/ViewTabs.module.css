@@ -30,8 +30,14 @@
   color: var(--color-text-primary);
 }
 
-.disabled,
-.disabled:hover {
+.trailing {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+/* running.html: the graph's counts at the end of the row. */
+.counts {
   color: var(--color-text-tertiary);
-  cursor: default;
+  font-size: var(--text-xs);
 }

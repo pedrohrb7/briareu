@@ -47,3 +47,94 @@
   outline: var(--focus-ring-width) solid var(--color-focus-ring);
   outline-offset: var(--focus-ring-offset);
 }
+
+/* One item open in place, as running.html and states.html draw it: the inbox block. */
+.open:focus {
+  outline: none;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3h) var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2h);
+  min-width: 0;
+}
+
+.headText {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+
+.goal {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grow {
+  flex: 1;
+}
+
+.quietInline {
+  color: var(--color-text-tertiary);
+}
+
+.quote {
+  color: var(--color-text-primary);
+  font-size: var(--text-md);
+  line-height: var(--leading-md);
+  overflow-wrap: anywhere;
+}
+
+.secondary {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* "Use suggestion" sits in the sentence, at its size. */
+.inlineLink {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.answer {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.answer > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The button is a control shorter than the field: centered on the field's line, not on an error under it. */
+.answerSend {
+  flex: none;
+  margin-top: calc((var(--size-control-lg) - var(--size-control)) / 2);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.danger {
+  color: var(--color-danger);
+}
+
+.danger:hover:not(:disabled) {
+  color: var(--color-danger);
+}

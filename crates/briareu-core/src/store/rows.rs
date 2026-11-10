@@ -14,7 +14,7 @@
 
 use crate::event::{PermissionDenial, TokenUsage};
 use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
-use crate::log::{ChangedFile, LastStep, WorkerHint};
+use crate::log::{BranchFile, ChangedFile, LastStep, WorkerHint};
 use crate::state::{CancelledBy, WorkerFailureReason, WorkerRole, WorkerState};
 
 text_enum! {
@@ -539,7 +539,7 @@ pub(crate) struct SummaryRow {
     /// JSON `SummaryBody` (rule 32).
     pub(crate) body: serde_json::Value,
     /// Orchestration branch against the base.
-    pub(crate) changed_files: Vec<ChangedFile>,
+    pub(crate) changed_files: Vec<BranchFile>,
     /// The tip the summary describes.
     pub(crate) branch_commit: String,
     pub(crate) state: SummaryState,

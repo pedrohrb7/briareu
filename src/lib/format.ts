@@ -61,6 +61,15 @@ export function formatDuration(ms: number): string {
   return `${String(Math.floor(minutes / 60))}h ${pad(minutes % 60)}m ${pad(seconds)}s`;
 }
 
+/** A check command's duration as summary.html writes it: "18.2 s" under a minute, else as `formatDuration`. */
+export function formatCheckDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms));
+  if (total >= 60_000) {
+    return formatDuration(total);
+  }
+  return `${(Math.floor(total / 100) / 10).toFixed(1)} s`;
+}
+
 /** Time a worker has run: until `endedAt`, or `now` while it is active; "-" before it started. */
 export function formatElapsed(startedAt: number | null, endedAt: number | null, now: number): string {
   if (startedAt === null) {

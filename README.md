@@ -7,7 +7,7 @@
 
 Local-first desktop app for observable multi-agent coding: a leader agent splits a task, worker agents (Claude Code, Codex, other CLIs) run the parts in parallel in isolated git worktrees, and the UI shows who is doing what, what it costs and what changed, live and replayable from one event log.
 
-**Status:** pre-alpha. Phase 1 is built: you write the subtasks of a goal by hand, Briareu runs each one as a Claude Code worker in its own git worktree (up to 8 at once), and the desktop app shows every worker live on a board, with its events, raw output, tokens, cost, denied commands and changed files. Phase 2a (a Claude Code leader that plans and coordinates the workers) is in progress: the core, the MCP server and the headless `briareu lead` and `resume` are complete; the desktop app starts a leader orchestration, reviews, edits and approves its plans and replans, and takes messages for the leader, while answering questions, the final review, the merge and the graph come with the remaining steps (until then, use `briareu resume` for them). Plans: `docs/plans/2026-11-07-phase-1-workers-plan.md`, `docs/plans/2026-11-08-phase-2a-leader-plan.md`; product context: `PRD.md`.
+**Status:** pre-alpha. Phase 1 is built: you write the subtasks of a goal by hand, Briareu runs each one as a Claude Code worker in its own git worktree (up to 8 at once), and the desktop app shows every worker live on a board, with its events, raw output, tokens, cost, denied commands and changed files. Phase 2a (a Claude Code leader that plans and coordinates the workers) is in progress: the core, the MCP server and the headless `briareu lead` and `resume` are complete; the desktop app starts a leader orchestration, reviews, edits and approves its plans and replans, answers the leader's questions, takes messages for it, reviews the final summary, merges the result into your branch, and shows the run as a live delegation graph; the example and the end-to-end check close the phase. Plans: `docs/plans/2026-11-07-phase-1-workers-plan.md`, `docs/plans/2026-11-08-phase-2a-leader-plan.md`; product context: `PRD.md`.
 
 ## Stack
 
@@ -132,7 +132,6 @@ git -C /path/to/repo worktree prune                                             
 ## Known limitations
 
 - Claude Code is the only agent CLI, as worker and as leader (Codex and the Gemini CLI come in phase 2b).
-- In the desktop app, a leader's questions, its final summary and the merge into your branch are listed under "Needs you" but not answered from the app yet, and the Graph tab is disabled; use `briareu resume` for them until phase 2a ends.
 - Commands a worker needs beyond file edits must be in the orchestration's allowlist; anything else is denied and listed (live approval from the UI is not planned yet). Bypassing permissions is an explicit, flagged opt-in.
 - A stopped or interrupted worker is not resumed; start a new orchestration to rerun it (a leader can run its subtask again).
 - Worktrees and branches of a manual orchestration are kept until you remove them (above).

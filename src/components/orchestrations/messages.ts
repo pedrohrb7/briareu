@@ -8,7 +8,7 @@ export const STAGE_WORDS: Record<OrchestrationStage, { words: string; listWords:
   awaiting_approval: { words: "Plan to approve", listWords: "plan to approve" },
   running: { words: "Running", listWords: "running" },
   reviewing: { words: "Checking the result", listWords: "checking the result" },
-  awaiting_review: { words: "Result to approve", listWords: "result to approve" },
+  awaiting_review: { words: "Result to review", listWords: "result to review" },
   completed: { words: "Completed", listWords: "completed" },
   cancelled: { words: "Cancelled", listWords: "cancelled" },
   leader_stopped: { words: "Leader stopped", listWords: "leader stopped" },
@@ -33,4 +33,5 @@ export const LIST_RETRY = "Try again";
 /** The sidebar row says in words what its dot and count draw. */
 export const rowState = (state: string): string => `Status: ${state}.`;
 export const ROW_NEEDS = { one: "{count} item needs you.", other: "{count} items need you." } as const;
+export const ROW_NOT_MERGED = "not merged";
 export const ROW_REPO_MISSING = "The repository is missing.";

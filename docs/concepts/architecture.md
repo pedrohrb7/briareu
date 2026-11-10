@@ -9,9 +9,9 @@ How Briareu fits together. What exists today is marked **built**; the rest is th
 | Desktop app (one process)                                    |
 |                                                              |
 |  React UI (src/)  <-- Tauri channel / commands -->  Tauri    |
-|   board, worker panel, activity,                    shell    |
-|   plan review [built]                         (src-tauri/)   |
-|   graph, timeline, diff review                       |       |
+|   board, worker panel, activity, plan and           shell    |
+|   final review, merge, graph [built]          (src-tauri/)   |
+|   timeline, diff review                              |       |
 |                           briareu-core (crates/)     v       |
 |   +------------------------------------------------------+   |
 |   | api: commands + resumable event stream       [built] |   |
@@ -102,7 +102,7 @@ SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every
 
 ## Leader (phase 2a)
 
-Product rules: `docs/plans/2026-11-08-phase-2a-leader-plan.md`; design: `docs/specs/2026-11-08-phase-2a-leader-design.md`. **Built** in the core and the CLI; the desktop screens are in progress (`TASKS.md`).
+Product rules: `docs/plans/2026-11-08-phase-2a-leader-plan.md`; design: `docs/specs/2026-11-08-phase-2a-leader-design.md`. **Built** in the core, the CLI and the desktop app.
 
 - **Conductor.** `orchestrator/leader/` runs a leader orchestration: it starts the leader as one long Claude Code session (`--input-format=stream-json`, only the read-only `Read`, `Glob` and `Grep` built-in tools plus `--allowedTools=mcp__briareu`), writes everything the leader must know to its stdin as notices from an inbox (worker finished, plan approved, user message, ...), and dispatches the approved subtasks itself: a subtask starts once its dependencies are accepted into the orchestration branch. The leader never spawns processes.
 - **Orchestration branch.** `briareu/<goal slug>-<short id>`, checked out in `<data>/worktrees/<short id>/_orchestration`. Workers branch from it; an accepted result is merged into it; the leader's checks run there. Approving the final result removes the worker and orchestration worktrees and keeps the branch, which the user can merge into their own branch (`merge_into_base`).
@@ -118,7 +118,7 @@ Product rules: `docs/plans/2026-11-08-phase-2a-leader-plan.md`; design: `docs/sp
 | Leader | `accept_result` | Merges a succeeded worker's branch into the orchestration branch |
 | Leader | `cancel_worker` | Cancels a running worker, with the reason |
 | Leader | `run_checks` | Runs allowlisted commands in the orchestration worktree; results arrive later as a notice |
-| Leader | `submit_summary` | The final summary for the user's review |
+| Leader | `submit_summary` | The final summary for the user's review: what each subtask did, the checks, known issues, a verdict (`ready`, `ready_with_issues`, `not_ready`) and a recommendation; Briareu adds the files changed on the branch with their line counts |
 | Worker | `ask_leader` | A question to the leader; the call blocks until the answer, kept alive with progress notifications |
 
 The same server can later answer worker permission prompts through `--permission-prompt-tool`, and offer context providers' tools (`context-providers.md`).

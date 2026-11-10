@@ -37,7 +37,7 @@ fn flow() -> Value {
             call(
                 "submit_summary",
                 json!({"subtasks": [{"subtask": "s1", "summary": "ok"}], "checks": ["c1"],
-                       "known_issues": "none", "recommendation": "merge"}),
+                       "known_issues": "none", "verdict": "ready", "recommendation": "merge"}),
             ),
             end_turn(),
             wait_for("user_message"),

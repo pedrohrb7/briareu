@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type CSSProperties } from "react";
 
 import type { WorkerView } from "../../bindings/WorkerView";
 import { useNow } from "../../hooks/useNow";
@@ -65,7 +65,7 @@ function Note({ note }: { note: CardNote }) {
       >
         {note.text}
       </span>
-      {note.extra === null ? null : <span className={styles.extra}>{note.extra}</span>}
+      {note.extra === null ? null : <span className={cx(styles.extra, note.extraMono === true && "mono")}>{note.extra}</span>}
     </span>
   );
 }
@@ -75,6 +75,9 @@ interface BoardCardProps {
   /** The inspector is open for this card's worker. */
   selected: boolean;
   onToggle: (workerId: string) => void;
+  /** `node` draws it as a node of the delegation graph (running.html), placed by `style`. */
+  variant?: "card" | "node";
+  style?: CSSProperties;
 }
 
 /**
@@ -82,7 +85,7 @@ interface BoardCardProps {
  * last step. A button that opens the inspector once the subtask has a worker; before that it is
  * plain text (there is nothing to inspect).
  */
-export const BoardCard = memo(function BoardCard({ card, selected, onToggle }: BoardCardProps) {
+export const BoardCard = memo(function BoardCard({ card, selected, onToggle, variant = "card", style }: BoardCardProps) {
   const { worker, workerId } = card;
   const body = (
     <>
@@ -108,14 +111,24 @@ export const BoardCard = memo(function BoardCard({ card, selected, onToggle }: B
       ) : null}
     </>
   );
-  const classes = cx(styles.card, card.dimmed && styles.dimmed, selected && styles.selected);
+  const classes = cx(
+    styles.card,
+    variant === "node" && styles.node,
+    card.dimmed && (variant === "node" ? styles.dimmedNode : styles.dimmed),
+    selected && styles.selected,
+  );
   if (workerId === null) {
-    return <div className={classes}>{body}</div>;
+    return (
+      <div className={classes} style={style}>
+        {body}
+      </div>
+    );
   }
   return (
     <button
       type="button"
       className={classes}
+      style={style}
       data-worker-id={workerId}
       aria-pressed={selected}
       aria-label={card.label}

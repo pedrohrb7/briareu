@@ -16,6 +16,7 @@ import {
   shortModel,
   formatClock,
   formatPlural,
+  formatCheckDuration,
   formatDuration,
   formatElapsed,
   formatLastStep,
@@ -74,6 +75,12 @@ describe("time", () => {
     expect(formatDuration(65_000)).toBe("1m 05s");
     expect(formatDuration(3_725_000)).toBe("1h 02m 05s");
     expect(formatDuration(-5)).toBe("0ms");
+  });
+
+  it("writes a check's duration in seconds with a space under a minute, as summary.html does", () => {
+    expect(formatCheckDuration(18_249)).toBe("18.2 s");
+    expect(formatCheckDuration(450)).toBe("0.4 s");
+    expect(formatCheckDuration(65_000)).toBe("1m 05s");
   });
 
   it("measures elapsed time to the end, or to now while active", () => {

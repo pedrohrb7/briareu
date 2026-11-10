@@ -25,8 +25,8 @@ use super::{CommittedBatch, MIGRATIONS, OpenError, Store, StoreConfig, read};
 use crate::event::{AgentEvent, TokenUsage};
 use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
 use crate::log::{
-    ChangedFile, ChangedFileStatus, EntryBody, LastStep, OrchestratorRecord, RunnerRecord,
-    WorkerHint,
+    BranchFile, ChangedFile, ChangedFileStatus, EntryBody, LastStep, OrchestratorRecord,
+    RunnerRecord, WorkerHint,
 };
 use crate::state::{
     CancelledBy, InterruptReason, InvalidTransition, StateReason, WorkerFailureReason, WorkerRole,
@@ -1847,9 +1847,11 @@ fn summary_row(orchestration: OrchestrationId) -> SummaryRow {
         round: 1,
         plan_version: 1,
         body: serde_json::json!({ "recommendation": "merge" }),
-        changed_files: vec![ChangedFile {
+        changed_files: vec![BranchFile {
             path: "src/lib.rs".into(),
             status: ChangedFileStatus::Modified,
+            added: Some(3),
+            removed: Some(1),
         }],
         branch_commit: "c".repeat(40),
         state: SummaryState::Pending,
@@ -2316,6 +2318,13 @@ fn every_changed_row_of_every_kind_gets_the_last_entry_and_is_published() {
     let summaries = read::summaries(&conn, made.orchestration).unwrap();
     assert_eq!((summaries.len(), summaries[0].last_event_id), (1, last));
     assert_eq!(summaries[0].changed_files[0].path, "src/lib.rs");
+    assert_eq!(
+        (
+            summaries[0].changed_files[0].added,
+            summaries[0].changed_files[0].removed
+        ),
+        (Some(3), Some(1))
+    );
     // Single-row reads agree with the lists.
     assert_eq!(read::task(&conn, task.id).unwrap(), Some(tasks[0].clone()));
     assert_eq!(
@@ -3158,4 +3167,24 @@ fn recovery_leaves_a_settled_leader_orchestration_alone() {
             .state,
         WorkerState::Succeeded
     );
+}
+
+#[test]
+fn a_summary_stored_before_line_counts_and_verdicts_still_reads() {
+    let files: Vec<BranchFile> =
+        serde_json::from_str(r#"[{"path": "a.txt", "status": "added"}]"#).unwrap();
+    assert_eq!(
+        files,
+        [BranchFile {
+            path: "a.txt".into(),
+            status: ChangedFileStatus::Added,
+            added: None,
+            removed: None,
+        }]
+    );
+    let body: crate::orchestrator::SummaryBody = serde_json::from_value(serde_json::json!({
+        "subtasks": [], "checks": [], "known_issues": "", "recommendation": "merge",
+    }))
+    .unwrap();
+    assert_eq!(body.verdict, None);
 }

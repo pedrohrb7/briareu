@@ -164,7 +164,20 @@ pub(crate) struct SubmitSummaryArgs {
     #[serde(default)]
     pub(crate) checks: Vec<String>,
     pub(crate) known_issues: String,
+    /// ready: done and backed by the checks; ready_with_issues: mergeable, the known issues say
+    /// what is left; not_ready: should not be merged as it is.
+    pub(crate) verdict: VerdictArg,
     pub(crate) recommendation: String,
+}
+
+/// The leader's verdict in `submit_summary`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(crate = "rmcp::schemars")]
+pub(crate) enum VerdictArg {
+    Ready,
+    ReadyWithIssues,
+    NotReady,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -621,6 +634,51 @@ mod tests {
         );
         let ask = &tools_for(CallerRole::Worker)[0];
         assert_eq!(ask.input_schema["required"], json!(["question"]));
+    }
+
+    #[test]
+    fn a_summary_needs_one_of_the_three_verdicts() {
+        let summary = |verdict: Value| {
+            let mut args = json!({
+                "subtasks": [{ "subtask": "s1", "summary": "done" }],
+                "known_issues": "",
+                "recommendation": "merge",
+            });
+            if !verdict.is_null() {
+                args["verdict"] = verdict;
+            }
+            parse(CallerRole::Leader, "submit_summary", args)
+        };
+        for (text, verdict) in [
+            ("ready", VerdictArg::Ready),
+            ("ready_with_issues", VerdictArg::ReadyWithIssues),
+            ("not_ready", VerdictArg::NotReady),
+        ] {
+            match summary(json!(text)) {
+                Ok(ToolRequest::SubmitSummary(args)) => assert_eq!(args.verdict, verdict),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+        assert!(matches!(
+            summary(Value::Null),
+            Err(CallError::Invalid { .. })
+        ));
+        assert!(matches!(
+            summary(json!("maybe")),
+            Err(CallError::Invalid { .. })
+        ));
+        let schema = tools_for(CallerRole::Leader)
+            .into_iter()
+            .find(|tool| tool.name == "submit_summary")
+            .unwrap()
+            .input_schema;
+        assert!(
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("verdict")),
+            "{schema:?}"
+        );
     }
 
     #[test]
