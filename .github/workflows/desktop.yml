@@ -21,6 +21,8 @@ on:
       - rust-toolchain.toml
       - .cargo/config.toml
       - .github/workflows/desktop.yml
+      # Docs inside the code folders (CLAUDE.md, READMEs) are not built or tested.
+      - "!**/*.md"
   pull_request:
     paths: *paths
   workflow_dispatch:
