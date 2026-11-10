@@ -124,7 +124,7 @@ pub(crate) fn leader_brief(input: &LeaderBriefInput<'_>) -> String {
         "5. A worker may ask you a question. Answer it with answer_worker when you can. When only the user can decide, pass it on with ask_user (set about_question to the worker's question) and answer the worker when the user's answer comes back.",
     );
     line(
-        "6. Plans sent for a replan list every subtask, not only the changes. Accepted subtasks must stay in the plan, unchanged. Use the ref of an existing subtask as its key.",
+        "6. Plans sent for a replan list every subtask, not only the changes. Accepted subtasks must stay in the plan, unchanged: copy their title, brief, provider, model and dependencies from get_status with include_briefs, since the user may have edited them. Use the ref of an existing subtask as its key.",
     );
     line(
         "7. When every subtask is accepted, review the result: read the merged code in your working directory and, if useful, run_checks. Then call submit_summary with what each subtask did, the checks you used, the known issues, your verdict (ready, ready_with_issues or not_ready) and your recommendation. Briareu refuses accept_result while a check runs, and each check command has a limit of 30 minutes.",

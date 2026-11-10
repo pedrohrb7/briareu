@@ -788,6 +788,15 @@ fn lead_in_human_mode_prints_the_plan_and_takes_commands() {
     lead.expect("cleanup: ");
     lead.expect("Completed. Commands: merge (into main), quit");
     assert_eq!(env.repo.git(&["rev-parse", "HEAD"]), before);
+    // A dirty tree refuses the merge with its paths, and nothing changes.
+    let readme = env.repo.path().join("notes.txt");
+    std::fs::write(&readme, "local edit\n").expect("dirty");
+    lead.send("merge");
+    lead.expect("not merged: the working tree has 1 uncommitted change(s)");
+    lead.expect("    notes.txt");
+    lead.expect("Nothing was changed.");
+    assert_eq!(env.repo.git(&["rev-parse", "HEAD"]), before);
+    std::fs::remove_file(&readme).expect("clean");
     lead.send("merge");
     lead.expect("merged into main at ");
     assert_eq!(lead.wait_exit(), 0, "{}", lead.dump());

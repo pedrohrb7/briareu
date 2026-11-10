@@ -2,7 +2,7 @@
 
 ## In progress
 
-- [ ] Phase 2a - Leader with Claude Code: implementing the 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md` (spec approved 2026-11-08). Done: steps 1-21 (15b: visual refresh to direction 2; 16: store and libs; 17: new orchestration with a leader; 18: orchestration view; 19: plan review and replan diff; 20: questions, final summary, merge, restart and resume, sidebar marker, with the summary's verdict and line counts; 21: the delegation graph and the leader's inspector), the no-leader-CLI check line, and the fix of MCP sessions closing after five idle minutes. Next: step 22 (example, docs and end-to-end check), which closes phase 2a. The approved prototype in `docs/concepts/ui-mockups/` is binding for every screen.
+- [ ] Nothing in progress. Phase 2a is complete; the next work is the next approved plan (the drafted ones wait for approval: apply the work to my folder, context providers, agents with the user's own configuration).
 
 ## Up next
 
@@ -21,7 +21,7 @@
 - [ ] Codex adapter (phase 2b): install the Codex CLI, record fixtures, map `thread.*` / `turn.*` / `item.*` events, price tokens (Codex reports no USD cost).
 - [ ] Research agent CLIs that run on local models with a headless JSON stream (Codex `--oss`, OpenCode, aider, Goose, Claude Code with a local base URL) before the phase 2b plan (`OPEN_QUESTIONS.md`, offline orchestration).
 - [ ] Service and clients (phase 2.5): `briareu serve` locally and remotely, desktop app attaching to it, SSH relay, host switcher, then the TUI client and the web client; decide the wire protocol, the service lifecycle, web authentication and multi-client needs first (`OPEN_QUESTIONS.md`), then write the phase 2.5 plan.
-- [ ] Example task per orchestration pattern in `examples/`.
+- [ ] Example task per orchestration pattern in `examples/` (the leader pattern has `examples/leader-feature/` since phase 2a).
 - [ ] Choose the license (the name, Briareu, was chosen on 2026-11-09).
 - [ ] Fix the CLI's broken pipe error (`docs/backlog/bugs/2026-11-08-cli-broken-pipe-error.md`).
 - [ ] WebDriver end-to-end tests of the desktop app (`tauri-driver`, `test/e2e/`), once the screens settle.
@@ -29,6 +29,7 @@
 
 ## Done
 
+- [x] Phase 2a - Leader with Claude Code (2026-11-10): all 22 steps of `docs/specs/2026-11-08-phase-2a-leader-design.md`, plan and spec implemented. Step 22: `examples/leader-feature/`, every Verification command, the headless and desktop scenarios with real Claude Code (haiku, about $0.08), two fixes found there (a leader could not repeat an accepted subtask the user had edited; a refused merge did not list the dirty paths), one older visual bug logged. Quality snapshot `docs/quality/2026-11-10-phase-2a-leader.md`.
 - [x] CI runs only when code changes (2026-11-10): both workflows ignore Markdown files (`!**/*.md`), so docs-only changes, including the `CLAUDE.md` and README files inside code folders, run no CI.
 - [x] Docs checked against the code (2026-11-10): the Portuguese PRD draft removed; `README.md`, `PRD.md` and `docs/concepts/architecture.md` brought up to phase 2a steps 1-19 (leader, MCP server, `briareu lead` and `resume`, 22 API methods, six Tauri commands).
 - [x] Briareu brand and themes (2026-11-09): plan and spec `docs/specs/2026-11-09-briareu-theme-design.md` implemented: the brand symbol, app icon and README logo; Instrument Sans and Bricolage Grotesque; the Briareu and Quiet themes in light and dark with a four-way token check; the appearance choice applied before the first paint; the Settings screen (`Ctrl+,`). Checked in the WebView over both themes, both modes and both sizes. Two older bugs found on the way are in `docs/backlog/bugs/`.

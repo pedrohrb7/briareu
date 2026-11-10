@@ -176,17 +176,12 @@ impl Conductor {
                         .filter(|w| w.task_id == Some(task.id))
                         .max_by_key(|w| w.attempt)
                 });
-                let mut entry = json!({
-                    "ref": subtask.reference,
-                    "title": subtask.title,
-                    "depends_on": subtask.depends_on,
-                    "state": latest.map_or("planned", |w| w.state.as_str()),
-                    "accepted": task.is_some_and(|t| t.accepted_at.is_some()),
-                });
-                if args.include_briefs {
-                    entry["brief"] = json!(subtask.brief);
-                }
-                entry
+                status_entry(
+                    subtask,
+                    latest.map_or("planned", |w| w.state.as_str()),
+                    task.is_some_and(|t| t.accepted_at.is_some()),
+                    args.include_briefs,
+                )
             })
             .collect();
         let questions: Vec<Value> = self
@@ -222,5 +217,54 @@ impl Conductor {
             "open_questions": questions,
             "running_checks": running_checks,
         })
+    }
+}
+
+/// One subtask of the current plan in `get_status`. It carries every field a replan must repeat
+/// for an accepted subtask (title, provider, model, dependencies, and the brief on request), so a
+/// leader can copy what the user may have edited.
+fn status_entry(
+    subtask: &super::plan::PlanSubtask,
+    state: &str,
+    accepted: bool,
+    include_brief: bool,
+) -> Value {
+    let mut entry = json!({
+        "ref": subtask.reference,
+        "title": subtask.title,
+        "provider": subtask.provider,
+        "model": subtask.model,
+        "depends_on": subtask.depends_on,
+        "state": state,
+        "accepted": accepted,
+    });
+    if include_brief {
+        entry["brief"] = json!(subtask.brief);
+    }
+    entry
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn a_status_entry_has_what_a_replan_must_repeat() {
+        let subtask = super::super::plan::PlanSubtask {
+            reference: "s1".to_owned(),
+            title: "Add subtract".to_owned(),
+            brief: "Edit src/math.js".to_owned(),
+            provider: "claude_code".to_owned(),
+            model: Some("haiku".to_owned()),
+            depends_on: vec![],
+            rerun: false,
+        };
+        let entry = status_entry(&subtask, "succeeded", true, false);
+        assert_eq!(entry["model"], "haiku");
+        assert_eq!(entry["provider"], "claude_code");
+        assert_eq!(entry["accepted"], true);
+        assert!(entry.get("brief").is_none());
+        let full = status_entry(&subtask, "succeeded", true, true);
+        assert_eq!(full["brief"], "Edit src/math.js");
     }
 }

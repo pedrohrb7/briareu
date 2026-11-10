@@ -1,0 +1,8 @@
+{
+  "goal": "Add a `subtract` and a `divide` function with tests; `divide` must reject division by zero",
+  "repo_path": "/tmp/briareu-leader-example",
+  "leader": { "provider": "claude_code", "model": "haiku" },
+  "model": "haiku",
+  "concurrency": 2,
+  "allowed_commands": ["npm test", "node"]
+}

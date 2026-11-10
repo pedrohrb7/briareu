@@ -15,3 +15,4 @@ Quality snapshots, one file per snapshot. A snapshot records the numbers that me
 | Snapshot | Tests | Coverage | Mutation | Audits |
 | --- | --- | --- | --- | --- |
 | [Phase 1 - Workers](2026-11-08-phase-1-workers.md) | 682 passed (Rust 412, frontend 270) | not measured | not set up | not applicable |
+| [Phase 2a - Leader](2026-11-10-phase-2a-leader.md) | 1493 passed (Rust 797, frontend 696) | not measured | not set up | not applicable |

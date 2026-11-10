@@ -11,8 +11,8 @@ mod model;
 mod render;
 
 use briareu_core::api::{
-    ApiError, ApiErrorCode, ApiRequest, ApiResponse, Briareu, EntryScope, OrchestrationDetail,
-    StreamMessage, SubscribeRequest,
+    ApiError, ApiErrorCode, ApiRequest, ApiResponse, Briareu, EntryScope, MergeBlocker,
+    OrchestrationDetail, StreamMessage, SubscribeRequest,
 };
 
 pub use model::Model;
@@ -387,6 +387,11 @@ fn merge_lines(outcome: &briareu_core::api::MergeOutcome, target: Option<&str>) 
         Some(blocker) => format!("not merged: {blocker}"),
         None => "not merged".to_owned(),
     }];
+    if let Some(MergeBlocker::DirtyTree { paths, .. }) = &outcome.blocker {
+        lines.push("  uncommitted:".to_owned());
+        lines.extend(paths.iter().map(|path| format!("    {path}")));
+        lines.push("  Commit or stash them, then merge again. Nothing was changed.".to_owned());
+    }
     if let Some(files) = &outcome.conflicts {
         lines.push("  conflicts in:".to_owned());
         lines.extend(files.iter().map(|file| format!("    {file}")));

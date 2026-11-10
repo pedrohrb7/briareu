@@ -7,7 +7,7 @@
 
 Local-first desktop app for observable multi-agent coding: a leader agent splits a task, worker agents (Claude Code, Codex, other CLIs) run the parts in parallel in isolated git worktrees, and the UI shows who is doing what, what it costs and what changed, live and replayable from one event log.
 
-**Status:** pre-alpha. Phase 1 is built: you write the subtasks of a goal by hand, Briareu runs each one as a Claude Code worker in its own git worktree (up to 8 at once), and the desktop app shows every worker live on a board, with its events, raw output, tokens, cost, denied commands and changed files. Phase 2a (a Claude Code leader that plans and coordinates the workers) is in progress: the core, the MCP server and the headless `briareu lead` and `resume` are complete; the desktop app starts a leader orchestration, reviews, edits and approves its plans and replans, answers the leader's questions, takes messages for it, reviews the final summary, merges the result into your branch, and shows the run as a live delegation graph; the example and the end-to-end check close the phase. Plans: `docs/plans/2026-11-07-phase-1-workers-plan.md`, `docs/plans/2026-11-08-phase-2a-leader-plan.md`; product context: `PRD.md`.
+**Status:** pre-alpha. Phase 1 is built: you write the subtasks of a goal by hand, Briareu runs each one as a Claude Code worker in its own git worktree (up to 8 at once), and the desktop app shows every worker live on a board, with its events, raw output, tokens, cost, denied commands and changed files. Phase 2a is built too: a Claude Code leader reads the repository, proposes subtasks with dependencies for you to review, edit and approve, coordinates the workers, answers their questions or passes them to you, runs the checks and delivers a summary; you approve it and merge the result into your branch, from the desktop app (with a live delegation graph) or headless with `briareu lead` and `resume`. Try it with `examples/leader-feature/`. Plans: `docs/plans/2026-11-07-phase-1-workers-plan.md`, `docs/plans/2026-11-08-phase-2a-leader-plan.md`; product context: `PRD.md`.
 
 ## Stack
 
@@ -169,6 +169,7 @@ crates/briareu-cli/      `briareu` binary: headless runs, lead/resume, list/show
 crates/briareu-fake-agent/  test-only stand-in for an agent CLI (replays recorded streams, plays scripted MCP sessions)
 src-tauri/               Tauri shell: window, commands, event bridge, notifications
 src/                     React app: orchestrations list, new orchestration form, board, activity, plan review, worker panel, settings
+examples/                one example task per orchestration pattern (leader-feature)
 docs/                    concepts, plans, specs, backlog, quality
 ```
 

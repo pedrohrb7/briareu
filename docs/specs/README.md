@@ -14,6 +14,6 @@ Specs written before implementing a non-trivial feature or change, one file per 
 | Spec | Status |
 | --- | --- |
 | [Phase 1 - Workers with hand-written subtasks: technical design](2026-11-07-phase-1-workers-design.md) | Implemented |
-| [Phase 2a - Leader with Claude Code: technical design](2026-11-08-phase-2a-leader-design.md) | Approved |
+| [Phase 2a - Leader with Claude Code: technical design](2026-11-08-phase-2a-leader-design.md) | Implemented |
 | [Rename to Briareu: technical design](2026-11-09-briareu-rename-design.md) | Implemented |
 | [Briareu brand and themes: technical design](2026-11-09-briareu-theme-design.md) | Implemented |

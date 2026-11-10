@@ -110,7 +110,7 @@ Product rules: `docs/plans/2026-11-08-phase-2a-leader-plan.md`; design: `docs/sp
 
 | Role | Tool | Effect |
 | --- | --- | --- |
-| Leader | `get_status` | Phase, plan, subtask states, open questions, running checks, branch and concurrency |
+| Leader | `get_status` | Phase, plan (each subtask's title, provider, model, dependencies and state; briefs on request), open questions, running checks, branch and concurrency |
 | Leader | `propose_plan` | The full plan or a replan (subtasks, briefs, dependencies) for the user's approval; the decision arrives later as a notice |
 | Leader | `ask_user` | A question to the user; the answer arrives later as a notice |
 | Leader | `answer_worker` | Answers a worker's question |

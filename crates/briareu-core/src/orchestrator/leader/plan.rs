@@ -412,21 +412,49 @@ fn check_accepted_kept(
             );
             continue;
         };
-        let mut changed = |field: &str, differs: bool| {
+        // The message says what to keep, so a leader that did not see the user's edit can repeat
+        // the stored value (the brief is too long for a message: get_status has it).
+        let mut changed = |field: &str, differs: bool, keep: String| {
             if differs {
                 add(
                     format!("subtasks[{index}].{field}"),
-                    format!("{} is accepted and cannot be changed", old.reference),
+                    format!(
+                        "{} is accepted and cannot be changed; keep its {field} {keep}",
+                        old.reference
+                    ),
                 );
             }
         };
-        changed("title", new.title != old.title);
-        changed("brief", new.brief != old.brief);
-        changed("provider", new.provider != old.provider);
-        changed("model", new.model != old.model);
+        changed(
+            "title",
+            new.title != old.title,
+            format!("\"{}\"", old.title),
+        );
+        changed(
+            "brief",
+            new.brief != old.brief,
+            "as get_status with include_briefs shows it".to_owned(),
+        );
+        changed(
+            "provider",
+            new.provider != old.provider,
+            format!("`{}`", old.provider),
+        );
+        changed(
+            "model",
+            new.model != old.model,
+            old.model.as_ref().map_or_else(
+                || "empty (the CLI's default)".to_owned(),
+                |model| format!("`{model}`"),
+            ),
+        );
         let old_deps: HashSet<&str> = old.depends_on.iter().map(String::as_str).collect();
         let new_deps: HashSet<&str> = new.depends_on.iter().map(String::as_str).collect();
-        changed("depends_on", old_deps != new_deps);
+        changed(
+            "depends_on",
+            old_deps != new_deps,
+            format!("[{}]", old.depends_on.join(", ")),
+        );
     }
 }
 
@@ -1145,7 +1173,14 @@ mod tests {
         changed.subtasks[0].brief = "Other".to_owned();
         changed.subtasks[0].model = Some("opus".to_owned());
         changed.subtasks[0].depends_on = vec!["s2".to_owned()];
-        let found = fields(replan(&changed));
+        let result = replan(&changed);
+        // Each refusal says what to keep, so a leader that missed the user's edit can repeat it.
+        assert!(
+            message_for(result.clone(), "subtasks[0].title").contains("keep its title \""),
+            "{result:?}"
+        );
+        assert!(message_for(result.clone(), "subtasks[0].model").contains("keep its model "));
+        let found = fields(result);
         assert_eq!(
             found,
             [
