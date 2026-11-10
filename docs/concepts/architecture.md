@@ -9,34 +9,37 @@ How Briareu fits together. What exists today is marked **built**; the rest is th
 | Desktop app (one process)                                    |
 |                                                              |
 |  React UI (src/)  <-- Tauri channel / commands -->  Tauri    |
-|   board, worker panel [built]                       shell    |
-|   graph, timeline, review                     (src-tauri/)   |
-|                                                      |       |
+|   board, worker panel, activity,                    shell    |
+|   plan review [built]                         (src-tauri/)   |
+|   graph, timeline, diff review                       |       |
 |                           briareu-core (crates/)     v       |
 |   +------------------------------------------------------+   |
 |   | api: commands + resumable event stream       [built] |   |
 |   | orchestrator: orchestrations, tasks, queue   [built] |   |
-|   | runner: spawns workers, reads stdout/stderr  [built] |   |
+|   |   leader conductor: plans, inbox, checks     [built] |   |
+|   | runner: spawns agents, reads stdout/stderr   [built] |   |
 |   | adapters: launch spec + line parser per CLI  [built] |   |
 |   | event log: raw lines + log entries (SQLite)  [built] |   |
-|   | git: worktrees, changed files [built]; merges        |   |
-|   | budgets; mcp: leader tools (plan_tasks, ...)         |   |
+|   | git: worktrees, changed files, merges        [built] |   |
+|   | mcp: leader and worker tools (HTTP)          [built] |   |
+|   | budgets                                              |   |
 |   +------------------------------------------------------+   |
 +-----------|-------------------------------|------------------+
-            | spawn, stdin brief            | MCP (leader only)
+            | spawn, stdin brief            | spawn, stream-json stdin
             v                               v
    worker CLIs in worktrees           leader CLI (Claude Code)
-   claude -p ..., codex exec ...
+   claude -p ..., codex exec ...            |
+            |  MCP over 127.0.0.1 (ask_leader; leader tools) back to the core
 ```
 
 The orchestrator is the only place where state changes. The UI (through Tauri commands) and the leader (through MCP tools) are both clients of it, so every action is recorded and shows up in every view.
 
 ## Crates
 
-- **`briareu-core`** (**built** in phase 1: events, adapter trait, Claude Code adapter, store, git, runner, orchestrator, price table, and the public API `briareu_core::api`). No Tauri dependency, so it builds and tests anywhere, including CI runners without WebKit. Everything but `api` is `pub(crate)`.
-- **`briareu-cli`** (**built**: `briareu run`, `list`, `show`, `log`, `replay`). Headless entry point on the same API and data directory as the app; also how the core gets end-to-end tests.
-- **`briareu-fake-agent`** (**built**, tests only, never shipped). Stands in for an agent CLI: replays recorded streams with delays, hangs, exits with a code, writes files, prints long or invalid lines.
-- **`src-tauri`** (**built**). Window setup, four Tauri commands (`api_call`, `api_subscribe`, `api_unsubscribe`, `pick_directory`) that call the core API, the quit confirmation, and a clean shutdown on quit and on SIGTERM, SIGINT and SIGHUP.
+- **`briareu-core`** (**built**: events, adapter trait, Claude Code adapter, store, git, runner, orchestrator, price table and the public API `briareu_core::api` in phase 1; the leader conductor in `orchestrator/leader/` and the MCP server in `mcp/` in phase 2a). No Tauri dependency, so it builds and tests anywhere, including CI runners without WebKit. Only `api`, `adapter` and `event` are public; everything else is crate-private.
+- **`briareu-cli`** (**built**: `briareu run`, `lead`, `resume`, `list`, `show`, `log`, `replay`). Headless entry point on the same API and data directory as the app; also how the core gets end-to-end tests.
+- **`briareu-fake-agent`** (**built**, tests only, never shipped). Stands in for an agent CLI: replays recorded streams with delays, hangs, exits with a code, writes files and commits, prints long or invalid lines, and plays scripted multi-turn sessions with an MCP client and `--resume`.
+- **`src-tauri`** (**built**). Window setup, six Tauri commands (`api_call`, `api_subscribe`, `api_unsubscribe`, `pick_directory`, `notify_user` for system notifications, `set_window_theme` for the window frame), the quit confirmation (it counts a running leader), and a clean shutdown on quit and on SIGTERM, SIGINT and SIGHUP.
 
 ## Event log
 
@@ -64,17 +67,17 @@ struct LogEntry {
     seq: u64,                  // per worker, 1-based, gapless
     ts: u64,                   // Unix milliseconds
     raw_line_seq: Option<u64>, // the raw stdout line it came from, if any
-    body: EntryBody,           // Agent { event: AgentEvent } | Runner { record: RunnerRecord }
+    body: EntryBody,           // Agent { event } | Runner { record } | Orchestrator { record }
 }
 ```
 
-Runner records cover what adapters cannot see: `state_changed`, `spawned`, `stderr`, `parse_error`, `cancel_requested`, `exited`, `changed_files`, `changed_files_error`, `orphan_terminated`, `orphan_unverified`, `internal_error`. Every change to a row the UI shows (orchestration, worker) is written together with a log entry, so following the log from a cursor is enough to stay current. Entries larger than 16 KiB reach the UI cut, with `truncated` set; `get_log_entry` and `get_raw_line` return the full content.
+Runner records cover what adapters cannot see: `state_changed`, `spawned`, `stderr`, `parse_error`, `cancel_requested`, `exited`, `changed_files`, `changed_files_error`, `orphan_terminated`, `orphan_unverified`, `internal_error`. Orchestrator records (phase 2a) cover the conductor's side, in the leader row's log for orchestration-level ones and in the worker's log for subtask-level ones: stage changes, what the leader was told, plans (proposed, refused, edited, approved, rejected), questions, messages, accepted results and merge conflicts, checks, the summary and the review decision, clean-up and the merge into the user's branch (`OrchestratorRecord` in `crates/briareu-core/src/log.rs`). Every change to a row the UI shows (orchestration, worker) is written together with a log entry, so following the log from a cursor is enough to stay current. Entries larger than 16 KiB reach the UI cut, with `truncated` set; `get_log_entry` and `get_raw_line` return the full content.
 
 ## Storage
 
 SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every platform runs the same SQLite version (**built**).
 
-- **Tables:** `orchestrations`, `tasks`, `workers`, `raw_lines` (exact bytes, stored before parsing) and `events` (the log entries). Schema in `crates/briareu-core/src/store/migrations/`.
+- **Tables:** `orchestrations`, `tasks`, `workers`, `raw_lines` (exact bytes, stored before parsing) and `events` (the log entries), plus for leader orchestrations (migration 0002) `plan_versions`, `questions`, `leader_inbox`, `checks` and `review_summaries`. Schema in `crates/briareu-core/src/store/migrations/`.
 - **One writer.** A dedicated thread owns the only write connection. The runner and orchestrator send it records over a channel; it commits them in batched transactions (about every 16 ms), which keeps up with 8 streams without one transaction per line.
 - **Many readers.** Views and replay read through separate connections; WAL mode lets them read while the writer commits.
 - **Migrations** with `rusqlite_migration`, embedded in the binary and applied at startup, after a backup of the database.
@@ -86,36 +89,43 @@ SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every
 - Every Rust type that crosses the Tauri bridge derives `ts_rs::TS`, and `ts-rs` writes the matching TypeScript into `src/bindings/`. Those files are committed and never edited by hand; CI regenerates them and fails on any difference.
 - `u64` fields become `number`: JSON carries them as numbers, while `ts-rs` would otherwise declare `bigint`. Set once for every type with `TS_RS_LARGE_INT = "number"` in `.cargo/config.toml`, next to `TS_RS_EXPORT_DIR = "src/bindings"` (**built**).
 - `src/lib/bridge.ts` is the only frontend module that imports `@tauri-apps/*` (enforced by ESLint): it implements the `Transport` interface of `src/lib/transport.ts` with `invoke` and a Tauri `Channel`, typed with the generated types. Everything else talks to the app store (`src/lib/appStore.ts`), which receives the transport by injection, so tests use a fake one and the phase 2.5 web UI can use a WebSocket one (**built**).
-- The API has ten methods (`app_info`, `preflight_repository`, `create_orchestration`, `list_orchestrations`, `get_orchestration`, `get_worker_log`, `get_log_entry`, `get_raw_lines`, `get_raw_line`, `cancel_worker`) and one subscription that catches up from a cursor and then follows live (**built**).
+- The API has 22 methods and one subscription that catches up from a cursor and then follows live (**built**). Phase 1: `app_info`, `preflight_repository`, `create_orchestration`, `list_orchestrations`, `get_orchestration`, `get_worker_log`, `get_log_entry`, `get_raw_lines`, `get_raw_line`, `cancel_worker`. Phase 2a: `create_leader_orchestration`, `get_plan_version`, `approve_plan`, `reject_plan`, `answer_question`, `send_leader_message`, `approve_result`, `request_changes`, `get_merge_status`, `merge_into_base`, `restart_leader`, `cancel_orchestration` (`ApiRequest` in `crates/briareu-core/src/api/dispatch.rs`).
 
 ## Workers
 
 - One worker = one subtask run = one CLI process in its own git worktree, on a branch created from the orchestration's base commit. The user's branch and working tree are never touched.
 - The adapter builds the launch (`LaunchSpec`: program, args, working directory, stdin). The brief goes on stdin.
 - Claude Code workers are isolated from the user's global configuration: `--setting-sources project`, `--strict-mcp-config`, `--tools Read,Edit,Write,Glob,Grep,Bash`, an explicit `--permission-mode`, and `--permission-prompts none` (anything that would prompt is denied and listed in the result). Rationale and verification: `agent-cli-contracts.md`.
-- Commands beyond edits come from the orchestration's allowlist, passed as `--allowedTools` rules (phase 1). Live approval from the UI through `--permission-prompt-tool` could use the MCP server that arrives in phase 2a; it is not planned yet.
+- Commands beyond edits come from the orchestration's allowlist, passed as `--allowedTools` rules (phase 1). Live approval from the UI through `--permission-prompt-tool` could use the MCP server built in phase 2a; it is not planned yet.
 - Cancellation is generic (terminate the process group, then kill it after a grace period), so adapters do not implement it. Quitting the app, Ctrl-C in the CLI and SIGTERM to either stop every worker the same way; they end `interrupted` (**built**).
 - What changed is computed from git after the worker ends (the worktree's status against the base commit), not from the agent's file events (**built**).
 
 ## Leader (phase 2a)
 
-Product rules: `docs/plans/2026-11-08-phase-2a-leader-plan.md` (approved). The tool list below is the original sketch; the phase 2a spec will settle it (for example, approved subtasks start on their own when their dependencies are accepted, and workers get a tool to ask the leader questions).
+Product rules: `docs/plans/2026-11-08-phase-2a-leader-plan.md`; design: `docs/specs/2026-11-08-phase-2a-leader-design.md`. **Built** in the core and the CLI; the desktop screens are in progress (`TASKS.md`).
 
-The leader is an agent CLI (Claude Code by default) connected to Briareu's MCP server. It never spawns processes; it calls tools:
+- **Conductor.** `orchestrator/leader/` runs a leader orchestration: it starts the leader as one long Claude Code session (`--input-format=stream-json`, only the read-only `Read`, `Glob` and `Grep` built-in tools plus `--allowedTools=mcp__briareu`), writes everything the leader must know to its stdin as notices from an inbox (worker finished, plan approved, user message, ...), and dispatches the approved subtasks itself: a subtask starts once its dependencies are accepted into the orchestration branch. The leader never spawns processes.
+- **Orchestration branch.** `briareu/<goal slug>-<short id>`, checked out in `<data>/worktrees/<short id>/_orchestration`. Workers branch from it; an accepted result is merged into it; the leader's checks run there. Approving the final result removes the worker and orchestration worktrees and keeps the branch, which the user can merge into their own branch (`merge_into_base`).
+- **MCP server.** `mcp/` is a Streamable HTTP endpoint (`rmcp` on `axum`) inside the core, bound to 127.0.0.1 on an OS-chosen port, serving the server `briareu` at `/mcp`. Each agent run gets its own bearer token, passed through a generated `--mcp-config` file; any `Origin` header is refused. Tools are per role:
 
-| Tool | Effect |
-| --- | --- |
-| `plan_tasks` | Registers the plan (subtasks, suggested provider, dependencies) and waits for the user's approval in the UI |
-| `dispatch_worker` | Creates the worktree and launches a worker with a brief |
-| `get_worker_status` | Status, time, tokens and cost of one or more workers |
-| `read_result` | The worker's final result and a summary of its diff (not the transcript) |
-| `cancel_worker` | Stops a worker and marks its subtask |
+| Role | Tool | Effect |
+| --- | --- | --- |
+| Leader | `get_status` | Phase, plan, subtask states, open questions, running checks, branch and concurrency |
+| Leader | `propose_plan` | The full plan or a replan (subtasks, briefs, dependencies) for the user's approval; the decision arrives later as a notice |
+| Leader | `ask_user` | A question to the user; the answer arrives later as a notice |
+| Leader | `answer_worker` | Answers a worker's question |
+| Leader | `read_result` | A finished worker's final message, changed files and diff stats, or one file's diff |
+| Leader | `accept_result` | Merges a succeeded worker's branch into the orchestration branch |
+| Leader | `cancel_worker` | Cancels a running worker, with the reason |
+| Leader | `run_checks` | Runs allowlisted commands in the orchestration worktree; results arrive later as a notice |
+| Leader | `submit_summary` | The final summary for the user's review |
+| Worker | `ask_leader` | A question to the leader; the call blocks until the answer, kept alive with progress notifications |
 
-The transport is an open question (`OPEN_QUESTIONS.md`); the leaning is a Streamable HTTP endpoint inside the app on 127.0.0.1 with a per-run token, passed to the leader with `--mcp-config`. The same server can later answer worker permission prompts through `--permission-prompt-tool`.
+The same server can later answer worker permission prompts through `--permission-prompt-tool`, and offer context providers' tools (`context-providers.md`).
 
 ## Service and clients (phase 2.5)
 
-Decided 2026-11-07: the core runs as a service (`briareu serve`), locally and on the user's servers, and every interface is a client of it: the desktop app, a terminal UI (TUI), a web UI and the CLI. Phase 1 still runs the core inside the desktop app; phase 2.5 moves it into the service without changing the API.
+Decided 2026-11-07: the core runs as a service (`briareu serve`), locally and on the user's servers, and every interface is a client of it: the desktop app, a terminal UI (TUI), a web UI and the CLI. Until then the core runs inside the desktop app (or the `briareu` CLI); phase 2.5 moves it into the service without changing the API.
 
 ```
 laptop                                          server (VPS), or the laptop itself

@@ -2,7 +2,7 @@
 
 Briareu is a local-first desktop app (Tauri + Rust + React) where a leader agent splits a coding task and delegates the parts to worker agents (Claude Code, Codex and other CLIs), each in its own git worktree. Every worker's output is recorded in one event log, and the UI turns that log into a live delegation graph, a board, a timeline and a replay: who is doing what, what it costs and what changed in the code.
 
-- **Original:** Portuguese draft by Pedro, 2026-11-06 (the `PRD ... Visualizador de orquestração de agents.md` file at the repo root). This file replaces it.
+- **Original:** Portuguese draft by Pedro, 2026-11-06. This file replaced it; the draft was removed from the repository on 2026-11-10.
 - **Revision 2026-11-07:** translated to English, technical facts corrected after the validation (`docs/concepts/agent-cli-contracts.md`), and focus adjusted to "observable orchestration" after the market review (`docs/concepts/market-landscape.md`).
 
 ## Problem
@@ -53,7 +53,7 @@ The primary user is the author: a developer learning to build agents who already
 
 ## Non-goals
 
-- Full terminal, project and layout manager (Alethe's focus).
+- Full terminal, project and layout manager.
 - Code editor or IDE.
 - Managing the CLIs' MCP servers and skills.
 - Cloud sync, accounts or multi-user use. Remote mode means the user's own servers reached over their own SSH access, not a hosted service. The web UI serves the same single user, on loopback, through an SSH tunnel when remote.
@@ -152,7 +152,7 @@ Changes from the original draft: O16 is new (the log is the foundation of every 
 | Phase | Contents | Plan | Spec | Status |
 | --- | --- | --- | --- | --- |
 | 1 - Workers | O1-O5, O16, O17 | `docs/plans/2026-11-07-phase-1-workers-plan.md` | `docs/specs/2026-11-07-phase-1-workers-design.md` | Implemented 2026-11-08 |
-| 2a - Leader | O6, O7, O26, O27, O28 (Claude Code only) | `docs/plans/2026-11-08-phase-2a-leader-plan.md` | `docs/specs/2026-11-08-phase-2a-leader-design.md` | In progress (spec approved 2026-11-08) |
+| 2a - Leader | O6, O7, O26, O27, O28 (Claude Code only) | `docs/plans/2026-11-08-phase-2a-leader-plan.md` | `docs/specs/2026-11-08-phase-2a-leader-design.md` | In progress: spec steps 1-19 built (core, MCP server, `briareu lead`, plan review in the app); questions, final review and merge in the app, the graph, the example and the end-to-end check left |
 | 2b - More agents | O23, O29, O30, Codex and Gemini CLI adapters (split into a separate multi-provider plan if supporting many providers proves too big) | not written yet | not written yet | Not started |
 | 2.5 - Service and clients | O18, O20, O21, O22 (TUI before web) | not written yet | not written yet | Not started |
 | 3 - Control | O8-O14, O24 | not written yet | not written yet | Not started |

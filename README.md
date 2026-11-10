@@ -7,7 +7,7 @@
 
 Local-first desktop app for observable multi-agent coding: a leader agent splits a task, worker agents (Claude Code, Codex, other CLIs) run the parts in parallel in isolated git worktrees, and the UI shows who is doing what, what it costs and what changed, live and replayable from one event log.
 
-**Status:** pre-alpha. Phase 1 is built: you write the subtasks of a goal by hand, Briareu runs each one as a Claude Code worker in its own git worktree (up to 8 at once), and the desktop app shows every worker live on a board, with its events, raw output, tokens, cost, denied commands and changed files. The same runs work headless with the `briareu` CLI. The automatic leader comes in phase 2a (plan: `docs/plans/2026-11-08-phase-2a-leader-plan.md`). Plan: `docs/plans/2026-11-07-phase-1-workers-plan.md`; product context: `PRD.md`.
+**Status:** pre-alpha. Phase 1 is built: you write the subtasks of a goal by hand, Briareu runs each one as a Claude Code worker in its own git worktree (up to 8 at once), and the desktop app shows every worker live on a board, with its events, raw output, tokens, cost, denied commands and changed files. Phase 2a (a Claude Code leader that plans and coordinates the workers) is in progress: the core, the MCP server and the headless `briareu lead` and `resume` are complete; the desktop app starts a leader orchestration, reviews, edits and approves its plans and replans, and takes messages for the leader, while answering questions, the final review, the merge and the graph come with the remaining steps (until then, use `briareu resume` for them). Plans: `docs/plans/2026-11-07-phase-1-workers-plan.md`, `docs/plans/2026-11-08-phase-2a-leader-plan.md`; product context: `PRD.md`.
 
 ## Stack
 
@@ -47,7 +47,7 @@ Opens the desktop window with hot reload of the frontend. `npm run dev` serves o
 
 On Linux the window needs a graphical session (X11 or Wayland). Over SSH, connect with X11 forwarding (`ssh -Y`, with `X11Forwarding yes` in the server's `sshd_config` and an X server on your client); without a display the app exits with `no graphical display found`. A shell inside a tmux server started without a display does not get one either.
 
-In the app: **New orchestration**, pick a git repository (it needs at least one commit), write the goal and one subtask per worker (title and brief), optionally a model (for example `claude-haiku-5-5`), the concurrency and the commands workers may run (for example `npm test`), then **Start**. Click a card to open the worker panel. Quitting while workers run asks first, and stops them; so do Ctrl-C in the terminal and SIGTERM. Workers stopped this way, or by a crash, end `interrupted` and are not resumed.
+In the app: **New orchestration**, pick a git repository (it needs at least one commit), write the goal and one subtask per worker (title and brief), optionally a model (for example `claude-haiku-5-5`), the concurrency and the commands workers may run (for example `npm test`), then **Start**. With a leader instead, write only the goal: the leader proposes the subtasks, and you review, edit and approve the plan before any worker starts. Click a card to open the worker panel. `Ctrl+,` opens Settings (theme and mode). Quitting while workers run asks first, and stops them; so do Ctrl-C in the terminal and SIGTERM. Workers stopped this way, or by a crash, end `interrupted` and are not resumed.
 
 Headless, to see how an adapter reads a recorded worker stream:
 
@@ -61,6 +61,8 @@ cargo run -p briareu-cli -- replay --provider claude-code crates/briareu-core/te
 
 ```
 cargo run -p briareu-cli -- run orchestration.json [--yes] [--json] [--data-dir D] [--claude-program P]
+cargo run -p briareu-cli -- lead leader.json [--yes] [--json] [--data-dir D] [--claude-program P]
+cargo run -p briareu-cli -- resume <orchestration id or short id> [--json] [--data-dir D] [--claude-program P]
 cargo run -p briareu-cli -- list [--json] [--data-dir D]
 cargo run -p briareu-cli -- show <orchestration id or 8-character short id> [--json] [--data-dir D]
 cargo run -p briareu-cli -- log <worker id> [--raw] [--json] [--data-dir D]
@@ -68,6 +70,7 @@ cargo run -p briareu-cli -- replay --provider claude-code <file>
 ```
 
 - `run` creates the orchestration, prints one line per worker state change and per change of a worker's last step (prefixed with the task slug), then a summary with state, tokens, cost (`est.` while not final), changed files and denials per worker, the total and the worktree root. `--yes` starts on a repository with uncommitted changes. `--json` prints one stream message per line on stdout and nothing else (errors go to stderr). Ctrl-C or SIGTERM stops the workers (they end `interrupted`) and exits 130.
+- `lead` creates a leader orchestration and follows it at a prompt: the leader proposes a plan, and you `approve` or `reject <feedback>` it, `answer <q-ref> <text>` its questions, `tell <text>` it anything, then `approve-result` or ask for `changes <feedback>`, and `merge` the orchestration branch into your branch (`help` lists every command). `quit` leaves the run going; `resume` opens it again, and its `restart` command starts a stopped or interrupted leader. With `--json`, stdout carries one stream message per line and each stdin line is an `ApiRequest`. Ctrl-C stops the leader and the workers (they end `interrupted`) and exits 130.
 - `list` prints one line per orchestration, newest first. `show` prints the base commit, permissions, every worker with branch, worktree path, tokens, cost, changed files and denials, and the totals. `log` prints every entry of a worker in full; `--raw` prints the agent's raw stdout lines.
 - `list`, `show` and `log` open the data directory like the app does: a worker left running by a crashed process is marked `interrupted` and its leftover process is stopped.
 
@@ -89,22 +92,36 @@ The orchestration file is the API's `NewOrchestration` as JSON; only `goal`, `re
 
 A relative `repo_path` is resolved against the directory you run `briareu` from, not the file's folder. Optional: `concurrency` (1 to 8, default 4), `model`, `allowed_commands`, `bypass_permissions` (default false), `confirm_dirty` (what `--yes` sets). Workers run in `<data dir>/worktrees/<short id>/<task slug>/` on the branch `briareu/<short id>/<task slug>`; the repository's own checkout is never touched.
 
+The `lead` file is the API's `NewLeaderOrchestration`: the same fields without `tasks`, plus the `leader` (the leader writes the subtasks). `model` is the workers' model; the leader's goes in `leader.model`, and either one left out uses the CLI's default:
+
+```json
+{
+  "goal": "Add a greeting",
+  "repo_path": "/path/to/a/git/repository",
+  "leader": { "provider": "claude_code", "model": "sonnet" },
+  "model": "haiku",
+  "allowed_commands": ["npm test"]
+}
+```
+
+A leader orchestration also has an orchestration branch, `briareu/<goal slug>-<short id>`, checked out in `<data dir>/worktrees/<short id>/_orchestration/`: workers start from it and the leader merges each accepted result into it.
+
 Data directory: `--data-dir`, else `BRIAREU_DATA_DIR`, else `dev.briareu.desktop` under the local data directory (`~/.local/share` on Linux, `~/Library/Application Support` on macOS, `%LOCALAPPDATA%` on Windows), the folder the desktop app uses. Only one Briareu process can use a data directory at a time.
 
 Exit codes:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success: every worker succeeded (`list`, `show`, `log`: printed) |
-| 1 | `run`: at least one worker did not succeed (failed, cancelled or interrupted). `replay`: a line did not parse |
+| 0 | Success: every worker succeeded, or a leader orchestration ended well (`list`, `show`, `log`: printed) |
+| 1 | `run`: at least one worker did not succeed (failed, cancelled or interrupted). `lead`, `resume`: the orchestration was cancelled. `replay`: a line did not parse |
 | 2 | Invalid input: unreadable or invalid file, rejected fields, repository not found or not a git repository, no commits, uncommitted changes without `--yes`, unknown id |
 | 3 | The data directory is in use by another Briareu process (the desktop app or another `briareu`) |
 | 4 | The data directory cannot be opened, or an internal error |
-| 130 | `run` was interrupted by Ctrl-C or SIGTERM |
+| 130 | `run`, `lead` or `resume` was interrupted by Ctrl-C or SIGTERM |
 
 ## Worktrees and cleanup
 
-Every worker runs in `<data dir>/worktrees/<short id>/<task slug>/` on its own branch `briareu/<short id>/<task slug>`, created from the orchestration's base commit. Your checked-out branch, index and working tree are never touched. Phase 1 never deletes worktrees or branches, whatever the worker's state, so you can inspect, diff and merge the work yourself (the worker panel and `briareu show` print both). To remove them:
+Every worker runs in `<data dir>/worktrees/<short id>/<task slug>/` on its own branch `briareu/<short id>/<task slug>`, created from the orchestration's base commit (in a leader orchestration, from the orchestration branch). Your checked-out branch, index and working tree are never touched. A manual orchestration never deletes worktrees or branches, whatever the worker's state, so you can inspect, diff and merge the work yourself (the worker panel and `briareu show` print both). A leader orchestration cleans up when you approve its final result: every worker worktree and branch and the orchestration worktree are removed, and the orchestration branch stays. To remove them by hand:
 
 ```
 git -C /path/to/repo worktree remove <data dir>/worktrees/<short id>/<task slug>   # one worktree
@@ -112,12 +129,13 @@ git -C /path/to/repo branch -D briareu/<short id>/<task slug>                   
 git -C /path/to/repo worktree prune                                                # after deleting worktree folders by hand
 ```
 
-## Known limitations (phase 1)
+## Known limitations
 
-- Claude Code is the only agent CLI; workers get hand-written subtasks (no leader yet).
+- Claude Code is the only agent CLI, as worker and as leader (Codex and the Gemini CLI come in phase 2b).
+- In the desktop app, a leader's questions, its final summary and the merge into your branch are listed under "Needs you" but not answered from the app yet, and the Graph tab is disabled; use `briareu resume` for them until phase 2a ends.
 - Commands a worker needs beyond file edits must be in the orchestration's allowlist; anything else is denied and listed (live approval from the UI is not planned yet). Bypassing permissions is an explicit, flagged opt-in.
-- A stopped or interrupted worker is not resumed; start a new orchestration to rerun it.
-- Worktrees and branches are kept until you remove them (above).
+- A stopped or interrupted worker is not resumed; start a new orchestration to rerun it (a leader can run its subtask again).
+- Worktrees and branches of a manual orchestration are kept until you remove them (above).
 - Submodules are not initialized in worktrees. The repository's `post-checkout` hook runs during `git worktree add`, as it would for you.
 - Live tokens and cost are estimates (marked `est.`) until the worker ends; the final numbers come from Claude Code. A model missing from the price table shows no live cost.
 - One process per data directory: the app and a headless `briareu run` need different data directories to run at the same time.
@@ -127,8 +145,8 @@ git -C /path/to/repo worktree prune                                             
 ## Testing
 
 ```
-cargo test                                   # core + CLI
-cargo clippy -p briareu-core -p briareu-cli --all-targets -- -D warnings
+cargo test --locked                          # core, CLI and fake agent
+cargo clippy -p briareu-core -p briareu-cli -p briareu-fake-agent --all-targets --locked -- -D warnings
 cargo fmt --all --check
 npm run lint && npm run typecheck && npm test
 cargo test -p briareu-core export_bindings  # regenerate src/bindings/ after changing a bridge type
@@ -147,11 +165,11 @@ Produces installers for the current platform under `target/release/bundle/`. See
 ## Layout
 
 ```
-crates/briareu-core/     canonical events, adapters (Claude Code), store, git, runner, orchestrator, API; later MCP
-crates/briareu-cli/      `briareu` binary: headless runs, list/show/log, replay of recorded streams
-crates/briareu-fake-agent/  test-only stand-in for an agent CLI (replays recorded streams)
-src-tauri/               Tauri shell: window, commands, event bridge
-src/                     React app: orchestrations list, new orchestration form, board, worker panel
+crates/briareu-core/     canonical events, adapters (Claude Code), store, git, runner, orchestrator and leader conductor, MCP server, API
+crates/briareu-cli/      `briareu` binary: headless runs, lead/resume, list/show/log, replay of recorded streams
+crates/briareu-fake-agent/  test-only stand-in for an agent CLI (replays recorded streams, plays scripted MCP sessions)
+src-tauri/               Tauri shell: window, commands, event bridge, notifications
+src/                     React app: orchestrations list, new orchestration form, board, activity, plan review, worker panel, settings
 docs/                    concepts, plans, specs, backlog, quality
 ```
 

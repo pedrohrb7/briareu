@@ -13,7 +13,7 @@ Briareu is a desktop app. Nothing is deployed to servers; "shipping" means produ
 
 | Workflow | Job | Runs | When |
 |---|---|---|---|
-| `core.yml` | `quality` | `cargo fmt --check`, clippy and tests for `briareu-core`, `briareu-cli` and the test-only `briareu-fake-agent`, then a check that `src/bindings/` matches the Rust types | PRs and pushes to `main` touching `crates/`, `src/bindings/`, `Cargo.*`, `.cargo/config.toml` or the workflow |
+| `core.yml` | `quality` | `cargo fmt --check`, clippy and tests for `briareu-core`, `briareu-cli` and the test-only `briareu-fake-agent`, then a check that `src/bindings/` matches the Rust types | PRs and pushes to `main` touching `crates/`, `src/bindings/`, `Cargo.*`, `rust-toolchain.toml`, `.cargo/config.toml` or the workflow |
 | `desktop.yml` | `frontend` | `npm run lint`, `typecheck`, `test`, `build` | PRs and pushes to `main` touching the frontend, the shell, the core or the workflow |
 | `desktop.yml` | `shell` | On Ubuntu: Tauri system libraries, `cargo fmt --check`, frontend build, clippy, and `tauri build --no-bundle` (the real release configuration, without installers) | same |
 
