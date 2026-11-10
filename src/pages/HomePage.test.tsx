@@ -1,5 +1,5 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import symbolUrl from "../assets/brand/briareu-simbolo.svg";
 import { FakeTransport } from "../test/fakeTransport";
@@ -201,5 +201,50 @@ describe("AppShell", () => {
     shell(idle);
     await screen.findByRole("heading", { level: 1, name: "Home" });
     expect(screen.queryByText(/workers? running/)).toBeNull();
+  });
+
+  it("has a Settings row at the bottom that opens Settings and shows as current there (rule 21)", async () => {
+    const { user, store } = shell(new FakeTransport().on("list_orchestrations", { cursor: 0, items: [] }));
+    await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" });
+    const side = within(screen.getByRole("complementary", { name: "Briareu" }));
+    const settings = side.getByRole("button", { name: "Settings" });
+    expect(settings).toHaveAttribute("aria-keyshortcuts", "Control+Comma");
+
+    await user.click(settings);
+    expect(store.getState().view).toEqual({ kind: "settings" });
+    expect(settings).toHaveAttribute("aria-current", "page");
+    expect(side.getByRole("button", { name: "Home" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("opens Settings with Ctrl+comma, and not while a dialog is open (rule 21)", async () => {
+    const { user, store } = shell(new FakeTransport().on("list_orchestrations", { cursor: 0, items: [] }));
+    await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" });
+
+    const modal = document.body.appendChild(document.createElement("div"));
+    modal.setAttribute("aria-modal", "true");
+    await user.keyboard("{Control>},{/Control}");
+    expect(store.getState().view).toEqual({ kind: "home" });
+    modal.remove();
+
+    await user.keyboard("{Meta>},{/Meta}");
+    expect(store.getState().view).toEqual({ kind: "home" });
+    await user.keyboard("{Control>},{/Control}");
+    expect(store.getState().view).toEqual({ kind: "settings" });
+  });
+
+  it("uses Cmd+comma on macOS (rule 21)", async () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)");
+    try {
+      const { user, store } = shell(new FakeTransport().on("list_orchestrations", { cursor: 0, items: [] }));
+      await screen.findByRole("heading", { level: 1, name: "No orchestrations yet" });
+      expect(screen.getByRole("button", { name: "Settings" })).toHaveAttribute("aria-keyshortcuts", "Meta+Comma");
+
+      await user.keyboard("{Control>},{/Control}");
+      expect(store.getState().view).toEqual({ kind: "home" });
+      await user.keyboard("{Meta>},{/Meta}");
+      expect(store.getState().view).toEqual({ kind: "settings" });
+    } finally {
+      agent.mockRestore();
+    }
   });
 });

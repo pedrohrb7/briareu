@@ -55,6 +55,17 @@ export function ArrowDownIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+/** Settings: a gear, eight short teeth around a ring with a hub (theme plan rule 21). */
+export function SettingsIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <circle cx="8" cy="8" r="4.75" />
+      <circle cx="8" cy="8" r="1.75" />
+      <path d="M8 1.5v1.75M8 12.75v1.75M1.5 8h1.75M12.75 8h1.75M3.4 3.4l1.24 1.24M11.36 11.36l1.24 1.24M3.4 12.6l1.24-1.24M11.36 4.64l1.24-1.24" />
+    </Svg>
+  );
+}
+
 /** Error and warning marker: a circle with an exclamation mark. */
 export function AlertIcon(props: SVGProps<SVGSVGElement>) {
   return (

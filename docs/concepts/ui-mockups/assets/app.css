@@ -1,6 +1,7 @@
 /* Direction 2: quiet. Dark first, surfaces instead of borders, state as dot plus text, little copy. */
-@font-face { font-family: "Inter"; font-style: normal; font-display: swap; font-weight: 100 900;
-  src: url("../../../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations"); }
+/* The app's UI face since 2026-11-09 (fonts are global, the colors below are the Quiet theme). */
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-display: swap; font-weight: 400 700;
+  src: url("../../../../node_modules/@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2") format("woff2-variations"); }
 @font-face { font-family: "JetBrains Mono"; font-style: normal; font-display: swap; font-weight: 100 800;
   src: url("../../../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2-variations"); }
 
@@ -25,7 +26,7 @@
   --st-idle: #8a919e;
   --add-soft: rgb(74 222 128 / 0.1);
   --chg-soft: rgb(251 191 36 / 0.1);
-  --font: "Inter", system-ui, sans-serif;
+  --font: "Instrument Sans", system-ui, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
 
   width: 1440px; height: 900px; box-sizing: border-box; overflow: hidden;

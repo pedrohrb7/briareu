@@ -1,27 +1,33 @@
-import type { ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 
 import symbolUrl from "../assets/brand/briareu-simbolo.svg";
 import { ConnectionBanner } from "../components/shell/ConnectionBanner";
 import { OrchestrationList } from "../components/orchestrations/OrchestrationList";
 import { useAppStore, useAppStoreApi } from "../hooks/useAppStore";
+import { settingsKeyShortcut, useSettingsShortcut } from "../hooks/useSettingsShortcut";
 import { Button } from "../ui/Button";
 import { cx } from "../ui/cx";
 import { Dot } from "../ui/Dot";
-import { HomeIcon, PlusIcon } from "../ui/icons";
+import { HomeIcon, PlusIcon, SettingsIcon } from "../ui/icons";
 import { formatPlural } from "../lib/format";
 import { useNeedsNotifications } from "../hooks/useNeedsNotifications";
 import styles from "./AppShell.module.css";
-import { WORKERS_RUNNING } from "./shell.messages";
+import { SETTINGS_NAV, WORKERS_RUNNING } from "./shell.messages";
 
 /**
- * The sidebar (brand row with New, connection banner, Home, the orchestrations) and the main area
- * that holds the current view. There is no header strip (DESIGN_SYSTEM.md, Layout).
+ * The sidebar (brand row with New, connection banner, Home, the orchestrations, Settings) and the
+ * main area that holds the current view. There is no header strip (DESIGN_SYSTEM.md, Layout).
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const store = useAppStoreApi();
   useNeedsNotifications();
   const creating = useAppStore((state) => state.view.kind === "new");
   const home = useAppStore((state) => state.view.kind === "home");
+  const settings = useAppStore((state) => state.view.kind === "settings");
+  const openSettings = useCallback(() => {
+    store.selectView({ kind: "settings" });
+  }, [store]);
+  useSettingsShortcut(openSettings);
   const running = useAppStore((state) => {
     let total = 0;
     for (const summary of state.orchestrations.values()) {
@@ -73,6 +79,17 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className={styles.listArea}>
           <OrchestrationList />
         </div>
+        {/* Pinned to the bottom: the list above grows (theme plan rule 21). */}
+        <button
+          type="button"
+          className={styles.navItem}
+          aria-current={settings ? "page" : undefined}
+          aria-keyshortcuts={settingsKeyShortcut()}
+          onClick={openSettings}
+        >
+          <SettingsIcon />
+          {SETTINGS_NAV}
+        </button>
         {running > 0 ? (
           <p className={styles.running}>
             <Dot kind="running" />

@@ -1,7 +1,7 @@
 # Briareu brand and themes
 
 - **Date:** 2026-11-09
-- **Status:** Approved (2026-11-09)
+- **Status:** Implemented (2026-11-09)
 - **Related spec:** [`docs/specs/2026-11-09-briareu-theme-design.md`](../specs/2026-11-09-briareu-theme-design.md)
 
 ## Goal

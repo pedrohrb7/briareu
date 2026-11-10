@@ -10,6 +10,7 @@ import { AppShell } from "./pages/AppShell";
 import { HomePage } from "./pages/HomePage";
 import { NewOrchestrationPage } from "./pages/NewOrchestrationPage";
 import { OrchestrationPage } from "./pages/OrchestrationPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { ToastProvider } from "./ui/Toast";
 
 /**
@@ -45,5 +46,7 @@ function CurrentView() {
       return <NewOrchestrationPage />;
     case "orchestration":
       return <OrchestrationPage key={view.id} id={view.id} />;
+    case "settings":
+      return <SettingsPage />;
   }
 }

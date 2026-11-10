@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -75,6 +75,20 @@ describe("AppearanceProvider", () => {
     expect(root).toHaveAttribute("data-theme", "quiet");
     expect(JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? "null")).toEqual({ v: 1, theme: "quiet", mode: "system" });
     expect(host.windowThemes).toEqual([null]);
+  });
+
+  it("switches with transitions off for that frame, so nothing fades (rule 16)", async () => {
+    setup(null, false);
+    expect(root).not.toHaveAttribute("data-switching");
+
+    act(() => {
+      screen.getByRole("button", { name: "quiet" }).click();
+    });
+    expect(root).toHaveAttribute("data-theme", "quiet");
+    expect(root).toHaveAttribute("data-switching");
+    await waitFor(() => {
+      expect(root).not.toHaveAttribute("data-switching");
+    });
   });
 
   it("sets the mode, the window frame and the stored value together (rule 20)", async () => {

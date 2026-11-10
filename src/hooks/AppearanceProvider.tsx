@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import {
   APPEARANCE_KEY,
@@ -68,10 +77,29 @@ export function AppearanceProvider({
   // System mode follows the platform; Light and Dark ignore it (rule 15).
   const resolved = resolveMode(appearance.mode, systemDark);
 
-  // A layout effect runs before the browser paints the update, so a change shows at once,
-  // with no frame of the old theme (rule 16).
+  // A layout effect runs before the browser paints the update, so a change shows at once, with
+  // no frame of the old theme (rule 16). `data-switching` turns transitions off (global.css) while
+  // the new tokens are applied, so no hover color fades into the new theme.
+  const applied = useRef(false);
   useLayoutEffect(() => {
-    applyAppearance(document.documentElement, appearance.theme, resolved);
+    const root = document.documentElement;
+    if (!applied.current) {
+      // The first application repeats what the boot script did before the first paint.
+      applied.current = true;
+      applyAppearance(root, appearance.theme, resolved);
+      return;
+    }
+    root.setAttribute("data-switching", "");
+    applyAppearance(root, appearance.theme, resolved);
+    // Forces the style recalculation now, while transitions are off.
+    root.getBoundingClientRect();
+    const frame = requestAnimationFrame(() => {
+      root.removeAttribute("data-switching");
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      root.removeAttribute("data-switching");
+    };
   }, [appearance.theme, resolved]);
 
   // The native frame, at start (which also shows the window) and on every mode change (rule 20).

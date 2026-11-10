@@ -1,0 +1,73 @@
+/* A miniature of the app in one palette. Every color comes from the tokens of the preview's own
+   data-theme and data-mode (tokens.css), so it shows the palette it names whatever the app uses.
+   The inset hairline frames it as a window: its page tone can equal the tile's. */
+.preview {
+  display: flex;
+  height: var(--size-theme-preview);
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--color-background);
+  box-shadow: inset 0 0 0 var(--border-width) var(--color-border-subtle);
+}
+
+.sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-1h);
+  width: var(--space-10);
+  padding: var(--space-2) var(--space-1h);
+  background: var(--color-sidebar);
+}
+
+.row,
+.rowShort {
+  height: var(--space-1h);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+}
+
+.rowShort {
+  width: 60%;
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1h);
+  min-width: 0;
+  padding: var(--space-2);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-self: stretch;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.text {
+  width: 60%;
+  height: var(--space-1h);
+  border-radius: var(--radius-sm);
+  background: var(--color-text-secondary);
+}
+
+.dots {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* The accent, the shape of a small primary button. */
+.accent {
+  width: var(--space-8);
+  height: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+}

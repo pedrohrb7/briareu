@@ -144,6 +144,14 @@ pre,
   color: var(--color-text-primary);
 }
 
+/* While the theme or mode switches (the appearance provider sets the attribute for one frame),
+   nothing transitions, so the change shows at once everywhere (theme plan rule 16). */
+[data-switching] *,
+[data-switching] *::before,
+[data-switching] *::after {
+  transition: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

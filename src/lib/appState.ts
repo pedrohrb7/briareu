@@ -29,7 +29,9 @@ export type View =
   | { kind: "home" }
   /** `mode: "manual"` opens the form with the subtasks written by hand (Home's second action). */
   | { kind: "new"; mode?: "manual" }
-  | { kind: "orchestration"; id: OrchestrationId; workerId?: WorkerId };
+  | { kind: "orchestration"; id: OrchestrationId; workerId?: WorkerId }
+  /** The app's settings: Appearance for now (theme plan rule 21). */
+  | { kind: "settings" };
 
 export interface DetailEntry {
   status: "loading" | "ready" | "not_found" | "error";

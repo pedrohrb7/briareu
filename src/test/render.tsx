@@ -6,6 +6,7 @@ import type { ReactElement } from "react";
 
 import type { OrchestrationDetail } from "../bindings/OrchestrationDetail";
 import type { RepoPreflight } from "../bindings/RepoPreflight";
+import { AppearanceProvider } from "../hooks/AppearanceProvider";
 import { AppStoreProvider } from "../hooks/AppStoreProvider";
 import { createAppStore } from "../lib/appStore";
 import { ToastProvider } from "../ui/Toast";
@@ -44,9 +45,11 @@ export function renderWithStore(ui: ReactElement, transport: FakeTransport = rea
   const store = createAppStore(transport, { backoff: () => 20 });
   const user = userEvent.setup();
   const result = render(
-    <ToastProvider>
-      <AppStoreProvider store={store}>{ui}</AppStoreProvider>
-    </ToastProvider>,
+    <AppearanceProvider host={transport}>
+      <ToastProvider>
+        <AppStoreProvider store={store}>{ui}</AppStoreProvider>
+      </ToastProvider>
+    </AppearanceProvider>,
   );
   return { ...result, store, transport, user };
 }

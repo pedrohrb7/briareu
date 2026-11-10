@@ -8,10 +8,11 @@
 
 - [ ] Run a real orchestration in the desktop app (phase 1 validation so far: the app starts and runs over SSH).
 - [ ] Push the repository to GitHub so CI runs.
-- [ ] Briareu brand and themes (delivery 2, after the rename): plan `docs/plans/2026-11-09-briareu-theme-plan.md` approved 2026-11-09; spec `docs/specs/2026-11-09-briareu-theme-design.md` approved 2026-11-09; implementation steps 1-4 done (brand assets, fonts, palette and tokens, theme and mode switching), next: step 5 (Settings screen), then 6 (copy pass and docs) and 7 (visual check). The six logo SVGs are exported from the brand artifact into `src/assets/brand/` (2026-11-09).
+- [ ] Check the appearance on a real desktop session: System mode following a live switch of the platform's dark preference (rule 15), and the window frame following Light and Dark on macOS and Windows (rule 20). Not verifiable under Xvfb; see the addendum of `docs/specs/2026-11-09-briareu-theme-design.md`.
 
 ## Backlog
 
+- [ ] Apply the work to my folder (requested 2026-11-09 after testing with `project-poc`): plan drafted (`docs/plans/2026-11-09-apply-to-my-folder-plan.md`, Draft): worktrees stay outside the repository, the leader merges results one by one, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes on their current branch, never a commit or a push, the user's edits combined or kept with conflict markers (all or nothing), Undo last apply, manual orchestrations included, agents' remote git commands blocked by default with an opt-in. No open questions left: approve it, then write the spec.
 - [ ] Context providers: plan drafted (`docs/plans/2026-11-08-context-providers-plan.md`, Draft); answer its open questions and approve it, then write the spec. Builds on the phase 2a MCP server.
 - [ ] Worktree browser (idea, 2026-11-08): a sidebar with the file tree of a worker's worktree and of the orchestration branch, not only the changed files, with read-only file preview. Viewing only, so it stays clear of the "Code editor or IDE" non-goal (`PRD.md`). Candidate for phase 3, next to the diff review (O8); add it to the PRD when it is planned.
 - [ ] Gemini CLI adapter (phase 2b, decided 2026-11-08): verify its headless JSON output, record fixtures, map its events; split into a multi-provider plan if many providers make phase 2b too big.
@@ -28,6 +29,7 @@
 
 ## Done
 
+- [x] Briareu brand and themes (2026-11-09): plan and spec `docs/specs/2026-11-09-briareu-theme-design.md` implemented: the brand symbol, app icon and README logo; Instrument Sans and Bricolage Grotesque; the Briareu and Quiet themes in light and dark with a four-way token check; the appearance choice applied before the first paint; the Settings screen (`Ctrl+,`). Checked in the WebView over both themes, both modes and both sizes. Two older bugs found on the way are in `docs/backlog/bugs/`.
 - [x] Rename to Briareu (2026-11-09): plan and spec `docs/specs/2026-11-09-briareu-rename-design.md` implemented as one change: crates `briareu-*`, CLI `briareu`, `BRIAREU_*` variables, data folder `dev.briareu.desktop`, branches `briareu/*`, MCP server `briareu`, three MCP fixtures re-recorded with the new `scripts/mcp-probe.py`, docs renamed (closed records keep a codename note). Verified with every suite, a real `briareu lead` run with haiku, and the desktop app in the WebView in both modes at both sizes.
 - [x] Phase 2a contract checks (2026-11-08): Claude Code 2.1.319 against a probe MCP server over HTTP: tool calls blocking up to 400 s (with MCP progress notifications, or a per-server `timeout`), ending a turn and resuming with `--resume`, multi-turn over stdin with mid-turn messages, session-cumulative costs on resume. Recorded in `docs/concepts/agent-cli-contracts.md`.
 - [x] Phase 2 shaped (2026-11-08): split into 2a (leader with Claude Code) and 2b (Codex, local models, other CLIs as leader); phase 2a product decisions recorded (`OPEN_QUESTIONS.md`) and its plan written and approved; `PRD.md` updated (O26 to O29).

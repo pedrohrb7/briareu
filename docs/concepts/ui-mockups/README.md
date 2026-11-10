@@ -2,6 +2,8 @@
 
 The visual reference for the desktop app. Direction 2 ("quiet": dark by default with a light variant, surfaces separated by tone, state as a dot plus words, one indigo accent) was adopted on 2026-11-08 and is what spec steps 15b to 21 implement. It is plain HTML and CSS, with no React and no build step, so it can be opened, read and edited by anyone.
 
+It stays the layout reference. Its colors are the Quiet theme of direction 2: since 2026-11-09 the app's default theme is Briareu (the brand palette), and `DESIGN_SYSTEM.md` holds both palettes (sections Brand and Themes). Fonts are global, so the prototype uses the app's UI face, Instrument Sans (it was Inter until 2026-11-09); its titles stay in that face rather than the app's display face.
+
 The screens tell one story: the repository `/home/user/projects/sales`, base `main@4f2a91c`, the goal "Add a CSV export to the sales report" with subtasks s1 Export endpoint, s2 CSV formatter, s3 Export button, s4 Endpoint tests and s5 README section, plus a manual orchestration, "Rename the config keys".
 
 ## View it

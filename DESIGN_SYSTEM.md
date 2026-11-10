@@ -2,23 +2,45 @@
 
 <!-- Source of truth for the desktop UI. src/styles/tokens.css mirrors every token below; `npm run check:tokens` fails when they differ or a contrast pair drops under WCAG AA. Change both together. -->
 
-Direction 2, "quiet", adopted on 2026-11-08. The visual reference is the static prototype in `docs/concepts/ui-mockups/` (its `assets/app.css` holds the same tokens under shorter names). Where this file and the prototype differ, this file is the contract and the difference is listed under [Differences from the prototype](#differences-from-the-prototype).
+Direction 2, "quiet", adopted on 2026-11-08, with the Briareu brand and its two color themes since 2026-11-09 (`docs/plans/2026-11-09-briareu-theme-plan.md`). The layout reference is the static prototype in `docs/concepts/ui-mockups/` (its `assets/app.css` holds the tokens of the Quiet theme under shorter names). Where this file and the prototype differ, this file is the contract and the difference is listed under [Differences from the prototype](#differences-from-the-prototype).
 
 ## Principles
 
 Briareu is a developer tool for watching many agents at once, so the UI is **quiet and dense**: information first, nothing decorative that competes with live data.
 
-1. **Surfaces are separated by tone, not by borders.** The page, the sidebar, cards and buttons are four steps of one gray ramp. A hairline appears only between list rows and under the tab bar.
+1. **Surfaces are separated by tone, not by borders.** The page, the sidebar, cards and buttons are four steps of one ramp (warm in Briareu, gray in Quiet). A hairline appears only between list rows, between settings rows and under the tab bar.
 2. **State is a dot plus words.** No filled badges. The dot's style (a ring, a solid dot with a halo, a diamond, a square, pause bars, a spinning arc) tells states apart without color, and the words always say it.
 3. **Metadata is one quiet monospace line** (base commit, repository). Totals are small text. Almost no helper sentences.
-4. **One accent** (indigo) marks the primary action, the selection and what needs the user. Color otherwise says only a state or a problem.
+4. **One accent per theme** (clay in Briareu, indigo in Quiet) marks the primary action, the selection, the focus ring and what needs the user. It never marks an error, which is always `danger`. Color otherwise says only a state or a problem.
 5. **Thin line icons** for secondary actions, always with an accessible name.
 6. **Numbers line up.** Tokens, cost, durations and counts use tabular figures (`.tabular`). Commands, paths, branches, SHAs and log lines use the monospace face.
-7. **Offline and self-contained.** Fonts are bundled (`@fontsource-variable/*`, SIL OFL 1.1); the CSP blocks remote content.
-8. **Dark is the design reference; light is first-class.** Both come from `prefers-color-scheme` (there is no manual toggle). Every token has a value in each theme and every pair is contrast-checked in each.
+7. **Offline and self-contained.** Fonts (Instrument Sans, Bricolage Grotesque, JetBrains Mono) are bundled (`@fontsource-variable/*`, SIL OFL 1.1); the CSP blocks remote content.
+8. **Light and dark follow the system or the user's choice.** Settings offers System (the default), Light and Dark, next to the theme. Every color token has a value in each of the four combinations of theme and mode, and every pair is contrast-checked in each.
 9. **The WebView is not Chrome.** The UI runs in WebKitGTK, WebKit and WebView2. Stick to features all three support (no `:has()`, no `color-mix()`) and check layout in the real app.
 
 Tokens are CSS custom properties named by role. Components reference tokens only; a value that is not a token is a missing token, so add it here and in `tokens.css`.
+
+## Brand
+
+The brand comes from the Briareu Design System artifact (claude.ai, 2026-11-09): "a hundred arms, one mind", the orchestrator being the mind and the agents the arms. Its six logo files live in `src/assets/brand/` with their checksums; that folder's README says which goes where.
+
+- **Use the files as delivered.** Never redraw, recolor, rotate, outline or retype a logo. Their colors are fixed: clay `#b84a27`, obsidian `#16120f`, marble `#f4efe6`, the same in every theme and mode.
+- **Sidebar.** The brand row shows the symbol alone (`briareu-simbolo.svg`) in a 24px box, so the drawn symbol is 19.5px high (the minimum is 16px). It is the button to Home, named "Briareu". The SVG's own margin plus the button's padding keep the clear space (twice the stem width) and put the stem in line with the nav icons below.
+- **App icon.** `briareu-icone.svg` (the marble symbol on a clay square) is the only source of `src-tauri/icons/`: `npx tauri icon src/assets/brand/briareu-icone.svg -o src-tauri/icons`, then delete the `android/` and `ios/` folders.
+- **README.** The signature logo, `briareu-assinatura.svg` on light backgrounds and `briareu-assinatura-negativo.svg` on dark ones.
+- **Voice.** UI copy is sentence case in titles and buttons ("New orchestration"); actions start with the verb; no emoji, no exclamation marks; uppercase only in section labels (`.label`). The product is always "Briareu". A myth reference is rare: at most the slogan "A hundred arms, one mind.", never on the working screens.
+
+## Themes
+
+Two color themes, each in light and dark. **Briareu** (the default) is the brand palette: clay (`argila`) on marble and obsidian, with Aegean blue for running work. **Quiet** is direction 2's neutral grays with an indigo accent, unchanged. A theme changes colors only: fonts, sizes, spacing and layout are the same in both.
+
+- **Mechanism.** `<html>` carries `data-theme` (`briareu` or `quiet`) and `data-mode` (`light` or `dark`, already resolved from System). `tokens.css` has one block of color tokens per combination, selected by those two attributes; non-color tokens stay on `:root`. A page without the attributes gets Briareu light.
+- **Scoping.** The selectors are not tied to `:root`: any element can carry both attributes and its subtree takes that palette. The theme previews in Settings do this.
+- **The choice.** `src/lib/appearance.ts` (theme Briareu or Quiet, mode System, Light or Dark; defaults Briareu and System) is stored in the WebView's `localStorage` under `briareu.appearance`. Anything unreadable means the defaults. It belongs to this app on this machine: the CLI never sees it.
+- **Before the first paint.** `public/appearance-boot.js`, loaded first in `index.html` (the CSP allows only same-origin scripts), applies the stored choice before anything is drawn. The window starts hidden and is shown, through `set_window_theme`, once the page is themed (a 3-second fallback shows it anyway). So the app never shows another theme first.
+- **Switching.** `hooks/AppearanceProvider.tsx` applies a change at once, everywhere, in a layout effect, with `data-switching` on `<html>` for that frame so no transition fades into the new theme. In System mode it follows the platform's `prefers-color-scheme` live. It also sets the native window frame to the chosen mode where the platform allows it (on Linux the frame follows GTK).
+- **Adding a color token.** Give it a value in all four blocks of `tokens.css` and a row with four values (Briareu light, Briareu dark, Quiet light, Quiet dark) in the tables below; `npm run check:tokens` fails otherwise.
+- **Separation.** In Briareu, colors that must be told apart also differ in lightness (running and waiting, warning, danger and the accent): see [Separation of state colors](#separation-of-state-colors). Quiet keeps its values, so it is reported, not enforced.
 
 ## Color
 
@@ -67,7 +89,7 @@ A card or tile that is selected gets a `--border-width` border in `--color-accen
 
 ### Status and state
 
-Status colors are used for words and dots; never on their own. Warning text is a dark amber in light so it passes 4.5:1.
+Status colors are used for words and dots; never on their own. In light mode warning text is a dark tone (bronze in Briareu, amber in Quiet) so it passes 4.5:1. In Briareu, waiting is plum (darker than running in light, lighter in dark), so running and waiting differ in hue and lightness.
 
 | Token             | Briareu light | Briareu dark | Quiet light | Quiet dark | Usage                                                                      |
 | ----------------- | ------------- | ------------ | ----------- | ---------- | -------------------------------------------------------------------------- |
@@ -138,9 +160,9 @@ The body is 13px on a 20px line. Section labels are 11px uppercase with `0.06em`
 | `--leading-md`      | `22px` | Line height of the 14px step                                                                             |
 | `--text-lg`         | `15px` | Dialog and inspector titles, section titles                                                              |
 | `--leading-lg`      | `22px` | Line height of the 15px step                                                                             |
-| `--text-xl`         | `17px` | Page title                                                                                               |
+| `--text-xl`         | `17px` | Page title (display face)                                                                                |
 | `--leading-xl`      | `24px` | Line height of the 17px step                                                                             |
-| `--text-2xl`        | `22px` | Empty-state heading, form heading                                                                        |
+| `--text-2xl`        | `22px` | Empty-state heading, form heading (display face)                                                         |
 | `--leading-2xl`     | `30px` | Line height of the 22px step                                                                             |
 | `--leading-reading` | `21px` | Line height of prose the user reads to decide: the leader's rationale and the brief of a changed subtask |
 
@@ -209,6 +231,7 @@ A 4px grid with half steps (2px) for dense controls. Every margin, padding and g
 | `--size-time-col`  | `56px`  | Time column of the inspector's events and of the Activity timeline |
 | `--size-rail`      | `18px`  | Rail of the Activity timeline (the line and its dot)               |
 | `--size-kv-label`  | `96px`  | Label column of the inspector's definition list                    |
+| `--size-theme-preview` | `76px` | Height of a theme tile's preview in Settings                   |
 
 - **No header strip.** The sidebar starts with the brand row: the brand (a button to Home) and a small **New** button. Below it: Home, the Orchestrations list, the connection banner when needed. The main area fills the rest of the window.
 - **Orchestration view:** a header (title, state words, a quiet metadata line, small totals), then the board, then the worker **inspector** on the right. The inspector is `--color-sidebar`, `--size-inspector` wide, with no border.
@@ -345,7 +368,7 @@ Motion explains a change (something entered, something selected); it never decor
 
 ## Components
 
-Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Dialog`, `Notice`, `CopyButton`, `TextField`, `TextArea`, `Select`, `Switch`, `LinkButton`, `Toast`, `Skeleton`, `Spinner`) live in `src/ui/` with a CSS module each. They take explicit variants (`variant="primary"`), not boolean flags, and compose through `children`. Anything that knows about workers, orchestrations or events lives in `components/<feature>/`.
+Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Segmented`, `Dialog`, `Notice`, `CopyButton`, `TextField`, `TextArea`, `Select`, `Switch`, `LinkButton`, `Toast`, `Skeleton`, `Spinner`) live in `src/ui/` with a CSS module each. They take explicit variants (`variant="primary"`), not boolean flags, and compose through `children`. Anything that knows about workers, orchestrations or events lives in `components/<feature>/`.
 
 ### Buttons
 
@@ -384,6 +407,16 @@ A callout is a `--radius-xl` block on `--color-surface` with a status dot, a tit
 
 - **View tabs** (Graph, Board, Activity): text buttons 28px high, `--color-text-tertiary`, current one on `--color-surface-raised` with primary text, `aria-pressed` or `aria-current`.
 - **Tabs** (the inspector): the ARIA tabs pattern with roving tabindex; Left/Right/Home/End. 36px high, 20px apart, the current one in primary text with a 2px accent underline. Counts next to a label are `.tabular`.
+
+### Segmented control
+
+`ui/Segmented`: one choice among a few short options that applies at once (the mode in Settings). The ARIA radio group pattern (`ui/useRovingRadio.ts`): one tab stop on the checked option, the arrows move and select (wrapping), Home and End go to the ends. A `--radius-lg` track on `--color-background` with `--space-0` padding; segments `--size-control-sm` high, `--space-3` side padding, `--radius-md`, secondary text at `--weight-medium`; the checked one on `--color-surface-strong` with primary text. It is not navigation: view tabs keep `aria-pressed` or `aria-current`.
+
+### Settings
+
+The prototype's settings rows (`settings.html`): a page title, then sections, each a section label over a group (`--color-surface`, `--radius-xl`) of rows with a hairline between them. A row has its name (`--weight-medium`) and an optional hint (`--text-xs`, tertiary) on the left and its control on the right; a control that needs the width (the theme tiles) goes under the name. Controls inside a group sit on `--color-background`, like fields. There is no Save button: every choice applies and is kept at once.
+
+- **Theme tiles:** a radio group of two tiles (the same keyboard model), each a `--size-theme-preview` preview, the theme's name and one line of description. The checked tile has the accent border of a selected card. The preview carries the tile's `data-theme` and the current `data-mode`, so it draws that palette in the mode in effect: a sidebar strip, a card with a text bar and three state dots, and the accent, framed by an inset hairline.
 
 ### Cards
 
@@ -424,7 +457,7 @@ Every async view has loading, error, empty and success states.
 
 ### Focus and keyboard
 
-Every interactive element shows `:focus-visible`: `--focus-ring-width` solid `--color-focus-ring` at `--focus-ring-offset`, set globally. Tab order follows visual order. Board: each card is a tab stop; Enter or Space opens the inspector; Escape closes it and returns focus. Dialogs trap focus and restore it. Shortcuts are never the only way to do something.
+Every interactive element shows `:focus-visible`: `--focus-ring-width` solid `--color-focus-ring` at `--focus-ring-offset`, set globally. Tab order follows visual order. Board: each card is a tab stop; Enter or Space opens the inspector; Escape closes it and returns focus. Dialogs trap focus and restore it. `Ctrl+,` (`Cmd+,` on macOS) opens Settings, except while a modal is open; the sidebar's Settings row names it in `aria-keyshortcuts`. Shortcuts are never the only way to do something.
 
 ## Accessibility
 
@@ -442,7 +475,9 @@ Every interactive element shows `:focus-visible`: `--focus-ring-width` solid `--
 - The board has four lanes (Queued, Running, Done, Problems) and no "Finished" lane; the prototype's manual board shows three because nothing had failed.
 - Sidebar rows carry a second quiet line (state words, worker counts) and the cost, where the prototype shows a dot, the title and one count.
 - The inspector docks from 1200px and overlays below it; the prototype is drawn at 1440px.
-- The prototype's Usage, Settings and profiles screens are proposals and are not built here.
+- The prototype's Usage and profiles screens are proposals and are not built here. Settings is built with its Appearance section only and without the sub-navigation: Theme is two tiles (Briareu, Quiet) and Mode the System, Light, Dark control, as the theme plan says; Language, Notifications and About are not built yet. The sidebar's Settings row draws a gear where the prototype draws sliders, and sits alone at the bottom (there is no Usage row).
+- The sidebar's brand row shows the Briareu symbol, not the prototype's "B" mark and wordmark.
+- The prototype's colors are the Quiet theme; Briareu, the default, is in the tables above.
 - Dark tints for statuses are opaque tone steps instead of translucent overlays wherever a contrast pair has to be measured.
 
 ## Contrast
@@ -537,6 +572,6 @@ Colors that must be told apart differ in lightness, not only in hue (plan rule 1
 
 ## Tooling
 
-- `src/styles/tokens.css` mirrors this file; `npm run check:tokens` (part of `npm run lint`) fails when a token is missing from either, a value differs, or a pair is under WCAG AA.
-- Fonts are loaded in `src/styles/global.css`; components never name a font family.
-- Visual checks run in the real WebView under Xvfb (see `src/CLAUDE.md`), in both themes (`GTK_THEME=Adwaita:dark`), at 1440x900 and at the 960x600 minimum.
+- `src/styles/tokens.css` mirrors this file; `npm run check:tokens` (part of `npm run lint`) fails when a token is missing from either, a value differs in any of the four combinations, a combination lacks a color token, a pair is under WCAG AA, or two Briareu state colors get too close in lightness.
+- Fonts are loaded in `src/styles/global.css`; components never name a font family, only `--font-sans`, `--font-display` or `--font-mono`.
+- Visual checks run in the real WebView under Xvfb (see `src/CLAUDE.md`), in both themes and both modes, at 1440x900 and at the 960x600 minimum.
