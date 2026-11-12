@@ -1,7 +1,7 @@
 // Copy of the orchestration view: whole sentences, one place (src/CLAUDE.md).
 
 import type { BoardColumn } from "../../lib/board";
-import { formatPlural, joinFacts } from "../../lib/format";
+import { formatPlural, joinFacts, oneLine } from "../../lib/format";
 
 export const COLUMN_TITLES: Record<BoardColumn, string> = {
   queued: "Queued",
@@ -86,7 +86,9 @@ export const MORE_LABEL = "More";
 export const CANCEL_ORCHESTRATION = "Cancel orchestration";
 export const CANCEL_KEEP = "Keep going";
 export const CANCEL_ORCHESTRATION_FAILED = "Could not cancel the orchestration.";
-export const cancelOrchestrationTitle = (goal: string): string => `Cancel "${goal}"?`;
+/** The title names the goal as one short line: a long or multi-line goal would fill the dialog. */
+const CANCEL_TITLE_GOAL_MAX = 48;
+export const cancelOrchestrationTitle = (goal: string): string => `Cancel "${oneLine(goal, CANCEL_TITLE_GOAL_MAX)}"?`;
 /**
  * dialogs.html, with what stays told as the core does it: cancelling stops the leader and the
  * workers still running (counted) and keeps every branch and worktree (rule 36).

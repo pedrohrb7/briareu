@@ -7,7 +7,6 @@
 
 /* The chip as the prototype draws it; the remove button only shows on hover or focus. */
 .chip {
-  position: relative;
   display: inline-flex;
   align-items: center;
   max-width: 100%;
@@ -32,15 +31,15 @@
 }
 
 .remove {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
+  flex: none;
   display: inline-flex;
   align-items: center;
+  align-self: stretch;
+  margin-inline-end: calc(var(--space-2) * -1);
   padding: 0 var(--space-1h);
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--color-surface-strong);
+  background: transparent;
   color: var(--color-text-primary);
   opacity: 0;
   cursor: pointer;
@@ -54,6 +53,7 @@
 
 .chip:hover .remove,
 .chip:focus-within .remove {
+  background: var(--color-surface-strong);
   opacity: 1;
 }
 

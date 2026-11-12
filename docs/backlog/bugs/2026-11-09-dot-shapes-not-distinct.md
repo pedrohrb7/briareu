@@ -1,6 +1,6 @@
 # Succeeded, failed and interrupted dots have the same shape
 
-- **Status:** Open
+- **Status:** Fixed (2026-11-12, uncommitted working tree, delivered as one batch; validated by the user in the real app on 2026-11-12)
 - **Reported:** 2026-11-09
 - **Severity:** medium
 - **Environment:** local, desktop app, every theme and mode
@@ -24,4 +24,8 @@ All three are the same solid circle; only the color and the words differ. Under 
 
 ## Fix
 
-Not fixed yet.
+Decided with the user: failed and the danger tone are a diamond, succeeded and the success tone a solid dot, interrupted alone two bars (two pixel-snapped boxes, each a third of `--size-dot`), warning stays round. Glyphs are drawn on pseudo-elements; `--dot-backdrop` lets the activity rail cut the glyphs against its background. A `data-shape` attribute exposes the shape for tests, and `SHAPE` is typed in `Dot.tsx`.
+
+- Files: `src/ui/Dot.tsx`, `src/ui/Dot.module.css`, `src/components/activity/ActivityView.module.css`, `DESIGN_SYSTEM.md` (two notes).
+- Regression test: `src/ui/Dot.test.tsx`.
+- Validated by the user in the real app on 2026-11-12.

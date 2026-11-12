@@ -6,7 +6,7 @@ One feature at a time, carried end to end before the next: plan, spec, prototype
 
 ## In progress
 
-- [ ] Nothing in progress. Next: the first item of v1.1.
+- [ ] Nothing in progress. Next: the next open bug of v1.1. The first batch (cancel dialog title, dot shapes, command chip remove control) was fixed and checked by the user in the real app on 2026-11-12.
 
 ## v1.1 - close the open work
 
@@ -15,13 +15,15 @@ v1 is what is delivered (phases 1 and 2a). v1.1 closes what was open before it, 
 1. Bugs (`docs/backlog/bugs/`):
    - [ ] The CLI reports an error when its output is piped into a command that stops reading (`2026-11-08-cli-broken-pipe-error.md`).
    - [ ] The board's sideways scrollbar is drawn over the overlaying inspector (`2026-11-09-board-scrollbar-over-inspector.md`).
-   - [ ] The cancel orchestration dialog puts the whole goal in its title (`2026-11-09-cancel-dialog-title-whole-goal.md`).
-   - [ ] Succeeded, failed and interrupted dots have the same shape (`2026-11-09-dot-shapes-not-distinct.md`).
-   - [ ] The remove control of a command chip covers the end of the command (`2026-11-10-command-chip-remove-covers-text.md`).
+   - [x] The cancel orchestration dialog puts the whole goal in its title (`2026-11-09-cancel-dialog-title-whole-goal.md`), fixed 2026-11-12.
+   - [x] Succeeded, failed and interrupted dots have the same shape (`2026-11-09-dot-shapes-not-distinct.md`), fixed 2026-11-12.
+   - [x] The remove control of a command chip covers the end of the command (`2026-11-10-command-chip-remove-covers-text.md`), fixed 2026-11-12.
+   - [ ] Cancelled and queued dots have the same shape (`2026-11-12-cancelled-queued-dots-same-shape.md`), found in the review of the dot fix.
+   - [ ] A worker in bypass mode writes files outside its worktree (`2026-11-10-bypass-worker-writes-outside-worktree.md`): moved into v1.1 on 2026-11-12, it breaks `CONSTRAINTS.md`; fixed with the Apply to my folder spec.
 2. Refactors (`docs/backlog/refactor/`):
    - [ ] Update the lint tooling past the minimatch advisory (`2026-11-07-minimatch-advisory-in-lint-tooling.md`).
 3. Plans, each through spec, prototype, implementation and test before the next:
-   - [ ] Apply the work to my folder (`docs/plans/2026-11-09-apply-to-my-folder-plan.md`, Draft, no open questions): worktrees stay outside the repository, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes, never a commit or a push; Undo last apply; agents' remote git commands blocked by default.
+   - [ ] Apply the work to my folder (`docs/plans/2026-11-09-apply-to-my-folder-plan.md`, Approved 2026-11-12, includes the bypass bug above; must land before the agent configuration plan, whose "My rules too" has to keep the git remote block): worktrees stay outside the repository, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes, never a commit or a push; Undo last apply; agents' remote git commands blocked by default.
    - [ ] Agents with the user's own configuration (`docs/plans/2026-11-10-agent-configuration-plan.md`, Draft, questions answered): per agent CLI and per orchestration, Isolated or My configuration, with a per-CLI default and a permission choice; changes `CONSTRAINTS.md`.
    - [ ] Context providers (`docs/plans/2026-11-08-context-providers-plan.md`, Draft): answer its open questions first. Builds on the phase 2a MCP server.
 

@@ -1,7 +1,7 @@
 # Apply the work to my folder
 
 - **Date:** 2026-11-09
-- **Status:** Draft
+- **Status:** Approved (2026-11-12)
 - **Related spec:** not written yet (`docs/specs/`), after this plan is approved
 
 ## Goal

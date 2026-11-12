@@ -24,6 +24,13 @@ describe("OrchestrationMenu", () => {
     expect(within(dialog).getByRole("button", { name: "Cancel orchestration" })).toBeInTheDocument();
   });
 
+  it("titles the dialog with the first line of a long multi-line goal", async () => {
+    const { user } = show({ goal: "line one\nline two ".repeat(20) });
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(screen.getByRole("menuitem", { name: "Cancel orchestration" }));
+    expect(screen.getByRole("dialog", { name: 'Cancel "line one..."?' })).toBeInTheDocument();
+  });
+
   it("cancels only when confirmed, with the id of the orchestration", async () => {
     const transport = readyTransport().on("cancel_orchestration", detail("o1"));
     const { user } = show({}, transport);

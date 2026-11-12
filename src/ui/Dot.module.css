@@ -25,8 +25,48 @@
   --dot-color: var(--color-success);
 }
 
+/* Diamond and bars are drawn inside the dot box; the dot itself is not clipped, so a box-shadow ring
+   around it (the timeline rail) stays whole. */
+.fail,
+.bars {
+  position: relative;
+  border-radius: 0;
+  background: var(--dot-backdrop, transparent);
+}
+
+.fail::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--dot-color);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
 .fail {
   --dot-color: var(--color-danger);
+}
+
+/* Two bars as two boxes, not a gradient: box edges snap to device pixels, hard gradient stops
+   anti-alias into one blur at this size. Each bar is a third of the box, the gap is the rest. */
+.bars {
+  --dot-color: var(--color-warning);
+}
+
+.bars::before,
+.bars::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: calc(var(--size-dot) / 3);
+  background: var(--dot-color);
+}
+
+.bars::before {
+  inset-inline-start: 0;
+}
+
+.bars::after {
+  inset-inline-end: 0;
 }
 
 .warn {

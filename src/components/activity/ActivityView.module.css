@@ -110,6 +110,7 @@
 /* The dot sits on the line, with the page color around it so the line does not run through it. */
 .railDot {
   position: relative;
+  --dot-backdrop: var(--color-background);
   margin-top: var(--space-3);
   box-shadow: 0 0 0 var(--space-1) var(--color-background);
   background-clip: padding-box;

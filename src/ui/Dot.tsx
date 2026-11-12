@@ -8,10 +8,11 @@ export type NoteTone = "success" | "warning" | "danger" | "info" | "accent";
 export type DotKind = WorkerState | NoteTone;
 
 /**
- * The prototype's seven dots: running (solid, with a halo), waiting (a thick info ring), ok, fail,
- * warn, idle (a thin ring) and accent; a paused leader is an idle ring with a dashed edge.
+ * The prototype's dots: running (solid, with a halo), waiting (a thick info ring), ok (solid), fail
+ * (a diamond), interrupted (two bars), warn, idle (a thin ring) and accent; a paused leader is an idle
+ * ring with a dashed edge. Succeeded, failed and interrupted differ in shape, not only in color.
  */
-const SHAPE: Record<DotKind, string> = {
+const SHAPE = {
   queued: "idle",
   starting: "run",
   running: "run",
@@ -21,15 +22,21 @@ const SHAPE: Record<DotKind, string> = {
   succeeded: "ok",
   failed: "fail",
   cancelled: "idle",
-  interrupted: "warn",
+  interrupted: "bars",
   success: "ok",
   warning: "warn",
   danger: "fail",
   info: "wait",
   accent: "accent",
-};
+} as const satisfies Record<DotKind, string>;
+
+type Shape = (typeof SHAPE)[DotKind];
+
+/** The shapes that carry meaning beyond color, exposed as `data-shape`. */
+const DATA_SHAPE: Partial<Record<Shape, string>> = { ok: "solid", fail: "diamond", bars: "bars" };
 
 /** A state dot (DESIGN_SYSTEM.md, State words and dots). Decorative: it always sits beside words. */
 export function Dot({ kind, className }: { kind: DotKind; className?: string }) {
-  return <span className={cx(styles.dot, styles[SHAPE[kind]], className)} aria-hidden="true" />;
+  const shape = SHAPE[kind];
+  return <span className={cx(styles.dot, styles[shape], className)} data-shape={DATA_SHAPE[shape]} aria-hidden="true" />;
 }

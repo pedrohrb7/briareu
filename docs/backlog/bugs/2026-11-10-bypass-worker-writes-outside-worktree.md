@@ -1,6 +1,7 @@
 # A worker in bypass mode writes files outside its worktree
 
-- **Status:** Open (planned for after v1)
+- **Status:** Open
+- **Planning note:** brought into v1.1 on 2026-11-12. It will be fixed together with the Apply to my folder spec ([plan](../../plans/2026-11-09-apply-to-my-folder-plan.md)), because it breaks that plan's rule 1 (nothing Briareu creates appears in the user's folder except what the user applies).
 - **Reported:** 2026-11-10
 - **Severity:** medium
 - **Environment:** local, desktop app, leader mode, `permission_mode = bypass_permissions`, `allowed_commands = []`; worker on Claude Code 2.1.321 with `claude-haiku-5-5`; orchestration `8249fe0c`, subtask `s1`

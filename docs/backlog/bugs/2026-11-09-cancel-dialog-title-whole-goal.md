@@ -1,6 +1,6 @@
 # The cancel orchestration dialog puts the whole goal in its title
 
-- **Status:** Open
+- **Status:** Fixed (2026-11-12, uncommitted working tree, delivered as one batch; validated by the user in the real app on 2026-11-12)
 - **Reported:** 2026-11-09
 - **Severity:** medium
 - **Environment:** local, desktop app (WebKitGTK under Xvfb), every theme and mode, worst at the 960x600 minimum
@@ -24,4 +24,8 @@ The title is `Cancel "<the whole goal>"?`, with every line of the goal. A long g
 
 ## Fix
 
-Not fixed yet.
+`cancelOrchestrationTitle` now uses `oneLine(goal, 48)` from `src/lib/format.ts` (first line, cut with "..."), as the page header does. `.title` in `src/ui/Dialog.module.css` also gets `overflow-wrap: anywhere` so an unbroken string cannot overflow.
+
+- Files: `src/components/board/messages.ts`, `src/ui/Dialog.module.css`.
+- Regression tests: `src/components/board/messages.test.ts`; `src/components/board/OrchestrationMenu.test.tsx` ("titles the dialog with the first line of a long multi-line goal").
+- Validated by the user in the real app on 2026-11-12.

@@ -1,6 +1,6 @@
 # The remove control of a command chip covers the end of the command
 
-- **Status:** Open
+- **Status:** Fixed (2026-11-12, uncommitted working tree, delivered as one batch; validated by the user in the real app on 2026-11-12)
 - **Reported:** 2026-11-10
 - **Severity:** low
 - **Environment:** local, desktop app (WebKitGTK under Xvfb), 1440x900, Quiet dark; the same in every theme
@@ -25,4 +25,8 @@ The remove control appears over the right end of the chip and hides the last cha
 
 ## Fix
 
-Not fixed yet.
+The remove button is now in the chip's flex flow with reserved space (`flex: none`, a negative inline-end margin replacing the chip padding, transparent at rest), so the chip width does not change and the command is never covered.
+
+- File: `src/components/new-orchestration/AllowlistEditor.module.css`.
+- Regression test: none, by the user's decision. The change is CSS-only and not observable in jsdom; the user validates it manually.
+- Validated by the user in the real app on 2026-11-12.
