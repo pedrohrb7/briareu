@@ -1,11 +1,12 @@
 //! `briareu run`: create an orchestration from a JSON file and follow it to the end.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use briareu_core::api::{Briareu, EntryScope, NewOrchestration, StreamMessage, SubscribeRequest};
 
 use super::{print_json, print_lines};
-use crate::error::CliError;
+use crate::error::{CliError, is_closed_pipe, notice};
 use crate::format;
 use crate::progress::Progress;
 use crate::render;
@@ -40,9 +41,15 @@ pub async fn execute(args: RunArgs) -> Result<(), CliError> {
         }) => Ok(()),
         Ok(Outcome::Finished { .. }) => Err(CliError::WorkersFailed),
         Ok(Outcome::Interrupted) => {
-            eprintln!(
+            notice(format_args!(
                 "briareu: interrupted; running workers were stopped and are marked interrupted"
-            );
+            ));
+            Err(CliError::Interrupted)
+        }
+        Err(CliError::OutputClosed) => {
+            notice(format_args!(
+                "briareu: output closed; running workers were stopped and are marked interrupted"
+            ));
             Err(CliError::Interrupted)
         }
         Err(error) => Err(error),
@@ -84,7 +91,10 @@ async fn follow(
         .await?;
 
     if !json {
-        print_lines(&header(&created, &worktree_root))?;
+        write_out(
+            print_lines(&header(&created, &worktree_root)),
+            progress.all_final(),
+        )?;
     }
     while !progress.all_final() {
         let message: StreamMessage = tokio::select! {
@@ -95,25 +105,38 @@ async fn follow(
         };
         // `progress` also decides when to stop, so it sees every message in either mode.
         let lines = progress.apply(&message);
-        if json {
-            print_json(&message)?;
+        let written = if json {
+            print_json(&message)
         } else {
-            print_lines(&lines)?;
-        }
+            print_lines(&lines)
+        };
+        write_out(written, progress.all_final())?;
     }
 
     let detail = core.get_orchestration(id).await?;
     if !json {
-        print_lines(&render::run_summary(
-            &detail,
-            &format!("{worktree_root}/{}", detail.summary.short_id),
-        ))?;
+        write_out(
+            print_lines(&render::run_summary(
+                &detail,
+                &format!("{worktree_root}/{}", detail.summary.short_id),
+            )),
+            true,
+        )?;
     }
     let all_succeeded = detail
         .workers
         .iter()
         .all(|worker| worker.state == briareu_core::api::WorkerState::Succeeded);
     Ok(Outcome::Finished { all_succeeded })
+}
+
+/// A write to stdout. A closed pipe only matters while a worker can still run: once every worker
+/// is final there is nothing to stop, so the run goes on to its normal outcome.
+fn write_out(result: io::Result<()>, all_final: bool) -> Result<(), CliError> {
+    match result {
+        Err(error) if all_final && is_closed_pipe(&error) => Ok(()),
+        other => other.map_err(CliError::from),
+    }
 }
 
 fn header(detail: &briareu_core::api::OrchestrationDetail, worktree_root: &str) -> Vec<String> {
@@ -133,4 +156,32 @@ fn header(detail: &briareu_core::api::OrchestrationDetail, worktree_root: &str) 
             summary.short_id,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn closed() -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::BrokenPipe))
+    }
+
+    #[test]
+    fn a_closed_pipe_is_ignored_once_every_worker_is_final() {
+        assert!(write_out(closed(), true).is_ok());
+    }
+
+    #[test]
+    fn a_closed_pipe_stops_the_run_while_a_worker_can_still_run() {
+        assert!(matches!(
+            write_out(closed(), false),
+            Err(CliError::OutputClosed)
+        ));
+    }
+
+    #[test]
+    fn other_write_errors_always_fail() {
+        let full = Err(io::Error::from(io::ErrorKind::StorageFull));
+        assert!(matches!(write_out(full, true), Err(CliError::Output(_))));
+    }
 }

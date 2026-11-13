@@ -27,7 +27,9 @@ use error::{CliError, EXIT_INTERNAL};
 /// Exit codes: 0 every worker succeeded (or a leader orchestration ended well); 1 a worker did not
 /// succeed, or a leader orchestration was cancelled; 2 invalid input, repository
 /// error, unconfirmed dirty working tree or unknown id; 3 the data directory is in use by another
-/// Briareu process; 4 the data directory cannot be opened or the core failed; 130 interrupted.
+/// Briareu process; 4 the data directory cannot be opened or the core failed; 130 interrupted. A closed stdout (`briareu ... | head`) is also 0 for list,
+/// show, log and replay, and 130 for run, lead and resume (the workers are stopped and marked
+/// interrupted) unless the work had already ended.
 #[derive(Parser)]
 #[command(name = "briareu", version, about, verbatim_doc_comment)]
 struct Cli {
@@ -147,7 +149,9 @@ fn run_with_core(command: Command) -> ExitCode {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("briareu: cannot start the async runtime: {error}");
+            error::notice(format_args!(
+                "briareu: cannot start the async runtime: {error}"
+            ));
             return ExitCode::from(EXIT_INTERNAL);
         }
     };

@@ -154,6 +154,8 @@ struct Proc {
     stderr: Arc<Mutex<String>>,
     /// Agents started by the orchestration (their pids), killed on drop.
     agents: Vec<u32>,
+    /// Reader of stderr, joined once the process exited so no output is read too early.
+    stderr_reader: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Proc {
@@ -195,6 +197,7 @@ impl Proc {
             seen: Vec::new(),
             stderr,
             agents: Vec::new(),
+            stderr_reader: None,
         }
     }
 
@@ -260,6 +263,9 @@ impl Proc {
         };
         while let Ok(line) = self.lines.recv_timeout(Duration::from_millis(500)) {
             self.seen.push(line);
+        }
+        if let Some(reader) = self.stderr_reader.take() {
+            reader.join().expect("the stderr reader finishes");
         }
         status.code().unwrap_or(-1)
     }
@@ -946,6 +952,125 @@ fn ctrl_c_interrupts_the_leader_and_resume_lists_the_interrupted_subtasks() {
         .request(&json!({"method": "cancel_orchestration", "params": {"orchestration_id": id}}));
     assert_eq!(method_of(&cancelled), "cancel_orchestration");
     assert_eq!(again.proc.wait_exit(), 1, "{}", again.proc.dump());
+}
+
+/// Starts `command` with stdout a pipe whose reader is already gone, so the first write fails.
+fn start_with_closed_stdout(mut command: std::process::Command) -> Proc {
+    let (reader, writer) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("briareu starts");
+    drop(command);
+    let stderr = Arc::new(Mutex::new(String::new()));
+    let mut pipe = child.stderr.take().expect("piped stderr");
+    let sink = Arc::clone(&stderr);
+    let stderr_reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = pipe.read_to_string(&mut text);
+        if let Ok(mut sink) = sink.lock() {
+            sink.push_str(&text);
+        }
+    });
+    let stdin = child.stdin.take();
+    let (_sender, lines) = mpsc::channel();
+    Proc {
+        child,
+        stdin,
+        lines,
+        seen: Vec::new(),
+        stderr,
+        agents: Vec::new(),
+        stderr_reader: Some(stderr_reader),
+    }
+}
+
+fn assert_output_closed_stderr(proc: &Proc, short: &str) {
+    let stderr = proc.stderr();
+    assert!(stderr.contains("output closed"), "{stderr}");
+    assert!(
+        stderr.contains(&format!("briareu resume {short}")),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn lead_with_a_closed_stdout_stops_like_ctrl_c_and_prints_the_resume_hint() {
+    let scenario = leader(vec![
+        propose(&json!([sub(
+            "a",
+            "Hang around",
+            &json!({"hang": true}),
+            &[]
+        )])),
+        end_turn(),
+    ]);
+    for extra in [&["--json"][..], &[][..]] {
+        // Each iteration has its own fake-agent state, so the scenario starts from its first turn.
+        let env_run = Env::new();
+        let wrapper = state_wrapper(env_run.files.path());
+        let file = env_run.lead_file(&scenario, &json!({}));
+        let mut command = env_run.briareu(&["lead", &file.display().to_string()]);
+        command.args(extra).arg("--claude-program").arg(&wrapper);
+        let mut proc = start_with_closed_stdout(command);
+        assert_eq!(proc.wait_exit(), 130, "{extra:?}\n{}", proc.dump());
+
+        let detail = env_run.only_orchestration();
+        assert_output_closed_stderr(&proc, &detail.summary.short_id);
+        assert_eq!(detail.summary.stage, Some(OrchestrationStage::Interrupted));
+        for worker in &detail.workers {
+            assert_eq!(worker.state, WorkerState::Interrupted, "{}", worker.title);
+        }
+    }
+}
+
+#[test]
+fn resume_with_a_closed_stdout_stops_like_ctrl_c_and_prints_the_resume_hint() {
+    let env = Env::new();
+    let wrapper = state_wrapper(env.files.path());
+    let scenario = leader(vec![
+        propose(&json!([sub(
+            "a",
+            "Hang around",
+            &json!({"hang": true}),
+            &[]
+        )])),
+        end_turn(),
+        wait_for("plan_approved"),
+        end_turn(),
+    ]);
+    let file = env.lead_file(&scenario, &json!({}));
+    let mut client = Json::attach(env.lead_with_program(&file, &["--json"], &wrapper));
+    client.wait_until("plan v1", |c| c.pending_plan() == Some(1));
+    client.approve_plan(1);
+    client.wait_until("a running worker", |c| {
+        c.workers.values().any(|w| {
+            w.role == WorkerRole::Worker && w.state == WorkerState::Running && w.pid.is_some()
+        })
+    });
+    let pids: Vec<u32> = client.workers.values().filter_map(|w| w.pid).collect();
+    client.proc.agents.extend(pids);
+    client.proc.signal(Signal::SIGINT);
+    assert_eq!(client.proc.wait_exit(), 130, "{}", client.proc.dump());
+    let short = env.only_orchestration().summary.short_id;
+
+    for extra in [&["--json"][..], &[][..]] {
+        let mut command = env.briareu(&["resume", &short]);
+        command.args(extra).arg("--claude-program").arg(&wrapper);
+        let mut proc = start_with_closed_stdout(command);
+        assert_eq!(proc.wait_exit(), 130, "{extra:?}\n{}", proc.dump());
+        assert_output_closed_stderr(&proc, &short);
+
+        // Nothing was started or changed by the failed resume.
+        let detail = env.only_orchestration();
+        assert_eq!(detail.summary.stage, Some(OrchestrationStage::Interrupted));
+        for worker in &detail.workers {
+            assert_eq!(worker.state, WorkerState::Interrupted, "{}", worker.title);
+        }
+    }
 }
 
 /// Found in the real run (step 14): a leader that could not start printed the failure but not

@@ -112,12 +112,12 @@ Exit codes:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success: every worker succeeded, or a leader orchestration ended well (`list`, `show`, `log`: printed) |
+| 0 | Success: every worker succeeded, or a leader orchestration ended well (`list`, `show`, `log`: printed). Also when the reader of stdout closes the pipe for `list`, `show`, `log` or `replay` (`briareu list \| head -1`): nothing more is printed, like other Unix tools |
 | 1 | `run`: at least one worker did not succeed (failed, cancelled or interrupted). `lead`, `resume`: the orchestration was cancelled. `replay`: a line did not parse |
 | 2 | Invalid input: unreadable or invalid file, rejected fields, repository not found or not a git repository, no commits, uncommitted changes without `--yes`, unknown id |
 | 3 | The data directory is in use by another Briareu process (the desktop app or another `briareu`) |
 | 4 | The data directory cannot be opened, or an internal error |
-| 130 | `run`, `lead` or `resume` was interrupted by Ctrl-C or SIGTERM |
+| 130 | `run`, `lead` or `resume` was interrupted by Ctrl-C or SIGTERM, or stdout was closed while work could still run: the leader and running workers are stopped and marked interrupted, as with Ctrl-C, and `lead` and `resume` print the `briareu resume <id>` hint on stderr. If the work, including a leader orchestration's clean-up, had already ended, they finish with their normal code |
 
 ## Worktrees and cleanup
 

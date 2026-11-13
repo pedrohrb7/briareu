@@ -13,7 +13,7 @@ One feature at a time, carried end to end before the next: plan, spec, prototype
 v1 is what is delivered (phases 1 and 2a). v1.1 closes what was open before it, in this order.
 
 1. Bugs (`docs/backlog/bugs/`):
-   - [ ] The CLI reports an error when its output is piped into a command that stops reading (`2026-11-08-cli-broken-pipe-error.md`).
+   - [x] The CLI reports an error when its output is piped into a command that stops reading (`2026-11-08-cli-broken-pipe-error.md`), fixed 2026-11-12.
    - [ ] The board's sideways scrollbar is drawn over the overlaying inspector (`2026-11-09-board-scrollbar-over-inspector.md`).
    - [x] The cancel orchestration dialog puts the whole goal in its title (`2026-11-09-cancel-dialog-title-whole-goal.md`), fixed 2026-11-12.
    - [x] Succeeded, failed and interrupted dots have the same shape (`2026-11-09-dot-shapes-not-distinct.md`), fixed 2026-11-12.

@@ -9,6 +9,8 @@ use briareu_core::adapter::AgentAdapter;
 use briareu_core::adapter::claude_code::ClaudeCodeAdapter;
 use clap::ValueEnum;
 
+use crate::error::{is_closed_pipe, notice};
+
 #[derive(Clone, Copy, ValueEnum)]
 pub enum ProviderArg {
     ClaudeCode,
@@ -22,13 +24,15 @@ impl ProviderArg {
     }
 }
 
-/// Exit 0 when every line parsed, 1 when some did not or the file cannot be read.
+/// Exit 0 when every line parsed or stdout was closed by its reader, 1 when some did not or
+/// the file cannot be read.
 pub fn execute(provider: ProviderArg, file: &Path) -> ExitCode {
     match replay(provider.adapter().as_ref(), file) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
+        Err(error) if is_closed_pipe(&error) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("briareu: {error}");
+            notice(format_args!("briareu: {error}"));
             ExitCode::FAILURE
         }
     }
@@ -49,7 +53,10 @@ fn replay(adapter: &dyn AgentAdapter, file: &Path) -> io::Result<bool> {
         }
         let Ok(line) = std::str::from_utf8(&bytes) else {
             all_parsed = false;
-            eprintln!("{}:{number}: line is not valid UTF-8", file.display());
+            notice(format_args!(
+                "{}:{number}: line is not valid UTF-8",
+                file.display()
+            ));
             continue;
         };
         let line = line.trim_end_matches(['\n', '\r']);
@@ -62,7 +69,7 @@ fn replay(adapter: &dyn AgentAdapter, file: &Path) -> io::Result<bool> {
             }
             Err(error) => {
                 all_parsed = false;
-                eprintln!("{}:{number}: {error}", file.display());
+                notice(format_args!("{}:{number}: {error}", file.display()));
             }
         }
     }

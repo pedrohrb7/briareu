@@ -18,7 +18,7 @@ use briareu_core::api::{
 pub use model::Model;
 
 use crate::commands::{print_json, print_lines};
-use crate::error::CliError;
+use crate::error::{CliError, notice};
 use crate::format;
 use crate::signals::Interrupt;
 use input::Command;
@@ -31,6 +31,8 @@ pub enum Outcome {
     Cancelled,
     /// Ctrl-C or SIGTERM.
     Interrupted,
+    /// stdout is a closed pipe; handled like an interruption.
+    OutputClosed,
     /// The user quit, or stdin closed while the orchestration waits for the user.
     Left { stdin_closed: bool },
 }
@@ -42,6 +44,8 @@ pub struct Ended {
 }
 
 /// Follows `detail` until it ends. `first` is the response printed first in `--json` mode.
+/// A closed stdout ends the loop as [`Outcome::OutputClosed`], so the short id survives for
+/// the resume hint.
 pub async fn drive(
     core: &Briareu,
     detail: OrchestrationDetail,
@@ -49,8 +53,23 @@ pub async fn drive(
     json: bool,
     interrupt: &mut Interrupt,
 ) -> Result<Ended, CliError> {
-    let model = Model::from_detail(&detail);
     let short_id = detail.summary.short_id.clone();
+    let outcome = match follow(core, detail, first, json, interrupt).await {
+        Ok(outcome) => outcome,
+        Err(CliError::OutputClosed) => Outcome::OutputClosed,
+        Err(error) => return Err(error),
+    };
+    Ok(Ended { outcome, short_id })
+}
+
+async fn follow(
+    core: &Briareu,
+    detail: OrchestrationDetail,
+    first: ApiResponse,
+    json: bool,
+    interrupt: &mut Interrupt,
+) -> Result<Outcome, CliError> {
+    let model = Model::from_detail(&detail);
     let id = model.id();
     let mut subscription = core
         .subscribe(SubscribeRequest {
@@ -65,37 +84,78 @@ pub async fn drive(
         quit: false,
         merge_hint_given: false,
     };
-    if json {
-        print_json(&serde_json::json!({ "response": first }))?;
-    } else {
-        print_lines(&intro(&detail))?;
-        print_lines(&session.model.overview())?;
-        session.print_needs()?;
-        session.print_merge_hint()?;
-    }
-    let mut stdin = input::spawn();
-    let mut stdin_closed = false;
-
-    let outcome = loop {
-        if let Some(outcome) = session.outcome(stdin_closed) {
-            break outcome;
-        }
-        tokio::select! {
-            biased;
-            () = interrupt.wait() => break Outcome::Interrupted,
-            message = subscription.next() => {
-                let message = message.ok_or_else(|| {
-                    CliError::Internal("the event stream ended unexpectedly".to_owned())
-                })?;
-                session.on_message(&message)?;
-            }
-            line = stdin.recv(), if !stdin_closed => match line {
-                Some(line) => session.on_line(&line).await?,
-                None => stdin_closed = true,
-            },
-        }
+    let result = match session.announce(&detail, &first) {
+        Ok(()) => session.run_loop(&mut subscription, interrupt).await,
+        Err(error) => Err(error),
     };
-    Ok(Ended { outcome, short_id })
+    match result {
+        Err(CliError::OutputClosed) => Ok(session.closed_outcome()),
+        other => other,
+    }
+}
+
+impl Session<'_> {
+    /// What a closed stdout means now: the end it already reached, or an interruption while
+    /// work can still run.
+    fn closed_outcome(&self) -> Outcome {
+        if self.model.is_cancelled() {
+            Outcome::Cancelled
+        } else if completed_and_cleaned_up(
+            self.model.is_completed(),
+            self.model.summary.cleanup.is_some(),
+        ) {
+            Outcome::Completed
+        } else {
+            Outcome::OutputClosed
+        }
+    }
+
+    /// The first output: the created or opened orchestration.
+    fn announce(
+        &mut self,
+        detail: &OrchestrationDetail,
+        first: &ApiResponse,
+    ) -> Result<(), CliError> {
+        if self.json {
+            print_json(&serde_json::json!({ "response": first }))?;
+        } else {
+            print_lines(&intro(detail))?;
+            print_lines(&self.model.overview())?;
+            self.print_needs()?;
+            self.print_merge_hint()?;
+        }
+        Ok(())
+    }
+
+    async fn run_loop(
+        &mut self,
+        subscription: &mut briareu_core::api::Subscription,
+        interrupt: &mut Interrupt,
+    ) -> Result<Outcome, CliError> {
+        let session = self;
+        let mut stdin = input::spawn();
+        let mut stdin_closed = false;
+        let outcome = loop {
+            if let Some(outcome) = session.outcome(stdin_closed) {
+                break outcome;
+            }
+            tokio::select! {
+                biased;
+                () = interrupt.wait() => break Outcome::Interrupted,
+                message = subscription.next() => {
+                    let message = message.ok_or_else(|| {
+                        CliError::Internal("the event stream ended unexpectedly".to_owned())
+                    })?;
+                    session.on_message(&message)?;
+                }
+                line = stdin.recv(), if !stdin_closed => match line {
+                    Some(line) => session.on_line(&line).await?,
+                    None => stdin_closed = true,
+                },
+            }
+        };
+        Ok(outcome)
+    }
 }
 
 /// Turns the way the loop ended into the command's result, with a last word on stderr.
@@ -105,19 +165,32 @@ pub fn finish(ended: &Ended) -> Result<(), CliError> {
         Outcome::Completed => Ok(()),
         Outcome::Cancelled => Err(CliError::Cancelled),
         Outcome::Interrupted => {
-            eprintln!(
+            notice(format_args!(
                 "briareu: interrupted; the leader and the running workers were stopped and are marked interrupted"
-            );
-            eprintln!("briareu: continue with `briareu resume {short}`");
+            ));
+            notice(format_args!(
+                "briareu: continue with `briareu resume {short}`"
+            ));
+            Err(CliError::Interrupted)
+        }
+        Outcome::OutputClosed => {
+            notice(format_args!(
+                "briareu: output closed; the leader and the running workers were stopped and are marked interrupted"
+            ));
+            notice(format_args!(
+                "briareu: continue with `briareu resume {short}`"
+            ));
             Err(CliError::Interrupted)
         }
         Outcome::Left { stdin_closed } => {
             if *stdin_closed {
-                eprintln!("briareu: stdin was closed while the orchestration waits for you");
+                notice(format_args!(
+                    "briareu: stdin was closed while the orchestration waits for you"
+                ));
             }
-            eprintln!(
+            notice(format_args!(
                 "briareu: left orchestration {short}; continue with `briareu resume {short}`"
-            );
+            ));
             Ok(())
         }
     }
@@ -166,8 +239,7 @@ impl Session<'_> {
         }
         // A completed orchestration is done once its clean-up ran and there is nothing left
         // to merge, or nobody can ask for the merge any more.
-        if self.model.is_completed()
-            && summary.cleanup.is_some()
+        if completed_and_cleaned_up(self.model.is_completed(), summary.cleanup.is_some())
             && (summary.merge.is_some() || stdin_closed)
         {
             return Some(Outcome::Completed);
@@ -184,13 +256,17 @@ impl Session<'_> {
     }
 
     fn on_message(&mut self, message: &StreamMessage) -> Result<(), CliError> {
+        // The model first, so a closed stdout is judged against the state this message reached.
+        let lines = match message {
+            StreamMessage::Batch(batch) => Some(self.model.apply(batch)),
+            _ => None,
+        };
         if self.json {
             print_json(message)?;
         }
-        let StreamMessage::Batch(batch) = message else {
+        let Some(lines) = lines else {
             return Ok(());
         };
-        let lines = self.model.apply(batch);
         if !self.json {
             print_lines(&lines)?;
             self.print_needs()?;
@@ -368,6 +444,12 @@ impl Session<'_> {
     }
 }
 
+/// A completed orchestration has fully ended only once its clean-up ran; before that the
+/// leader session or the clean-up can still be running.
+fn completed_and_cleaned_up(completed: bool, cleanup_done: bool) -> bool {
+    completed && cleanup_done
+}
+
 fn to_value<T: serde::Serialize>(value: &T) -> serde_json::Value {
     serde_json::to_value(value).unwrap_or_else(|error| {
         serde_json::json!({ "code": "internal", "message": format!("cannot encode the response: {error}") })
@@ -415,6 +497,18 @@ fn api_lines(error: ApiError) -> Vec<String> {
 fn report(lines: &[String]) {
     for (index, line) in lines.iter().enumerate() {
         let prefix = if index == 0 { "error: " } else { "" };
-        eprintln!("{prefix}{}", format::terminal_safe(line));
+        notice(format_args!("{prefix}{}", format::terminal_safe(line)));
+    }
+}
+
+#[cfg(test)]
+mod ended_tests {
+    use super::completed_and_cleaned_up;
+
+    #[test]
+    fn completed_has_not_ended_before_the_cleanup_ran() {
+        assert!(!completed_and_cleaned_up(true, false));
+        assert!(!completed_and_cleaned_up(false, true));
+        assert!(completed_and_cleaned_up(true, true));
     }
 }

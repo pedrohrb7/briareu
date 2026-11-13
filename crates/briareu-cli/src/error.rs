@@ -1,7 +1,8 @@
 //! What can go wrong in a command, and the exit code each failure gets.
 
 use crate::format::terminal_safe;
-use std::io;
+use std::fmt;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -16,6 +17,9 @@ pub const EXIT_INVALID_INPUT: u8 = 2;
 pub const EXIT_DATA_DIR_IN_USE: u8 = 3;
 /// The data directory could not be opened, or the core failed internally.
 pub const EXIT_INTERNAL: u8 = 4;
+/// The reader of stdout went away (`briareu list | head -1`). Not a failure for the read-only
+/// commands, so they exit quietly like any Unix tool.
+pub const EXIT_OUTPUT_CLOSED: u8 = 0;
 /// Interrupted by SIGINT or SIGTERM (128 + SIGINT).
 pub const EXIT_INTERRUPTED: u8 = 130;
 
@@ -41,7 +45,11 @@ pub enum CliError {
     Open { dir: PathBuf, source: OpenError },
     /// Writing the output failed.
     #[error("cannot write the output: {0}")]
-    Output(#[from] io::Error),
+    Output(io::Error),
+    /// stdout is a closed pipe. Reports nothing and exits [`EXIT_OUTPUT_CLOSED`]; the commands
+    /// that run workers turn it into an interruption (see `run` and `leader`).
+    #[error("the output was closed")]
+    OutputClosed,
     /// Something the CLI cannot recover from.
     #[error("{0}")]
     Internal(String),
@@ -54,6 +62,27 @@ pub enum CliError {
     /// A leader orchestration was cancelled. The stage line already said so.
     #[error("the orchestration was cancelled")]
     Cancelled,
+}
+
+/// Writes one line on stderr and ignores a failure: a notice printed after the output pipe
+/// closed must not panic when stderr is that same pipe.
+pub fn notice(line: fmt::Arguments<'_>) {
+    let _ = writeln!(io::stderr().lock(), "{line}");
+}
+
+/// Whether the error is a write to a pipe whose reader is gone.
+pub fn is_closed_pipe(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::BrokenPipe
+}
+
+impl From<io::Error> for CliError {
+    fn from(error: io::Error) -> Self {
+        if is_closed_pipe(&error) {
+            Self::OutputClosed
+        } else {
+            Self::Output(error)
+        }
+    }
 }
 
 impl CliError {
@@ -85,6 +114,7 @@ impl CliError {
             },
             Self::DataDirInUse { .. } => EXIT_DATA_DIR_IN_USE,
             Self::Open { .. } | Self::Output(_) | Self::Internal(_) => EXIT_INTERNAL,
+            Self::OutputClosed => EXIT_OUTPUT_CLOSED,
             Self::Interrupted => EXIT_INTERRUPTED,
             Self::WorkersFailed | Self::Cancelled => EXIT_WORKERS_FAILED,
         }
@@ -93,9 +123,12 @@ impl CliError {
     /// Prints the error on stderr. Failures the command already reported print nothing.
     pub fn report(&self) {
         match self {
-            Self::Interrupted | Self::WorkersFailed | Self::Cancelled => {}
+            Self::OutputClosed | Self::Interrupted | Self::WorkersFailed | Self::Cancelled => {}
             Self::Api(error) => report_api(error),
-            other => eprintln!("briareu: {}", terminal_safe(&other.to_string())),
+            other => notice(format_args!(
+                "briareu: {}",
+                terminal_safe(&other.to_string())
+            )),
         }
     }
 
@@ -108,13 +141,13 @@ impl CliError {
 fn report_api(error: &ApiError) {
     match (error.code, &error.details) {
         (ApiErrorCode::InvalidInput, _) if !error.fields.is_empty() => {
-            eprintln!("briareu: the input is invalid:");
+            notice(format_args!("briareu: the input is invalid:"));
             for field in &error.fields {
-                eprintln!(
+                notice(format_args!(
                     "  {}: {}",
                     terminal_safe(&field.field),
                     terminal_safe(&field.message)
-                );
+                ));
             }
         }
         (
@@ -124,19 +157,19 @@ fn report_api(error: &ApiError) {
                 dirty_paths,
             }),
         ) => {
-            eprintln!(
+            notice(format_args!(
                 "briareu: the working tree has {dirty_count} uncommitted path(s); workers branch from the last commit and will not see them:"
-            );
+            ));
             for path in dirty_paths.iter().take(DIRTY_PATHS_SHOWN) {
-                eprintln!("  {}", terminal_safe(path));
+                notice(format_args!("  {}", terminal_safe(path)));
             }
             let hidden = dirty_count.saturating_sub(dirty_paths.len().min(DIRTY_PATHS_SHOWN));
             if hidden > 0 {
-                eprintln!("  ... and {hidden} more");
+                notice(format_args!("  ... and {hidden} more"));
             }
-            eprintln!("run again with --yes to start anyway");
+            notice(format_args!("run again with --yes to start anyway"));
         }
-        _ => eprintln!("briareu: {}", terminal_safe(&error.message)),
+        _ => notice(format_args!("briareu: {}", terminal_safe(&error.message))),
     }
 }
 
@@ -178,5 +211,15 @@ mod tests {
             source: io::Error::other("boom"),
         };
         assert_eq!(CliError::open("/d".into(), io).exit_code(), 4);
+    }
+
+    #[test]
+    fn a_closed_pipe_is_not_an_output_failure() {
+        let closed = CliError::from(io::Error::from(io::ErrorKind::BrokenPipe));
+        assert!(matches!(closed, CliError::OutputClosed));
+        assert_eq!(closed.exit_code(), EXIT_OUTPUT_CLOSED);
+        let full = CliError::from(io::Error::from(io::ErrorKind::StorageFull));
+        assert!(matches!(full, CliError::Output(_)));
+        assert_eq!(full.exit_code(), 4);
     }
 }
