@@ -185,6 +185,15 @@ describe("buildActivity", () => {
     expect(items.find((item) => item.key === "wf-w2")).toMatchObject({ text: "failed", dot: "danger" });
     expect(items.some((item) => item.key === "w-lw")).toBe(false);
   });
+
+  it("marks a cancelled worker's entry with the cancelled dot, not the idle one of queued", () => {
+    const items = build(
+      { subtasks: [subtask("s1", { id: "t1", title: "Export endpoint" })] },
+      [],
+      [worker("w1", "o1", { task_id: "t1", started_at: 3_000, ended_at: 3_500, state: "cancelled" })],
+    );
+    expect(items.find((item) => item.key === "wc-w1")).toMatchObject({ dot: "cancelled" });
+  });
 });
 
 /**

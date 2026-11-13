@@ -115,9 +115,9 @@ The convention is a dot (or ring, or shape) in the state color followed by the s
 | cancelled   | square                | Cancelled   | idle    | none            | Problems   |
 | interrupted | two bars              | Interrupted | warning | none            | Problems   |
 
-The leader states of phase 2a (`idle`, `dormant`) reuse the queued ring (`idle`) and the cancelled square (`dormant`, worded "Dormant") until steps 18 to 21 give them their screens. Motion stops under `prefers-reduced-motion`; the static shape still differs.
+The leader states of phase 2a reuse or vary the queued ring: `idle` is the queued ring, and `dormant` (worded "Dormant", a paused leader) is the same ring with a dashed edge, so it never reads as cancelled. Motion stops under `prefers-reduced-motion`; the static shape still differs.
 
-Status notes reuse the shapes by tone, so the same color always has the same shape (principle 2): `danger` is a diamond like failed, `success` is a solid dot like succeeded, `warning` stays a round dot, `info` is the thick ring and `accent` is a solid dot. Interrupted draws its two bars as two boxes, each a third of `--size-dot`, so their edges snap to whole pixels.
+Status notes reuse the shapes by tone, so the same color always has the same shape (principle 2): `danger` is a diamond like failed, `success` is a solid dot like succeeded, `warning` stays a round dot, `info` is the thick ring and `accent` is a solid dot. Interrupted draws its two bars as two boxes, each a third of `--size-dot`, so their edges snap to whole pixels; cancelled is a filled box the size of `--size-dot`, in the idle color.
 
 ### Overlay, tints and elevation
 
@@ -416,7 +416,7 @@ Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Segmented`, `Dialo
 
 ### State words and dots
 
-A `Dot` (state shape) followed by words, `--text-xs`, gap `--space-1h`. Used in the sidebar, cards, the header and the inspector. Never a filled badge. The diamond and the bars are drawn inside the same `--size-dot` box, on pseudo-elements, so a backdrop such as the activity rail's mask (`--dot-backdrop`) is not clipped.
+A `Dot` (state shape) followed by words, `--text-xs`, gap `--space-1h`. Used in the sidebar, cards, the header and the inspector. Never a filled badge. The diamond, the bars and the square are drawn inside the same `--size-dot` box, on pseudo-elements, so a backdrop such as the activity rail's mask (`--dot-backdrop`) is not clipped.
 
 ### Inbox and callouts
 

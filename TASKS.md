@@ -18,7 +18,7 @@ v1 is what is delivered (phases 1 and 2a). v1.1 closes what was open before it, 
    - [x] The cancel orchestration dialog puts the whole goal in its title (`2026-11-09-cancel-dialog-title-whole-goal.md`), fixed 2026-11-12.
    - [x] Succeeded, failed and interrupted dots have the same shape (`2026-11-09-dot-shapes-not-distinct.md`), fixed 2026-11-12.
    - [x] The remove control of a command chip covers the end of the command (`2026-11-10-command-chip-remove-covers-text.md`), fixed 2026-11-12.
-   - [ ] Cancelled and queued dots have the same shape (`2026-11-12-cancelled-queued-dots-same-shape.md`), found in the review of the dot fix.
+   - [x] Cancelled and queued dots have the same shape (`2026-11-12-cancelled-queued-dots-same-shape.md`), found in the review of the dot fix, fixed 2026-11-12.
    - [ ] A worker in bypass mode writes files outside its worktree (`2026-11-10-bypass-worker-writes-outside-worktree.md`): moved into v1.1 on 2026-11-12, it breaks `CONSTRAINTS.md`; fixed with the Apply to my folder spec.
 2. Refactors (`docs/backlog/refactor/`):
    - [ ] Update the lint tooling past the minimatch advisory (`2026-11-07-minimatch-advisory-in-lint-tooling.md`).

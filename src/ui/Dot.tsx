@@ -9,8 +9,9 @@ export type DotKind = WorkerState | NoteTone;
 
 /**
  * The prototype's dots: running (solid, with a halo), waiting (a thick info ring), ok (solid), fail
- * (a diamond), interrupted (two bars), warn, idle (a thin ring) and accent; a paused leader is an idle
- * ring with a dashed edge. Succeeded, failed and interrupted differ in shape, not only in color.
+ * (a diamond), interrupted (two bars), cancelled (a filled square), warn, idle (a thin ring) and accent;
+ * a paused leader is an idle ring with a dashed edge. Succeeded, failed, interrupted and cancelled differ
+ * in shape, not only in color; queued keeps the idle ring.
  */
 const SHAPE = {
   queued: "idle",
@@ -21,7 +22,7 @@ const SHAPE = {
   dormant: "dormant",
   succeeded: "ok",
   failed: "fail",
-  cancelled: "idle",
+  cancelled: "square",
   interrupted: "bars",
   success: "ok",
   warning: "warn",
@@ -33,7 +34,7 @@ const SHAPE = {
 type Shape = (typeof SHAPE)[DotKind];
 
 /** The shapes that carry meaning beyond color, exposed as `data-shape`. */
-const DATA_SHAPE: Partial<Record<Shape, string>> = { ok: "solid", fail: "diamond", bars: "bars" };
+const DATA_SHAPE: Partial<Record<Shape, string>> = { ok: "solid", fail: "diamond", bars: "bars", square: "square" };
 
 /** A state dot (DESIGN_SYSTEM.md, State words and dots). Decorative: it always sits beside words. */
 export function Dot({ kind, className }: { kind: DotKind; className?: string }) {

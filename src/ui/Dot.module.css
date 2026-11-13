@@ -28,7 +28,8 @@
 /* Diamond and bars are drawn inside the dot box; the dot itself is not clipped, so a box-shadow ring
    around it (the timeline rail) stays whole. */
 .fail,
-.bars {
+.bars,
+.square {
   position: relative;
   border-radius: 0;
   background: var(--dot-backdrop, transparent);
@@ -44,6 +45,14 @@
 
 .fail {
   --dot-color: var(--color-danger);
+}
+
+/* Cancelled: a filled square on the whole dot box, in the idle color (the .dot default). */
+.square::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--dot-color);
 }
 
 /* Two bars as two boxes, not a gradient: box edges snap to device pixels, hard gradient stops

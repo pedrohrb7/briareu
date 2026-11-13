@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -17,9 +20,12 @@ function span(kind: DotKind) {
 
 describe("Dot shapes", () => {
   it("resolves the drawing classes of the CSS module to distinct names", () => {
-    const names = [styles.ok, styles.fail, styles.bars, styles.warn];
+    const names = [styles.ok, styles.fail, styles.bars, styles.warn, styles.square];
     expect(names.every((name) => typeof name === "string" && name !== "")).toBe(true);
-    expect(new Set(names).size).toBe(4);
+    expect(new Set(names).size).toBe(5);
+    // The CSS-module proxy invents a name for any key, so also check the class is really declared.
+    const source = readFileSync(join(import.meta.dirname, "Dot.module.css"), "utf8");
+    expect(source).toMatch(/\.square::before\s*\{[^}]*background:\s*var\(--dot-color\)/);
   });
 
   it("draws succeeded as a solid dot", () => {
@@ -63,5 +69,25 @@ describe("Dot shapes", () => {
     expect(dot).not.toHaveAttribute("data-shape");
     expect(dot).toHaveClass(styles.warn as string);
     expect(dot).not.toHaveClass(styles.bars as string);
+  });
+
+  it("draws cancelled as a square", () => {
+    const dot = span("cancelled");
+    expect(dot).toHaveAttribute("data-shape", "square");
+    expect(dot).toHaveClass(styles.square as string);
+  });
+
+  it("tells cancelled apart from queued", () => {
+    const cancelled = span("cancelled");
+    const queued = span("queued");
+    expect(cancelled.className).not.toBe(queued.className);
+    expect(queued).not.toHaveAttribute("data-shape");
+    expect(queued).not.toHaveClass(styles.square as string);
+  });
+
+  it("keeps dormant a dashed ring", () => {
+    const dot = span("dormant");
+    expect(dot).toHaveClass(styles.dormant as string);
+    expect(dot).not.toHaveClass(styles.square as string);
   });
 });

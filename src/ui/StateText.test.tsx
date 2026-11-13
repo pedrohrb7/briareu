@@ -28,10 +28,16 @@ describe("StateText", () => {
       unmount();
       return shape;
     };
-    const kinds = ["running", "waiting", "succeeded", "failed", "interrupted", "queued"] as const;
+    const kinds = [
+      "running",
+      "waiting",
+      "succeeded",
+      "failed",
+      "interrupted",
+      "queued",
+      "cancelled",
+    ] as const;
     expect(new Set(kinds.map(shapeOf)).size).toBe(kinds.length);
-    // Queued and cancelled are both the quiet ring; the words tell them apart.
-    expect(shapeOf("cancelled")).toBe(shapeOf("queued"));
     expect(shapeOf("starting")).toBe(shapeOf("running"));
     expect(ALL.every((state) => shapeOf(state) !== "")).toBe(true);
   });

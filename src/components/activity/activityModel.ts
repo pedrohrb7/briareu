@@ -654,7 +654,7 @@ export function buildActivity({ summary, detail, workers, leaderEntries }: Activ
           key: `wc-${worker.id}`,
           ts: worker.ended_at,
           kind: "worker",
-          dot: "idle",
+          dot: "cancelled",
           who: label,
           text: t.WORKER_CANCELLED,
           body: worker.cancellation === null ? null : cancelledText(worker.cancellation.by, worker.cancellation.message),
