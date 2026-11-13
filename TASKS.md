@@ -21,7 +21,7 @@ v1 is what is delivered (phases 1 and 2a). v1.1 closes what was open before it, 
    - [x] Cancelled and queued dots have the same shape (`2026-11-12-cancelled-queued-dots-same-shape.md`), found in the review of the dot fix, fixed 2026-11-12.
    - [ ] A worker in bypass mode writes files outside its worktree (`2026-11-10-bypass-worker-writes-outside-worktree.md`): moved into v1.1 on 2026-11-12, it breaks `CONSTRAINTS.md`; fixed with the Apply to my folder spec.
 2. Refactors (`docs/backlog/refactor/`):
-   - [ ] Update the lint tooling past the minimatch advisory (`2026-11-07-minimatch-advisory-in-lint-tooling.md`).
+   - [x] Update the lint tooling past the minimatch advisory (`2026-11-07-minimatch-advisory-in-lint-tooling.md`), done 2026-11-12 with a `minimatch` override until eslint and typescript-eslint move to minimatch 11.
 3. Plans, each through spec, prototype, implementation and test before the next:
    - [ ] Apply the work to my folder (`docs/plans/2026-11-09-apply-to-my-folder-plan.md`, Approved 2026-11-12, includes the bypass bug above; must land before the agent configuration plan, whose "My rules too" has to keep the git remote block): worktrees stay outside the repository, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes, never a commit or a push; Undo last apply; agents' remote git commands blocked by default.
    - [ ] Agents with the user's own configuration (`docs/plans/2026-11-10-agent-configuration-plan.md`, Draft, questions answered): per agent CLI and per orchestration, Isolated or My configuration, with a per-CLI default and a permission choice; changes `CONSTRAINTS.md`.

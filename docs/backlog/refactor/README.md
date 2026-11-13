@@ -12,6 +12,6 @@ Planned refactors that aren't urgent bugs but are worth doing deliberately, one 
 
 | Entry | Status |
 | --- | --- |
-| [Update the lint tooling past the minimatch advisory](2026-11-07-minimatch-advisory-in-lint-tooling.md) | Proposed |
+| [Update the lint tooling past the minimatch advisory](2026-11-07-minimatch-advisory-in-lint-tooling.md) | Done (2026-11-12) |
 | [Give workers working rules: edit in place and stay inside the brief](2026-11-10-worker-footer-working-rules.md) | Proposed (after v1) |
 | [Run a worker's done checks in Briareu instead of ad hoc shell scripts](2026-11-10-worker-done-checks-run-by-briareu.md) | Proposed (after v1) |
