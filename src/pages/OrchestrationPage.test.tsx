@@ -17,7 +17,7 @@ import {
   zeroUsage,
 } from "../test/fixtures";
 import { FakeTransport } from "../test/fakeTransport";
-import { mockLayout } from "../test/layout";
+import { mockLayout, mockRects } from "../test/layout";
 import { readyTransport, renderWithStore } from "../test/render";
 import type { NeedsUser } from "../bindings/NeedsUser";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
@@ -188,6 +188,103 @@ describe("OrchestrationPage worker panel", () => {
     });
     expect(await screen.findByText("entry 2")).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "Add paging" })).toBeInTheDocument();
+  });
+
+  describe("keyboard focus under the overlaying inspector", () => {
+    // jsdom has no layout. Board 0-712 wide (content 1000), panel overlaying 272-712, card A clear
+    // of it (24-244), card B behind it (268-488).
+    const PANEL_LEFT = 272;
+    const boxes: Record<string, { left: number; right: number }> = {
+      "m1 ": { left: 24, right: 244 },
+      "m2 ": { left: 268, right: 488 },
+    };
+
+    let restoreRects: () => void = () => undefined;
+    let board: HTMLElement;
+    afterEach(() => {
+      restoreRects();
+      restoreRects = () => undefined;
+    });
+
+    async function openOverlay() {
+      const ui = open();
+      await ui.user.click(await screen.findByRole("button", { name: "m1 Add paging, running" }));
+      await screen.findByRole("complementary", { name: "Add paging" });
+      board = screen.getByRole("group", { name: "Workers by state" });
+      // CSS modules do not apply in jsdom: give the board the scroller style the stylesheet gives it.
+      board.style.overflowX = "auto";
+      restoreRects = mockRects({
+        scroller: { element: board, scrollWidth: 1000, clientWidth: 712 },
+        rect: (element) => {
+          if (element === board) {
+            return { left: 0, right: 712 };
+          }
+          const isPanel = (el: Element) => el.tagName === "ASIDE" && el.hasAttribute("aria-labelledby");
+          if (isPanel(element) || (element.firstElementChild !== null && isPanel(element.firstElementChild))) {
+            return { left: PANEL_LEFT, right: 712 };
+          }
+          const label = element.getAttribute("aria-label") ?? "";
+          const key = Object.keys(boxes).find((prefix) => label.startsWith(prefix));
+          return key === undefined ? undefined : boxes[key];
+        },
+      });
+      return ui;
+    }
+
+    // A frame or two, so a scroll scheduled with requestAnimationFrame has run.
+    const flushFrames = () =>
+      act(async () => {
+        for (let i = 0; i < 2; i += 1) {
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => {
+              resolve();
+            });
+          });
+        }
+      });
+
+    async function tabTo(user: ReturnType<typeof open>["user"], name: string) {
+      for (let i = 0; i < 40; i += 1) {
+        await user.tab();
+        if (document.activeElement?.getAttribute("aria-label") === name) {
+          return;
+        }
+      }
+      throw new Error(`Tab never reached ${name}`);
+    }
+
+    it("scrolls a card behind the panel clear of it when Tab focuses it", async () => {
+      const { user } = await openOverlay();
+      // Start from the top of the page, so the focus comes in by keyboard.
+      (document.activeElement as HTMLElement | null)?.blur();
+
+      await tabTo(user, "m2 Fix tests, failed");
+      await flushFrames();
+
+      // The card started at 268, under the panel (272 and up); once scrolled, it ends before it.
+      expect(board.scrollLeft).toBeGreaterThan(0);
+      expect(268 - board.scrollLeft).toBeLessThan(PANEL_LEFT);
+      expect(488 - board.scrollLeft).toBeLessThanOrEqual(PANEL_LEFT);
+    });
+
+    it("does not scroll when Tab focuses a card the panel does not cover", async () => {
+      const { user } = await openOverlay();
+      (document.activeElement as HTMLElement | null)?.blur();
+
+      await tabTo(user, "m1 Add paging, running");
+      await flushFrames();
+
+      expect(board.scrollLeft).toBe(0);
+    });
+
+    it("does not scroll when a covered card is focused by a pointer click", async () => {
+      const { user } = await openOverlay();
+
+      await user.click(screen.getByRole("button", { name: "m2 Fix tests, failed" }));
+      await flushFrames();
+
+      expect(board.scrollLeft).toBe(0);
+    });
   });
 });
 

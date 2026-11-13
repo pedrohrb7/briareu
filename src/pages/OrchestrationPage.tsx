@@ -35,6 +35,7 @@ import { usePlanDraft } from "../components/plan/usePlanDraft";
 import { ViewTabs, type LeaderView } from "../components/leader/ViewTabs";
 import { WorkerPanel } from "../components/worker/WorkerPanel";
 import { shallowArrayEqual, useAppStore, useAppStoreApi } from "../hooks/useAppStore";
+import { useRevealBesideInspector } from "../hooks/useRevealBesideInspector";
 import {
   boardColumnsEqual,
   graphEqual,
@@ -119,6 +120,9 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
     },
     [pending?.version, summary?.needs_user.review],
   );
+
+  const panelSlot = useRef<HTMLDivElement>(null);
+  const reveal = useRevealBesideInspector(panelSlot);
 
   /** Focus goes back to the card that opened the panel. */
   const focusCard = useCallback((workerId: string) => {
@@ -288,6 +292,7 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
         ref={workspace}
         className={cx(styles.workspace, (inspectorOpen || !leaderMode) && styles.spaced)}
         onKeyDown={onKeyDown}
+        onFocus={reveal.onFocus}
       >
         <div className={styles.mainColumn}>
           {focusedPlan !== null ? (
@@ -379,7 +384,7 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
           )}
         </div>
         {openWorkerId === undefined ? null : (
-          <div className={styles.panelSlot}>
+          <div ref={panelSlot} className={styles.panelSlot}>
             <WorkerPanel key={openWorkerId} workerId={openWorkerId} onClose={closePanel} />
           </div>
         )}

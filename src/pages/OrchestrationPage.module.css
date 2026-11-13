@@ -103,6 +103,11 @@
  * complement of the docked query above: change both together.
  */
 @media not (min-width: 1200px) {
+  /* The board and the graph read it as extra end room, so their last column can scroll out from under the panel. */
+  .workspace:has(.panelSlot) {
+    --inspector-cover: var(--size-inspector);
+  }
+
   .workspace:has(.panelSlot) .mainColumn,
   .workspace:has(.panelSlot) .mainColumn * {
     scrollbar-width: none;

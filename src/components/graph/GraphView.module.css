@@ -5,6 +5,7 @@
   min-height: 0;
   margin: 0 var(--space-6);
   overflow: auto;
+  scroll-padding-inline-end: var(--inspector-cover, 0px);
   border-radius: var(--radius-xl);
   background-color: var(--color-background);
   background-image: radial-gradient(var(--color-border-subtle) var(--border-width), transparent var(--border-width));
@@ -13,6 +14,9 @@
 
 .canvas {
   position: relative;
+  /* Padding on the sized canvas, not the scroller, so the room counts as scrollable overflow everywhere. */
+  box-sizing: content-box;
+  padding-inline-end: var(--inspector-cover, 0px);
 }
 
 .edges {
