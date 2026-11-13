@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-08
 - **Status:** Implemented (2026-11-10)
-- **Related spec:** [`docs/specs/2026-11-08-phase-2a-leader-design.md`](../specs/2026-11-08-phase-2a-leader-design.md) (approved 2026-11-08)
+- **Spec:** [spec.md](spec.md) (approved 2026-11-08)
 
 ## Goal
 
@@ -19,7 +19,7 @@ Phase 2 of `PRD.md` was split on 2026-11-08 into **2a** (this plan: the whole le
 5. The leader reviews the result and returns a final summary; the user approves it or asks for changes.
 6. The user can send the leader a message at any time, for information they forgot to give (decided at approval).
 
-It builds on phase 1 (`docs/plans/2026-11-07-phase-1-workers-plan.md`): workers, worktrees, the event log, the board and the worker panel stay as they are. The leader is a client of the orchestrator like the UI (`PRD.md`, Positioning): it acts only through Briareu's tools, so every decision is recorded and visible.
+It builds on phase 1 (`docs/features/phase-1-workers/plan.md`): workers, worktrees, the event log, the board and the worker panel stay as they are. The leader is a client of the orchestrator like the UI (`PRD.md`, Positioning): it acts only through Briareu's tools, so every decision is recorded and visible.
 
 **Addendum 2026-11-08 (spec approval):** decisions that refine the rules below, from the spec's open questions, accepted by the user:
 

@@ -1,6 +1,6 @@
 # Briareu logos
 
-The six logo files of the Briareu brand, exported on 2026-11-09 from the brand's Design System artifact on claude.ai (`https://claude.ai/artifact/29VMJ2HE17be1x3RktcfxE`, group Logos, version `1794247275-d04e`). Rules for their use: `docs/plans/2026-11-09-briareu-theme-plan.md`, Brand.
+The six logo files of the Briareu brand, exported on 2026-11-09 from the brand's Design System artifact on claude.ai (`https://claude.ai/artifact/29VMJ2HE17be1x3RktcfxE`, group Logos, version `1794247275-d04e`). Rules for their use: `docs/features/briareu-theme/plan.md`, Brand.
 
 Use them exactly as delivered: never redraw, recolor, rotate, outline or retype them. Their colors are fixed and do not follow the theme. To change a logo, change it in the artifact and export it again.
 

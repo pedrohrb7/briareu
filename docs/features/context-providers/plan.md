@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-08
 - **Status:** Draft
-- **Related spec:** not written yet (`docs/specs/`), after this plan is approved
+- **Spec:** not written yet (`spec.md` in this folder), after this plan is approved
 
 ## Goal
 
@@ -12,7 +12,7 @@ Let the user plug their own knowledge sources (notes, past decisions, convention
 
 The leader plans from the repository alone. The reasons behind the code, the user's preferences and what failed before usually live elsewhere, often behind an MCP server the user already runs. The explainer is `docs/concepts/context-providers.md`. The attachment model was decided on 2026-11-08 (`OPEN_QUESTIONS.md`, Resolved, "How do agents use the user's own knowledge sources?"): a gateway. Briareu connects to each provider as an MCP client and offers the allowed tools on its own MCP server, per role, so agents only ever see Briareu's server.
 
-This plan builds on phase 2a (`docs/plans/2026-11-08-phase-2a-leader-plan.md`):
+This plan builds on phase 2a (`docs/features/phase-2a-leader/plan.md`):
 
 - **Briareu's MCP server:** it already answers `tools/list` per caller (leader, worker).
 - **Leader brief:** describes the leader's tools.

@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-10
 - **Status:** Draft
-- **Related spec:** not written yet (`docs/specs/`), after this plan is approved
+- **Spec:** not written yet (`spec.md` in this folder), after this plan is approved
 
 ## Goal
 
@@ -20,7 +20,7 @@ Isolation was chosen so that runs do not depend on whose machine they run on and
 
 It relates to two other pieces of work:
 
-- **Context providers** (`docs/plans/2026-11-08-context-providers-plan.md`, Draft): the user's knowledge sources reach agents through Briareu's MCP server as a gateway, per role, with every call in the event log, and they work for isolated agents. This plan is the other way: the CLI loads the user's MCP servers itself, with no gateway in between. Both stay, and they are independent.
+- **Context providers** (`docs/features/context-providers/plan.md`, Draft): the user's knowledge sources reach agents through Briareu's MCP server as a gateway, per role, with every call in the event log, and they work for isolated agents. This plan is the other way: the CLI loads the user's MCP servers itself, with no gateway in between. Both stay, and they are independent.
 - **Local profiles** (PRD O31, after phase 2a): a profile may give each CLI its own configuration directory (`CLAUDE_CONFIG_DIR`). "The user's configuration" is then the profile's.
 
 The PRD's non-goal "Managing the CLIs' MCP servers and skills" holds: Briareu loads what the user already set up in the CLI and never creates, edits or lists it for editing.

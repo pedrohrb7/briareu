@@ -3,7 +3,7 @@
 > Written when the product was called Orquestra (codename); read it as Briareu.
 
 - **Date:** 2026-11-08
-- **Delivery:** [Phase 1 plan](../plans/2026-11-07-phase-1-workers-plan.md), marked implemented ([spec](../specs/2026-11-07-phase-1-workers-design.md))
+- **Delivery:** [Phase 1 plan](../features/phase-1-workers/plan.md), marked implemented ([spec](../features/phase-1-workers/spec.md))
 - **Commits measured:** every part (core, CLI, fake agent, desktop shell, frontend): `a9f8282`
 
 ## Gate

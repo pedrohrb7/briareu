@@ -1,7 +1,7 @@
 # Phase 2a - Leader with Claude Code
 
 - **Date:** 2026-11-10
-- **Delivery:** [Phase 2a plan](../plans/2026-11-08-phase-2a-leader-plan.md), marked implemented ([spec](../specs/2026-11-08-phase-2a-leader-design.md))
+- **Delivery:** [Phase 2a plan](../features/phase-2a-leader/plan.md), marked implemented ([spec](../features/phase-2a-leader/spec.md))
 - **Commits measured:** every part (core, CLI, fake agent, desktop shell, frontend): `4949933` plus the step 22 changes in the working tree (the example, two fixes and the docs), measured before they were committed
 
 ## Gate

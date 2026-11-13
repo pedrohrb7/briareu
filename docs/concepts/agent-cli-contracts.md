@@ -62,7 +62,7 @@ Gotchas found in real output:
 
 ### Briareu's MCP tools, long waits and resumed sessions
 
-Verified locally on 2026-11-08 with Claude Code 2.1.319 and haiku, for phase 2a (`docs/plans/2026-11-08-phase-2a-leader-plan.md`): a worker asking the leader a question and waiting, and a leader receiving new events. The probes used a stdlib Python MCP server over Streamable HTTP on 127.0.0.1 and the worker flags above with `--tools=Read,Glob,Grep`. Total cost about $0.005.
+Verified locally on 2026-11-08 with Claude Code 2.1.319 and haiku, for phase 2a (`docs/features/phase-2a-leader/plan.md`): a worker asking the leader a question and waiting, and a leader receiving new events. The probes used a stdlib Python MCP server over Streamable HTTP on 127.0.0.1 and the worker flags above with `--tools=Read,Glob,Grep`. Total cost about $0.005.
 
 - **HTTP MCP config works with the isolation flags.** `--strict-mcp-config --mcp-config=<file>` with `{"mcpServers":{"orq":{"type":"http","url":"http://127.0.0.1:<port>/mcp","headers":{"Authorization":"Bearer <token>"}}}}`: the header is sent on every request. The client sends `server/discover` (an unknown-method error is fine), `initialize`, `notifications/initialized`, a `GET` for a server stream (`405` is fine), `tools/list`, then `tools/call`.
 - **MCP tools survive `--tools`.** With `--tools=Read,Glob,Grep` the `init` line lists `Glob, Grep, Read, mcp__orq__ask_leader`: `--tools` limits built-in tools only.

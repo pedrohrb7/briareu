@@ -102,7 +102,7 @@ SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every
 
 ## Leader (phase 2a)
 
-Product rules: `docs/plans/2026-11-08-phase-2a-leader-plan.md`; design: `docs/specs/2026-11-08-phase-2a-leader-design.md`. **Built** in the core, the CLI and the desktop app.
+Product rules: `docs/features/phase-2a-leader/plan.md`; design: `docs/features/phase-2a-leader/spec.md`. **Built** in the core, the CLI and the desktop app.
 
 - **Conductor.** `orchestrator/leader/` runs a leader orchestration: it starts the leader as one long Claude Code session (`--input-format=stream-json`, only the read-only `Read`, `Glob` and `Grep` built-in tools plus `--allowedTools=mcp__briareu`), writes everything the leader must know to its stdin as notices from an inbox (worker finished, plan approved, user message, ...), and dispatches the approved subtasks itself: a subtask starts once its dependencies are accepted into the orchestration branch. The leader never spawns processes.
 - **Orchestration branch.** `briareu/<goal slug>-<short id>`, checked out in `<data>/worktrees/<short id>/_orchestration`. Workers branch from it; an accepted result is merged into it; the leader's checks run there. Approving the final result removes the worker and orchestration worktrees and keeps the branch, which the user can merge into their own branch (`merge_into_base`).
@@ -148,7 +148,7 @@ laptop                                          server (VPS), or the laptop itse
 
 ## Data model (target)
 
-The phase 1 schema that is built is in the phase 1 spec, section 3 (`docs/specs/2026-11-07-phase-1-workers-design.md`). The target below adds playbooks, budgets and dependencies:
+The phase 1 schema that is built is in the phase 1 spec, section 3 (`docs/features/phase-1-workers/spec.md`). The target below adds playbooks, budgets and dependencies:
 
 ```rust
 struct Orchestration { id: Uuid, repo_path: PathBuf, base_commit: String, goal: String,

@@ -2,7 +2,8 @@
 
 - **Date:** 2026-11-08
 - **Status:** Implemented (2026-11-10)
-- **Related plan:** [`docs/plans/2026-11-08-phase-2a-leader-plan.md`](../plans/2026-11-08-phase-2a-leader-plan.md)
+- **Plan:** [plan.md](plan.md)
+- **Implementation log:** [log.md](log.md)
 
 ## Summary
 

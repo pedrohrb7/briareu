@@ -2,13 +2,13 @@
 
 - **Date:** 2026-11-09
 - **Status:** Implemented (2026-11-09)
-- **Related spec:** [`docs/specs/2026-11-09-briareu-rename-design.md`](../specs/2026-11-09-briareu-rename-design.md)
+- **Spec:** [spec.md](spec.md)
 
 ## Goal
 
 Briareu becomes the product's final name everywhere a user or a developer meets it: the desktop app, the CLI command, the git branches the app creates, the MCP server agents see, the crates, the environment variables and the docs. Nothing else changes: same features, same behavior, same tests.
 
-This is the first of two deliveries. The second, the brand identity (logo, app icon, fonts, voice) and the Briareu color theme, is `docs/plans/2026-11-09-briareu-theme-plan.md`.
+This is the first of two deliveries. The second, the brand identity (logo, app icon, fonts, voice) and the Briareu color theme, is `docs/features/briareu-theme/plan.md`.
 
 ## Context
 

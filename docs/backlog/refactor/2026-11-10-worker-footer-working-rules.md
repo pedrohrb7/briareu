@@ -2,6 +2,7 @@
 
 - **Status:** Proposed (planned for after v1)
 - **Opened:** 2026-11-10
+- **Partly covered by a spec (2026-11-12):** the scratch-file line (keep scratch and log files inside the worktree's temporary folder) is handled by the [Apply to my folder spec](../../features/apply-to-my-folder/spec.md) (Draft), together with the [bypass bug](../bugs/2026-11-10-bypass-worker-writes-outside-worktree.md). The rest of this refactor stays out of that spec's scope.
 - **Scope:** `worker_footer` in `crates/briareu-core/src/orchestrator/leader/prompts.rs`, its snapshots (`worker_footer.txt`, `worker_footer_rerun.txt`), and the brief guidance in the leader brief
 
 ## Motivation

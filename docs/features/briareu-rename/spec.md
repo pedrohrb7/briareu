@@ -2,7 +2,8 @@
 
 - **Date:** 2026-11-09
 - **Status:** Implemented (2026-11-09)
-- **Related plan:** [`docs/plans/2026-11-09-briareu-rename-plan.md`](../plans/2026-11-09-briareu-rename-plan.md)
+- **Plan:** [plan.md](plan.md)
+- **Implementation log:** [log.md](log.md)
 
 ## Summary
 
@@ -23,7 +24,7 @@ Every place the product name appears as text or as an identifier changes from Or
 
 This spec implements the approved plan: business rules 1 to 14 and its edge cases. Decisions it builds on:
 
-- `OPEN_QUESTIONS.md`, Resolved, "Final name" (2026-11-09): Briareu, bundle identifier `dev.briareu.desktop`, no data migration, two deliveries (this rename, then `docs/plans/2026-11-09-briareu-theme-plan.md`).
+- `OPEN_QUESTIONS.md`, Resolved, "Final name" (2026-11-09): Briareu, bundle identifier `dev.briareu.desktop`, no data migration, two deliveries (this rename, then `docs/features/briareu-theme/plan.md`).
 - Root `CLAUDE.md`: adapters are tested against real recorded output, never hand-written JSON; generated files are regenerated with their tools.
 - `crates/orquestra-core/CLAUDE.md`: "never edit a shipped migration" (see Design, section 4, for why the migration comments still change).
 
@@ -126,8 +127,8 @@ Kept as written:
 | `PRD.md`, the line naming the Portuguese draft file ("orquestração") | A Portuguese word in a file name (plan, out of scope) |
 | The Portuguese PRD draft at the root (`PRD*Visualizador*.md`) | Out of scope |
 | `OPEN_QUESTIONS.md`, Resolved, "Final name": "Orquestra" was a codename | The codename note |
-| `docs/plans/2026-11-09-briareu-rename-plan.md` and this spec | They describe the rename |
-| `docs/plans/2026-11-07-phase-1-workers-plan.md`, `docs/specs/2026-11-07-phase-1-workers-design.md`, `docs/quality/2026-11-08-phase-1-workers.md`, `docs/backlog/bugs/2026-11-09-mcp-session-idle-timeout.md` (Fixed) | Closed dated records (rule 12). Each gets one line under its title: "Written when the product was called Orquestra (codename); read it as Briareu." |
+| `docs/features/briareu-rename/plan.md` and this spec | They describe the rename |
+| `docs/features/phase-1-workers/plan.md`, `docs/features/phase-1-workers/spec.md`, `docs/quality/2026-11-08-phase-1-workers.md`, `docs/backlog/bugs/2026-11-09-mcp-session-idle-timeout.md` (Fixed) | Closed dated records (rule 12). Each gets one line under its title: "Written when the product was called Orquestra (codename); read it as Briareu." |
 | `docs/backlog/bugs/README.md`, the index row of the fixed MCP bug | It repeats that closed entry's title |
 
 `README.md` gains, under the install notes, the cleanup for a machine with codename data (plan, edge cases): delete the old `dev.orquestra.desktop` data folder, run `git worktree prune` and delete the `orquestra/*` branches in each repository. It also lists the renamed variables. This note is one more kept occurrence, by design.
@@ -143,9 +144,9 @@ A repository-wide search, run before the change (inventory) and after it (proof 
 ```
 # 1. Everything but the kept records: prints nothing after the change.
 git grep --untracked -n -i orquestra -- . ':!PRD*Visualizador*' ':!README.md' \
-  ':!docs/plans/2026-11-07-phase-1-workers-plan.md' ':!docs/specs/2026-11-07-phase-1-workers-design.md' \
+  ':!docs/features/phase-1-workers/plan.md' ':!docs/features/phase-1-workers/spec.md' \
   ':!docs/quality/2026-11-08-phase-1-workers.md' ':!docs/backlog/bugs/2026-11-09-mcp-session-idle-timeout.md' \
-  ':!docs/plans/2026-11-09-briareu-rename-plan.md' ':!docs/specs/2026-11-09-briareu-rename-design.md' \
+  ':!docs/features/briareu-rename/plan.md' ':!docs/features/briareu-rename/spec.md' \
   ':!crates/briareu-core/tests/fixtures/claude_code/bash_tool.jsonl' \
   | grep -v -e 'PRD.md:.*orquestração' -e 'OPEN_QUESTIONS.md:.*"Orquestra" was a codename' \
             -e 'claude_code_adapter.rs:.*hello orquestra' -e "bugs/README.md:.*call Orquestra's tools"

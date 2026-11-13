@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-09
 - **Status:** Approved (2026-11-12)
-- **Related spec:** not written yet (`docs/specs/`), after this plan is approved
+- **Spec:** [spec.md](spec.md)
 
 ## Goal
 

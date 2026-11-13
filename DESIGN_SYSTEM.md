@@ -2,7 +2,7 @@
 
 <!-- Source of truth for the desktop UI. src/styles/tokens.css mirrors every token below; `npm run check:tokens` fails when they differ or a contrast pair drops under WCAG AA. Change both together. -->
 
-Direction 2, "quiet", adopted on 2026-11-08, with the Briareu brand and its two color themes since 2026-11-09 (`docs/plans/2026-11-09-briareu-theme-plan.md`). The layout reference is the static prototype in `docs/concepts/ui-mockups/` (its `assets/app.css` holds the tokens of the Quiet theme under shorter names). Where this file and the prototype differ, this file is the contract and the difference is listed under [Differences from the prototype](#differences-from-the-prototype).
+Direction 2, "quiet", adopted on 2026-11-08, with the Briareu brand and its two color themes since 2026-11-09 (`docs/features/briareu-theme/plan.md`). The layout reference is the static prototype in `docs/concepts/ui-mockups/` (its `assets/app.css` holds the tokens of the Quiet theme under shorter names). Where this file and the prototype differ, this file is the contract and the difference is listed under [Differences from the prototype](#differences-from-the-prototype).
 
 ## Principles
 

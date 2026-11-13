@@ -29,7 +29,7 @@ The leader then could not run checks at all on the merged result, because `allow
 - Run the declared checks once more when the worker finishes and attach the results to `worker_succeeded`, so the leader reviews real results instead of the worker's prose, and a failing check can be reported before acceptance.
 - Point the worker footer at the tool instead of ad hoc scripts.
 
-This needs a spec (plan shape, tool contract, how results appear in the board and the event log), so write one in `docs/specs/` before implementing and link it here.
+This needs a spec (plan shape, tool contract, how results appear in the board and the event log), so write one in a new `docs/features/<slug>/spec.md` before implementing and link it here.
 
 ## Risks
 

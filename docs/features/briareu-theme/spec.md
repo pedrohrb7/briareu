@@ -2,7 +2,8 @@
 
 - **Date:** 2026-11-09
 - **Status:** Implemented (2026-11-09)
-- **Related plan:** [`docs/plans/2026-11-09-briareu-theme-plan.md`](../plans/2026-11-09-briareu-theme-plan.md)
+- **Plan:** [plan.md](plan.md)
+- **Implementation log:** [log.md](log.md)
 
 ## Summary
 
@@ -18,7 +19,7 @@ The app takes the Briareu identity (symbol, app icon, fonts, voice) and gets two
 
 ## Background
 
-This spec implements the approved plan: business rules 1 to 26, its edge cases and its screens. The rename (`docs/specs/2026-11-09-briareu-rename-design.md`) is done, so every name below is already Briareu. The six logo files are in `src/assets/brand/` with their checksums (exported from the brand artifact on 2026-11-09).
+This spec implements the approved plan: business rules 1 to 26, its edge cases and its screens. The rename (`docs/features/briareu-rename/spec.md`) is done, so every name below is already Briareu. The six logo files are in `src/assets/brand/` with their checksums (exported from the brand artifact on 2026-11-09).
 
 What the numbers and the code force. Every ratio below was computed with the formula of `scripts/check-tokens.js` (WCAG 2.x relative luminance) over the same pairs it checks; lightness and hue are CIELAB (D65); the color vision deficiency (CVD) simulation uses Machado et al. 2009 at full severity in linear RGB.
 

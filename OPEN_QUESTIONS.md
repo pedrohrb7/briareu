@@ -124,7 +124,7 @@
 
 ### How do external tools consume finished orchestrations?
 
-- **Status:** open; proposed resolution in `docs/plans/2026-11-08-context-providers-plan.md` (rule 19: the public API only), resolved when that plan is approved
+- **Status:** open; proposed resolution in `docs/features/context-providers/plan.md` (rule 19: the public API only), resolved when that plan is approved
 - **Owner:** Pedro
 - **Context:** the other direction: users who want results (summaries, replans, failures, cost and acceptance per model) in their own systems. Briareu must not push anything to any service. Explainer: `docs/concepts/context-providers.md`, "Results for external tools".
 - **Options:**
@@ -139,7 +139,7 @@
 - **Decision:** Briareu, after the hundred-handed giant of Greek myth ("a hundred arms, one mind": the orchestrator is the mind, the agents are the arms). "Orquestra" was a codename. The bundle identifier becomes `dev.briareu.desktop`, without a data migration. The brand identity (logo, palette, fonts, voice) comes from a Design System artifact made on claude.ai, and its palette becomes a second color theme (Briareu, the default) next to today's (Quiet).
 - **Date:** 2026-11-09
 - **Rationale:** no release exists yet, so renaming now costs only development data. Two deliveries: the rename touches the core, the CLI and CI, while the brand touches only the UI. UI copy stays in English until O25.
-- **Promoted to:** `docs/plans/2026-11-09-briareu-rename-plan.md`, `docs/plans/2026-11-09-briareu-theme-plan.md`.
+- **Promoted to:** `docs/features/briareu-rename/plan.md`, `docs/features/briareu-theme/plan.md`.
 
 ### How do agents use the user's own knowledge sources (context providers)?
 
@@ -153,7 +153,7 @@
 - **Decision:** a Streamable HTTP MCP endpoint inside the core (not in `src-tauri`), built with `rmcp` and `axum`, bound to 127.0.0.1 on a port the OS chooses, with one bearer token per agent run, passed to each agent through a generated `--mcp-config` file.
 - **Date:** 2026-11-08
 - **Rationale:** one process and nothing extra to ship; living in the core lets the headless CLI and the phase 2.5 service host leaders unchanged; Claude Code's HTTP MCP config with a header was verified with the isolation flags. Rejected: a stdio sidecar binary forwarding over a local socket (one more binary, and the token problem moves to the socket).
-- **Promoted to:** `docs/specs/2026-11-08-phase-2a-leader-design.md` (section 4).
+- **Promoted to:** `docs/features/phase-2a-leader/spec.md` (section 4).
 
 ### Phase 2a product decisions
 
@@ -169,14 +169,14 @@
   9. The details the plan settled on its own were accepted with it: approved subtasks start on their own, a waiting worker keeps its slot, approval removes every worker branch, the merge needs a clean checkout of the base branch.
 - **Date:** 2026-11-08
 - **Rationale:** the user stays in control of what runs and of the final result, while the leader removes the work of splitting, sequencing and checking. One branch per orchestration makes dependent subtasks build on each other and surfaces conflicts early, one subtask at a time. Splitting the phase keeps 2a about the leader experience instead of adapters.
-- **Promoted to:** `docs/plans/2026-11-08-phase-2a-leader-plan.md`, `PRD.md` (phase table, O26 to O29, flow "Implement feature X").
+- **Promoted to:** `docs/features/phase-2a-leader/plan.md`, `PRD.md` (phase table, O26 to O29, flow "Implement feature X").
 
 ### Should the leader be a CLI (Claude Code + MCP) or a direct model API call?
 
 - **Decision:** a CLI agent through the same adapters as the workers, connected to Briareu's MCP server, so any agent with an adapter can lead, a local-model one included (phase 2b). No direct model API call.
 - **Date:** 2026-11-08
 - **Rationale:** it reuses the user's existing CLI accounts, is observed like any worker, and keeps the independence principle (`PRD.md`, Principles): a leader tied to a hosted API would break offline use. Rejected: a direct Messages API call with tool use (needs an API key and duplicates the agent loop).
-- **Promoted to:** `docs/plans/2026-11-08-phase-2a-leader-plan.md` (rules 3 and 4), `PRD.md` (O29).
+- **Promoted to:** `docs/features/phase-2a-leader/plan.md` (rules 3 and 4), `PRD.md` (O29).
 
 ### Which interfaces control an orchestration, and where does the core run?
 
@@ -187,7 +187,7 @@
 
 ### Phase 1 product details left open by the spec
 
-- **Decision:** the recommendations of `docs/specs/2026-11-07-phase-1-workers-design.md` (Open questions 6 to 11 and 13), accepted as a whole:
+- **Decision:** the recommendations of `docs/features/phase-1-workers/spec.md` (Open questions 6 to 11 and 13), accepted as a whole:
   1. The repository's own hooks (for example `post-checkout`) run during `git worktree add`, as they would for the user; a failing hook is a worktree error.
   2. Untracked, non-ignored files count as a dirty working tree (rule 4): they are missing from the base commit too.
   3. After a restart, queued workers also become `interrupted`, like running ones, so nothing starts spending on its own.
@@ -197,7 +197,7 @@
   7. Submodules are not initialized in worktrees; documented as a phase 1 limitation.
 - **Date:** 2026-11-07
 - **Rationale:** each favors the safe, predictable behavior for a first version (no unattended spending, no silently missing files, no data loss on close) and keeps phase 1 small. Each can be revisited in phase 3.
-- **Promoted to:** `docs/plans/2026-11-07-phase-1-workers-plan.md` (addendum), the spec.
+- **Promoted to:** `docs/features/phase-1-workers/plan.md` (addendum), the spec.
 
 ### How does Briareu orchestrate agents on a remote server?
 
@@ -211,7 +211,7 @@
 - **Decision:** a command allowlist per orchestration, passed to Claude Code as `--allowedTools` rules (for example `Bash(npm test:*)`). Anything else that would prompt is denied and shown on the worker's card. Approving prompts live from the UI (through `--permission-prompt-tool` on Briareu's MCP server) comes in phase 2, with the MCP server.
 - **Date:** 2026-11-07
 - **Rationale:** verified with Claude Code 2.1.319: a command matching a rule runs; one outside the rules is denied immediately without blocking the run. The denial comes back three ways: a `tool_result` with `is_error: true`, a `tool_result_meta` entry with `permission_decision.decision: "reject"`, and an entry in the result's `permission_denials` with the command (fixture `permission_denied.jsonl`). Read-only commands such as `git status` and `ls` are allowed without a rule. A live approval UI would pull the MCP server into phase 1; `bypassPermissions` would let a worker do anything on the machine, not only in its worktree.
-- **Promoted to:** `CONSTRAINTS.md`, `docs/plans/2026-11-07-phase-1-workers-plan.md` (rules 9a and 20), `docs/concepts/agent-cli-contracts.md`.
+- **Promoted to:** `CONSTRAINTS.md`, `docs/features/phase-1-workers/plan.md` (rules 9a and 20), `docs/concepts/agent-cli-contracts.md`.
 
 ### How are Rust event types shared with the TypeScript frontend?
 

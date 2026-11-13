@@ -2,13 +2,13 @@
 
 - **Date:** 2026-11-09
 - **Status:** Implemented (2026-11-09)
-- **Related spec:** [`docs/specs/2026-11-09-briareu-theme-design.md`](../specs/2026-11-09-briareu-theme-design.md)
+- **Spec:** [spec.md](spec.md)
 
 ## Goal
 
 The app carries the Briareu identity: symbol, app icon, fonts and voice. It offers two color themes: **Briareu** (the brand palette, default) and **Quiet** (today's palette). Each theme comes in light and dark. A new Settings screen lets the user pick the theme and set light or dark mode, or follow the system.
 
-This is the second of two deliveries. It starts after the rename (`docs/plans/2026-11-09-briareu-rename-plan.md`).
+This is the second of two deliveries. It starts after the rename (`docs/features/briareu-rename/plan.md`).
 
 ## Context
 
