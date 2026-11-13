@@ -1,6 +1,6 @@
 # The board's sideways scrollbar is drawn over the overlaying inspector
 
-- **Status:** Open
+- **Status:** Fixed (2026-11-12)
 - **Reported:** 2026-11-09
 - **Severity:** low
 - **Environment:** local, desktop app on Linux (WebKitGTK 2.x through Tauri 2, Xvfb), dark and light themes, 960x600 window (any width under the 1200 px docked breakpoint where the lanes do not fit)
@@ -21,8 +21,16 @@ The board's horizontal overlay scrollbar (a 3 px grey bar about 75 px above the 
 
 ## Root cause
 
-Not confirmed. WebKitGTK draws the overlay scrollbar of the board's scroller (`.board` in `src/components/board/Board.module.css`, `overflow-x: auto`) above the inspector (`.panelSlot` in `src/pages/OrchestrationPage.module.css`, `position: absolute` with `z-index: var(--z-panel)`). The layout predates phase 2a step 18 (same CSS at commit `ca137bd`). These were tried, each with a full app restart, and none changed it: `isolation: isolate` on the main column, `will-change: transform` on the board, `will-change: transform` on the overlaying inspector. That suggests the scrollbar is a separate layer of the threaded compositor rather than part of the page's paint order. Ideas not tried yet: hiding the board's scrollbar while the inspector overlays it, or making the inspector a sibling outside the scrolled area's compositing tree.
+Not confirmable from the code. The DOM paint order is correct: `.panelSlot` is `position: absolute` with `--z-panel`, above `.mainColumn`. WebKitGTK draws the native overlay scrollbar of a composited scroller on its own layer, outside CSS stacking, which fits the three stacking tricks that failed earlier (`isolation: isolate`, and `will-change: transform` on the board and on the inspector).
+
+Reproduction was confirmed by the user on their real desktop session on 2026-11-12, not only under Xvfb.
 
 ## Fix
 
-Not fixed yet.
+CSS only, decided with the user, in `src/pages/OrchestrationPage.module.css`. Under `@media not (min-width: 1200px)` (the exact complement of the docked query) and while `.workspace:has(.panelSlot)` matches (the inspector is open), the native scrollbars of `.mainColumn` and its descendants (board, lanes, graph, activity) are hidden with `scrollbar-width: none` and `::-webkit-scrollbar { display: none }`. Nothing changes overflow, `inert` or `aria-hidden`, so the visible part still scrolls by wheel and trackpad, stays clickable, and keeps its scroll positions. The two media queries must change together (noted in a CSS comment).
+
+Validated by the user in the real app (their desktop session) on 2026-11-12.
+
+No automated regression test, by the user's decision: paint order is not observable in jsdom.
+
+Trade-off recorded by the review: where scrollbars take layout space (WebView2 on Windows, or GTK with overlay scrolling off), hiding them shifts the visible lanes by about one scrollbar width when the inspector opens or closes. Not seen on the user's Linux setup.

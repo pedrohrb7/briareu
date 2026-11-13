@@ -95,6 +95,25 @@
   }
 }
 
+/*
+ * WebKitGTK draws overlay scrollbars on their own layer, above the absolutely positioned inspector, so the
+ * board's scrollbar shows through it (docs/backlog/bugs/2026-11-09-board-scrollbar-over-inspector.md).
+ * While the inspector overlays the main column, its native scrollbars are hidden; the area still scrolls
+ * by wheel and trackpad, and nothing changes overflow, so scroll positions are kept. This is the exact
+ * complement of the docked query above: change both together.
+ */
+@media not (min-width: 1200px) {
+  .workspace:has(.panelSlot) .mainColumn,
+  .workspace:has(.panelSlot) .mainColumn * {
+    scrollbar-width: none;
+  }
+
+  .workspace:has(.panelSlot) .mainColumn *::-webkit-scrollbar,
+  .workspace:has(.panelSlot) .mainColumn::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 @keyframes slide-in {
   from {
     opacity: 0;

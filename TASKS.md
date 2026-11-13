@@ -14,7 +14,7 @@ v1 is what is delivered (phases 1 and 2a). v1.1 closes what was open before it, 
 
 1. Bugs (`docs/backlog/bugs/`):
    - [x] The CLI reports an error when its output is piped into a command that stops reading (`2026-11-08-cli-broken-pipe-error.md`), fixed 2026-11-12.
-   - [ ] The board's sideways scrollbar is drawn over the overlaying inspector (`2026-11-09-board-scrollbar-over-inspector.md`).
+   - [x] The board's sideways scrollbar is drawn over the overlaying inspector (`2026-11-09-board-scrollbar-over-inspector.md`), fixed 2026-11-12.
    - [x] The cancel orchestration dialog puts the whole goal in its title (`2026-11-09-cancel-dialog-title-whole-goal.md`), fixed 2026-11-12.
    - [x] Succeeded, failed and interrupted dots have the same shape (`2026-11-09-dot-shapes-not-distinct.md`), fixed 2026-11-12.
    - [x] The remove control of a command chip covers the end of the command (`2026-11-10-command-chip-remove-covers-text.md`), fixed 2026-11-12.
