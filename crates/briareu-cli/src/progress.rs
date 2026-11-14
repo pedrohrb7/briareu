@@ -6,13 +6,16 @@
 use std::collections::HashMap;
 
 use briareu_core::api::{
-    EntryBody, LastStep, OrchestrationDetail, RunnerRecord, StateReason, StreamMessage, WorkerId,
-    WorkerRole, WorkerState, WorkerView,
+    EntryBody, LastStep, OrchestrationDetail, OrchestratorRecord, RunnerRecord, StateReason,
+    StreamMessage, WorkerId, WorkerRole, WorkerState, WorkerView,
 };
 
+use crate::apply_text;
 use crate::format;
 
 struct Tracked {
+    /// The task slug, for sentences.
+    slug: String,
     label: String,
     state: WorkerState,
     last_step: Option<LastStep>,
@@ -50,6 +53,7 @@ impl Progress {
                 (
                     worker.id,
                     Tracked {
+                        slug: slug.to_owned(),
                         label: format!("[{slug:<width$}]"),
                         state: worker.state,
                         last_step: worker.last_step.clone(),
@@ -84,6 +88,16 @@ impl Progress {
                 continue;
             }
             self.seen_entry = entry.id;
+            if let EntryBody::Orchestrator { record } = &entry.body {
+                if let Some(line) = self
+                    .workers
+                    .get(&entry.worker_id)
+                    .and_then(|worker| repository_line(&worker.slug, record))
+                {
+                    lines.push(line);
+                }
+                continue;
+            }
             let EntryBody::Runner {
                 record:
                     RunnerRecord::StateChanged {
@@ -142,6 +156,19 @@ impl Progress {
     }
 }
 
+/// The sentence of a repository record (Design 8.2): what the check found after a worker ran.
+fn repository_line(slug: &str, record: &OrchestratorRecord) -> Option<String> {
+    match record {
+        OrchestratorRecord::RepositoryChanged { refs, head } => {
+            Some(apply_text::repository_changed(slug, refs, head.as_ref()))
+        }
+        OrchestratorRecord::RepositoryUnchecked { reason } => {
+            Some(apply_text::repository_unchecked(slug, reason))
+        }
+        _ => None,
+    }
+}
+
 fn step_line(worker: &mut Tracked, row: &WorkerView, lines: &mut Vec<String>) {
     if row.last_step != worker.last_step
         && let Some(step) = &row.last_step
@@ -194,7 +221,8 @@ mod tests {
             "usage_final": false, "cost_usd": null, "cost_final": false, "last_step": null,
             "denials": [], "changed_files": null, "exit": null, "bypass_permissions": false,
             "last_event_id": 0, "role": "worker", "attempt": 1, "base_commit": null,
-            "cancellation": null, "waiting": null, "leftover_commit": null
+            "cancellation": null, "waiting": null, "leftover_commit": null,
+            "applied_by": null, "worktree_exists": true
         });
         serde_json::from_value(json).expect("a worker view")
     }
@@ -223,8 +251,12 @@ mod tests {
                        "cost_partial": false},
             "last_event_id": 0, "mode": "manual", "stage": null, "leader": null,
             "needs_user": {"plan_version": null, "questions": [], "review": null,
-                           "leader_action": null},
-            "orchestration_branch": null, "merge": null, "cleanup": null
+                           "leader_action": null, "notices": 0},
+            "orchestration_branch": null, "orchestration_worktree": null,
+            "allow_git_remotes": false,
+            "apply": {"pending_subtasks": 0, "pending_results": 0, "in_flight": false,
+                      "last": null, "undoable_apply_id": null},
+            "merge": null, "cleanup": null
         }))
         .expect("a summary");
         OrchestrationDetail {
@@ -241,6 +273,8 @@ mod tests {
             checks: Vec::new(),
             summaries: Vec::new(),
             leader_messages: Vec::new(),
+            applies: Vec::new(),
+            notices: Vec::new(),
         }
     }
 
@@ -280,6 +314,8 @@ mod tests {
             checks: Vec::new(),
             summaries: Vec::new(),
             leader_messages: Vec::new(),
+            applies: Vec::new(),
+            notices: Vec::new(),
         })
     }
 
@@ -352,5 +388,39 @@ mod tests {
             ["[a        ] running", "[a        ] step: Write a.txt"]
         );
         assert!(again.is_empty());
+    }
+
+    #[test]
+    fn the_repository_check_records_are_told_with_the_task_slug() {
+        let mut progress = Progress::new(&detail());
+        let record = |id, n, record| LogEntryView {
+            body: EntryBody::Orchestrator { record },
+            ..state_entry(id, n, WorkerState::Running, None)
+        };
+        let changed = OrchestratorRecord::RepositoryChanged {
+            refs: vec![briareu_core::api::RefChange {
+                name: "refs/heads/brandnew".into(),
+                change: briareu_core::api::RefChangeKind::Created,
+                from: None,
+                to: Some("9e01b7a".into()),
+            }],
+            head: None,
+        };
+        let unchecked = OrchestratorRecord::RepositoryUnchecked {
+            reason: "git timed out".into(),
+        };
+
+        let lines = progress.apply(&batch(
+            vec![record(1, 2, changed), record(2, 1, unchecked)],
+            Vec::new(),
+        ));
+
+        assert_eq!(
+            lines,
+            [
+                "Repository changed while long-slug ran: new branch brandnew",
+                "Repository not checked after a: git timed out",
+            ]
+        );
     }
 }

@@ -42,6 +42,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 # Check commands are split into tokens and matched against the allowlist without a shell (spec 6.4).
 shlex = "2.0.1"
 signal-hook = "0.4.6"
+# The apply engine's snapshot manifest and preview token: SHA-256 of file contents (spec 2.4, 2.5).
+# Already in the dependency graph through rmcp, so the lockfile gains no new crate.
+sha2 = "0.11.1"
 # float_roundtrip: costs must parse to exactly the value the provider reported.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tauri = { version = "2.12.5", features = [] }
@@ -52,6 +55,12 @@ tauri-plugin-dialog = "2.8.4"
 # System notifications for the leader's needs_user items (spec 2a addendum, Notifications). Used from
 # a Rust command only; the frontend gets no plugin permission and no npm package.
 tauri-plugin-notification = "=2.7.0"
+# Opens a recorded worktree in the system's file manager (spec 9). Used from a Rust command only
+# (`open_worktree`); the frontend gets no plugin permission and no npm package.
+tauri-plugin-opener = "=2.7.2"
+# Line diffs for the code viewer (spec 16.1): patience with a deadline. `std` and `text` only (no
+# unicode, inline or bytes extras).
+similar = { version = "=3.2.1", default-features = false, features = ["std", "text"] }
 tempfile = "3.27.0"
 # The fake agent's MCP client (spec 4, Testing): blocking HTTP with chunked bodies and SSE reads. Plain HTTP
 # only (the server is on loopback), so no TLS or compression features.

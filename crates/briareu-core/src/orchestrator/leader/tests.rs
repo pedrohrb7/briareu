@@ -59,6 +59,8 @@ fn config(data: &std::path::Path) -> OrchestratorConfig {
         ..StoreConfig::default()
     };
     config.watcher_interval = Duration::from_millis(100);
+    // Workers' private temporary folders never go under the real home.
+    config.temp_root = data.join("tmp-root");
     config
 }
 
@@ -143,6 +145,7 @@ impl Harness {
             concurrency: Some(2),
             allowed_commands: Vec::new(),
             bypass_permissions: false,
+            allow_git_remotes: false,
             confirm_dirty: false,
         };
         tweak(&mut input);
@@ -414,6 +417,7 @@ async fn creation_validates_input_and_the_leader_provider() {
         concurrency: None,
         allowed_commands: Vec::new(),
         bypass_permissions: false,
+        allow_git_remotes: false,
         confirm_dirty: false,
     };
 
@@ -1385,6 +1389,7 @@ async fn commands_for_unknown_or_manual_orchestrations_are_refused() {
             model: None,
             allowed_commands: Vec::new(),
             bypass_permissions: false,
+            allow_git_remotes: false,
             confirm_dirty: false,
         })
         .await
@@ -1402,3 +1407,146 @@ async fn commands_for_unknown_or_manual_orchestrations_are_refused() {
 
 mod review;
 mod workers;
+
+// ---- the guard and the repository check in a leader orchestration (apply feature, task 11) ---
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_orchestration_denies_a_push_and_reports_a_ref_the_worker_wrote() {
+    let mut h = Harness::new().await;
+    let scenario = json!({ "steps": [
+        { "bash": { "command": "git push origin main", "description": "push" } },
+        { "bash": {
+            "command": "git rev-parse HEAD > \"$(git rev-parse --git-common-dir)/refs/heads/brandnew\"",
+            "description": "write a ref by hand",
+        } },
+        { "say": { "text": "done" } },
+        end_turn(),
+    ]});
+    let subtasks = json!([workers::sub("a", "Push", &scenario, &[])]);
+    let id = h
+        .create(workers::planning(subtasks, vec![end_turn()]))
+        .await;
+    workers::approve_pending(&mut h, id).await;
+
+    h.wait("the repository notice", move |conn| {
+        !read::notices(conn, id).expect("notices").is_empty()
+    })
+    .await;
+    h.wait("the worker to end", move |conn| {
+        workers::latest(conn, id, "s1")
+            .is_some_and(|w| w.state.is_final(crate::state::WorkerRole::Worker))
+    })
+    .await;
+
+    let worker = workers::latest(&h.conn, id, "s1").expect("s1");
+    assert_eq!(worker.state, WorkerState::Succeeded);
+    let in_worker_log: Vec<OrchestratorRecord> = h
+        .log(id)
+        .into_iter()
+        .filter(|entry| entry.worker_id == worker.id)
+        .filter_map(|entry| match entry.body {
+            EntryBody::Orchestrator { record } => Some(record),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        in_worker_log.iter().any(|record| matches!(
+            record,
+            OrchestratorRecord::GitCommandRefused {
+                reach: crate::log::GitReach::Remote { .. },
+                ..
+            }
+        )),
+        "{in_worker_log:?}"
+    );
+    let notices = read::notices(&h.conn, id).expect("notices");
+    let [notice] = notices.as_slice() else {
+        panic!("one notice expected: {notices:?}");
+    };
+    assert_eq!(
+        notice.kind,
+        crate::store::rows::NoticeKind::RepositoryChanged
+    );
+    assert_eq!(notice.worker_id, worker.id);
+    assert_eq!(notice.body.refs.len(), 1, "{:?}", notice.body);
+    assert_eq!(notice.body.refs[0].name, "refs/heads/brandnew");
+    assert!(
+        in_worker_log
+            .iter()
+            .any(|record| matches!(record, OrchestratorRecord::RepositoryChanged { .. }))
+    );
+    h.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_worker_whose_call_skips_the_hook_fails_with_guard_bypassed() {
+    let mut h = Harness::new().await;
+    let scenario = json!({ "steps": [
+        { "bash": { "command": "echo unseen", "skip_hooks": true } },
+        end_turn(),
+    ]});
+    let subtasks = json!([workers::sub("a", "Skip", &scenario, &[])]);
+    let id = h
+        .create(workers::planning(subtasks, vec![end_turn()]))
+        .await;
+    workers::approve_pending(&mut h, id).await;
+
+    h.wait("the worker to fail", move |conn| {
+        workers::latest(conn, id, "s1").is_some_and(|w| w.state == WorkerState::Failed)
+    })
+    .await;
+
+    let worker = workers::latest(&h.conn, id, "s1").expect("s1");
+    assert!(h.log(id).iter().any(|entry| entry.worker_id == worker.id
+        && matches!(
+            &entry.body,
+            EntryBody::Orchestrator {
+                record: OrchestratorRecord::GuardBypassed { .. }
+            }
+        )));
+    h.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_orchestration_stores_the_remotes_opt_in_and_refuses_bypass_without_the_sandbox() {
+    let h = Harness::new_with(|config| {
+        config.sandbox_support = Some(crate::orchestrator::sandbox::SandboxSupport::Missing {
+            packages: vec!["bwrap".into()],
+        });
+    })
+    .await;
+    let scenario = json!({"steps": []});
+    let refused = h
+        .orch()
+        .create_leader_orchestration(NewLeaderOrchestration {
+            goal: format!("Goal.\n```fake-agent-scenario\n{scenario}\n```"),
+            repo_path: h.repo.path().display().to_string(),
+            leader_provider: None,
+            leader_model: None,
+            model: None,
+            concurrency: None,
+            allowed_commands: Vec::new(),
+            bypass_permissions: true,
+            allow_git_remotes: false,
+            confirm_dirty: false,
+        })
+        .await
+        .expect_err("refused");
+    assert!(matches!(
+        refused,
+        OrchestratorError::BypassUnavailable { .. }
+    ));
+    let id = h
+        .create_with(scenario, |input| input.allow_git_remotes = true)
+        .await;
+    let stored: bool = h
+        .conn
+        .query_row(
+            "SELECT allow_git_remotes FROM orchestrations WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .expect("stored");
+    assert!(stored);
+    h.finish().await;
+}

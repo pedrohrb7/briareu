@@ -10,14 +10,23 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::diff::{ConflictResolution, MarkersConfirmation};
+use crate::apply as engine;
 use crate::event::TokenUsage;
-use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
-use crate::log::{BranchFile, ChangedFile, EntryBody, LastStep, WorkerHint};
-use crate::orchestrator::{CleanupReport, Limits, MergeBlocker, PlanDiff, PlanInput, SummaryBody};
+use crate::id::{
+    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+};
+use crate::log::{
+    AppliedFile, AppliedSubtask, BranchFile, ChangedFile, EntryBody, GitReach, HeadChange,
+    LastStep, PlannedFile, RefChange, RollbackReport, UndoReport, WorkerHint,
+};
+use crate::orchestrator::apply::{ApplyPreviewData, Blocker};
+use crate::orchestrator::sandbox;
+use crate::orchestrator::{CleanupReport, Limits, PlanDiff, PlanInput, SummaryBody};
 use crate::state::{CancelledBy, WorkerRole, WorkerState};
 use crate::store::rows::{
-    CheckState, OrchestrationMode, Party, PermissionMode, PlanStatus, QuestionState, SummaryState,
-    WorkerFailure,
+    ApplyMode, ApplySource, ApplyState, CheckState, NoticeKind, OrchestrationMode, Party,
+    PermissionMode, PlanStatus, QuestionState, SummaryState, WorkerFailure,
 };
 
 // ---- app info and preflight -------------------------------------------------------------------
@@ -84,6 +93,9 @@ pub struct NewLeaderOrchestration {
     pub bypass_permissions: bool,
     #[serde(default)]
     pub confirm_dirty: bool,
+    /// Agents may use git remotes in this orchestration (rule 2c); off by default.
+    #[serde(default)]
+    pub allow_git_remotes: bool,
 }
 
 /// The machine the core runs on. All paths are on that machine.
@@ -107,6 +119,35 @@ pub struct ToolStatus {
     /// Whether the configured agent program was found on `PATH` (or exists, for a path).
     /// Nothing is started to find out.
     pub claude_found: bool,
+    /// The Claude Code version from the newest `init` line any worker printed; `None` before the
+    /// first run. Nothing is started to find out.
+    pub claude_version: Option<String>,
+    /// Whether the OS sandbox that confines workers which skip permission prompts can run here.
+    pub sandbox: SandboxSupport,
+}
+
+/// Whether Claude Code's sandbox can run on this machine (decision 1 of the apply feature).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SandboxSupport {
+    Available,
+    /// Linux without some of the packages the sandbox needs.
+    Missing {
+        packages: Vec<String>,
+    },
+    /// A platform the sandbox does not cover (native Windows).
+    UnsupportedPlatform,
+}
+
+impl From<sandbox::SandboxSupport> for SandboxSupport {
+    fn from(support: sandbox::SandboxSupport) -> Self {
+        match support {
+            sandbox::SandboxSupport::Available => Self::Available,
+            sandbox::SandboxSupport::Missing { packages } => Self::Missing { packages },
+            sandbox::SandboxSupport::UnsupportedPlatform => Self::UnsupportedPlatform,
+        }
+    }
 }
 
 /// What a repository looks like right now (rule 2 and 4).
@@ -229,8 +270,16 @@ pub struct OrchestrationSummary {
     pub needs_user: NeedsUser,
     /// The branch the leader's work accumulates on; `None` in manual mode.
     pub orchestration_branch: Option<String>,
-    /// Set once the orchestration branch was merged into the user's branch (rule 39).
+    /// The orchestration's own worktree while it exists (the clean-up after the approval removes
+    /// it); `None` in manual mode.
+    pub orchestration_worktree: Option<String>,
+    /// Set once the orchestration branch was merged into the user's branch (rule 39). History:
+    /// Briareu no longer merges, so only orchestrations merged before Apply have one.
     pub merge: Option<MergeRecord>,
+    /// Agents may use git remotes in this orchestration (rule 2c); fixed at creation.
+    pub allow_git_remotes: bool,
+    /// What Apply to my folder has to offer and what it did last.
+    pub apply: ApplyStatus,
     /// What the clean-up after the approval did; `None` until it ended (rule 35).
     pub cleanup: Option<CleanupReport>,
 }
@@ -282,6 +331,10 @@ pub struct NeedsUser {
     pub review: Option<SummaryId>,
     /// The leader process is gone and the user can bring it back.
     pub leader_action: Option<LeaderAction>,
+    /// How many notices nobody dismissed yet (conflict markers, git remote commands, repository
+    /// changes and checks that could not finish). Also counted in manual mode and after the
+    /// orchestration ended: a notice stays until the user dismisses it.
+    pub notices: u32,
 }
 
 /// How the user brings a stopped leader back.
@@ -383,6 +436,11 @@ pub struct WorkerView {
     pub waiting: Option<Waiting>,
     /// The commit Briareu made from changes the worker left uncommitted (rule 17).
     pub leftover_commit: Option<String>,
+    /// The apply that carries this worker's result into the user's folder, while it is applied
+    /// (manual mode); `None` after an undo and in leader mode.
+    pub applied_by: Option<ApplyId>,
+    /// The worktree exists on disk right now (a stat on every read): the clean-up removes it.
+    pub worktree_exists: bool,
 }
 
 /// Who cancelled a worker, and the reason the leader gave (rule 22).
@@ -421,6 +479,359 @@ pub struct OrchestrationDetail {
     pub summaries: Vec<ReviewSummaryView>,
     /// The messages the user sent the leader, oldest first.
     pub leader_messages: Vec<LeaderMessageView>,
+    /// Every apply and undo to the user's folder, in order (`seq`), the newest last.
+    pub applies: Vec<ApplyView>,
+    /// The notices nobody dismissed and the last 50 that were, oldest first.
+    pub notices: Vec<NoticeView>,
+}
+
+// ---- apply to the user's folder -----------------------------------------------------------------
+
+/// What an apply or undo has done and may still do, for the header and the Apply button.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApplyStatus {
+    /// Leader mode: accepted subtasks that no apply in state `applied` carries yet (a rerun
+    /// accepted after an apply counts again).
+    pub pending_subtasks: u32,
+    /// Manual mode: succeeded workers whose result no apply in state `applied` carries.
+    pub pending_results: u32,
+    /// An apply or undo is running now (or was cut short and waits for recovery).
+    pub in_flight: bool,
+    /// The newest apply, whatever its state; `None` before the first.
+    pub last: Option<ApplyBrief>,
+    /// The apply Undo would revert now; `None` when there is none or something blocks it.
+    pub undoable_apply_id: Option<ApplyId>,
+}
+
+/// The newest apply in short.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApplyBrief {
+    pub id: ApplyId,
+    pub seq: u32,
+    pub state: ApplyState,
+    /// How many subtasks it carried.
+    pub subtasks: u32,
+    /// How many paths it touched.
+    pub files: u32,
+    /// How many of them hold conflict markers.
+    pub with_markers: u32,
+    pub applied_at: Option<u64>,
+    pub undone_at: Option<u64>,
+}
+
+/// One apply (and its undo) as the header, the dialog and the activity show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApplyView {
+    pub id: ApplyId,
+    pub orchestration_id: OrchestrationId,
+    /// 1-based per orchestration.
+    pub seq: u32,
+    pub source: ApplySource,
+    /// The worker of a manual apply.
+    pub worker_id: Option<WorkerId>,
+    pub state: ApplyState,
+    pub mode: ApplyMode,
+    /// The user's folder at apply time.
+    pub folder: String,
+    /// The folder's branch before the apply; `None` when detached.
+    pub folder_branch: Option<String>,
+    /// The folder's `HEAD` before the apply; `None` when unborn.
+    pub folder_head: Option<String>,
+    pub from_commit: String,
+    pub to_commit: Option<String>,
+    /// Manual: the worktree held files beyond the branch tip and they were included.
+    pub included_uncommitted: bool,
+    pub subtasks: Vec<AppliedSubtask>,
+    pub files: Vec<AppliedFile>,
+    /// Why and how a failed apply was rolled back.
+    pub rollback: Option<RollbackReport>,
+    /// What Undo did.
+    pub undo: Option<UndoReport>,
+    pub created_at: u64,
+    pub applied_at: Option<u64>,
+    pub undone_at: Option<u64>,
+    /// When the user confirmed conflict markers for this apply (rule 56): the time the core
+    /// received the confirmation. `None` for an apply that needed none.
+    pub conflicts_confirmed_at: Option<u64>,
+    /// Undo can revert this apply now: it is the latest one that reached the folder and nothing
+    /// is running. Whether the repository is still there is checked when Undo is asked.
+    pub undoable: bool,
+    pub last_event_id: u64,
+}
+
+/// An item that stays in Needs you until the user dismisses it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NoticeView {
+    pub id: NoticeId,
+    pub orchestration_id: OrchestrationId,
+    pub kind: NoticeKind,
+    /// The worker (or the leader) whose log has the entry.
+    pub worker_id: WorkerId,
+    pub apply_id: Option<ApplyId>,
+    /// The files that hold conflict markers (`conflict_markers`).
+    pub files: Vec<String>,
+    /// The command that ran (`git_remote_command`).
+    pub command: Option<String>,
+    pub reach: Option<GitReach>,
+    /// The refs of the user's repository that changed while a worker ran (`repository_changed`).
+    pub refs: Vec<RefChange>,
+    /// The change of the user's `HEAD`, when there was one (`repository_changed`).
+    pub head: Option<HeadChange>,
+    /// Why the repository check could not finish (`repository_unchecked`).
+    pub message: Option<String>,
+    pub created_at: u64,
+    pub dismissed_at: Option<u64>,
+    pub last_event_id: u64,
+}
+
+/// What an apply would do now, with the token that confirms it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApplyPreview {
+    /// Opaque; send it back to `apply`. It changes when anything the preview depends on does.
+    pub token: String,
+    pub source: ApplySource,
+    /// The user's folder.
+    pub folder: String,
+    /// The folder's checked-out branch; `None` when detached.
+    pub folder_branch: Option<String>,
+    /// The folder's `HEAD`; `None` when unborn.
+    pub folder_head: Option<String>,
+    /// The branch the orchestration started on; `None` for a detached start.
+    pub start_branch: Option<String>,
+    /// The folder is on another branch than the one the orchestration started on.
+    pub branch_differs: bool,
+    /// Manual: the worker's worktree holds files beyond its branch tip, and they are included.
+    pub included_uncommitted: bool,
+    pub subtasks: Vec<AppliedSubtask>,
+    /// The paths the apply writes (conflicts excluded).
+    pub files: Vec<PlannedFile>,
+    /// Paths where the folder already has the agent's version.
+    pub unchanged: Vec<String>,
+    pub conflicts: Vec<ApplyConflict>,
+    /// Unix milliseconds the preview was computed at; its diffs show the folder as of then
+    /// (rule 41).
+    pub as_of: u64,
+}
+
+/// One path that cannot be applied as it is, with what each side did (rule 9).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApplyConflict {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub kind: ConflictKind,
+    pub yours: SideChange,
+    pub agent: SideChange,
+    /// What the conflict-markers mode does with this path (rule 53).
+    pub resolution: ConflictResolution,
+    /// Where the agents' version of a path that keeps yours can be read (rule 53), when the
+    /// agents' side is not a deletion.
+    pub agent_version: Option<String>,
+}
+
+/// Why a path cannot be applied as it is (rule 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictKind {
+    SameLines,
+    BothAdded,
+    DeletedByYou,
+    DeletedByAgent,
+    RenamedByYou,
+    RenamedByAgent,
+    Binary,
+    Mode,
+    Submodule,
+    FileDirectory,
+    IgnoredFile,
+    SymlinkInPath,
+    CaseClash,
+    OutsideSparse,
+}
+
+/// What one side did to a path in a conflict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SideAction {
+    Modified,
+    Deleted,
+    Renamed,
+    Added,
+    IgnoredFile,
+    Directory,
+    File,
+    SymlinkDir,
+    CaseVariant,
+    Sparse,
+    None,
+}
+
+/// What one side did, with the new name for a rename.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SideChange {
+    pub action: SideAction,
+    pub to: Option<String>,
+}
+
+impl From<engine::ConflictKind> for ConflictKind {
+    fn from(kind: engine::ConflictKind) -> Self {
+        use engine::ConflictKind as K;
+        match kind {
+            K::SameLines => Self::SameLines,
+            K::BothAdded => Self::BothAdded,
+            K::DeletedByYou => Self::DeletedByYou,
+            K::DeletedByAgent => Self::DeletedByAgent,
+            K::RenamedByYou => Self::RenamedByYou,
+            K::RenamedByAgent => Self::RenamedByAgent,
+            K::Binary => Self::Binary,
+            K::Mode => Self::Mode,
+            K::Submodule => Self::Submodule,
+            K::FileDirectory => Self::FileDirectory,
+            K::IgnoredFile => Self::IgnoredFile,
+            K::SymlinkInPath => Self::SymlinkInPath,
+            K::CaseClash => Self::CaseClash,
+            K::OutsideSparse => Self::OutsideSparse,
+        }
+    }
+}
+
+impl From<engine::SideAction> for SideAction {
+    fn from(action: engine::SideAction) -> Self {
+        use engine::SideAction as A;
+        match action {
+            A::Modified => Self::Modified,
+            A::Deleted => Self::Deleted,
+            A::Renamed => Self::Renamed,
+            A::Added => Self::Added,
+            A::IgnoredFile => Self::IgnoredFile,
+            A::Directory => Self::Directory,
+            A::File => Self::File,
+            A::SymlinkDir => Self::SymlinkDir,
+            A::CaseVariant => Self::CaseVariant,
+            A::Sparse => Self::Sparse,
+            A::None => Self::None,
+        }
+    }
+}
+
+impl From<engine::ApplyConflict> for ApplyConflict {
+    fn from(conflict: engine::ApplyConflict) -> Self {
+        let side = |side: engine::SideChange| SideChange {
+            action: side.action.into(),
+            to: side.to,
+        };
+        Self {
+            path: conflict.path,
+            old_path: conflict.old_path,
+            kind: conflict.kind.into(),
+            yours: side(conflict.yours),
+            agent: side(conflict.agent),
+            resolution: conflict.resolution.into(),
+            agent_version: conflict.agent_version,
+        }
+    }
+}
+
+impl From<ApplyPreviewData> for ApplyPreview {
+    fn from(data: ApplyPreviewData) -> Self {
+        let ApplyPreviewData {
+            preview,
+            source,
+            folder,
+            start_branch,
+            branch_differs,
+            subtasks,
+            as_of,
+        } = data;
+        Self {
+            token: preview.token,
+            source,
+            folder,
+            folder_branch: preview.folder_branch,
+            folder_head: preview.folder_head,
+            start_branch,
+            branch_differs,
+            included_uncommitted: preview.included_uncommitted,
+            subtasks,
+            files: preview.files,
+            unchanged: preview.unchanged,
+            conflicts: preview.conflicts.into_iter().map(Into::into).collect(),
+            as_of,
+        }
+    }
+}
+
+/// How an `apply` call ended. Nothing was written unless `applied`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum ApplyOutcome {
+    /// The work is in the folder (with conflict markers where the confirmation asked for them).
+    Applied { apply: ApplyView },
+    /// The token is stale: the folder or the work changed since the preview. Confirm this one.
+    Changed { preview: ApplyPreview },
+    /// There are conflicts and no `conflict_markers` confirmation came. Review the conflicts
+    /// and confirm them with the counts of this preview, or cancel.
+    Conflicts { preview: ApplyPreview },
+}
+
+/// Why an apply or undo cannot start; nothing changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ApplyBlocker {
+    RepoMissing,
+    NotARepository,
+    BareRepository,
+    /// A merge, rebase, cherry-pick, revert or bisect is in progress in the folder.
+    OperationInProgress {
+        operation: String,
+    },
+    NothingToApply,
+    /// Another apply or undo is running in this repository.
+    ApplyInProgress,
+    /// The result cannot be applied (manual mode): not succeeded, or already applied.
+    NotApplicable {
+        reason: String,
+    },
+    /// The accepted work is no longer available (its branch or worktree was removed).
+    ResultUnavailable,
+    UnsafePath {
+        path: String,
+    },
+    /// Only the latest apply can be undone.
+    NotLastApply,
+    AlreadyUndone,
+}
+
+impl From<&Blocker> for ApplyBlocker {
+    fn from(blocker: &Blocker) -> Self {
+        match blocker {
+            Blocker::RepoMissing => Self::RepoMissing,
+            Blocker::NotARepository => Self::NotARepository,
+            Blocker::BareRepository => Self::BareRepository,
+            Blocker::OperationInProgress { operation } => Self::OperationInProgress {
+                operation: operation.clone(),
+            },
+            Blocker::NothingToApply => Self::NothingToApply,
+            Blocker::ApplyInProgress => Self::ApplyInProgress,
+            Blocker::NotApplicable { reason } => Self::NotApplicable {
+                reason: reason.clone(),
+            },
+            Blocker::ResultUnavailable => Self::ResultUnavailable,
+            Blocker::UnsafePath { path } => Self::UnsafePath { path: path.clone() },
+            Blocker::NotLastApply => Self::NotLastApply,
+            Blocker::AlreadyUndone => Self::AlreadyUndone,
+        }
+    }
 }
 
 // ---- leader orchestration rows ----------------------------------------------------------------
@@ -653,35 +1064,6 @@ pub struct ReviewSummaryView {
     pub last_event_id: u64,
 }
 
-/// Whether the orchestration branch can be merged into the user's branch (rule 39).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MergeStatus {
-    /// The branch the orchestration started on; `None` for a detached start.
-    pub target_branch: Option<String>,
-    pub orchestration_branch: String,
-    /// The merge can be done now.
-    pub available: bool,
-    /// Why not (in the order of the spec); `None` when `available`.
-    pub blocker: Option<MergeBlocker>,
-    pub merged_at: Option<u64>,
-    pub merge_commit: Option<String>,
-}
-
-/// What `merge_into_base` did. Exactly one of `merged`, `blocker` and `conflicts` applies;
-/// nothing changed unless `merged`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct MergeOutcome {
-    pub merged: bool,
-    /// The merge commit.
-    pub commit: Option<String>,
-    /// Re-checked under the repository lock: the merge was not possible.
-    pub blocker: Option<MergeBlocker>,
-    /// The files that conflict; the merge was aborted.
-    pub conflicts: Option<Vec<String>>,
-}
-
 // ---- log and raw lines ------------------------------------------------------------------------
 
 /// One entry of a worker's log. In pages and streams, string fields longer than 16 KiB are cut
@@ -870,6 +1252,52 @@ pub struct RequestChangesParams {
     pub feedback: String,
 }
 
+/// Parameters of `preview_apply`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PreviewApplyParams {
+    pub orchestration_id: OrchestrationId,
+    /// Required in a manual orchestration (the result to apply), refused in a leader one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worker_id: Option<WorkerId>,
+}
+
+/// Parameters of `apply`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ApplyParams {
+    pub orchestration_id: OrchestrationId,
+    /// As in `preview_apply`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worker_id: Option<WorkerId>,
+    /// The `token` of the preview the user confirmed.
+    pub token: String,
+    /// The user's confirmation of conflict markers (rules 9, 52 to 56): the counts of the
+    /// preview they reviewed. Without it conflicts stop the apply (`conflicts`); with counts
+    /// that differ from the preview's groups the call fails with `invalid_input`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub conflict_markers: Option<MarkersConfirmation>,
+}
+
+/// Parameters of `undo_apply`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UndoApplyParams {
+    pub orchestration_id: OrchestrationId,
+    pub apply_id: ApplyId,
+}
+
+/// Parameters of `dismiss_notice`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DismissNoticeParams {
+    pub orchestration_id: OrchestrationId,
+    pub notice_id: NoticeId,
+}
+
 // ---- subscription -----------------------------------------------------------------------------
 
 /// Which log entries and detail rows a subscription wants. Summary changes (workers and
@@ -938,6 +1366,11 @@ pub struct LogBatch {
     pub checks: Vec<CheckView>,
     pub summaries: Vec<ReviewSummaryView>,
     pub leader_messages: Vec<LeaderMessageView>,
+    // The rows of the apply feature, also of manual orchestrations.
+    /// Every apply of an orchestration with an apply that changed (`undoable` of the older ones
+    /// follows the newest).
+    pub applies: Vec<ApplyView>,
+    pub notices: Vec<NoticeView>,
 }
 
 /// Identifies one subscription for a transport that keeps several (the Tauri layer).

@@ -19,6 +19,53 @@ impl TempRepo {
     pub fn git(&self, args: &[&str]) -> String {
         git_in(self.path(), args)
     }
+
+    /// Writes `contents` to `rel` (creating parent directories) inside the repository.
+    pub fn write(&self, rel: &str, contents: &[u8]) {
+        let target = self.path().join(rel);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).expect("parent directory");
+        }
+        std::fs::write(target, contents).expect("test file");
+    }
+
+    /// Stages everything and commits with the fixed test identity. Returns the new commit id.
+    pub fn commit_all(&self, message: &str) -> String {
+        self.git(&["add", "--all"]);
+        self.git(&[
+            "-c",
+            "user.name=briareu-tests",
+            "-c",
+            "user.email=tests@localhost",
+            "commit",
+            "--quiet",
+            "--no-verify",
+            "-m",
+            message,
+        ]);
+        self.git(&["rev-parse", "HEAD"]).trim().to_owned()
+    }
+}
+
+/// Runs git in `dir` with optional stdin and returns the whole output, whatever the status.
+pub fn git_output(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> std::process::Output {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("git can be started");
+    let mut pipe = child.stdin.take().expect("stdin is piped");
+    if let Some(bytes) = stdin {
+        pipe.write_all(bytes).expect("stdin accepts the input");
+    }
+    drop(pipe);
+    child.wait_with_output().expect("git finishes")
 }
 
 /// Creates a repository with a `README.md` committed on `main`. The commit identity is set

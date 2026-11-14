@@ -9,6 +9,8 @@ const COMMANDS: &[&str] = &[
     "pick_directory",
     "notify_user",
     "set_window_theme",
+    "open_worktree",
+    "open_repository_folder",
 ];
 
 fn main() {

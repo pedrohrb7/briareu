@@ -4,7 +4,10 @@
 //! - **Matching** ([`validate_commands`]): `shlex` splits the command into tokens; a token that
 //!   is a shell operator or a command substitution refuses the command; the command is allowed
 //!   when the tokens of an allowlist entry are a prefix of its tokens (`npm test` allows
-//!   `npm test -- --grep x`, not `npm testing`). A refusal is all or nothing.
+//!   `npm test -- --grep x`, not `npm testing`). Before the allowlist, the git guard
+//!   ([`git_guard::classify`], spec 7.1) refuses a command that reaches a remote (unless the
+//!   orchestration allows remotes), another folder, another branch or shared git state.
+//!   A refusal is all or nothing.
 //! - **Running** ([`run_command`]): never through a shell. Each command is the leader of its own
 //!   process group, runs with Briareu's environment minus the `GIT_*` repository selection
 //!   variables, has its output kept as a bounded tail and is stopped (`SIGTERM`, grace, `SIGKILL`
@@ -33,6 +36,7 @@ use super::prompts::{CheckCommandResult, LeaderNotice};
 use super::tools::ToolFailure;
 use super::{Conductor, ConductorCommand, Model};
 use crate::git::REPOSITORY_ENV;
+use crate::git_guard::{self, GuardContext};
 use crate::id::CheckId;
 use crate::log::OrchestratorRecord;
 use crate::mcp::tools::RunChecksArgs;
@@ -90,6 +94,7 @@ fn is_shell_syntax(token: &str) -> bool {
 pub(crate) fn validate_commands(
     commands: &[String],
     allowlist: &[String],
+    guard: &GuardContext,
 ) -> Result<Vec<Vec<String>>, Vec<String>> {
     let allowed: Vec<Vec<String>> = allowlist
         .iter()
@@ -100,6 +105,12 @@ pub(crate) fn validate_commands(
     let mut reasons = Vec::new();
     for command in commands {
         let outcome = tokens(command).and_then(|tokens| {
+            if let Some(reach) = git_guard::classify(&git_guard::Command::Argv(&tokens), guard) {
+                return Err(format!(
+                    "refused by the git guard: {}",
+                    git_guard::refusal_reason(&reach)
+                ));
+            }
             if allowed.iter().any(|entry| tokens.starts_with(entry)) {
                 Ok(tokens)
             } else {
@@ -335,6 +346,20 @@ fn signal_of(_status: ExitStatus) -> Option<i32> {
 // The conductor's side
 // ---------------------------------------------------------------------------------------------
 
+/// The folder the checks run in: the orchestration worktree, which must be recorded and an
+/// absolute path. The git guard is built from it, so a missing one refuses the checks (fail
+/// closed) instead of weakening the guard.
+fn checks_worktree(recorded: Option<&str>) -> Result<PathBuf, String> {
+    match recorded.map(PathBuf::from) {
+        Some(path) if path.is_absolute() => Ok(path),
+        Some(path) if !path.as_os_str().is_empty() => Err(format!(
+            "the orchestration worktree {} is not an absolute path",
+            path.display()
+        )),
+        _ => Err("the orchestration has no worktree".to_owned()),
+    }
+}
+
 /// The check the conductor is running.
 pub(super) struct RunningCheck {
     pub(super) check_id: CheckId,
@@ -364,7 +389,28 @@ impl Conductor {
             ));
         }
         let allowlist = self.model.orchestration.allowed_commands.clone();
-        let argvs = match validate_commands(&args.commands, &allowlist) {
+        let guard_worktree =
+            match checks_worktree(self.model.orchestration.orchestration_worktree.as_deref()) {
+                Ok(worktree) => worktree,
+                Err(message) => return refuse(message),
+            };
+        let aliases = {
+            let worktree = guard_worktree.clone();
+            tokio::task::spawn_blocking(move || git_guard::read_config_aliases(&worktree))
+                .await
+                .unwrap_or_default()
+        };
+        let guard = GuardContext::new(
+            guard_worktree.clone(),
+            self.model
+                .orchestration
+                .orchestration_branch
+                .clone()
+                .unwrap_or_default(),
+            self.model.orchestration.allow_git_remotes,
+        )
+        .with_aliases(aliases);
+        let argvs = match validate_commands(&args.commands, &allowlist, &guard) {
             Ok(argvs) => argvs,
             Err(reasons) => {
                 let listed = if allowlist.is_empty() {
@@ -388,10 +434,7 @@ impl Conductor {
                 return Err(ToolFailure::Logged(message));
             }
         };
-        let Some(worktree) = self.model.orchestration.orchestration_worktree.clone() else {
-            return refuse("the orchestration has no worktree".to_owned());
-        };
-        let worktree = PathBuf::from(worktree);
+        let worktree = guard_worktree;
         if !tokio::fs::try_exists(&worktree).await.unwrap_or(false) {
             return refuse(format!(
                 "the orchestration worktree {} is missing",
@@ -598,7 +641,56 @@ mod tests {
     }
 
     fn check(commands: &[&str], allowlist: &[&str]) -> Result<Vec<Vec<String>>, Vec<String>> {
-        validate_commands(&list(commands), &list(allowlist))
+        validate_commands(&list(commands), &list(allowlist), &guard(false))
+    }
+
+    fn guard(allow_remotes: bool) -> GuardContext {
+        GuardContext::new("/work/tree", "briareu/aec2d48a/own", allow_remotes)
+    }
+
+    #[test]
+    fn checks_without_a_usable_worktree_are_refused() {
+        assert!(
+            checks_worktree(None)
+                .expect_err("none")
+                .contains("no worktree")
+        );
+        assert!(checks_worktree(Some("")).is_err());
+        assert!(checks_worktree(Some("relative/tree")).is_err());
+        assert_eq!(
+            checks_worktree(Some("/work/tree")),
+            Ok(PathBuf::from("/work/tree"))
+        );
+    }
+
+    #[test]
+    fn the_git_guard_refuses_before_the_allowlist_matches() {
+        let reasons = check(&["git push origin main"], &["git"]).expect_err("refused");
+        assert!(reasons[0].contains("git guard") && reasons[0].contains("git remotes"));
+        for command in [
+            "git -C /other status",
+            "git checkout other",
+            "git config user.name x",
+            "git tag v1",
+            "git update-ref refs/heads/x HEAD",
+            "env git push",
+        ] {
+            assert!(check(&[command], &["git", "env"]).is_err(), "{command}");
+        }
+        assert!(check(&["git status"], &["git"]).is_ok());
+        assert!(check(&["git checkout briareu/aec2d48a/own"], &["git"]).is_ok());
+    }
+
+    #[test]
+    fn a_remote_command_passes_the_guard_only_with_the_opt_in_and_the_allowlist() {
+        let commands = list(&["git push origin main"]);
+        let allowed = validate_commands(&commands, &list(&["git push"]), &guard(true));
+        assert!(allowed.is_ok());
+        let not_listed = validate_commands(&commands, &list(&["npm"]), &guard(true));
+        assert!(not_listed.expect_err("refused")[0].contains("allowlist"));
+        // Other reaches stay refused with the opt-in.
+        let other = list(&["git checkout other"]);
+        assert!(validate_commands(&other, &list(&["git"]), &guard(true)).is_err());
     }
 
     #[test]

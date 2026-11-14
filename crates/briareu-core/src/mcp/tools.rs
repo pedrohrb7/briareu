@@ -164,9 +164,11 @@ pub(crate) struct SubmitSummaryArgs {
     #[serde(default)]
     pub(crate) checks: Vec<String>,
     pub(crate) known_issues: String,
-    /// ready: done and backed by the checks; ready_with_issues: mergeable, the known issues say
-    /// what is left; not_ready: should not be merged as it is.
+    /// ready: done and backed by the checks; ready_with_issues: usable, the known issues say
+    /// what is left; not_ready: should not be applied as it is.
     pub(crate) verdict: VerdictArg,
+    /// What the user should do next. Briareu never merges: the user applies the result to their
+    /// own folder.
     pub(crate) recommendation: String,
 }
 
@@ -679,6 +681,10 @@ mod tests {
                 .contains(&json!("verdict")),
             "{schema:?}"
         );
+        let text = serde_json::Value::Object(schema.as_ref().clone()).to_string();
+        assert!(text.contains("should not be applied as it is"), "{text}");
+        assert!(text.contains("Briareu never merges"), "{text}");
+        assert!(!text.contains("mergeable"), "{text}");
     }
 
     #[test]

@@ -126,6 +126,8 @@ Status notes reuse the shapes by tone, so the same color always has the same sha
 | `--color-running-halo`   | `rgb(31 92 153 / 0.16)`                                           | `rgb(123 174 227 / 0.18)`                                 | `rgb(79 70 229 / 0.16)`                                           | `rgb(160 155 255 / 0.18)`                                 | Ring around the running dot            |
 | `--color-added-subtle`   | `rgb(63 107 46 / 0.1)`                                            | `rgb(142 187 112 / 0.12)`                                 | `rgb(21 128 61 / 0.08)`                                           | `rgb(74 222 128 / 0.1)`                                   | Background of an added line or row     |
 | `--color-changed-subtle` | `rgb(176 128 32 / 0.1)`                                           | `rgb(226 176 74 / 0.1)`                                   | `rgb(161 98 7 / 0.08)`                                            | `rgb(251 191 36 / 0.1)`                                   | Background of a changed line or row    |
+| `--color-removed-subtle` | `rgb(163 32 58 / 0.1)`                                            | `rgb(242 122 140 / 0.12)`                                 | `rgb(185 28 28 / 0.08)`                                           | `rgb(248 113 113 / 0.1)`                                  | Background of a removed line           |
+| `--color-marker-subtle`  | `rgb(91 45 112 / 0.12)`                                           | `rgb(220 192 234 / 0.14)`                                 | `rgb(11 97 184 / 0.1)`                                            | `rgb(96 165 250 / 0.12)`                                  | Background of a conflict-marker line   |
 | `--color-scrim`          | `rgb(22 18 15 / 0.45)`                                            | `rgb(10 8 6 / 0.7)`                                       | `rgb(22 23 26 / 0.45)`                                            | `rgb(8 9 10 / 0.7)`                                       | Backdrop behind a dialog               |
 | `--shadow-md`            | `0 4px 12px rgb(22 18 15 / 0.12), 0 1px 3px rgb(22 18 15 / 0.08)` | `0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4)` | `0 4px 12px rgb(22 23 26 / 0.12), 0 1px 3px rgb(22 23 26 / 0.08)` | `0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4)` | Overlaying inspector, toasts, popovers |
 | `--shadow-lg`            | `0 12px 32px rgb(22 18 15 / 0.18)`                                | `0 16px 40px rgb(0 0 0 / 0.6)`                            | `0 12px 32px rgb(22 23 26 / 0.18)`                                | `0 16px 40px rgb(0 0 0 / 0.6)`                            | Dialogs                                |
@@ -268,12 +270,18 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoint
 | `--size-switch-width`   | `30px` | Switch track width                                                 |
 | `--size-switch-height`  | `18px` | Switch track height                                                |
 | `--size-switch-knob`    | `12px` | Switch knob                                                        |
+| `--size-diff-files`     | `280px` | File list column beside the code viewer                           |
+| `--size-diff-number`    | `48px` | Each line-number column of the code viewer                         |
+| `--size-diff-sign`      | `20px` | The sign column of the code viewer                                 |
+| `--size-dialog-list`    | `168px` | Height of the file list in the applying state of the apply dialog |
 
 | Token                    | Value   | Usage                                                                   |
 | ------------------------ | ------- | ----------------------------------------------------------------------- |
 | `--measure-empty`        | `440px` | Width of the empty-state column                                         |
 | `--measure-dialog`       | `400px` | Dialog width                                                            |
 | `--measure-dialog-wide`  | `880px` | Wide dialog (the full text of a log entry); never wider than the window |
+| `--measure-dialog-apply` | `520px` | The apply dialog while it applies                                       |
+| `--measure-dialog-diff`  | `1120px` | The apply dialog and the changes dialog with the code viewer; both shrink to the window minus `--space-6` on each side |
 | `--measure-toast`        | `360px` | Toast width                                                             |
 | `--measure-form`         | `760px` | Width of the form column (the manual form)                              |
 | `--measure-form-compact` | `640px` | Width of the form column of the leader form                             |
@@ -450,6 +458,11 @@ The right side of the orchestration view. Header: dot, title, icon buttons (canc
 - A modal dialog with focus trap, Escape and inert background. `--color-surface-overlay`, `--radius-2xl`, `--shadow-lg`, `--measure-dialog` wide, padding `--space-5`, over `--color-scrim`.
 - Title (`--text-lg`), one question or sentence in secondary text, a mono box for paths, actions right-aligned: the safe choice first as a ghost button, the risky one named by what it does. Initial focus goes to the safest action in a destructive dialog.
 - `size="wide"` (`--measure-dialog-wide`) shows the full text of a log entry in a mono block on `--color-background`.
+- The apply dialog and the changes dialog use `--measure-dialog-diff`: a file list (`--size-diff-files`) beside the code viewer. The applying state narrows to `--measure-dialog-apply`. Applying with conflict markers is never one action: the conflicts state offers Cancel and Review conflict markers, and a separate confirmation step names what it writes ("Write conflict markers to N files") as a danger button, with initial focus on Back; Enter alone never confirms.
+
+### Code viewer
+
+Read-only, one column, `--text-mono-sm` on `--leading-mono-sm`. Columns: old and new line numbers (`--size-diff-number` each, `--color-text-tertiary`, not selectable), the sign (`--size-diff-sign`, `+` in `--color-success`, `-` in `--color-danger`), then the line. Added lines on `--color-added-subtle`, removed lines on `--color-removed-subtle`, conflict-marker lines on `--color-marker-subtle` with a "conflict marker" tag in `--color-info`. Unchanged runs fold into a row ("21 unchanged lines") on `--color-sidebar`; the current change has a `--color-focus-ring` outline, with Previous and Next change. File lists use the Changed files row; a renamed row shows the old path, then the new one, with the letter R in `--color-info` and the words "Renamed from old to new" for assistive technology. Too large, binary and unavailable files show one sentence and, where it helps, Open folder. Approved with the prototype on 2026-11-14 (`docs/concepts/ui-mockups/screens/apply.html`, `states.html`).
 
 ### Toasts
 

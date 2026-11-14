@@ -9,6 +9,7 @@
 </head>
 <body data-title="Manual orchestration: board and worker">
 <div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q cap"><h2 class="heading">Worker panel, Events tab (as before)</h2></div>
 <div class="q">
   <aside class="side" data-sidebar data-selected="manual" data-workers="3" ></aside>
   <main class="main">
@@ -18,51 +19,58 @@
           <h1 class="title ell">Rename the config keys</h1>
           <span class="st run"><span class="dot run"></span>Running</span><span class="chip">manual</span>
         </div>
-        <p class="meta"><span>main@4f2a91c</span><span class="sep">&middot;</span><span>every worker starts from the base commit</span><span class="sep">&middot;</span><span>nothing is merged</span></p>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&middot;</span><span>every worker starts from the base commit</span><span class="sep">&middot;</span><span>results reach your folder when you apply them</span></p>
       </div>
       <div class="tally">
-        <span><b class="num">$0.72</b> spent</span>
-        <span><b class="num">514k</b> tokens</span>
+        <span><b class="num">$0.83</b> spent</span>
+        <span><b class="num">566k</b> tokens</span>
         <button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button>
       </div>
     </header>
 
+
+    <div class="inbox" style="flex-direction: row; align-items: center; padding: 10px 12px 10px 16px; margin-top: 4px;" aria-label="Needs you">
+      <span class="dot warn"></span>
+      <span class="grow ell t2"><span style="color: var(--text); font-weight: 500;">Config loader</span> was applied with conflict markers in <span class="mono">src/config/load.ts</span>. Resolve them in your editor.</span>
+      <button class="btn sm ghost" type="button">Undo last apply</button>
+      <button class="btn sm" type="button">Dismiss</button>
+    </div>
 
     <div class="row" style="flex: 1; min-height: 0; align-items: stretch; gap: 0; margin-top: 8px;">
       <div class="col grow">
         <div class="views">
           <button class="view" type="button" aria-pressed="true">Board</button>
           <span class="grow"></span>
-          <span class="t3" style="font-size: 12px;">2 at a time &middot; 1 queued &middot; 2 running &middot; 1 finished</span>
+          <span class="t3" style="font-size: 12px;">2 at a time &middot; 2 running &middot; 2 finished</span>
         </div>
-        <div class="board" style="grid-template-columns: repeat(3, 220px);">
-          <section class="lane" aria-label="Queued">
-            <h2 class="label" style="padding: 4px 2px;">Queued <span class="num" style="margin-left: 4px;">1</span></h2>
-            <button class="card" type="button" style="opacity: 0.7;" aria-label="m4 Env variables, queued">
-              <span class="row"><span class="dot idle"></span><span class="grow ell" style="font-weight: 500;">Env variables</span><span class="t3 mono">m4</span></span>
-              <span class="node-sub"><span class="mono">haiku</span></span>
-              <span class="st">queued, 2 at a time</span>
-            </button>
-          </section>
+        <div class="board" style="grid-template-columns: repeat(2, 220px);">
           <section class="lane" aria-label="Running">
             <h2 class="label" style="padding: 4px 2px;">Running <span class="num" style="margin-left: 4px;">2</span></h2>
-            <button class="card sel" type="button" aria-pressed="true" aria-label="m2 YAML fixtures, denied a command">
-              <span class="row"><span class="dot warn"></span><span class="grow ell" style="font-weight: 500;">YAML fixtures</span><span class="t3 mono">m2</span></span>
-              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>4m 40s</span><span>&middot;</span><span>$0.21</span></span>
-              <span class="st warn">denied a command</span>
-            </button>
             <button class="card" type="button" aria-label="m3 Docs examples, running">
               <span class="row"><span class="dot run"></span><span class="grow ell" style="font-weight: 500;">Docs examples</span><span class="t3 mono">m3</span></span>
-              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>2m 05s</span><span>&middot;</span><span>$0.13</span></span>
+              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>2m 50s</span><span>&middot;</span><span>$0.15</span></span>
               <span class="st run mono ell">npm test</span>
+            </button>
+            <button class="card" type="button" aria-label="m4 Env variables, running">
+              <span class="row"><span class="dot run"></span><span class="grow ell" style="font-weight: 500;">Env variables</span><span class="t3 mono">m4</span></span>
+              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>0m 50s</span><span>&middot;</span><span>$0.03</span></span>
+              <span class="st run mono ell">read .env.example</span>
             </button>
           </section>
           <section class="lane" aria-label="Finished">
-            <h2 class="label" style="padding: 4px 2px;">Finished <span class="num" style="margin-left: 4px;">1</span></h2>
-            <button class="card" type="button" aria-label="m1 Config loader, finished, not merged">
+            <h2 class="label" style="padding: 4px 2px;">Finished <span class="num" style="margin-left: 4px;">2</span></h2>
+            <div class="card sel has-act">
+              <button class="card-hit" type="button" aria-pressed="true" aria-label="m2 YAML fixtures, finished, not in your folder">
+                <span class="row"><span class="dot ok"></span><span class="grow ell" style="font-weight: 500;">YAML fixtures</span><span class="t3 mono">m2</span></span>
+                <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>5m 12s</span><span>&middot;</span><span>$0.27</span></span>
+                <span class="st ok">finished</span>
+              </button>
+              <div class="card-act"><button class="btn sm" type="button">Apply this result</button></div>
+            </div>
+            <button class="card" type="button" aria-label="m1 Config loader, finished, applied to your folder">
               <span class="row"><span class="dot ok"></span><span class="grow ell" style="font-weight: 500;">Config loader</span><span class="t3 mono">m1</span></span>
               <span class="node-sub num"><span class="mono">sonnet</span><span>&middot;</span><span>3m 12s</span><span>&middot;</span><span>$0.38</span></span>
-              <span class="st ok">finished <span class="t3">not merged</span></span>
+              <span class="st ok">finished <span class="row t2" style="gap: 4px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Applied</span></span>
             </button>
           </section>
         </div>
@@ -71,22 +79,23 @@
       <aside class="inspector" aria-labelledby="ins-title">
         <div class="col" style="gap: 14px; padding: 18px 20px 14px;">
           <div class="row">
-            <span class="dot warn"></span>
+            <span class="dot ok"></span>
             <h2 id="ins-title" class="grow ell" style="font-size: 15px; font-weight: 600;">YAML fixtures</h2>
             <span class="t3 mono">m2</span>
-            <button class="ib" type="button" aria-label="Stop this worker"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"></rect></svg></button>
             <button class="ib" type="button" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg></button>
           </div>
           <div class="col" style="gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--surface);">
-            <span class="st warn">denied a command &middot; 1 min ago</span>
-            <div class="cmd" style="background: var(--bg);"><span class="grow ell">sed -i 's/db_url/database_url/g' fixtures/*.yml</span></div>
-            <p class="t2">sed is not on this orchestration's list (<span class="mono">npm test</span>, <span class="mono">npm run lint</span>), so it was denied and the worker went on without it. The list cannot change while workers run; add <span class="mono">sed</span> to it for your next run.</p>
+            <span class="st ok">finished &middot; 1 min ago</span>
+            <p style="font-size: 13px; line-height: 20px;">Renamed the keys in 4 fixture files and kept the comments. It was denied <span class="mono">sed</span> once and edited the files one by one.</p>
+            <p class="t2">Not in your folder yet. Applying adds 4 files as uncommitted changes, combined with what you have there.</p>
+            <button class="btn primary" type="button" style="align-self: flex-start;">Apply this result</button>
           </div>
           <dl class="kv">
             <dt>Model</dt><dd class="mono">claude-haiku-5-5</dd>
             <dt>Attempt</dt><dd class="num">1</dd>
             <dt>Started from</dt><dd><span class="mono">4f2a91c</span><span class="t3">the base commit</span></dd>
             <dt>Branch</dt><dd><span class="mono ell">briareu/9e8d7c6b/update-the-yaml-fixtures</span><button class="ib" type="button" aria-label="Copy branch name" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd>
+            <dt>Worktree</dt><dd><span class="mono ell" title="~/.local/share/dev.briareu.desktop/worktrees/9e8d7c6b/update-the-yaml-fixtures">&hellip;/9e8d7c6b/update-the-yaml-fixtures</span><button class="ib" type="button" aria-label="Open folder" title="Open folder" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg></button><button class="ib" type="button" aria-label="Copy worktree path" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd>
           </dl>
         </div>
         <div class="tabs" role="tablist" aria-label="Worker details">
@@ -100,11 +109,106 @@
           <div class="ev"><span class="time">13:51:20</span><span class="mono t2">read fixtures/staging.yml</span></div>
           <div class="ev"><span class="time">13:52:11</span><span class="col" style="gap: 2px;"><span class="st warn">denied</span><span class="mono t2 ell">sed -i 's/db_url/database_url/g' fixtures/*.yml</span></span></div>
           <div class="ev"><span class="time">13:52:12</span><span class="t2">That command is not allowed. I will edit the files one by one.</span></div>
+          <div class="ev"><span class="time">13:55:10</span><span class="t2">Done. The four fixture files use the new keys and keep their comments.</span></div>
         </div>
       </aside>
     </div>
   </main>
 </div>
+<div class="q cap"><h2 class="heading">Worker panel, Files tab, a file selected: the diff is there before Apply this result</h2><p class="t3">Select a file in the list and its diff replaces the list; Back to files returns to it. The basis line stays. Here the conflict-marker notice of the first frame was already dismissed, which gives the panel its height.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="manual" data-workers="3" ></aside>
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Rename the config keys</h1>
+          <span class="st run"><span class="dot run"></span>Running</span><span class="chip">manual</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&middot;</span><span>every worker starts from the base commit</span><span class="sep">&middot;</span><span>results reach your folder when you apply them</span></p>
+      </div>
+      <div class="tally">
+        <span><b class="num">$0.83</b> spent</span>
+        <span><b class="num">566k</b> tokens</span>
+        <button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button>
+      </div>
+    </header>
+
+
+    <div class="row" style="flex: 1; min-height: 0; align-items: stretch; gap: 0; margin-top: 8px;">
+      <div class="col grow">
+        <div class="views">
+          <button class="view" type="button" aria-pressed="true">Board</button>
+          <span class="grow"></span>
+          <span class="t3" style="font-size: 12px;">2 at a time &middot; 2 running &middot; 2 finished</span>
+        </div>
+        <div class="board" style="grid-template-columns: repeat(2, 220px);">
+          <section class="lane" aria-label="Running">
+            <h2 class="label" style="padding: 4px 2px;">Running <span class="num" style="margin-left: 4px;">2</span></h2>
+            <button class="card" type="button" aria-label="m3 Docs examples, running">
+              <span class="row"><span class="dot run"></span><span class="grow ell" style="font-weight: 500;">Docs examples</span><span class="t3 mono">m3</span></span>
+              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>2m 50s</span><span>&middot;</span><span>$0.15</span></span>
+              <span class="st run mono ell">npm test</span>
+            </button>
+            <button class="card" type="button" aria-label="m4 Env variables, running">
+              <span class="row"><span class="dot run"></span><span class="grow ell" style="font-weight: 500;">Env variables</span><span class="t3 mono">m4</span></span>
+              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>0m 50s</span><span>&middot;</span><span>$0.03</span></span>
+              <span class="st run mono ell">read .env.example</span>
+            </button>
+          </section>
+          <section class="lane" aria-label="Finished">
+            <h2 class="label" style="padding: 4px 2px;">Finished <span class="num" style="margin-left: 4px;">2</span></h2>
+            <div class="card sel has-act">
+              <button class="card-hit" type="button" aria-pressed="true" aria-label="m2 YAML fixtures, finished, not in your folder">
+                <span class="row"><span class="dot ok"></span><span class="grow ell" style="font-weight: 500;">YAML fixtures</span><span class="t3 mono">m2</span></span>
+                <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>5m 12s</span><span>&middot;</span><span>$0.27</span></span>
+                <span class="st ok">finished</span>
+              </button>
+              <div class="card-act"><button class="btn sm" type="button">Apply this result</button></div>
+            </div>
+            <button class="card" type="button" aria-label="m1 Config loader, finished, applied to your folder">
+              <span class="row"><span class="dot ok"></span><span class="grow ell" style="font-weight: 500;">Config loader</span><span class="t3 mono">m1</span></span>
+              <span class="node-sub num"><span class="mono">sonnet</span><span>&middot;</span><span>3m 12s</span><span>&middot;</span><span>$0.38</span></span>
+              <span class="st ok">finished <span class="row t2" style="gap: 4px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Applied</span></span>
+            </button>
+          </section>
+        </div>
+      </div>
+
+      <aside class="inspector" aria-labelledby="ins-title2">
+        <div class="col" style="gap: 14px; padding: 18px 20px 14px;">
+          <div class="row">
+            <span class="dot ok"></span>
+            <h2 id="ins-title2" class="grow ell" style="font-size: 15px; font-weight: 600;">YAML fixtures</h2>
+            <span class="t3 mono">m2</span>
+            <button class="ib" type="button" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg></button>
+          </div>
+          <div class="col" style="gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--surface);">
+            <span class="st ok">finished &middot; 1 min ago</span>
+            <p style="font-size: 13px; line-height: 20px;">Renamed the keys in 4 fixture files and kept the comments. It was denied <span class="mono">sed</span> once and edited the files one by one.</p>
+            <p class="t2">Not in your folder yet. Applying adds 4 files as uncommitted changes, combined with what you have there.</p>
+            <button class="btn primary" type="button" style="align-self: flex-start;">Apply this result</button>
+          </div>
+          <dl class="kv">
+            <dt>Model</dt><dd class="mono">claude-haiku-5-5</dd>
+            <dt>Attempt</dt><dd class="num">1</dd>
+            <dt>Started from</dt><dd><span class="mono">4f2a91c</span><span class="t3">the base commit</span></dd>
+            <dt>Branch</dt><dd><span class="mono ell">briareu/9e8d7c6b/update-the-yaml-fixtures</span><button class="ib" type="button" aria-label="Copy branch name" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd>
+            <dt>Worktree</dt><dd><span class="mono ell" title="~/.local/share/dev.briareu.desktop/worktrees/9e8d7c6b/update-the-yaml-fixtures">&hellip;/9e8d7c6b/update-the-yaml-fixtures</span><button class="ib" type="button" aria-label="Open folder" title="Open folder" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg></button><button class="ib" type="button" aria-label="Copy worktree path" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd>
+          </dl>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Worker details">
+          <button class="tab" role="tab" aria-selected="false" type="button">Events</button>
+          <button class="tab" role="tab" aria-selected="false" type="button">Raw</button>
+          <button class="tab" role="tab" aria-selected="true" type="button">Files</button>
+        </div>
+        <div class="pwrap"><p class="pbasis">Compared with the base commit, including uncommitted changes.</p><div class="pback"><button class="btn sm ghost" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg> Back to files</button></div><section class="dv " aria-labelledby="dvh1"><header class="dv-head"><h3 id="dvh1" class="ell"><span class="mono">fixtures/staging.yml</span><span class="sr">, changed, 2 lines added, 2 removed</span></h3><span class="dv-what" aria-hidden="true">Changed</span><span class="dv-cnt"><span class="p">+2</span><span class="m">-2</span></span></header><div class="dv-bar" role="toolbar" aria-label="Diff controls"><span class="pos num">Change 1 of 2</span><button class="ib" type="button" aria-label="Previous change" aria-keyshortcuts="Alt+ArrowUp"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5l4-4 4 4"/></svg></button><button class="ib" type="button" aria-label="Next change" aria-keyshortcuts="Alt+ArrowDown"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"/></svg></button></div><div class="dv-body" tabindex="0" role="region" aria-label="Changes of fixtures/staging.yml"><div class="dv-rows"><div class="dl ctx"><span class="sr">Unchanged, line 1: </span><span class="n" aria-hidden="true">1</span><span class="n" aria-hidden="true">1</span><span class="sg" aria-hidden="true"></span><code># Staging fixtures. Keep this comment: the docs link here.</code></div><div class="dl ctx"><span class="sr">Unchanged, line 2: </span><span class="n" aria-hidden="true">2</span><span class="n" aria-hidden="true">2</span><span class="sg" aria-hidden="true"></span><code>environment: staging</code></div><div class="dblk cur"><div class="dl rem"><span class="sr">Removed, line 3: </span><span class="n" aria-hidden="true">3</span><span class="n" aria-hidden="true"></span><span class="sg" aria-hidden="true">-</span><code>db_url: postgres://staging.internal/sales</code></div><div class="dl add"><span class="sr">Added, line 3: </span><span class="n" aria-hidden="true"></span><span class="n" aria-hidden="true">3</span><span class="sg" aria-hidden="true">+</span><code>database_url: postgres://staging.internal/sales</code></div></div><div class="dl ctx"><span class="sr">Unchanged, line 4: </span><span class="n" aria-hidden="true">4</span><span class="n" aria-hidden="true">4</span><span class="sg" aria-hidden="true"></span><code>redis_url: redis://staging.internal:6379</code></div><div class="dblk"><div class="dl rem"><span class="sr">Removed, line 5: </span><span class="n" aria-hidden="true">5</span><span class="n" aria-hidden="true"></span><span class="sg" aria-hidden="true">-</span><code>db_pool: 8</code></div><div class="dl add"><span class="sr">Added, line 5: </span><span class="n" aria-hidden="true"></span><span class="n" aria-hidden="true">5</span><span class="sg" aria-hidden="true">+</span><code>database_pool: 8</code></div></div><div class="dl ctx"><span class="sr">Unchanged, line 6: </span><span class="n" aria-hidden="true">6</span><span class="n" aria-hidden="true">6</span><span class="sg" aria-hidden="true"></span><code>features:</code></div><div class="dl ctx"><span class="sr">Unchanged, line 7: </span><span class="n" aria-hidden="true">7</span><span class="n" aria-hidden="true">7</span><span class="sg" aria-hidden="true"></span><code>  export_csv: true</code></div></div></div></section></div>
+      </aside>
+    </div>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Worker panel, Files tab: renames and a removed folder</h2><p class="t3">m1 Config loader was applied and its folder cleaned up. Its diffs come from the commit Briareu recorded; the files that were never committed are no longer available, and the list stays as it is.</p></div>
+<div class="q cap" style="display: flex; gap: 24px; padding-top: 4px; padding-bottom: 24px; align-items: flex-start;"><div class="col" style="gap: 8px; width: 440px;"><span class="label">The list: a renamed row shows the old path, then the new one</span><aside class="inspector" aria-labelledby="pt1" style="height: 620px; width: 440px;"><div class="col" style="gap: 10px; padding: 18px 20px 12px;"><div class="row"><span class="dot ok"></span><h2 id="pt1" class="grow ell" style="font-size: 15px; font-weight: 600;">Config loader</h2><span class="t3 mono">m1</span></div><span class="st ok">finished &middot; applied at 13:50</span></div><div class="tabs" role="tablist" aria-label="Worker details"><button class="tab" role="tab" aria-selected="false" type="button">Events</button><button class="tab" role="tab" aria-selected="false" type="button">Raw</button><button class="tab" role="tab" aria-selected="true" type="button">Files</button></div><div class="pwrap"><p class="pbasis">Compared with the base commit, including uncommitted changes.</p><div class="pfiles" role="listbox" aria-label="Changed files"><div class="dfile" role="option" id="opt2" aria-selected="false"><span class="k k-m" aria-hidden="true">M</span><span class="sr">Modified </span><span class="pth mono " title="src/config/load.ts"><span class="dir">src/config/</span><span class="nm">load.ts</span></span></div><div class="dfile two" role="option" id="opt3" aria-selected="false"><span class="k k-r" aria-hidden="true">R</span><span class="sr">Renamed from src/config/names.ts to src/config/keys.ts</span><span class="rn" aria-hidden="true"><span class="pth mono old" title="src/config/names.ts"><span class="dir">src/config/</span><span class="nm">names.ts</span></span><span class="pth mono new"><span class="arr">&rarr;</span><span class="dir">src/config/</span><span class="nm">keys.ts</span></span></span></div><div class="dfile" role="option" id="opt4" aria-selected="false"><span class="k k-m" aria-hidden="true">M</span><span class="sr">Modified </span><span class="pth mono " title="config.example.yml"><span class="dir"></span><span class="nm">config.example.yml</span></span></div></div></div></aside></div><div class="col" style="gap: 8px; width: 440px;"><span class="label">A renamed file selected, its worker folder removed</span><aside class="inspector" aria-labelledby="pt2" style="height: 620px; width: 440px;"><div class="col" style="gap: 10px; padding: 18px 20px 12px;"><div class="row"><span class="dot ok"></span><h2 id="pt2" class="grow ell" style="font-size: 15px; font-weight: 600;">Config loader</h2><span class="t3 mono">m1</span></div><span class="st ok">finished &middot; applied at 13:50</span></div><div class="tabs" role="tablist" aria-label="Worker details"><button class="tab" role="tab" aria-selected="false" type="button">Events</button><button class="tab" role="tab" aria-selected="false" type="button">Raw</button><button class="tab" role="tab" aria-selected="true" type="button">Files</button></div><div class="pwrap"><p class="pbasis">Compared with the base commit, including uncommitted changes.</p><div class="pback"><button class="btn sm ghost" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg> Back to files</button></div><p class="pnote">This worker's uncommitted files left with its folder; the diff shows its committed work.</p><section class="dv " aria-labelledby="dvh5"><header class="dv-head"><h3 id="dvh5" class="ell"><span class="mono">src/config/keys.ts</span><span class="sr">, renamed, 2 lines added, 2 removed</span></h3><span class="dv-what" aria-hidden="true">Renamed</span><span class="dv-cnt"><span class="p">+2</span><span class="m">-2</span></span></header><p class="dv-sub">Renamed from <span class="mono">src/config/names.ts</span> to <span class="mono">src/config/keys.ts</span></p><div class="dv-bar" role="toolbar" aria-label="Diff controls"><span class="pos num">Change 1 of 1</span><button class="ib" type="button" aria-label="Previous change" aria-keyshortcuts="Alt+ArrowUp"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5l4-4 4 4"/></svg></button><button class="ib" type="button" aria-label="Next change" aria-keyshortcuts="Alt+ArrowDown"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"/></svg></button></div><div class="dv-body" tabindex="0" role="region" aria-label="Changes of src/config/keys.ts"><div class="dv-rows"><div class="dl ctx"><span class="sr">Unchanged, line 1: </span><span class="n" aria-hidden="true">1</span><span class="n" aria-hidden="true">1</span><span class="sg" aria-hidden="true"></span><code>export const KEYS = {</code></div><div class="dblk cur"><div class="dl rem"><span class="sr">Removed, line 2: </span><span class="n" aria-hidden="true">2</span><span class="n" aria-hidden="true"></span><span class="sg" aria-hidden="true">-</span><code>  dbUrl: "db_url",</code></div><div class="dl rem"><span class="sr">Removed, line 3: </span><span class="n" aria-hidden="true">3</span><span class="n" aria-hidden="true"></span><span class="sg" aria-hidden="true">-</span><code>  dbPool: "db_pool",</code></div><div class="dl add"><span class="sr">Added, line 2: </span><span class="n" aria-hidden="true"></span><span class="n" aria-hidden="true">2</span><span class="sg" aria-hidden="true">+</span><code>  databaseUrl: "database_url",</code></div><div class="dl add"><span class="sr">Added, line 3: </span><span class="n" aria-hidden="true"></span><span class="n" aria-hidden="true">3</span><span class="sg" aria-hidden="true">+</span><code>  databasePool: "database_pool",</code></div></div><div class="dl ctx"><span class="sr">Unchanged, line 4: </span><span class="n" aria-hidden="true">4</span><span class="n" aria-hidden="true">4</span><span class="sg" aria-hidden="true"></span><code>  redisUrl: "redis_url",</code></div><div class="dl ctx"><span class="sr">Unchanged, line 5: </span><span class="n" aria-hidden="true">5</span><span class="n" aria-hidden="true">5</span><span class="sg" aria-hidden="true"></span><code>} as const;</code></div></div></div></section></div></aside></div><div class="col" style="gap: 8px; width: 440px;"><span class="label">A file that was never committed</span><aside class="inspector" aria-labelledby="pt3" style="height: 620px; width: 440px;"><div class="col" style="gap: 10px; padding: 18px 20px 12px;"><div class="row"><span class="dot ok"></span><h2 id="pt3" class="grow ell" style="font-size: 15px; font-weight: 600;">Config loader</h2><span class="t3 mono">m1</span></div><span class="st ok">finished &middot; applied at 13:50</span></div><div class="tabs" role="tablist" aria-label="Worker details"><button class="tab" role="tab" aria-selected="false" type="button">Events</button><button class="tab" role="tab" aria-selected="false" type="button">Raw</button><button class="tab" role="tab" aria-selected="true" type="button">Files</button></div><div class="pwrap"><p class="pbasis">Compared with the base commit, including uncommitted changes.</p><div class="pback"><button class="btn sm ghost" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg> Back to files</button></div><p class="pnote">This worker's uncommitted files left with its folder; the diff shows its committed work.</p><section class="dv " aria-labelledby="dvh6"><header class="dv-head"><h3 id="dvh6" class="ell"><span class="mono">config.example.yml</span><span class="sr">, changed</span></h3><span class="dv-what" aria-hidden="true">Changed</span></header><div class="dv-state" role="status"><span class="lead">Changes unavailable</span><span>This file was not committed and left with the worker's folder.</span></div></section></div></aside></div></div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
 </body>

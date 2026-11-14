@@ -28,7 +28,13 @@
 //! the state directory also comes from the environment variable `FAKE_AGENT_STATE_DIR` when the
 //! message does not name one. Totals continue from the earlier runs (`<id>.totals.json`).
 //!
-//! Stderr echoes (all one line, prefix then JSON): `fake-agent-invocation`,
+//! Hooks: with `--settings=<file>` (or `--settings <file>`) the `hooks` entries of `type:
+//! "http"` for `Bash` are played around `bash` steps (`disableAllHooks: true` turns them
+//! off); see `hooks.rs`. The payload's `permission_mode` is `--permission-mode` (default
+//! `acceptEdits`).
+//!
+//! Stderr echoes (all one line, prefix then JSON): `fake-agent-hook {"event","status","body"}`
+//! per hook response, `fake-agent-invocation`,
 //! `fake-agent-input {"text": ...}` per stdin message (`echo_input`), `fake-agent-mcp
 //! {"method","status","body"}` per MCP response and `fake-agent-progress {"token","progress"}`
 //! per progress notification.
@@ -37,7 +43,9 @@
 //! stdin is not a scenario; 3 when the scenario itself fails (missing fixture, git error,
 //! closed stdout, MCP config unreadable, a `call` that did not come back as `expect` said).
 
+mod hooks;
 mod mcp;
+mod replay;
 mod steps;
 mod stream;
 
@@ -52,6 +60,7 @@ use std::{fs, thread};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::hooks::Hooks;
 use crate::mcp::McpClient;
 use crate::steps::{Flow, Inbox, Session, StateFile, Step};
 use crate::stream::Totals;
@@ -115,6 +124,13 @@ struct Scenario {
     /// - `{"say": {"text": "..."}}`: an assistant text line.
     /// - `{"end_turn": {"cost_usd": 0.01, "is_error": false}}`: the `result` line, with a
     ///   `total_cost_usd` and `modelUsage` that add up over turns.
+    /// - `{"bash": {"command": "git push", "description": "...", "skip_hooks": false}}`: a
+    ///   `Bash` tool call. Prints the `tool_use` line, calls the `PreToolUse` HTTP hook of
+    ///   `--settings=<file>` (a `deny` prints the hook-denial `tool_result` of the recording
+    ///   and the command does not run; a hook failure with `onFailure: "block"` blocks the same
+    ///   way), runs the command with `sh -c`, calls `PostToolUse` (exit code 0) or
+    ///   `PostToolUseFailure` and prints the `tool_result`. `skip_hooks` runs the command
+    ///   without calling any hook. A refused call is listed in the turn's `permission_denials`.
     /// - `{"exit": {"code": 1}}`: exit with that code at once.
     /// - `"hang"`: sleep until killed.
     ///
@@ -491,6 +507,7 @@ fn run(
                 format!("cannot read fixture {}: {error}", fixture.display()),
             )
         })?;
+        let mut replay = replay_hooks(args)?;
         let lines = content
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty());
@@ -498,7 +515,14 @@ fn run(
             if index > 0 && scenario.delay_ms > 0 {
                 thread::sleep(Duration::from_millis(scenario.delay_ms));
             }
-            write_line(&mut stdout, line)?;
+            match replay.as_mut() {
+                Some(replay) => {
+                    for out in replay.line(line) {
+                        write_line(&mut stdout, &out)?;
+                    }
+                }
+                None => write_line(&mut stdout, line)?,
+            }
         }
     }
     drop(stdout);
@@ -522,6 +546,21 @@ fn run(
         sleep_forever();
     }
     Ok(exit_code)
+}
+
+/// The hooks of `--settings=<file>` to play around the `Bash` calls of a replayed fixture, when
+/// the file has any (see [`replay`]).
+fn replay_hooks(args: &[String]) -> io::Result<Option<replay::Replay>> {
+    let Some(path) = flag_value(args, "--settings") else {
+        return Ok(None);
+    };
+    let permission_mode =
+        flag_value(args, "--permission-mode").unwrap_or_else(|| "acceptEdits".to_owned());
+    let cwd = std::env::current_dir()?.display().to_string();
+    let hooks =
+        Hooks::from_settings_file(Path::new(&path), "fixture-session", &cwd, &permission_mode)
+            .map_err(io::Error::other)?;
+    Ok(replay::Replay::new(hooks, "fixture-session"))
 }
 
 /// Wires the session: ids, the MCP client and the stored state.
@@ -575,15 +614,21 @@ fn build_session(
         _ => (Totals::default(), None),
     };
 
-    Ok(Session::new(
-        session_id,
-        model,
-        cwd,
-        inbox,
-        mcp,
-        totals,
-        totals_file,
-    ))
+    let hooks = match flag_value(args, "--settings") {
+        Some(path) => {
+            let permission_mode =
+                flag_value(args, "--permission-mode").unwrap_or_else(|| "acceptEdits".to_owned());
+            Some(
+                Hooks::from_settings_file(Path::new(&path), &session_id, &cwd, &permission_mode)
+                    .map_err(io::Error::other)?,
+            )
+        }
+        None => None,
+    };
+
+    let mut session = Session::new(session_id, model, cwd, inbox, mcp, totals, totals_file);
+    session.hooks = hooks;
+    Ok(session)
 }
 
 fn write_line(out: &mut impl Write, line: &[u8]) -> io::Result<()> {

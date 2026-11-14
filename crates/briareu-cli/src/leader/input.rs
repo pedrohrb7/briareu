@@ -28,14 +28,29 @@ pub enum Command {
     Plan,
     Approve,
     Reject(String),
-    Answer { reference: String, text: String },
+    Answer {
+        reference: String,
+        text: String,
+    },
     Tell(String),
     ApproveResult,
     Changes(String),
+    /// `apply`, `apply yes`, `apply markers`.
+    Apply(ApplyStep),
+    Undo,
+    /// Retired: answers that Apply replaced it.
     Merge,
     Restart,
     Cancel,
     Quit,
+}
+
+/// The three forms of `apply`: look, apply, apply with conflict markers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApplyStep {
+    Preview,
+    Yes,
+    Markers,
 }
 
 /// The commands in the order `help` lists them.
@@ -47,7 +62,10 @@ pub const HELP: &[&str] = &[
     "tell <text>               send the leader a message",
     "approve-result            accept the final result",
     "changes <feedback>        ask for changes to the final result",
-    "merge                     merge the finished work into your branch",
+    "apply                     show what applying the finished work to your folder would do",
+    "apply yes                 apply it: uncommitted changes in your folder",
+    "apply markers             apply, with conflict markers where you both changed the same lines",
+    "undo                      undo the latest apply",
     "restart                   start a stopped or interrupted leader again (also: resume)",
     "cancel                    cancel the whole orchestration",
     "status                    show where things stand and what needs you",
@@ -95,6 +113,13 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
         "tell" => need("tell <text>").map(|text| Some(Command::Tell(text))),
         "approve-result" => no_args(Command::ApproveResult),
         "changes" => need("changes <feedback>").map(|text| Some(Command::Changes(text))),
+        "apply" => match rest.to_ascii_lowercase().as_str() {
+            "" => Ok(Some(Command::Apply(ApplyStep::Preview))),
+            "yes" => Ok(Some(Command::Apply(ApplyStep::Yes))),
+            "markers" => Ok(Some(Command::Apply(ApplyStep::Markers))),
+            _ => Err("usage: apply [yes|markers]".to_owned()),
+        },
+        "undo" => no_args(Command::Undo),
         "merge" => no_args(Command::Merge),
         "restart" | "resume" => no_args(Command::Restart),
         "cancel" => no_args(Command::Cancel),
@@ -124,6 +149,16 @@ mod tests {
         );
         assert_eq!(parse("resume"), Ok(Some(Command::Restart)));
         assert_eq!(parse("APPROVE-RESULT"), Ok(Some(Command::ApproveResult)));
+        assert_eq!(parse("apply"), Ok(Some(Command::Apply(ApplyStep::Preview))));
+        assert_eq!(
+            parse(" apply  Yes "),
+            Ok(Some(Command::Apply(ApplyStep::Yes)))
+        );
+        assert_eq!(
+            parse("apply markers"),
+            Ok(Some(Command::Apply(ApplyStep::Markers)))
+        );
+        assert_eq!(parse("undo"), Ok(Some(Command::Undo)));
     }
 
     #[test]
@@ -135,6 +170,8 @@ mod tests {
         );
         assert_eq!(parse("answer"), Err("usage: answer <q-ref> <text>".into()));
         assert_eq!(parse("merge now"), Err("`merge` takes no arguments".into()));
+        assert_eq!(parse("apply now"), Err("usage: apply [yes|markers]".into()));
+        assert_eq!(parse("undo it"), Err("`undo` takes no arguments".into()));
         assert!(
             parse("dance")
                 .unwrap_err()

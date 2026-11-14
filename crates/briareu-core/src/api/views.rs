@@ -8,27 +8,33 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use super::types::{
-    AcceptedView, Cancellation, CheckCommandView, CheckView, ConflictView, ExitView, LeaderAction,
-    LeaderBrief, LeaderMessageView, LogEntryView, MergeRecord, NeedsUser, OrchestrationDetail,
-    OrchestrationStage, OrchestrationState, OrchestrationSummary, PlanSubtaskView, PlanVersionView,
-    QuestionAsker, QuestionView, RawLineView, ReviewSummaryView, SubtaskLink, SubtaskStatus,
-    SubtaskView, TaskView, Totals, Waiting, WorkerCounts, WorkerView,
+    AcceptedView, ApplyBrief, ApplyStatus, ApplyView, Cancellation, CheckCommandView, CheckView,
+    ConflictView, ExitView, LeaderAction, LeaderBrief, LeaderMessageView, LogEntryView,
+    MergeRecord, NeedsUser, NoticeView, OrchestrationDetail, OrchestrationStage,
+    OrchestrationState, OrchestrationSummary, PlanSubtaskView, PlanVersionView, QuestionAsker,
+    QuestionView, RawLineView, ReviewSummaryView, SubtaskLink, SubtaskStatus, SubtaskView,
+    TaskView, Totals, Waiting, WorkerCounts, WorkerView,
 };
 use crate::event::{AgentEvent, RunResult, TokenUsage};
-use crate::id::{OrchestrationId, TaskId};
+use crate::id::{ApplyId, OrchestrationId, TaskId};
+use crate::log::FileOutcome;
 use crate::log::{EntryBody, LogEntry, OrchestratorRecord, RunnerRecord};
+use crate::orchestrator::apply::{latest_applied, pending_subtasks, pending_workers, undo_blocker};
 use crate::orchestrator::{CheckCommandResult, CleanupReport, PlanBody, SummaryBody};
 use crate::orchestrator::{plan_diff, repo_present_blocking};
 use crate::state::{CancelledBy, WorkerRole, WorkerState};
 use crate::store::read;
 use crate::store::rows::{
-    CheckRow, InboxRow, OrchestrationMode, OrchestrationPhase, OrchestrationRow, Party,
-    PlanVersionRow, QuestionRow, QuestionState, RawLine, SummaryRow, SummaryState, TaskRow,
-    WorkerRow,
+    ApplyMode, ApplyRow, ApplyState, CheckRow, InboxRow, NoticeRow, OrchestrationMode,
+    OrchestrationPhase, OrchestrationRow, Party, PlanVersionRow, QuestionRow, QuestionState,
+    RawLine, SummaryRow, SummaryState, TaskRow, WorkerRow,
 };
 
 /// Longest string field a page or stream carries (spec 5.2).
 pub(crate) const MAX_FIELD_BYTES: usize = 16 * 1024;
+
+/// How many dismissed notices a detail snapshot keeps besides the open ones.
+const DISMISSED_NOTICES_KEPT: usize = 50;
 
 /// How much of a check command's output a view keeps (the tail); the full text is in the log.
 const CHECK_OUTPUT_BYTES: usize = 4 * 1024;
@@ -97,7 +103,7 @@ fn cut_body(body: &mut EntryBody) -> bool {
         EntryBody::Runner { record } => match record {
             RunnerRecord::Stderr { text } => cut_str(text, &mut cut),
             RunnerRecord::ParseError { message }
-            | RunnerRecord::ChangedFilesError { message }
+            | RunnerRecord::ChangedFilesError { message, .. }
             | RunnerRecord::InternalError { message } => cut_str(message, &mut cut),
             RunnerRecord::StateChanged { message, .. } => {
                 if let Some(message) = message {
@@ -197,6 +203,7 @@ pub(crate) fn worker_view(
     worker: &WorkerRow,
     task: Option<&TaskRow>,
     orchestration: Option<&OrchestrationRow>,
+    applies: &[ApplyRow],
 ) -> WorkerView {
     let leader = worker.role == WorkerRole::Leader;
     let ended = !leader || !worker.state.is_active();
@@ -256,12 +263,17 @@ pub(crate) fn worker_view(
             .zip(worker.waiting_since)
             .map(|(question_id, since)| Waiting { question_id, since }),
         leftover_commit: worker.leftover_commit.clone(),
+        applied_by: applies
+            .iter()
+            .find(|apply| apply.state == ApplyState::Applied && apply.worker_id == Some(worker.id))
+            .map(|apply| apply.id),
+        worktree_exists: Path::new(&worker.worktree_path).exists(),
     }
 }
 
 /// Everything about one orchestration that its views are made of, read in one transaction.
-/// `load(.., false)` leaves the detail-only tables (tasks, inbox, checks) empty: all a
-/// summary needs.
+/// `load(.., false)` leaves the detail-only tables (inbox, checks, dismissed notices) empty: all
+/// a summary needs.
 pub(crate) struct Rows {
     pub(crate) orchestration: OrchestrationRow,
     pub(crate) tasks: Vec<TaskRow>,
@@ -271,6 +283,10 @@ pub(crate) struct Rows {
     pub(crate) inbox: Vec<InboxRow>,
     pub(crate) checks: Vec<CheckRow>,
     pub(crate) summaries: Vec<SummaryRow>,
+    /// Oldest first (`seq`).
+    pub(crate) applies: Vec<ApplyRow>,
+    /// Oldest first. A summary load holds only the open ones.
+    pub(crate) notices: Vec<NoticeRow>,
     /// `(check id, command index)` to the `seq` of the leader's log entry with the full output.
     check_seqs: HashMap<(String, u32), u64>,
 }
@@ -295,6 +311,8 @@ impl Rows {
             inbox: Vec::new(),
             checks: Vec::new(),
             summaries: Vec::new(),
+            applies: Vec::new(),
+            notices: Vec::new(),
             check_seqs: HashMap::new(),
         }
     }
@@ -307,13 +325,20 @@ impl Rows {
     ) -> rusqlite::Result<Self> {
         let id = row.id;
         let workers = read::workers_of(conn, id)?;
-        let tasks = if full {
-            read::tasks(conn, id)?
+        // The tasks decide which work is pending, which every summary says.
+        let tasks = read::tasks(conn, id)?;
+        let applies = read::applies(conn, id)?;
+        let notices = if full {
+            read::notices(conn, id)?
         } else {
-            Vec::new()
+            read::open_notices(conn, id)?
         };
         if !is_leader_mode(row) {
-            return Ok(Self::manual(row.clone(), tasks, workers));
+            return Ok(Self {
+                applies,
+                notices,
+                ..Self::manual(row.clone(), tasks, workers)
+            });
         }
         let checks = if full {
             read::checks(conn, id)?
@@ -338,6 +363,8 @@ impl Rows {
             },
             checks,
             summaries: read::summaries(conn, id)?,
+            applies,
+            notices,
             check_seqs,
         })
     }
@@ -382,6 +409,8 @@ impl Rows {
             .map(|plan| plan.last_event_id)
             .chain(self.questions.iter().map(|q| q.last_event_id))
             .chain(self.summaries.iter().map(|s| s.last_event_id))
+            .chain(self.applies.iter().map(|a| a.last_event_id))
+            .chain(self.notices.iter().map(|n| n.last_event_id))
             .fold(last_event_id, u64::max);
         for worker in &self.workers {
             // The leader is not a subtask worker, but its tokens and cost are the
@@ -437,8 +466,17 @@ impl Rows {
             mode: row.mode,
             stage: leader.and_then(|leader| stage_of(row, leader)),
             leader: leader.map(leader_brief),
-            needs_user: leader.map_or_else(NeedsUser::default, |leader| self.needs_user(leader)),
+            needs_user: NeedsUser {
+                notices: self.open_notices(),
+                ..leader.map_or_else(NeedsUser::default, |leader| self.needs_user(leader))
+            },
             orchestration_branch: row.orchestration_branch.clone(),
+            orchestration_worktree: row
+                .orchestration_worktree
+                .clone()
+                .filter(|path| Path::new(path).exists()),
+            allow_git_remotes: row.allow_git_remotes,
+            apply: self.apply_status(),
             merge: row
                 .merge_commit
                 .clone()
@@ -485,6 +523,42 @@ impl Rows {
                 WorkerState::Interrupted => Some(LeaderAction::Resume),
                 _ => None,
             },
+            notices: 0,
+        }
+    }
+
+    fn open_notices(&self) -> u32 {
+        let open = self
+            .notices
+            .iter()
+            .filter(|notice| notice.dismissed_at.is_none())
+            .count();
+        u32::try_from(open).unwrap_or(u32::MAX)
+    }
+
+    /// What Apply has to offer and what it did last (rules 3, 16, 19).
+    fn apply_status(&self) -> ApplyStatus {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let (pending_subtasks, pending_results) = if is_leader_mode(&self.orchestration) {
+            (count(pending_subtasks(&self.tasks, &self.applies).len()), 0)
+        } else {
+            (
+                0,
+                count(pending_workers(&self.workers, &self.applies).len()),
+            )
+        };
+        ApplyStatus {
+            pending_subtasks,
+            pending_results,
+            in_flight: apply_in_flight(&self.applies),
+            last: self
+                .applies
+                .iter()
+                .max_by_key(|apply| apply.seq)
+                .map(apply_brief),
+            undoable_apply_id: latest_applied(&self.applies)
+                .filter(|apply| undoable(&self.applies, apply))
+                .map(|apply| apply.id),
         }
     }
 
@@ -496,8 +570,40 @@ impl Rows {
             .iter()
             .map(|worker| {
                 let task = worker.task_id.and_then(|id| self.task(id));
-                worker_view(worker, task, Some(&self.orchestration))
+                worker_view(worker, task, Some(&self.orchestration), &self.applies)
             })
+            .collect()
+    }
+
+    /// The apply views, oldest first.
+    pub(crate) fn apply_views(&self) -> Vec<ApplyView> {
+        self.applies
+            .iter()
+            .map(|apply| apply_view(apply, &self.applies))
+            .collect()
+    }
+
+    /// The open notices and the last [`DISMISSED_NOTICES_KEPT`] dismissed ones, oldest first.
+    pub(crate) fn notice_views(&self) -> Vec<NoticeView> {
+        let dismissed = self
+            .notices
+            .iter()
+            .filter(|notice| notice.dismissed_at.is_some())
+            .count();
+        let mut skip = dismissed.saturating_sub(DISMISSED_NOTICES_KEPT);
+        self.notices
+            .iter()
+            .filter(|notice| {
+                if notice.dismissed_at.is_none() {
+                    return true;
+                }
+                if skip > 0 {
+                    skip -= 1;
+                    return false;
+                }
+                true
+            })
+            .map(notice_view)
             .collect()
     }
 
@@ -868,8 +974,105 @@ impl Rows {
             checks: self.checks.iter().map(|c| self.check_view(c)).collect(),
             summaries: self.summaries.iter().map(Self::summary_view).collect(),
             leader_messages: self.inbox.iter().filter_map(Self::message_view).collect(),
+            applies: self.apply_views(),
+            notices: self.notice_views(),
         }
     }
+}
+
+// ---- applies and notices ----------------------------------------------------------------------
+
+/// An apply or undo of the orchestration is running (or was cut short and waits for recovery).
+fn apply_in_flight(applies: &[ApplyRow]) -> bool {
+    applies
+        .iter()
+        .any(|apply| matches!(apply.state, ApplyState::Applying | ApplyState::Undoing))
+}
+
+/// Whether Undo may revert `apply` now: the orchestrator's rule (`undo_blocker`) and nothing
+/// running. Whether the repository is still there is checked when Undo is asked.
+fn undoable(applies: &[ApplyRow], apply: &ApplyRow) -> bool {
+    !apply_in_flight(applies) && undo_blocker(applies, apply).is_none()
+}
+
+fn apply_brief(apply: &ApplyRow) -> ApplyBrief {
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    ApplyBrief {
+        id: apply.id,
+        seq: apply.seq,
+        state: apply.state,
+        subtasks: count(apply.subtasks.len()),
+        files: count(apply.files.len()),
+        with_markers: count(
+            apply
+                .files
+                .iter()
+                .filter(|file| file.outcome == FileOutcome::ConflictMarkers)
+                .count(),
+        ),
+        applied_at: apply.applied_at,
+        undone_at: apply.undone_at,
+    }
+}
+
+/// The view of an apply; `all` is every apply of its orchestration (for `undoable`).
+pub(crate) fn apply_view(apply: &ApplyRow, all: &[ApplyRow]) -> ApplyView {
+    ApplyView {
+        id: apply.id,
+        orchestration_id: apply.orchestration_id,
+        seq: apply.seq,
+        source: apply.source,
+        worker_id: apply.worker_id,
+        state: apply.state,
+        mode: apply.mode,
+        folder: apply.folder.clone(),
+        folder_branch: apply.folder_branch.clone(),
+        folder_head: apply.folder_head.clone(),
+        from_commit: apply.from_commit.clone(),
+        to_commit: apply.to_commit.clone(),
+        included_uncommitted: apply.included_uncommitted,
+        subtasks: apply.subtasks.clone(),
+        files: apply.files.clone(),
+        rollback: apply.rollback.clone(),
+        undo: apply.undo_report.clone(),
+        created_at: apply.created_at,
+        applied_at: apply.applied_at,
+        undone_at: apply.undone_at,
+        conflicts_confirmed_at: (apply.mode == ApplyMode::ConflictMarkers)
+            .then_some(apply.created_at),
+        undoable: undoable(all, apply),
+        last_event_id: apply.last_event_id,
+    }
+}
+
+pub(crate) fn notice_view(notice: &NoticeRow) -> NoticeView {
+    let body = &notice.body;
+    NoticeView {
+        id: notice.id,
+        orchestration_id: notice.orchestration_id,
+        kind: notice.kind,
+        worker_id: notice.worker_id,
+        apply_id: notice.apply_id,
+        files: body.files.clone(),
+        command: body.command.clone(),
+        reach: body.reach.clone(),
+        refs: body.refs.clone(),
+        head: body.head.clone(),
+        message: body.message.clone(),
+        created_at: notice.created_at,
+        dismissed_at: notice.dismissed_at,
+        last_event_id: notice.last_event_id,
+    }
+}
+
+/// One apply with its orchestration's others (for `undoable`); `None` when it does not exist.
+pub(crate) fn apply_by_id(conn: &Connection, id: ApplyId) -> rusqlite::Result<Option<ApplyView>> {
+    let tx = conn.unchecked_transaction()?;
+    let Some(apply) = read::apply(&tx, id)? else {
+        return Ok(None);
+    };
+    let all = read::applies(&tx, apply.orchestration_id)?;
+    Ok(Some(apply_view(&apply, &all)))
 }
 
 /// Where a leader orchestration is (spec 7): a terminal phase, the leader `interrupted`, the
@@ -904,10 +1107,17 @@ fn leader_brief(leader: &WorkerRow) -> LeaderBrief {
 
 // ---- blocking reads ---------------------------------------------------------------------------
 
-/// Per-call cache of orchestration rows and their tasks.
+/// What the worker views of one orchestration are made of.
+struct Loaded {
+    row: OrchestrationRow,
+    tasks: Vec<TaskRow>,
+    applies: Vec<ApplyRow>,
+}
+
+/// Per-call cache of orchestration rows, their tasks and their applies.
 #[derive(Default)]
 pub(crate) struct Reader {
-    cache: HashMap<OrchestrationId, (OrchestrationRow, Vec<TaskRow>)>,
+    cache: HashMap<OrchestrationId, Loaded>,
 }
 
 impl Reader {
@@ -915,13 +1125,18 @@ impl Reader {
         &mut self,
         conn: &Connection,
         id: OrchestrationId,
-    ) -> rusqlite::Result<Option<&(OrchestrationRow, Vec<TaskRow>)>> {
+    ) -> rusqlite::Result<Option<&Loaded>> {
         if let std::collections::hash_map::Entry::Vacant(slot) = self.cache.entry(id) {
             let Some(row) = read::orchestration(conn, id)? else {
                 return Ok(None);
             };
             let tasks = read::tasks(conn, id)?;
-            slot.insert((row, tasks));
+            let applies = read::applies(conn, id)?;
+            slot.insert(Loaded {
+                row,
+                tasks,
+                applies,
+            });
         }
         Ok(self.cache.get(&id))
     }
@@ -935,9 +1150,18 @@ impl Reader {
         let mut views = Vec::with_capacity(workers.len());
         for worker in workers {
             let loaded = self.load(conn, worker.orchestration_id)?;
-            let task = loaded
-                .and_then(|(_, tasks)| tasks.iter().find(|task| Some(task.id) == worker.task_id));
-            views.push(worker_view(worker, task, loaded.map(|(row, _)| row)));
+            let task = loaded.and_then(|loaded| {
+                loaded
+                    .tasks
+                    .iter()
+                    .find(|task| Some(task.id) == worker.task_id)
+            });
+            views.push(worker_view(
+                worker,
+                task,
+                loaded.map(|loaded| &loaded.row),
+                loaded.map_or(&[][..], |loaded| &loaded.applies),
+            ));
         }
         Ok(views)
     }
@@ -1038,4 +1262,18 @@ pub(crate) fn leader_message(
     id: crate::id::InboxId,
 ) -> rusqlite::Result<Option<LeaderMessageView>> {
     Ok(read::inbox_row(conn, id)?.and_then(|row| Rows::message_view(&row)))
+}
+
+/// The Claude Code version of the newest `init` line any worker printed; `None` before the
+/// first run (nothing is started to find out).
+pub(crate) fn claude_version(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    conn.prepare_cached(
+        "SELECT json_extract(payload, '$.cli_version') FROM events \
+             WHERE source = 'agent' AND kind = 'session_started' \
+               AND json_extract(payload, '$.cli_version') IS NOT NULL \
+             ORDER BY id DESC LIMIT 1",
+    )?
+    .query_row([], |row| row.get::<_, String>(0))
+    .optional()
 }

@@ -9,8 +9,8 @@ use api_support::{
     state_wrapper, wait_detail, wait_for, writes,
 };
 use briareu_core::api::{
-    ApiErrorCode, CheckState, LeaderAction, MergeBlocker, OrchestrationMode, OrchestrationStage,
-    Party, PlanInput, PlanStatus, PlanSubtaskInput, QuestionState, SubtaskStatus, SummaryState,
+    ApiErrorCode, CheckState, LeaderAction, OrchestrationMode, OrchestrationStage, Party,
+    PlanInput, PlanStatus, PlanSubtaskInput, QuestionState, SubtaskStatus, SummaryState,
     WorkerRole, WorkerState,
 };
 use serde_json::json;
@@ -52,9 +52,10 @@ fn full_flow() -> serde_json::Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_leader_orchestration_runs_from_creation_to_merge_through_the_api() {
+async fn a_leader_orchestration_runs_from_creation_to_approval_through_the_api() {
     let env = Env::new().await;
     env.add_big_script();
+    let head_before = env.repo.git(&["rev-parse", "HEAD"]);
     let mut input = env.leader_input(&full_flow());
     input.allowed_commands = vec!["./big.sh".to_owned()];
     let created = env.core.create_leader_orchestration(input).await.unwrap();
@@ -204,18 +205,7 @@ async fn a_leader_orchestration_runs_from_creation_to_merge_through_the_api() {
     assert_eq!(summary.changed_files[0].path, "model.txt");
     assert_eq!(review.summary.needs_user.review, Some(summary.id));
 
-    // The merge is not available before the approval.
-    let status = env.core.get_merge_status(id).await.unwrap();
-    assert!(!status.available);
-    assert_eq!(status.blocker, Some(MergeBlocker::NotCompleted));
-    assert_eq!(status.target_branch.as_deref(), Some("main"));
-    let blocked = env.core.merge_into_base(id).await.unwrap();
-    assert_eq!(
-        (blocked.merged, blocked.blocker),
-        (false, Some(MergeBlocker::NotCompleted))
-    );
-
-    // Approval completes it; the clean-up report arrives; the merge works once.
+    // Approval completes it; the clean-up report arrives; nothing is merged.
     let done = env.core.approve_result(id, summary.id).await.unwrap();
     assert_eq!(done.summary.stage, Some(OrchestrationStage::Completed));
     assert_eq!(done.summary.needs_user, Default::default());
@@ -247,19 +237,9 @@ async fn a_leader_orchestration_runs_from_creation_to_merge_through_the_api() {
         WorkerState::Succeeded
     );
 
-    let status = env.core.get_merge_status(id).await.unwrap();
-    assert!(status.available && status.blocker.is_none());
-    let merged = env.core.merge_into_base(id).await.unwrap();
-    assert!(merged.merged);
-    let commit = merged.commit.unwrap();
-    assert_eq!(env.repo.git(&["rev-parse", "HEAD"]).trim(), commit);
-    let after = env.core.get_orchestration(id).await.unwrap();
-    assert_eq!(after.summary.merge.as_ref().unwrap().commit, commit);
-    let again = env.core.merge_into_base(id).await.unwrap();
-    assert_eq!(
-        (again.merged, again.blocker),
-        (false, Some(MergeBlocker::AlreadyMerged))
-    );
+    // Approving merged nothing into the user's branch (rule 21): the work waits to be applied.
+    assert_eq!(env.repo.git(&["rev-parse", "HEAD"]), head_before);
+    assert!(cleaned.summary.merge.is_none());
 
     // A finished orchestration takes no more decisions.
     assert_eq!(
@@ -734,10 +714,6 @@ async fn manual_orchestrations_look_as_before_and_refuse_the_leader_methods() {
     ] {
         assert_eq!(error.code, ApiErrorCode::Conflict, "{error:?}");
     }
-    assert_eq!(
-        env.core.get_merge_status(id).await.unwrap_err().code,
-        ApiErrorCode::Conflict
-    );
     // Unknown ids are not found.
     let unknown = "00000000-0000-4000-8000-000000000001".parse().unwrap();
     assert_eq!(
@@ -746,10 +722,6 @@ async fn manual_orchestrations_look_as_before_and_refuse_the_leader_methods() {
             .await
             .unwrap_err()
             .code,
-        ApiErrorCode::NotFound
-    );
-    assert_eq!(
-        env.core.get_merge_status(unknown).await.unwrap_err().code,
         ApiErrorCode::NotFound
     );
     assert_eq!(

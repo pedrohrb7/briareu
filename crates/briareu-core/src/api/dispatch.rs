@@ -5,15 +5,17 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::Briareu;
+use super::diff::{ApplyFileDiff, ChangeDiff, GetApplyDiffParams, GetChangeDiffParams};
 use super::error::ApiError;
 use super::types::{
-    AnswerQuestionParams, AppInfo, ApprovePlanParams, ApproveResultParams, CancelWorkerParams,
+    AnswerQuestionParams, AppInfo, ApplyOutcome, ApplyParams, ApplyPreview, ApplyView,
+    ApprovePlanParams, ApproveResultParams, CancelWorkerParams, DismissNoticeParams,
     GetLogEntryParams, GetOrchestrationParams, GetPlanVersionParams, GetRawLineParams,
-    GetRawLinesParams, GetWorkerLogParams, LeaderMessageView, LogEntryView, LogPage, MergeOutcome,
-    MergeStatus, NewLeaderOrchestration, OrchestrationDetail, OrchestrationList,
-    OrchestrationParams, PlanVersionView, PreflightRepositoryParams, QuestionView, RawLinePage,
-    RawLineView, RejectPlanParams, RepoPreflight, RequestChangesParams, SendLeaderMessageParams,
-    WorkerView,
+    GetRawLinesParams, GetWorkerLogParams, LeaderMessageView, LogEntryView, LogPage,
+    NewLeaderOrchestration, NoticeView, OrchestrationDetail, OrchestrationList,
+    OrchestrationParams, PlanVersionView, PreflightRepositoryParams, PreviewApplyParams,
+    QuestionView, RawLinePage, RawLineView, RejectPlanParams, RepoPreflight, RequestChangesParams,
+    SendLeaderMessageParams, UndoApplyParams, WorkerView,
 };
 use crate::orchestrator::NewOrchestration;
 
@@ -41,10 +43,14 @@ pub enum ApiRequest {
     SendLeaderMessage(SendLeaderMessageParams),
     ApproveResult(ApproveResultParams),
     RequestChanges(RequestChangesParams),
-    GetMergeStatus(OrchestrationParams),
-    MergeIntoBase(OrchestrationParams),
     RestartLeader(OrchestrationParams),
     CancelOrchestration(OrchestrationParams),
+    PreviewApply(PreviewApplyParams),
+    Apply(ApplyParams),
+    UndoApply(UndoApplyParams),
+    DismissNotice(DismissNoticeParams),
+    GetApplyDiff(GetApplyDiffParams),
+    GetChangeDiff(GetChangeDiffParams),
 }
 
 /// The answer to an [`ApiRequest`], with the same method name: `{ "method": ..., "result": ... }`.
@@ -70,10 +76,14 @@ pub enum ApiResponse {
     SendLeaderMessage(LeaderMessageView),
     ApproveResult(OrchestrationDetail),
     RequestChanges(OrchestrationDetail),
-    GetMergeStatus(MergeStatus),
-    MergeIntoBase(MergeOutcome),
     RestartLeader(OrchestrationDetail),
     CancelOrchestration(OrchestrationDetail),
+    PreviewApply(ApplyPreview),
+    Apply(ApplyOutcome),
+    UndoApply(ApplyView),
+    DismissNotice(NoticeView),
+    GetApplyDiff(ApplyFileDiff),
+    GetChangeDiff(ChangeDiff),
 }
 
 impl Briareu {
@@ -141,17 +151,51 @@ impl Briareu {
                 self.request_changes(params.orchestration_id, params.summary_id, params.feedback)
                     .await?,
             ),
-            ApiRequest::GetMergeStatus(params) => {
-                ApiResponse::GetMergeStatus(self.get_merge_status(params.orchestration_id).await?)
-            }
-            ApiRequest::MergeIntoBase(params) => {
-                ApiResponse::MergeIntoBase(self.merge_into_base(params.orchestration_id).await?)
-            }
             ApiRequest::RestartLeader(params) => {
                 ApiResponse::RestartLeader(self.restart_leader(params.orchestration_id).await?)
             }
             ApiRequest::CancelOrchestration(params) => ApiResponse::CancelOrchestration(
                 self.cancel_orchestration(params.orchestration_id).await?,
+            ),
+            ApiRequest::PreviewApply(params) => ApiResponse::PreviewApply(
+                self.preview_apply(params.orchestration_id, params.worker_id)
+                    .await?,
+            ),
+            ApiRequest::Apply(params) => ApiResponse::Apply(
+                self.apply(
+                    params.orchestration_id,
+                    params.worker_id,
+                    params.token,
+                    params.conflict_markers,
+                )
+                .await?,
+            ),
+            ApiRequest::UndoApply(params) => ApiResponse::UndoApply(
+                self.undo_apply(params.orchestration_id, params.apply_id)
+                    .await?,
+            ),
+            ApiRequest::DismissNotice(params) => ApiResponse::DismissNotice(
+                self.dismiss_notice(params.orchestration_id, params.notice_id)
+                    .await?,
+            ),
+            ApiRequest::GetApplyDiff(params) => ApiResponse::GetApplyDiff(
+                self.get_apply_diff(
+                    params.orchestration_id,
+                    params.worker_id,
+                    params.token,
+                    params.path,
+                    params.whole_file,
+                )
+                .await?,
+            ),
+            ApiRequest::GetChangeDiff(params) => ApiResponse::GetChangeDiff(
+                self.get_change_diff(
+                    params.orchestration_id,
+                    params.source,
+                    params.path,
+                    params.whole_file,
+                )
+                .await?,
             ),
         })
     }

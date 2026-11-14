@@ -11,17 +11,18 @@ mod model;
 mod render;
 
 use briareu_core::api::{
-    ApiError, ApiErrorCode, ApiRequest, ApiResponse, Briareu, EntryScope, MergeBlocker,
-    OrchestrationDetail, StreamMessage, SubscribeRequest,
+    ApiError, ApiErrorCode, ApiRequest, ApiResponse, ApplyOutcome, ApplyPreview, Briareu,
+    EntryScope, MarkersConfirmation, OrchestrationDetail, StreamMessage, SubscribeRequest,
 };
 
 pub use model::Model;
 
+use crate::apply_text::{self, Confirm};
 use crate::commands::{print_json, print_lines};
 use crate::error::{CliError, notice};
 use crate::format;
 use crate::signals::Interrupt;
-use input::Command;
+use input::{ApplyStep, Command};
 
 /// How the loop ended.
 pub enum Outcome {
@@ -83,6 +84,7 @@ async fn follow(
         model,
         quit: false,
         merge_hint_given: false,
+        preview: None,
     };
     let result = match session.announce(&detail, &first) {
         Ok(()) => session.run_loop(&mut subscription, interrupt).await,
@@ -228,6 +230,9 @@ struct Session<'a> {
     model: Model,
     quit: bool,
     merge_hint_given: bool,
+    /// The last preview `apply` printed: `apply yes` and `apply markers` confirm it by its
+    /// token, and any other line forgets it (the folder stays as it is).
+    preview: Option<ApplyPreview>,
 }
 
 impl Session<'_> {
@@ -280,7 +285,7 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// Once the clean-up is done on a completed orchestration, says how to merge.
+    /// Once the clean-up is done on a completed orchestration, says what can be typed now.
     fn print_merge_hint(&mut self) -> Result<(), CliError> {
         let summary = &self.model.summary;
         if self.merge_hint_given
@@ -291,11 +296,7 @@ impl Session<'_> {
             return Ok(());
         }
         self.merge_hint_given = true;
-        let target = summary.base_ref.as_deref().unwrap_or("your branch");
-        print_lines(&[
-            String::new(),
-            format!("Completed. Commands: merge (into {target}), quit"),
-        ])?;
+        print_lines(&[String::new(), COMPLETED_HINT.to_owned()])?;
         Ok(())
     }
 
@@ -310,11 +311,20 @@ impl Session<'_> {
         }
         match input::parse(line) {
             Ok(None) => {}
-            Ok(Some(command)) => match self.run(command).await {
-                Ok(lines) => print_lines(&lines)?,
-                Err(lines) => report(&lines),
-            },
-            Err(message) => report(&[message]),
+            Ok(Some(command)) => {
+                // Anything but another `apply` step leaves the folder as it is.
+                if !matches!(command, Command::Apply(_)) {
+                    self.preview = None;
+                }
+                match self.run(command).await {
+                    Ok(lines) => print_lines(&lines)?,
+                    Err(lines) => report(&lines),
+                }
+            }
+            Err(message) => {
+                self.preview = None;
+                report(&[message]);
+            }
         }
         Ok(())
     }
@@ -407,13 +417,9 @@ impl Session<'_> {
                     .map_err(api_lines)?;
                 Ok(Vec::new())
             }
-            Command::Merge => {
-                let outcome = core.merge_into_base(id).await.map_err(api_lines)?;
-                Ok(merge_lines(
-                    &outcome,
-                    self.model.summary.base_ref.as_deref(),
-                ))
-            }
+            Command::Apply(step) => self.apply_step(step).await,
+            Command::Undo => self.undo().await,
+            Command::Merge => Ok(vec![MERGE_REPLACED.to_owned()]),
             Command::Restart => {
                 core.restart_leader(id).await.map_err(api_lines)?;
                 Ok(vec!["restarting the leader".to_owned()])
@@ -427,6 +433,63 @@ impl Session<'_> {
                 Ok(Vec::new())
             }
         }
+    }
+
+    /// `apply`, `apply yes` and `apply markers`: preview, then confirm with the preview's token.
+    async fn apply_step(&mut self, step: ApplyStep) -> Result<Vec<String>, Vec<String>> {
+        let core = self.core;
+        let id = self.model.id();
+        if step == ApplyStep::Preview {
+            let preview = core.preview_apply(id, None).await.map_err(api_lines)?;
+            let lines = apply_text::preview_lines(&preview, Confirm::Loop);
+            self.preview = Some(preview);
+            return Ok(lines);
+        }
+        let Some(preview) = self.preview.take() else {
+            return Err(vec![
+                "there is no preview to confirm; type `apply` first to see what it would do"
+                    .to_owned(),
+            ]);
+        };
+        // Markers are confirmed only by `apply markers`, with the counts of the stored preview.
+        let confirmation =
+            (step == ApplyStep::Markers).then(|| MarkersConfirmation::of(&preview.conflicts));
+        let outcome = core
+            .apply(id, None, preview.token, confirmation)
+            .await
+            .map_err(api_lines)?;
+        match outcome {
+            ApplyOutcome::Applied { apply } => Ok(apply_text::applied_lines(&apply, Confirm::Loop)),
+            ApplyOutcome::Changed { preview } => {
+                let mut lines = vec![
+                    "Your folder or the work changed since that preview; nothing was written. \
+                     This is what an apply would do now:"
+                        .to_owned(),
+                ];
+                lines.extend(apply_text::preview_lines(&preview, Confirm::Loop));
+                self.preview = Some(preview);
+                Ok(lines)
+            }
+            ApplyOutcome::Conflicts { preview } => {
+                let mut lines = vec![format!(
+                    "Nothing was written: {} path(s) conflict with your folder.",
+                    preview.conflicts.len()
+                )];
+                lines.extend(apply_text::preview_lines(&preview, Confirm::Loop));
+                self.preview = Some(preview);
+                Ok(lines)
+            }
+        }
+    }
+
+    /// `undo`: the latest apply, read fresh so one made a moment ago counts.
+    async fn undo(&self) -> Result<Vec<String>, Vec<String>> {
+        let core = self.core;
+        let id = self.model.id();
+        let detail = core.get_orchestration(id).await.map_err(api_lines)?;
+        let target = apply_text::undo_target(&detail.summary.apply).map_err(|text| vec![text])?;
+        let apply = core.undo_apply(id, target).await.map_err(api_lines)?;
+        Ok(apply_text::undone_lines(&apply))
     }
 
     fn pending_plan_version(&self) -> Result<u32, Vec<String>> {
@@ -444,6 +507,12 @@ impl Session<'_> {
     }
 }
 
+/// What the retired `merge` command answers.
+const MERGE_REPLACED: &str = "Briareu no longer merges into your branch: use `apply`";
+
+/// Printed once a completed orchestration is cleaned up.
+const COMPLETED_HINT: &str = "Completed. Commands: apply, undo, quit";
+
 /// A completed orchestration has fully ended only once its clean-up ran; before that the
 /// leader session or the clean-up can still be running.
 fn completed_and_cleaned_up(completed: bool, cleanup_done: bool) -> bool {
@@ -456,41 +525,9 @@ fn to_value<T: serde::Serialize>(value: &T) -> serde_json::Value {
     })
 }
 
-fn merge_lines(outcome: &briareu_core::api::MergeOutcome, target: Option<&str>) -> Vec<String> {
-    let target = target.unwrap_or("your branch");
-    if outcome.merged {
-        let commit = outcome
-            .commit
-            .as_deref()
-            .map_or_else(String::new, render::commit);
-        return vec![format!("merged into {target} at {commit}")];
-    }
-    let mut lines = vec![match &outcome.blocker {
-        Some(blocker) => format!("not merged: {blocker}"),
-        None => "not merged".to_owned(),
-    }];
-    if let Some(MergeBlocker::DirtyTree { paths, .. }) = &outcome.blocker {
-        lines.push("  uncommitted:".to_owned());
-        lines.extend(paths.iter().map(|path| format!("    {path}")));
-        lines.push("  Commit or stash them, then merge again. Nothing was changed.".to_owned());
-    }
-    if let Some(files) = &outcome.conflicts {
-        lines.push("  conflicts in:".to_owned());
-        lines.extend(files.iter().map(|file| format!("    {file}")));
-    }
-    lines
-}
-
 /// An `ApiError` as the lines of an error report.
 fn api_lines(error: ApiError) -> Vec<String> {
-    let mut lines = vec![error.message];
-    lines.extend(
-        error
-            .fields
-            .iter()
-            .map(|field| format!("  {}: {}", field.field, field.message)),
-    );
-    lines
+    crate::error::api_lines(&error)
 }
 
 /// Errors of typed commands go to stderr, escaped like everything else.

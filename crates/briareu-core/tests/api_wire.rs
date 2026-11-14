@@ -354,3 +354,335 @@ async fn claude_found_searches_path_for_a_bare_name() {
     assert!(env.core.app_info().await.unwrap().tools.claude_found);
     env.shutdown().await;
 }
+
+#[test]
+fn apply_types_round_trip_with_the_wire_shape() {
+    use briareu_core::api::{
+        ApplyBlocker, ApplyParams, DismissNoticeParams, GitReach, HeadChange, MarkersConfirmation,
+        NoticeKind, NoticeView, PreviewApplyParams, RefChange, RefChangeKind, SandboxSupport,
+        UndoApplyParams,
+    };
+
+    let id = "00000000-0000-4000-8000-0000000000aa";
+    let requests = [
+        ApiRequest::PreviewApply(PreviewApplyParams {
+            orchestration_id: id.parse().unwrap(),
+            worker_id: None,
+        }),
+        ApiRequest::Apply(ApplyParams {
+            orchestration_id: id.parse().unwrap(),
+            worker_id: Some(id.parse().unwrap()),
+            token: "t".into(),
+            conflict_markers: Some(MarkersConfirmation {
+                with_markers: 1,
+                keep_yours: 2,
+            }),
+        }),
+        ApiRequest::UndoApply(UndoApplyParams {
+            orchestration_id: id.parse().unwrap(),
+            apply_id: id.parse().unwrap(),
+        }),
+        ApiRequest::DismissNotice(DismissNoticeParams {
+            orchestration_id: id.parse().unwrap(),
+            notice_id: id.parse().unwrap(),
+        }),
+    ];
+    let methods: Vec<_> = requests
+        .iter()
+        .map(|r| round_trip(r)["method"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        methods,
+        ["preview_apply", "apply", "undo_apply", "dismiss_notice"]
+    );
+    // `worker_id` may be left out.
+    let parsed: ApiRequest = serde_json::from_value(
+        json!({"method": "preview_apply", "params": {"orchestration_id": id}}),
+    )
+    .unwrap();
+    assert_eq!(parsed, requests[0]);
+
+    for kind in [
+        NoticeKind::ConflictMarkers,
+        NoticeKind::GitRemoteCommand,
+        NoticeKind::RepositoryChanged,
+        NoticeKind::RepositoryUnchecked,
+    ] {
+        let notice = NoticeView {
+            id: id.parse().unwrap(),
+            orchestration_id: id.parse().unwrap(),
+            kind,
+            worker_id: id.parse().unwrap(),
+            apply_id: None,
+            files: vec!["a.txt".into()],
+            command: Some("git push".into()),
+            reach: Some(GitReach::Remote { op: "push".into() }),
+            refs: vec![RefChange {
+                name: "refs/heads/x".into(),
+                change: RefChangeKind::Moved,
+                from: Some("a".into()),
+                to: Some("b".into()),
+            }],
+            head: Some(HeadChange {
+                from: "refs/heads/main".into(),
+                to: "refs/heads/x".into(),
+            }),
+            message: Some("could not read refs".into()),
+            created_at: 1,
+            dismissed_at: None,
+            last_event_id: 2,
+        };
+        let json = round_trip(&notice);
+        assert_eq!(json["kind"], serde_json::to_value(kind).unwrap());
+        assert_eq!(json["refs"][0]["change"], "moved");
+        assert_eq!(json["head"]["to"], "refs/heads/x");
+        assert_eq!(json["message"], "could not read refs");
+    }
+
+    for blocker in [
+        ApplyBlocker::NothingToApply,
+        ApplyBlocker::OperationInProgress {
+            operation: "rebase".into(),
+        },
+        ApplyBlocker::NotApplicable { reason: "r".into() },
+        ApplyBlocker::NotLastApply,
+    ] {
+        let details = ApiErrorDetails::ApplyBlocked { blocker };
+        let error = ApiError {
+            code: ApiErrorCode::ApplyBlocked,
+            message: "m".into(),
+            fields: Vec::new(),
+            details: Some(details),
+        };
+        let json = round_trip(&error);
+        assert_eq!(json["code"], "apply_blocked");
+        assert_eq!(json["details"]["kind"], "apply_blocked");
+    }
+    assert_eq!(
+        round_trip(&ApiErrorCode::ApplyFailed),
+        json!("apply_failed")
+    );
+    assert_eq!(round_trip(&ApiErrorCode::GitTimeout), json!("git_timeout"));
+    assert_eq!(
+        round_trip(&ApiErrorCode::PreviewExpired),
+        json!("preview_expired")
+    );
+    assert_eq!(
+        round_trip(&SandboxSupport::Missing {
+            packages: vec!["bubblewrap".into()]
+        }),
+        json!({"kind": "missing", "packages": ["bubblewrap"]})
+    );
+    assert_eq!(
+        round_trip(&SandboxSupport::Available),
+        json!({"kind": "available"})
+    );
+    assert_eq!(
+        round_trip(&SandboxSupport::UnsupportedPlatform),
+        json!({"kind": "unsupported_platform"})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn app_info_reports_the_sandbox_and_the_claude_version() {
+    let env = Env::new().await;
+    let before = env.core.app_info().await.unwrap();
+    assert_eq!(before.tools.claude_version, None);
+    let json = serde_json::to_value(&before.tools).unwrap();
+    assert!(json["sandbox"]["kind"].is_string());
+    let created = env
+        .create(vec![fixture_task("a", "bash_tool.jsonl")], 1)
+        .await;
+    wait_finished(&env.core, created.summary.id).await;
+    let after = env.core.app_info().await.unwrap();
+    assert!(after.tools.claude_version.is_some());
+    env.shutdown().await;
+}
+
+#[test]
+fn diff_types_round_trip_with_the_wire_shape() {
+    use briareu_core::api::{
+        ApplyConflict, ApplyDiffView, ApplyFileDiff, ApplyFileView, ChangeDiff, ChangeSource,
+        CodeChange, CodeDiff, CodeDiffBody, ConflictKind, ConflictResolution, DiffReadFrom,
+        GetApplyDiffParams, GetChangeDiffParams, MarkersConfirmation, MarkersView, SideAction,
+        SideChange,
+    };
+
+    let id = "00000000-0000-4000-8000-0000000000aa";
+    let diff = |path: &str| CodeDiff {
+        path: path.into(),
+        old_path: None,
+        change: CodeChange::Modified,
+        old: None,
+        new: None,
+        mode: None,
+        added: Some(1),
+        removed: Some(0),
+        body: CodeDiffBody::NoTextChange,
+    };
+    let requests = [
+        ApiRequest::GetApplyDiff(GetApplyDiffParams {
+            orchestration_id: id.parse().unwrap(),
+            worker_id: None,
+            token: "t".into(),
+            path: "a.txt".into(),
+            whole_file: Some(ApplyDiffView::Markers),
+        }),
+        ApiRequest::GetChangeDiff(GetChangeDiffParams {
+            orchestration_id: id.parse().unwrap(),
+            source: ChangeSource::Worker {
+                worker_id: id.parse().unwrap(),
+            },
+            path: "a.txt".into(),
+            whole_file: false,
+        }),
+        ApiRequest::GetChangeDiff(GetChangeDiffParams {
+            orchestration_id: id.parse().unwrap(),
+            source: ChangeSource::Branch {
+                summary_id: id.parse().unwrap(),
+            },
+            path: "b.txt".into(),
+            whole_file: true,
+        }),
+    ];
+    let json = round_trip(&requests[0]);
+    assert_eq!(json["method"], "get_apply_diff");
+    assert_eq!(json["params"]["whole_file"], "markers");
+    let json = round_trip(&requests[1]);
+    assert_eq!(json["params"]["source"]["kind"], "worker");
+    assert_eq!(
+        round_trip(&requests[2])["params"]["source"]["kind"],
+        "branch"
+    );
+    // `worker_id` and `whole_file` may be left out.
+    let parsed: ApiRequest = serde_json::from_value(json!({"method": "get_apply_diff", "params":
+        {"orchestration_id": id, "token": "t", "path": "a"}}))
+    .unwrap();
+    assert!(matches!(parsed, ApiRequest::GetApplyDiff(p) if p.whole_file.is_none()));
+
+    let conflict = ApplyConflict {
+        path: "a.txt".into(),
+        old_path: None,
+        kind: ConflictKind::SameLines,
+        yours: SideChange {
+            action: SideAction::Modified,
+            to: None,
+        },
+        agent: SideChange {
+            action: SideAction::Modified,
+            to: None,
+        },
+        resolution: ConflictResolution::KeepYours,
+        agent_version: Some("branch briareu/x".into()),
+    };
+    let json = round_trip(&conflict);
+    assert_eq!(json["resolution"], "keep_yours");
+    assert_eq!(json["agent_version"], "branch briareu/x");
+    assert_eq!(
+        MarkersConfirmation::of(std::slice::from_ref(&conflict)),
+        MarkersConfirmation {
+            with_markers: 0,
+            keep_yours: 1
+        }
+    );
+
+    let responses = [
+        ApiResponse::GetApplyDiff(ApplyFileDiff {
+            path: "a.txt".into(),
+            as_of: 5,
+            view: ApplyFileView::Write {
+                diff: diff("a.txt"),
+                combined: true,
+            },
+        }),
+        ApiResponse::GetApplyDiff(ApplyFileDiff {
+            path: "a.txt".into(),
+            as_of: 5,
+            view: ApplyFileView::AlreadyInFolder,
+        }),
+        ApiResponse::GetApplyDiff(ApplyFileDiff {
+            path: "a.txt".into(),
+            as_of: 5,
+            view: ApplyFileView::Conflict {
+                conflict: Box::new(conflict),
+                yours: Box::new(diff("a.txt")),
+                agents: Box::new(diff("a.txt")),
+                markers: Box::new(MarkersView::KeepsYours {
+                    agent_version: None,
+                }),
+            },
+        }),
+        ApiResponse::GetApplyDiff(ApplyFileDiff {
+            path: "a.txt".into(),
+            as_of: 5,
+            view: ApplyFileView::Conflict {
+                conflict: Box::new(ApplyConflict {
+                    path: "a.txt".into(),
+                    old_path: None,
+                    kind: ConflictKind::BothAdded,
+                    yours: SideChange {
+                        action: SideAction::Added,
+                        to: None,
+                    },
+                    agent: SideChange {
+                        action: SideAction::Added,
+                        to: None,
+                    },
+                    resolution: ConflictResolution::Markers,
+                    agent_version: None,
+                }),
+                yours: Box::new(diff("a.txt")),
+                agents: Box::new(diff("a.txt")),
+                markers: Box::new(MarkersView::WithMarkers {
+                    diff: diff("a.txt"),
+                    marker_lines: 5,
+                }),
+            },
+        }),
+        ApiResponse::GetChangeDiff(ChangeDiff {
+            diff: diff("a.txt"),
+            read_from: DiffReadFrom::Commit {
+                commit: "abc".into(),
+            },
+            uncommitted_unavailable: false,
+        }),
+        ApiResponse::GetChangeDiff(ChangeDiff {
+            diff: diff("a.txt"),
+            read_from: DiffReadFrom::None,
+            uncommitted_unavailable: true,
+        }),
+    ];
+    for response in &responses {
+        round_trip(response);
+    }
+    let kinds: Vec<_> = responses
+        .iter()
+        .map(|r| round_trip(r)["result"]["view"]["kind"].clone())
+        .take(4)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            json!("write"),
+            json!("already_in_folder"),
+            json!("conflict"),
+            json!("conflict")
+        ]
+    );
+    assert_eq!(
+        round_trip(&responses[2])["result"]["view"]["markers"]["kind"],
+        "keeps_yours"
+    );
+    assert_eq!(
+        round_trip(&responses[3])["result"]["view"]["markers"]["kind"],
+        "with_markers"
+    );
+    assert_eq!(
+        round_trip(&responses[4])["result"]["read_from"],
+        json!({"kind": "commit", "commit": "abc"})
+    );
+    assert_eq!(
+        round_trip(&responses[5])["result"]["read_from"],
+        json!({"kind": "none"})
+    );
+}

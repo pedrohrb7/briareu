@@ -13,4 +13,8 @@ concurrency?: number | null,
 /**
  * The workers' model; the CLI's default when absent.
  */
-model?: string | null, allowed_commands: Array<string>, bypass_permissions: boolean, confirm_dirty: boolean, };
+model?: string | null, allowed_commands: Array<string>, bypass_permissions: boolean, confirm_dirty: boolean, 
+/**
+ * Agents may use git remotes in this orchestration (rule 2c); off by default.
+ */
+allow_git_remotes: boolean, };

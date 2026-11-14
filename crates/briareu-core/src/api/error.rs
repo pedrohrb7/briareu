@@ -4,7 +4,9 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::types::{ApplyBlocker, ApplyView};
 use crate::git::GitError;
+use crate::orchestrator::diff::DiffError;
 use crate::orchestrator::{FieldError, LeaderError, OrchestratorError};
 use crate::store::writer::WriteError;
 
@@ -27,6 +29,18 @@ pub enum ApiErrorCode {
     DirtyTreeUnconfirmed,
     /// The git program could not be run.
     GitUnavailable,
+    /// `bypass_permissions` was asked but Claude Code's sandbox cannot run on this machine; the
+    /// message says what is missing.
+    BypassUnavailable,
+    /// Apply or undo cannot start; `details` names the blocker and nothing changed.
+    ApplyBlocked,
+    /// The apply failed while writing and was rolled back: the folder is as it was. `details`
+    /// has the apply with the reason.
+    ApplyFailed,
+    /// A git call took longer than the core allows.
+    GitTimeout,
+    /// No cached apply preview has the token: it expired or was replaced. Ask for a new one.
+    PreviewExpired,
     /// The leader's agent CLI cannot lead an orchestration or is not installed (rule 3).
     LeaderUnavailable,
     /// The orchestration branch was deleted, so the leader cannot be restarted.
@@ -57,6 +71,10 @@ pub enum ApiErrorDetails {
         /// The first 50 dirty paths.
         dirty_paths: Vec<String>,
     },
+    /// For `apply_blocked`.
+    ApplyBlocked { blocker: ApplyBlocker },
+    /// For `apply_failed`: the apply row, state `rolled_back`, with its `rollback` report.
+    ApplyFailed { apply: Box<ApplyView> },
 }
 
 /// A failed call.
@@ -118,6 +136,17 @@ fn repo_code(error: &GitError) -> Option<ApiErrorCode> {
     }
 }
 
+pub(crate) fn from_diff(error: DiffError) -> ApiError {
+    match error {
+        DiffError::PreviewExpired => ApiError::new(
+            ApiErrorCode::PreviewExpired,
+            "this preview expired; refresh to see the changes",
+        ),
+        DiffError::PathNotFound(_) => ApiError::not_found(error.to_string()),
+        DiffError::Orchestrator(error) => from_orchestrator(error),
+    }
+}
+
 pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
     use OrchestratorError as E;
     let message = error.to_string();
@@ -126,6 +155,7 @@ pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
             fields,
             ..ApiError::new(ApiErrorCode::InvalidInput, message)
         },
+        E::BypassUnavailable { .. } => ApiError::new(ApiErrorCode::BypassUnavailable, message),
         E::RepoNotFound { .. } => ApiError::new(ApiErrorCode::RepoNotFound, message),
         E::RepoNotGit { .. } => ApiError::new(ApiErrorCode::RepoNotGit, message),
         E::RepoBare { .. } => ApiError::new(ApiErrorCode::RepoBare, message),
@@ -147,7 +177,16 @@ pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
             }
             None => ApiError::internal(message),
         },
-        E::WorkerNotFound(_) => ApiError::not_found(message),
+        E::WorkerNotFound(_) | E::ApplyNotFound(_) | E::NoticeNotFound(_) => {
+            ApiError::not_found(message)
+        }
+        E::ApplyBlocked(blocker) => ApiError {
+            details: Some(ApiErrorDetails::ApplyBlocked {
+                blocker: ApplyBlocker::from(&blocker),
+            }),
+            ..ApiError::new(ApiErrorCode::ApplyBlocked, message)
+        },
+        E::Apply(_) => ApiError::internal(message),
         E::Conflict { .. } => ApiError::new(ApiErrorCode::Conflict, message),
         E::Write(WriteError::UnknownWorker(_)) => ApiError::not_found(message),
         E::Write(WriteError::InvalidTransition(_)) => {
@@ -177,8 +216,6 @@ pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
             | LeaderError::CannotRestart(_)
             | LeaderError::NotAwaitingReview(_)
             | LeaderError::SummaryNotPending(_)
-            | LeaderError::MergeBlocked(_)
-            | LeaderError::MergeFailed(_)
             | LeaderError::BranchExists(_)
             | LeaderError::PathExists(_) => ApiError::new(ApiErrorCode::Conflict, message),
             LeaderError::Mcp(_) => ApiError::internal(message),
@@ -187,9 +224,9 @@ pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
             ApiErrorCode::ShuttingDown,
             "the core is shutting down or already shut down",
         ),
+        E::GitTimeout(_) => ApiError::new(ApiErrorCode::GitTimeout, message),
         // Only the conductor sends change sets (phase 2a); these are bugs on its side.
-        E::GitTimeout(_)
-        | E::Open(_)
+        E::Open(_)
         | E::Write(
             WriteError::Database(_)
             | WriteError::UnknownRow { .. }

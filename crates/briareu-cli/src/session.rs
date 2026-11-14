@@ -12,6 +12,9 @@ use crate::error::CliError;
 /// process died is `interrupted` from here on.
 pub async fn open(data_dir: &Path, claude_program: Option<&str>) -> Result<Briareu, CliError> {
     let mut config = CoreConfig::new(data_dir);
+    if let Some(root) = crate::data_dir::resolve_tmp_root()? {
+        config.temp_root = root;
+    }
     if let Some(program) = claude_program {
         program.clone_into(&mut config.claude_program);
     }

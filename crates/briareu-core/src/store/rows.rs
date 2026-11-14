@@ -13,8 +13,13 @@
 )]
 
 use crate::event::{PermissionDenial, TokenUsage};
-use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
-use crate::log::{BranchFile, ChangedFile, LastStep, WorkerHint};
+use crate::id::{
+    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+};
+use crate::log::{
+    AppliedFile, AppliedSubtask, BranchFile, ChangedFile, LastStep, NoticeBody, RollbackReport,
+    UndoReport, WorkerHint,
+};
 use crate::state::{CancelledBy, WorkerFailureReason, WorkerRole, WorkerState};
 
 text_enum! {
@@ -116,6 +121,53 @@ text_enum! {
     }
 }
 
+text_enum! {
+    /// What an apply carries to the folder.
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum ApplySource {
+        /// The accepted work of a leader orchestration.
+        Orchestration => "orchestration",
+        /// One worker of a manual orchestration.
+        Worker => "worker",
+    }
+}
+
+text_enum! {
+    /// How conflicts were treated (rule 9).
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum ApplyMode {
+        Clean => "clean",
+        ConflictMarkers => "conflict_markers",
+    }
+}
+
+text_enum! {
+    /// Where an apply is. At most one apply of an orchestration is `applying` or `undoing`.
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum ApplyState {
+        Applying => "applying",
+        Applied => "applied",
+        RolledBack => "rolled_back",
+        Undoing => "undoing",
+        Undone => "undone",
+    }
+}
+
+text_enum! {
+    /// What a notice in Needs you is about.
+    #[derive(ts_rs::TS)]
+    #[ts(export)]
+    pub enum NoticeKind {
+        ConflictMarkers => "conflict_markers",
+        GitRemoteCommand => "git_remote_command",
+        RepositoryChanged => "repository_changed",
+        RepositoryUnchecked => "repository_unchecked",
+    }
+}
+
 /// The leader-only columns of an orchestration (`mode = 'leader'`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LeaderSetup {
@@ -162,6 +214,8 @@ pub(crate) struct OrchestrationRow {
     pub(crate) cleanup: Option<serde_json::Value>,
     pub(crate) merged_at: Option<u64>,
     pub(crate) merge_commit: Option<String>,
+    /// The user let agents use git remotes (rule 2c); fixed at creation.
+    pub(crate) allow_git_remotes: bool,
 }
 
 /// A row of `tasks`. Also the input for creating one.
@@ -298,6 +352,12 @@ pub(crate) struct WorkerRow {
     pub(crate) waiting_since: Option<u64>,
     /// The commit Briareu made from changes the worker left uncommitted (rule 17).
     pub(crate) leftover_commit: Option<String>,
+    /// The worktree `HEAD` after the worker's changes were recorded; `None` before schema v6 or
+    /// when git could not tell.
+    pub(crate) result_commit: Option<String>,
+    /// The worktree held changes beyond `result_commit` (a manual worker's untracked or
+    /// modified files).
+    pub(crate) result_uncommitted: bool,
 }
 
 /// A raw stdout line as stored.
@@ -326,6 +386,8 @@ pub(crate) struct OrchestrationInsert {
     pub(crate) concurrency: u8,
     pub(crate) permission_mode: PermissionMode,
     pub(crate) allowed_commands: Vec<String>,
+    /// Rule 2c: agents may use git remotes. Stored once, never updated.
+    pub(crate) allow_git_remotes: bool,
     pub(crate) created_at: u64,
     /// `Some` makes it a leader orchestration (`mode = 'leader'`, `phase = 'planning'`).
     pub(crate) leader: Option<LeaderSetup>,
@@ -381,6 +443,8 @@ pub(crate) struct WorkerPatch {
     /// `Some(None)` clears the column.
     pub(crate) waiting_since: Option<Option<u64>>,
     pub(crate) leftover_commit: Option<String>,
+    pub(crate) result_commit: Option<String>,
+    pub(crate) result_uncommitted: Option<bool>,
 }
 
 impl WorkerPatch {
@@ -556,4 +620,75 @@ pub(crate) struct SummaryPatch {
     pub(crate) state: Option<SummaryState>,
     pub(crate) feedback: Option<String>,
     pub(crate) decided_at: Option<u64>,
+}
+
+/// A row of `applies`. Also the input for creating one (in `applying`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ApplyRow {
+    pub(crate) id: ApplyId,
+    pub(crate) orchestration_id: OrchestrationId,
+    /// 1-based per orchestration.
+    pub(crate) seq: u32,
+    pub(crate) source: ApplySource,
+    /// The worker of a manual apply.
+    pub(crate) worker_id: Option<WorkerId>,
+    /// `repo_path` at apply time.
+    pub(crate) folder: String,
+    /// The folder's `HEAD` before the apply; `None` when unborn.
+    pub(crate) folder_head: Option<String>,
+    /// `None` when detached.
+    pub(crate) folder_branch: Option<String>,
+    pub(crate) from_commit: String,
+    /// `None` for a manual worktree snapshot without a branch commit.
+    pub(crate) to_commit: Option<String>,
+    /// Manual: worktree files beyond the branch tip.
+    pub(crate) included_uncommitted: bool,
+    pub(crate) mode: ApplyMode,
+    pub(crate) state: ApplyState,
+    pub(crate) subtasks: Vec<AppliedSubtask>,
+    pub(crate) files: Vec<AppliedFile>,
+    pub(crate) rollback: Option<RollbackReport>,
+    pub(crate) undo_report: Option<UndoReport>,
+    pub(crate) snapshot_dir: String,
+    pub(crate) snapshot_pruned: bool,
+    pub(crate) created_at: u64,
+    pub(crate) applied_at: Option<u64>,
+    pub(crate) undone_at: Option<u64>,
+    /// Set by the writer; ignored on insert.
+    pub(crate) last_event_id: u64,
+}
+
+/// Optional column updates for one apply. Everything else is fixed when the row is inserted.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ApplyPatch {
+    pub(crate) state: Option<ApplyState>,
+    /// The files with their outcomes; replaces the stored list.
+    pub(crate) files: Option<Vec<AppliedFile>>,
+    pub(crate) rollback: Option<RollbackReport>,
+    pub(crate) undo_report: Option<UndoReport>,
+    pub(crate) snapshot_pruned: Option<bool>,
+    pub(crate) applied_at: Option<u64>,
+    pub(crate) undone_at: Option<u64>,
+}
+
+/// A row of `notices`. Also the input for creating one.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NoticeRow {
+    pub(crate) id: NoticeId,
+    pub(crate) orchestration_id: OrchestrationId,
+    /// The row whose log has the entry.
+    pub(crate) worker_id: WorkerId,
+    pub(crate) kind: NoticeKind,
+    pub(crate) apply_id: Option<ApplyId>,
+    pub(crate) body: NoticeBody,
+    pub(crate) created_at: u64,
+    pub(crate) dismissed_at: Option<u64>,
+    /// Set by the writer; ignored on insert.
+    pub(crate) last_event_id: u64,
+}
+
+/// Optional column updates for one notice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct NoticePatch {
+    pub(crate) dismissed_at: Option<u64>,
 }

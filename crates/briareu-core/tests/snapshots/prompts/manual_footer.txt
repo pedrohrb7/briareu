@@ -1,0 +1,5 @@
+Do it.
+
+Notes from Briareu, not part of the subtask above:
+- Keep scratch and log files in the folder named by `$TMPDIR`, which is yours alone; never write to `/tmp` or outside your worktree.
+- Git commands that reach a remote, another folder or another branch are refused in this orchestration.

@@ -6,8 +6,7 @@ mod support;
 
 use api_support::{Env, call, end_turn, leader_scenario, wait_detail};
 use briareu_core::api::{
-    ApiError, ApiErrorCode, ApiRequest, ApiResponse, LogBatch, MergeOutcome, MergeStatus,
-    OrchestrationDetail, StreamMessage,
+    ApiError, ApiErrorCode, ApiRequest, LogBatch, OrchestrationDetail, StreamMessage,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -60,8 +59,6 @@ fn every_leader_request_has_its_method_tag_and_params() {
             "request_changes",
             json!({"orchestration_id": ID, "summary_id": ID, "feedback": "more"}),
         ),
-        ("get_merge_status", json!({"orchestration_id": ID})),
-        ("merge_into_base", json!({"orchestration_id": ID})),
         ("restart_leader", json!({"orchestration_id": ID})),
         ("cancel_orchestration", json!({"orchestration_id": ID})),
     ];
@@ -96,20 +93,7 @@ fn optional_request_fields_may_be_left_out() {
 }
 
 #[test]
-fn merge_views_and_error_codes_have_stable_names() {
-    let status = json!({"target_branch": "main", "orchestration_branch": "briareu/x-1",
-        "available": false, "blocker": {"kind": "dirty_tree", "count": 2, "paths": ["a", "b"]},
-        "merged_at": null, "merge_commit": null});
-    let parsed: MergeStatus = round_trip(&status);
-    assert!(!parsed.available);
-    let outcome = json!({"merged": false, "commit": null, "blocker": null, "conflicts": ["a.txt"]});
-    round_trip::<MergeOutcome>(&outcome);
-    let response = json!({"method": "merge_into_base", "result": outcome});
-    assert!(matches!(
-        round_trip::<ApiResponse>(&response),
-        ApiResponse::MergeIntoBase(_)
-    ));
-
+fn error_codes_have_stable_names() {
     for (code, name) in [
         (ApiErrorCode::LeaderUnavailable, "leader_unavailable"),
         (

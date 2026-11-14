@@ -17,6 +17,8 @@ pub struct RunArgs {
     pub file: PathBuf,
     /// Start on a dirty working tree (`confirm_dirty`).
     pub yes: bool,
+    /// Agents may use git remotes (`allow_git_remotes`).
+    pub allow_git_remotes: bool,
     /// One `StreamMessage` per line on stdout, nothing else.
     pub json: bool,
     pub data_dir: PathBuf,
@@ -26,6 +28,7 @@ pub struct RunArgs {
 pub async fn execute(args: RunArgs) -> Result<(), CliError> {
     let mut input = read_input(&args.file).await?;
     input.confirm_dirty |= args.yes;
+    input.allow_git_remotes |= args.allow_git_remotes;
 
     // Handlers first: a signal that arrives while the core opens still ends the run cleanly.
     let mut interrupt = Interrupt::install()

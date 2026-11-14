@@ -1297,3 +1297,588 @@ fn resuming_an_unknown_session_is_not_a_scenario() {
 
     assert_eq!(output.status.code(), Some(2));
 }
+
+// ---------------------------------------------------------------------------------------------
+// HTTP hooks from `--settings`.
+// ---------------------------------------------------------------------------------------------
+
+mod hook_stub {
+    //! A server for the hook endpoints: answers `/pre-tool-use` with what the test set and every
+    //! other route with an empty 2xx, and records every request.
+
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread::{self, JoinHandle};
+
+    use serde_json::Value;
+
+    pub const TOKEN: &str = "hook-token";
+
+    /// One answer: a status and a body.
+    #[derive(Debug, Clone)]
+    pub struct Answer(pub u16, pub String);
+
+    impl Answer {
+        pub fn empty() -> Self {
+            Self(200, String::new())
+        }
+
+        pub fn deny(reason: &str) -> Self {
+            Self(
+                200,
+                serde_json::json!({ "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                } })
+                .to_string(),
+            )
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    pub struct Hit {
+        pub path: String,
+        pub authorized: bool,
+        pub body: Value,
+    }
+
+    pub struct HookStub {
+        addr: SocketAddr,
+        hits: Arc<Mutex<Vec<Hit>>>,
+        stop: Arc<AtomicBool>,
+        accept: Option<JoinHandle<()>>,
+    }
+
+    impl HookStub {
+        pub fn start(pre: Answer) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let hits = Arc::new(Mutex::new(Vec::new()));
+            let stop = Arc::new(AtomicBool::new(false));
+            let accept = {
+                let hits = Arc::clone(&hits);
+                let stop = Arc::clone(&stop);
+                thread::spawn(move || {
+                    let mut handlers = Vec::new();
+                    for stream in listener.incoming() {
+                        if stop.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        let Ok(stream) = stream else { continue };
+                        let hits = Arc::clone(&hits);
+                        let pre = pre.clone();
+                        handlers.push(thread::spawn(move || handle(stream, &pre, &hits)));
+                    }
+                    for handler in handlers {
+                        let _ = handler.join();
+                    }
+                })
+            };
+            Self {
+                addr,
+                hits,
+                stop,
+                accept: Some(accept),
+            }
+        }
+
+        pub fn base_url(&self) -> String {
+            format!("http://{}", self.addr)
+        }
+
+        pub fn hits(&self) -> Vec<Hit> {
+            self.hits.lock().unwrap().clone()
+        }
+
+        pub fn paths(&self) -> Vec<String> {
+            self.hits().into_iter().map(|hit| hit.path).collect()
+        }
+    }
+
+    impl Drop for HookStub {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = TcpStream::connect(self.addr);
+            if let Some(accept) = self.accept.take() {
+                let _ = accept.join();
+            }
+        }
+    }
+
+    fn handle(stream: TcpStream, pre: &Answer, hits: &Mutex<Vec<Hit>>) {
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            return;
+        }
+        let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+        let mut length = 0usize;
+        let mut authorized = false;
+        loop {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            let header = line.trim_end();
+            if header.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = header.split_once(':') {
+                let value = value.trim();
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.parse().unwrap(),
+                    "authorization" => authorized = value == format!("Bearer {TOKEN}"),
+                    _ => {}
+                }
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        hits.lock().unwrap().push(Hit {
+            path: path.clone(),
+            authorized,
+            body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+        });
+        let Answer(status, text) = if path == "/pre-tool-use" {
+            pre.clone()
+        } else {
+            Answer::empty()
+        };
+        let mut out = stream;
+        let _ = write!(
+            out,
+            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+            text.len()
+        );
+        let _ = out.flush();
+    }
+}
+
+use hook_stub::{Answer, HookStub};
+
+/// Claude Code's settings for the guard: the three Bash hooks of Design 7.2.
+fn hook_settings(base_url: &str, on_failure: &str) -> Value {
+    let hook = |route: &str, on_failure: &str| {
+        json!([{ "matcher": "Bash", "hooks": [{
+            "type": "http",
+            "url": format!("{base_url}/{route}"),
+            "headers": { "Authorization": format!("Bearer {}", hook_stub::TOKEN) },
+            "timeout": 5,
+            "onFailure": on_failure,
+        }] }])
+    };
+    json!({
+        "disableAllHooks": false,
+        "hooks": {
+            "PreToolUse": hook("pre-tool-use", on_failure),
+            "PostToolUse": hook("post-tool-use", "continue"),
+            "PostToolUseFailure": hook("post-tool-use-failure", "continue"),
+        }
+    })
+}
+
+/// Runs one `bash` step (then ends the turn) with `settings` as `--settings=<file>`, `None`
+/// meaning no such argument. `dir` holds the settings file and is where commands leave marks.
+fn run_bash(dir: &Path, settings: Option<&Value>, bash: &Value) -> Output {
+    let mut args = Vec::new();
+    if let Some(settings) = settings {
+        let path = dir.join("settings.json");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        args.push(format!("--settings={}", path.display()));
+    }
+    let scenario = json!({ "steps": [
+        { "bash": bash },
+        { "end_turn": {} },
+    ]});
+    run_stream(&[user_line(&brief(&scenario))], &args, &[])
+}
+
+fn tool_result_block(lines: &[Value]) -> &Value {
+    &lines[2]["message"]["content"][0]
+}
+
+#[test]
+fn an_allowed_call_runs_between_pre_and_post_hooks() {
+    let stub = HookStub::start(Answer::empty());
+    let dir = tempfile::tempdir().unwrap();
+    let bash = json!({ "command": "echo hello-post", "description": "Say hello" });
+    let settings = hook_settings(&stub.base_url(), "block");
+
+    let output = run_bash(dir.path(), Some(&settings), &bash);
+
+    assert!(output.status.success(), "{output:?}");
+    let lines = json_lines(&output.stdout);
+    assert_eq!(kinds(&lines), ["init", "tool_use", "tool_result", "result"]);
+    let block = &lines[1]["message"]["content"][0];
+    assert_eq!(block["name"], "Bash");
+    assert_eq!(block["input"]["command"], "echo hello-post");
+    assert_eq!(block["input"]["description"], "Say hello");
+    assert_eq!(tool_result_block(&lines)["content"], "hello-post");
+    assert_eq!(tool_result_block(&lines)["is_error"], false);
+    assert_eq!(
+        lines[2]["tool_use_result"],
+        json!({
+            "stdout": "hello-post", "stderr": "", "interrupted": false,
+            "isImage": false, "noOutputExpected": false,
+        })
+    );
+    assert_eq!(
+        lines[2]["tool_result_meta"][0]["permission_decision"]["source"],
+        "hook"
+    );
+    assert_eq!(lines[3]["permission_denials"], json!([]));
+
+    assert_eq!(stub.paths(), ["/pre-tool-use", "/post-tool-use"]);
+    let hits = stub.hits();
+    assert!(hits.iter().all(|hit| hit.authorized), "bearer token sent");
+    let tool_use_id = block["id"].as_str().unwrap();
+    let pre = &hits[0].body;
+    assert_eq!(pre["hook_event_name"], "PreToolUse");
+    assert_eq!(pre["tool_name"], "Bash");
+    assert_eq!(pre["tool_input"]["command"], "echo hello-post");
+    assert_eq!(pre["tool_use_id"], tool_use_id);
+    assert_eq!(pre["session_id"], "fake-session");
+    assert_eq!(pre["permission_mode"], "acceptEdits");
+    assert!(pre["cwd"].as_str().is_some_and(|cwd| !cwd.is_empty()));
+    assert!(pre.get("tool_response").is_none());
+    let post = &hits[1].body;
+    assert_eq!(post["hook_event_name"], "PostToolUse");
+    assert_eq!(post["tool_use_id"], tool_use_id);
+    assert_eq!(post["tool_response"]["stdout"], "hello-post");
+    assert_eq!(post["tool_response"]["interrupted"], false);
+    assert!(post.get("exit_code").is_none() && post.get("error").is_none());
+    assert_eq!(stderr_prefixed(&output, "fake-agent-hook ").len(), 2);
+}
+
+#[test]
+fn a_denied_call_does_not_run_and_reads_like_the_recorded_denial() {
+    let stub = HookStub::start(Answer::deny("briareu test reason deny"));
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("ran");
+    let bash = json!({ "command": format!("touch {}", mark.display()) });
+    let settings = hook_settings(&stub.base_url(), "block");
+
+    let output = run_bash(dir.path(), Some(&settings), &bash);
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(!mark.exists(), "a denied command must not run");
+    let lines = json_lines(&output.stdout);
+    assert_eq!(kinds(&lines), ["init", "tool_use", "tool_result", "result"]);
+    let block = tool_result_block(&lines);
+    assert_eq!(
+        block["content"],
+        "PreToolUse:Bash hook error: briareu test reason deny"
+    );
+    assert_eq!(block["is_error"], true);
+    assert_eq!(
+        lines[2]["tool_use_result"],
+        "Error: PreToolUse:Bash hook error: briareu test reason deny"
+    );
+    let meta = &lines[2]["tool_result_meta"][0];
+    assert_eq!(meta["non_execution_kind"], "permission-rule");
+    assert_eq!(
+        meta["permission_decision"],
+        json!({ "decision": "reject", "source": "hook", "reason_type": "hook" })
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| line["subtype"] != "permission_denied"),
+        "a hook denial has no permission_denied line"
+    );
+    let denials = lines[3]["permission_denials"].as_array().unwrap();
+    assert_eq!(denials.len(), 1);
+    assert_eq!(denials[0]["tool_name"], "Bash");
+    assert_eq!(
+        denials[0]["tool_use_id"],
+        lines[1]["message"]["content"][0]["id"]
+    );
+    assert_eq!(
+        stub.paths(),
+        ["/pre-tool-use"],
+        "no PostToolUse after a denial"
+    );
+}
+
+#[test]
+fn a_server_that_is_down_blocks_the_call_when_the_hook_says_block() {
+    // A port nothing listens on: bind, note it, drop the listener.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let base = format!("http://127.0.0.1:{port}");
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("ran");
+    let bash = json!({ "command": format!("touch {}", mark.display()) });
+
+    let output = run_bash(dir.path(), Some(&hook_settings(&base, "block")), &bash);
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        !mark.exists(),
+        "the command must not run when the hook is down"
+    );
+    let lines = json_lines(&output.stdout);
+    assert_eq!(kinds(&lines), ["init", "tool_use", "tool_result", "result"]);
+    let block = tool_result_block(&lines);
+    assert_eq!(block["is_error"], true);
+    assert!(
+        block["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("PreToolUse:Bash hook error: "),
+        "{block}"
+    );
+    assert_eq!(lines[3]["permission_denials"].as_array().unwrap().len(), 1);
+    let echoed = stderr_prefixed(&output, "fake-agent-hook ");
+    assert_eq!(echoed[0]["status"], Value::Null);
+
+    // The same server failure with `onFailure: "continue"` lets the command run.
+    let output = run_bash(dir.path(), Some(&hook_settings(&base, "continue")), &bash);
+    assert!(output.status.success(), "{output:?}");
+    assert!(mark.exists());
+    let lines = json_lines(&output.stdout);
+    assert_eq!(tool_result_block(&lines)["is_error"], false);
+}
+
+#[test]
+fn a_hook_error_status_or_unreadable_answer_blocks_the_call() {
+    for answer in [
+        Answer(500, "boom".to_owned()),
+        Answer(200, "not json at all".to_owned()),
+        Answer(404, String::new()),
+    ] {
+        let stub = HookStub::start(answer.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let mark = dir.path().join("ran");
+        let bash = json!({ "command": format!("touch {}", mark.display()) });
+        let settings = hook_settings(&stub.base_url(), "block");
+
+        let output = run_bash(dir.path(), Some(&settings), &bash);
+
+        assert!(output.status.success(), "{output:?}");
+        assert!(!mark.exists(), "{answer:?} must block");
+        let lines = json_lines(&output.stdout);
+        assert_eq!(tool_result_block(&lines)["is_error"], true, "{answer:?}");
+        assert_eq!(stub.paths(), ["/pre-tool-use"]);
+    }
+}
+
+#[test]
+fn a_failing_command_calls_the_failure_hook_instead_of_post_tool_use() {
+    let stub = HookStub::start(Answer::empty());
+    let dir = tempfile::tempdir().unwrap();
+    let bash = json!({ "command": "echo out; echo err >&2; exit 3" });
+    let settings = hook_settings(&stub.base_url(), "block");
+
+    let output = run_bash(dir.path(), Some(&settings), &bash);
+
+    assert!(output.status.success(), "{output:?}");
+    let lines = json_lines(&output.stdout);
+    let block = tool_result_block(&lines);
+    assert_eq!(block["is_error"], true);
+    assert_eq!(block["content"], "Exit code 3\nout\nerr");
+    assert_eq!(lines[2]["tool_use_result"], "Error: Exit code 3\nout\nerr");
+    assert_eq!(
+        lines[2]["tool_result_meta"][0]["permission_decision"]["source"],
+        "hook"
+    );
+    assert_eq!(
+        lines[3]["permission_denials"],
+        json!([]),
+        "a command that failed was not denied"
+    );
+    assert_eq!(stub.paths(), ["/pre-tool-use", "/post-tool-use-failure"]);
+    let failure = &stub.hits()[1].body;
+    assert_eq!(failure["hook_event_name"], "PostToolUseFailure");
+    assert_eq!(failure["error"], "Exit code 3\nout\nerr");
+    assert_eq!(failure["is_interrupt"], false);
+    assert!(failure.get("tool_response").is_none());
+}
+
+#[test]
+fn skip_hooks_runs_the_command_without_calling_any_hook() {
+    let stub = HookStub::start(Answer::deny("must never be asked"));
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("ran");
+    let bash = json!({ "command": format!("touch {}", mark.display()), "skip_hooks": true });
+    let settings = hook_settings(&stub.base_url(), "block");
+
+    let output = run_bash(dir.path(), Some(&settings), &bash);
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(mark.exists(), "the command ran");
+    assert!(stub.hits().is_empty(), "no hook was called");
+    let lines = json_lines(&output.stdout);
+    assert_eq!(tool_result_block(&lines)["is_error"], false);
+    assert_eq!(
+        lines[2]["tool_result_meta"][0]["permission_decision"]["source"], "config",
+        "the hook did not decide"
+    );
+}
+
+#[test]
+fn without_settings_or_with_hooks_disabled_a_bash_step_just_runs() {
+    let stub = HookStub::start(Answer::deny("never asked"));
+    let dir = tempfile::tempdir().unwrap();
+    let bash = json!({ "command": "echo plain" });
+
+    let none = run_bash(dir.path(), None, &bash);
+    assert!(none.status.success(), "{none:?}");
+    let lines = json_lines(&none.stdout);
+    assert_eq!(tool_result_block(&lines)["content"], "plain");
+
+    let mut settings = hook_settings(&stub.base_url(), "block");
+    settings["disableAllHooks"] = json!(true);
+    let disabled = run_bash(dir.path(), Some(&settings), &bash);
+    assert!(disabled.status.success(), "{disabled:?}");
+    let lines = json_lines(&disabled.stdout);
+    assert_eq!(tool_result_block(&lines)["content"], "plain");
+    assert!(stub.hits().is_empty());
+}
+
+#[test]
+fn the_payload_carries_the_permission_mode_of_the_arguments() {
+    let stub = HookStub::start(Answer::empty());
+    let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings.json");
+    let text = hook_settings(&stub.base_url(), "block").to_string();
+    std::fs::write(&settings, text).unwrap();
+    let scenario = json!({ "steps": [{ "bash": { "command": "true" } }] });
+
+    let output = run_stream(
+        &[user_line(&brief(&scenario))],
+        &[
+            format!("--settings={}", settings.display()),
+            "--permission-mode=bypassPermissions".to_owned(),
+        ],
+        &[],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(stub.hits()[0].body["permission_mode"], "bypassPermissions");
+}
+
+#[test]
+fn an_unreadable_settings_file_fails_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let scenario = json!({ "steps": [{ "bash": { "command": "true" } }] });
+    let missing = dir.path().join("missing.json");
+
+    let output = run_stream(
+        &[user_line(&brief(&scenario))],
+        &[format!("--settings={}", missing.display())],
+        &[],
+    );
+
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read settings"));
+}
+
+// ---- hooks around a replayed fixture ---------------------------------------------------------
+
+/// Replays `bash_tool.jsonl` with `settings` as `--settings=<file>`.
+fn replay_bash_fixture(dir: &Path, settings: &Value) -> Output {
+    let path = dir.join("settings.json");
+    std::fs::write(&path, settings.to_string()).unwrap();
+    let arg = format!("--settings={}", path.display());
+    spawn(
+        &json!({ "fixture": fixture("bash_tool.jsonl") }),
+        dir,
+        &[&arg],
+    )
+    .wait_with_output()
+    .unwrap()
+}
+
+#[test]
+fn a_replayed_bash_call_runs_the_hooks_around_the_recorded_result() {
+    let stub = HookStub::start(Answer::empty());
+    let dir = tempfile::tempdir().unwrap();
+
+    let output = replay_bash_fixture(dir.path(), &hook_settings(&stub.base_url(), "block"));
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        std::fs::read(fixture("bash_tool.jsonl")).unwrap()
+    );
+    assert_eq!(stub.paths(), ["/pre-tool-use", "/post-tool-use"]);
+    let hits = stub.hits();
+    assert_eq!(hits[0].body["hook_event_name"], "PreToolUse");
+    assert_eq!(
+        hits[0].body["tool_input"]["command"],
+        "printf 'hello orquestra\\n' > hello.txt && cat hello.txt"
+    );
+    assert_eq!(hits[1].body["hook_event_name"], "PostToolUse");
+    assert_eq!(hits[1].body["tool_use_id"], hits[0].body["tool_use_id"]);
+}
+
+#[test]
+fn a_denied_replayed_call_gets_the_recorded_denial_in_place_of_its_result() {
+    let stub = HookStub::start(Answer::deny("no pushing"));
+    let dir = tempfile::tempdir().unwrap();
+
+    let output = replay_bash_fixture(dir.path(), &hook_settings(&stub.base_url(), "block"));
+
+    assert!(output.status.success(), "{output:?}");
+    let lines = json_lines(&output.stdout);
+    let denied = lines
+        .iter()
+        .find(|line| line["tool_result_meta"][0]["permission_decision"]["decision"] == "reject")
+        .expect("a denial line");
+    let block = &denied["message"]["content"][0];
+    assert_eq!(block["content"], "PreToolUse:Bash hook error: no pushing");
+    assert_eq!(block["is_error"], true);
+    assert_eq!(
+        denied["tool_result_meta"][0]["permission_decision"]["source"],
+        "hook"
+    );
+    assert_eq!(
+        stub.paths(),
+        ["/pre-tool-use"],
+        "no post hook after a denial"
+    );
+}
+
+#[test]
+fn a_replayed_call_is_blocked_when_the_hook_server_is_down() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let dir = tempfile::tempdir().unwrap();
+
+    let output = replay_bash_fixture(
+        dir.path(),
+        &hook_settings(&format!("http://127.0.0.1:{port}"), "block"),
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("PreToolUse:Bash hook error"), "{text}");
+}
+
+#[test]
+fn a_replay_without_settings_or_hooks_is_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = spawn(
+        &json!({ "fixture": fixture("bash_tool.jsonl") }),
+        dir.path(),
+        &[],
+    )
+    .wait_with_output()
+    .unwrap();
+    let mut disabled = hook_settings("http://127.0.0.1:9", "block");
+    disabled["disableAllHooks"] = json!(true);
+
+    let off = replay_bash_fixture(dir.path(), &disabled);
+
+    let recorded = std::fs::read(fixture("bash_tool.jsonl")).unwrap();
+    assert_eq!(plain.stdout, recorded);
+    assert_eq!(off.stdout, recorded);
+}

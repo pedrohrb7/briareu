@@ -27,8 +27,8 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::{
-    AgentAdapter, AgentRole, LaunchError, LaunchRequest, LaunchSpec, McpAttachment, ParseError,
-    PermissionMode, Provider, StreamParser,
+    AgentAdapter, AgentRole, GuardAttachment, LaunchError, LaunchRequest, LaunchSpec,
+    McpAttachment, ParseError, PermissionMode, Provider, SandboxSpec, StreamParser,
 };
 use crate::event::{
     AgentEvent, ErrorCategory, FileChange, PermissionDenial, RunResult, TokenUsage,
@@ -46,6 +46,30 @@ const FILE_WRITING_TOOLS: &[&str] = &["Write", "Edit", "MultiEdit", "NotebookEdi
 pub const LEADER_TOOLS: &[&str] = &["Read", "Glob", "Grep"];
 
 const SHELL_TOOL: &str = "Bash";
+
+/// The oldest Claude Code the guard relies on: `permissions.blockWritesOutsideWorkingDirectories`
+/// arrived in 2.1.314 (changelog; 2.1.323 and 2.1.325 verified, see
+/// `docs/concepts/agent-cli-contracts.md`).
+pub const MIN_CLI_VERSION: &str = "2.1.314";
+
+/// The git commands that reach a remote. Denied by rule unless the orchestration allows remotes.
+const REMOTE_GIT_COMMANDS: &[&str] = &[
+    "push",
+    "pull",
+    "fetch",
+    "clone",
+    "remote",
+    "ls-remote",
+    "submodule",
+];
+
+/// The git commands that change refs or worktrees of the shared repository. Always denied by
+/// rule. `config`, `checkout`, `branch`, `tag` and `stash` stay with the hook: a text rule
+/// cannot tell their read forms from their write forms.
+const SHARED_GIT_COMMANDS: &[&str] = &["update-ref", "worktree", "symbolic-ref"];
+
+/// The seconds Claude Code waits for a hook before it gives up (and, for `PreToolUse`, blocks).
+const HOOK_TIMEOUT_SECS: u64 = 10;
 
 /// Launches and reads Claude Code workers.
 #[derive(Debug, Clone)]
@@ -134,6 +158,15 @@ impl AgentAdapter for ClaudeCodeAdapter {
         if let Some(mcp) = &request.mcp {
             args.push(format!("--mcp-config={}", mcp.config_path.display()));
         }
+        // The command guard: settings file (hooks, write block, sandbox) and deny rules, all on
+        // the command line, which ranks above the user's own settings (spec 7.4). A leader has
+        // no shell and takes none.
+        if !leader && let Some(guard) = &request.guard {
+            args.push(format!("--settings={}", guard.settings_path.display()));
+            for rule in deny_rules(guard.allow_remotes) {
+                args.push(format!("--disallowedTools={rule}"));
+            }
+        }
 
         let stdin = if request.multi_turn {
             self.encode_input(&request.brief)
@@ -148,7 +181,24 @@ impl AgentAdapter for ClaudeCodeAdapter {
             working_dir: request.working_dir.clone(),
             stdin,
             keep_stdin_open: request.multi_turn,
+            env: request.env.clone(),
         })
+    }
+
+    fn settings_file(&self, request: &LaunchRequest) -> Option<String> {
+        if request.role == AgentRole::Leader {
+            return None;
+        }
+        let guard = request.guard.as_ref()?;
+        let sandbox = (request.permission_mode == PermissionMode::BypassPermissions)
+            .then_some(request.sandbox.as_ref())
+            .flatten();
+        // A serialized `Value` always succeeds.
+        serde_json::to_string(&settings(guard, sandbox)).ok()
+    }
+
+    fn minimum_version(&self) -> Option<&'static str> {
+        Some(MIN_CLI_VERSION)
     }
 
     fn encode_input(&self, text: &str) -> Option<String> {
@@ -184,6 +234,81 @@ impl AgentAdapter for ClaudeCodeAdapter {
     fn parser(&self) -> Box<dyn StreamParser> {
         Box::new(ClaudeCodeParser::default())
     }
+}
+
+/// The permission rules that deny git commands, one per `--disallowedTools` argument. The remote
+/// set only when the orchestration does not allow remotes.
+fn deny_rules(allow_remotes: bool) -> Vec<String> {
+    let remote = REMOTE_GIT_COMMANDS.iter().filter(|_| !allow_remotes);
+    remote
+        .chain(SHARED_GIT_COMMANDS)
+        .map(|command| format!("{SHELL_TOOL}(git {command} *)"))
+        .collect()
+}
+
+/// The settings file of a guarded worker: the hooks, the write block and, with `sandbox`, the
+/// OS sandbox of a worker that skips permission prompts.
+///
+/// No `allowedDomains`, `strictAllowlist` or `allowManagedDomainsOnly`: in bypass the sandbox's
+/// proxy lets unlisted hosts through without asking, so installs and `curl` work (spec 8.1).
+fn settings(guard: &GuardAttachment, sandbox: Option<&SandboxSpec>) -> Value {
+    let base = guard.hook_url.trim_end_matches('/');
+    let hook = |route: &str, on_failure: &str| {
+        serde_json::json!([{
+            "matcher": SHELL_TOOL,
+            "hooks": [{
+                "type": "http",
+                "url": format!("{base}/{route}"),
+                "headers": { "Authorization": format!("Bearer {}", guard.bearer_token) },
+                "timeout": HOOK_TIMEOUT_SECS,
+                "onFailure": on_failure,
+            }],
+        }])
+    };
+    let mut settings = serde_json::json!({
+        "disableAllHooks": false,
+        "hooks": {
+            // The only hook that can refuse: it fails closed.
+            "PreToolUse": hook("pre-tool-use", "block"),
+            // A failing command fires PostToolUseFailure instead of PostToolUse, so both go to
+            // the same route and a failed remote command is recorded too.
+            "PostToolUse": hook("post-tool-use", "continue"),
+            "PostToolUseFailure": hook("post-tool-use", "continue"),
+        },
+        "permissions": { "blockWritesOutsideWorkingDirectories": true },
+    });
+    if let Some(sandbox) = sandbox {
+        let paths = |paths: &[std::path::PathBuf]| {
+            paths
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+        };
+        let mut block = serde_json::json!({
+            "enabled": true,
+            // Without it a missing bubblewrap would run the worker unsandboxed with a warning.
+            "failIfUnavailable": true,
+            // Claude retries a failed command with `dangerouslyDisableSandbox`; this keeps it
+            // inside the boundary and never asks.
+            "allowUnsandboxedCommands": false,
+            "autoAllowBashIfSandboxed": true,
+            "filesystem": {
+                "allowWrite": paths(&sandbox.allow_write),
+                "denyWrite": paths(&sandbox.deny_write),
+            },
+        });
+        if sandbox.exclude_remote_commands {
+            // `git remote` only edits configuration; it needs no network, so it stays inside.
+            let excluded: Vec<String> = REMOTE_GIT_COMMANDS
+                .iter()
+                .filter(|command| **command != "remote")
+                .map(|command| format!("git {command} *"))
+                .collect();
+            block["excludedCommands"] = serde_json::json!(excluded);
+        }
+        settings["sandbox"] = block;
+    }
+    settings
 }
 
 fn permission_mode_arg(mode: PermissionMode) -> &'static str {
@@ -712,6 +837,43 @@ mod tests {
         request
     }
 
+    fn guard() -> GuardAttachment {
+        GuardAttachment {
+            hook_url: "http://127.0.0.1:4711/hooks".into(),
+            bearer_token: "hook-secret".into(),
+            settings_path: PathBuf::from("/data/run/w-1.settings.json"),
+            allow_remotes: false,
+        }
+    }
+
+    /// A worker request with the guard every worker needs.
+    fn worker(brief: &str, dir: &str) -> LaunchRequest {
+        let mut request = LaunchRequest::new(brief, dir);
+        request.guard = Some(guard());
+        request
+    }
+
+    fn bypass_request() -> LaunchRequest {
+        let mut request = worker("brief", "/tmp/wt-b");
+        request.permission_mode = PermissionMode::BypassPermissions;
+        request.sandbox = Some(SandboxSpec {
+            allow_write: vec![PathBuf::from("/home/u/.npm")],
+            deny_write: vec![
+                PathBuf::from("/repo/.git/HEAD"),
+                PathBuf::from("/repo/.git/packed-refs"),
+            ],
+            exclude_remote_commands: false,
+        });
+        request
+    }
+
+    fn settings_of(request: &LaunchRequest) -> Value {
+        let text = ClaudeCodeAdapter::new()
+            .settings_file(request)
+            .expect("a settings file");
+        serde_json::from_str(&text).expect("JSON")
+    }
+
     fn launch(request: &LaunchRequest) -> LaunchSpec {
         ClaudeCodeAdapter::new()
             .launch_spec(request)
@@ -720,7 +882,7 @@ mod tests {
 
     #[test]
     fn launch_spec_isolates_the_worker_and_sends_the_brief_on_stdin() {
-        let request = LaunchRequest::new("Add a test", "/tmp/wt-1");
+        let request = worker("Add a test", "/tmp/wt-1");
 
         let spec = launch(&request);
 
@@ -738,13 +900,24 @@ mod tests {
                 "--permission-prompts=none",
                 "--tools=Read,Edit,Write,Glob,Grep,Bash",
                 "--permission-mode=acceptEdits",
+                "--settings=/data/run/w-1.settings.json",
+                "--disallowedTools=Bash(git push *)",
+                "--disallowedTools=Bash(git pull *)",
+                "--disallowedTools=Bash(git fetch *)",
+                "--disallowedTools=Bash(git clone *)",
+                "--disallowedTools=Bash(git remote *)",
+                "--disallowedTools=Bash(git ls-remote *)",
+                "--disallowedTools=Bash(git submodule *)",
+                "--disallowedTools=Bash(git update-ref *)",
+                "--disallowedTools=Bash(git worktree *)",
+                "--disallowedTools=Bash(git symbolic-ref *)",
             ]
         );
     }
 
     #[test]
     fn launch_spec_passes_optional_settings() {
-        let mut request = LaunchRequest::new("brief", "/tmp/wt-2");
+        let mut request = worker("brief", "/tmp/wt-2");
         request.model = Some("haiku".into());
         request.permission_mode = PermissionMode::Plan;
         request.max_budget_usd = Some(0.5);
@@ -756,7 +929,11 @@ mod tests {
             .expect("valid request");
 
         assert_eq!(spec.program, "/opt/claude");
-        let tail: Vec<&str> = spec.args[7..].iter().map(String::as_str).collect();
+        let tail: Vec<&str> = spec.args[7..]
+            .iter()
+            .map(String::as_str)
+            .filter(|arg| !arg.starts_with("--settings=") && !arg.starts_with("--disallowedTools="))
+            .collect();
         assert_eq!(
             tail,
             [
@@ -772,7 +949,7 @@ mod tests {
 
     #[test]
     fn values_that_look_like_flags_stay_values() {
-        let mut request = LaunchRequest::new("brief", "/tmp/wt-3");
+        let mut request = worker("brief", "/tmp/wt-3");
         request.model = Some("--dangerously-skip-permissions".into());
 
         let spec = launch(&request);
@@ -791,14 +968,14 @@ mod tests {
     #[test]
     fn launch_spec_rejects_invalid_requests() {
         let adapter = ClaudeCodeAdapter::new();
-        let mut request = LaunchRequest::new("brief", "/tmp/wt-4");
+        let mut request = worker("brief", "/tmp/wt-4");
         request.max_budget_usd = Some(f64::NAN);
         assert!(matches!(
             adapter.launch_spec(&request),
             Err(LaunchError::InvalidBudget(_))
         ));
 
-        let request = LaunchRequest::new("  ", "/tmp/wt-4");
+        let request = worker("  ", "/tmp/wt-4");
         assert_eq!(
             adapter.launch_spec(&request),
             Err(LaunchError::Empty { field: "brief" })
@@ -949,13 +1126,17 @@ mod tests {
 
     #[test]
     fn allowlist_becomes_one_rule_per_command_after_the_permission_mode() {
-        let mut request = LaunchRequest::new("brief", "/tmp/wt-5");
+        let mut request = worker("brief", "/tmp/wt-5");
         request.model = Some("haiku".into());
         request.allowed_commands = vec!["npm test".into(), "  cargo test  ".into()];
 
         let spec = launch(&request);
 
-        let tail: Vec<&str> = spec.args[7..].iter().map(String::as_str).collect();
+        let tail: Vec<&str> = spec.args[7..]
+            .iter()
+            .map(String::as_str)
+            .filter(|arg| !arg.starts_with("--settings=") && !arg.starts_with("--disallowedTools="))
+            .collect();
         assert_eq!(
             tail,
             [
@@ -978,7 +1159,7 @@ mod tests {
         ];
 
         for (commands, expected_reason) in cases {
-            let mut request = LaunchRequest::new("brief", "/tmp/wt-6");
+            let mut request = worker("brief", "/tmp/wt-6");
             request.allowed_commands = commands.iter().map(|c| (*c).to_owned()).collect();
 
             let error = adapter.launch_spec(&request).unwrap_err();
@@ -1060,7 +1241,7 @@ mod tests {
 
     #[test]
     fn leader_mode_workers_get_the_mcp_flags_and_keep_a_closed_stdin() {
-        let mut request = LaunchRequest::new("brief", "/tmp/wt-7");
+        let mut request = worker("brief", "/tmp/wt-7");
         request.mcp = Some(mcp());
         request.allowed_commands = vec!["npm test".into()];
 
@@ -1070,7 +1251,11 @@ mod tests {
             spec.args
                 .contains(&"--tools=Read,Edit,Write,Glob,Grep,Bash".to_owned())
         );
-        let tail: Vec<&str> = spec.args[7..].iter().map(String::as_str).collect();
+        let tail: Vec<&str> = spec.args[7..]
+            .iter()
+            .map(String::as_str)
+            .filter(|arg| !arg.starts_with("--settings=") && !arg.starts_with("--disallowedTools="))
+            .collect();
         assert_eq!(
             tail,
             [
@@ -1110,7 +1295,7 @@ mod tests {
 
     #[test]
     fn isolation_flags_are_present_for_both_roles() {
-        for request in [leader_request(), LaunchRequest::new("b", "/tmp/w")] {
+        for request in [leader_request(), worker("b", "/tmp/w")] {
             let spec = launch(&request);
             for flag in [
                 "--setting-sources=project",
@@ -1172,7 +1357,7 @@ mod tests {
             }
         }
 
-        let mut request = LaunchRequest::new("brief", "/tmp/w");
+        let mut request = worker("brief", "/tmp/w");
         request.multi_turn = true;
         assert_eq!(
             request.validate_for(&NoInput),
@@ -1303,5 +1488,264 @@ mod tests {
                 summary: "unknown".into(),
             }
         );
+    }
+
+    // ---- the guard (spec 7.2, 7.3, 8) -----------------------------------------------------
+
+    fn disallowed(spec: &LaunchSpec) -> Vec<&str> {
+        spec.args
+            .iter()
+            .filter_map(|arg| arg.strip_prefix("--disallowedTools="))
+            .collect()
+    }
+
+    #[test]
+    fn the_remote_deny_rules_go_away_with_the_opt_in_and_the_shared_ones_stay() {
+        let mut request = worker("brief", "/tmp/wt-r");
+        request.guard.as_mut().unwrap().allow_remotes = true;
+
+        let spec = launch(&request);
+
+        assert_eq!(
+            disallowed(&spec),
+            [
+                "Bash(git update-ref *)",
+                "Bash(git worktree *)",
+                "Bash(git symbolic-ref *)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_leader_gets_no_guard_settings_or_rules() {
+        let mut request = leader_request();
+        request.guard = Some(guard());
+
+        let spec = launch(&request);
+
+        assert!(disallowed(&spec).is_empty());
+        assert!(!spec.args.iter().any(|arg| arg.starts_with("--settings")));
+        assert!(ClaudeCodeAdapter::new().settings_file(&request).is_none());
+    }
+
+    #[test]
+    fn a_worker_without_a_guard_is_refused() {
+        let request = LaunchRequest::new("brief", "/tmp/wt-n");
+
+        assert_eq!(
+            ClaudeCodeAdapter::new().launch_spec(&request),
+            Err(LaunchError::WorkerWithoutGuard)
+        );
+    }
+
+    #[test]
+    fn a_guard_with_an_empty_field_is_refused() {
+        let adapter = ClaudeCodeAdapter::new();
+        for (field, edit) in [
+            (
+                "guard.hook_url",
+                (|g: &mut GuardAttachment| g.hook_url.clear()) as fn(&mut _),
+            ),
+            ("guard.bearer_token", |g| g.bearer_token = " ".into()),
+            ("guard.settings_path", |g| g.settings_path = PathBuf::new()),
+        ] {
+            let mut request = worker("brief", "/tmp/wt-g");
+            edit(request.guard.as_mut().unwrap());
+            assert_eq!(
+                adapter.launch_spec(&request),
+                Err(LaunchError::Empty { field })
+            );
+        }
+    }
+
+    #[test]
+    fn bypass_without_a_sandbox_is_refused() {
+        let mut request = bypass_request();
+        request.sandbox = None;
+
+        assert_eq!(
+            ClaudeCodeAdapter::new().launch_spec(&request),
+            Err(LaunchError::BypassWithoutSandbox)
+        );
+    }
+
+    #[test]
+    fn invalid_environment_names_are_refused_and_valid_ones_reach_the_spec() {
+        let adapter = ClaudeCodeAdapter::new();
+        for name in ["", "A=B", "A\0B"] {
+            let mut request = worker("brief", "/tmp/wt-e");
+            request.env = vec![(name.to_owned(), "v".into())];
+            assert_eq!(
+                adapter.launch_spec(&request),
+                Err(LaunchError::InvalidEnv { name: name.into() })
+            );
+        }
+        let mut request = worker("brief", "/tmp/wt-e");
+        request.env = vec![("TMPDIR".into(), "/t/a/b".into())];
+        assert_eq!(
+            launch(&request).env,
+            [("TMPDIR".to_owned(), "/t/a/b".to_owned())]
+        );
+    }
+
+    #[test]
+    fn accept_edits_settings_have_the_hooks_and_the_write_block_but_no_sandbox() {
+        let settings = settings_of(&worker("brief", "/tmp/wt-s"));
+
+        assert_eq!(settings["disableAllHooks"], false);
+        assert_eq!(
+            settings["permissions"]["blockWritesOutsideWorkingDirectories"],
+            true
+        );
+        assert!(settings.get("sandbox").is_none());
+        let hooks = &settings["hooks"];
+        for (event, route, on_failure) in [
+            ("PreToolUse", "pre-tool-use", "block"),
+            ("PostToolUse", "post-tool-use", "continue"),
+            ("PostToolUseFailure", "post-tool-use", "continue"),
+        ] {
+            let entry = &hooks[event][0];
+            assert_eq!(entry["matcher"], "Bash", "{event}");
+            let hook = &entry["hooks"][0];
+            assert_eq!(hook["type"], "http");
+            assert_eq!(hook["url"], format!("http://127.0.0.1:4711/hooks/{route}"));
+            assert_eq!(hook["headers"]["Authorization"], "Bearer hook-secret");
+            assert_eq!(hook["timeout"], 10);
+            assert_eq!(hook["onFailure"], on_failure);
+        }
+    }
+
+    #[test]
+    fn a_trailing_slash_on_the_hook_url_does_not_double() {
+        let mut request = worker("brief", "/tmp/wt-t");
+        request.guard.as_mut().unwrap().hook_url = "http://127.0.0.1:4711/hooks/".into();
+
+        let settings = settings_of(&request);
+
+        assert_eq!(
+            settings["hooks"]["PreToolUse"][0]["hooks"][0]["url"],
+            "http://127.0.0.1:4711/hooks/pre-tool-use"
+        );
+    }
+
+    #[test]
+    fn bypass_settings_carry_the_sandbox_with_the_deny_list_and_no_domain_rules() {
+        let settings = settings_of(&bypass_request());
+
+        let sandbox = &settings["sandbox"];
+        assert_eq!(sandbox["enabled"], true);
+        assert_eq!(sandbox["failIfUnavailable"], true);
+        assert_eq!(sandbox["allowUnsandboxedCommands"], false);
+        assert_eq!(sandbox["autoAllowBashIfSandboxed"], true);
+        assert_eq!(
+            sandbox["filesystem"]["allowWrite"],
+            serde_json::json!(["/home/u/.npm"])
+        );
+        assert_eq!(
+            sandbox["filesystem"]["denyWrite"],
+            serde_json::json!(["/repo/.git/HEAD", "/repo/.git/packed-refs"])
+        );
+        // Decision 2: in bypass the proxy lets unlisted hosts through, so nothing narrows them.
+        let text = settings.to_string();
+        for forbidden in [
+            "allowedDomains",
+            "strictAllowlist",
+            "allowManagedDomainsOnly",
+        ] {
+            assert!(!text.contains(forbidden), "{forbidden}");
+        }
+        assert!(sandbox.get("excludedCommands").is_none());
+        assert_eq!(
+            settings["permissions"]["blockWritesOutsideWorkingDirectories"],
+            true
+        );
+    }
+
+    #[test]
+    fn the_remote_commands_leave_the_sandbox_only_with_the_opt_in() {
+        let mut request = bypass_request();
+        request.guard.as_mut().unwrap().allow_remotes = true;
+        request.sandbox.as_mut().unwrap().exclude_remote_commands = true;
+
+        let settings = settings_of(&request);
+
+        assert_eq!(
+            settings["sandbox"]["excludedCommands"],
+            serde_json::json!([
+                "git push *",
+                "git pull *",
+                "git fetch *",
+                "git clone *",
+                "git ls-remote *",
+                "git submodule *"
+            ])
+        );
+    }
+
+    #[test]
+    fn a_sandbox_on_an_accept_edits_request_is_not_written() {
+        let mut request = worker("brief", "/tmp/wt-x");
+        request.sandbox = Some(SandboxSpec::default());
+
+        assert!(settings_of(&request).get("sandbox").is_none());
+    }
+
+    #[test]
+    fn the_isolation_flags_stay_with_a_guard() {
+        for request in [worker("b", "/tmp/w"), bypass_request()] {
+            let spec = launch(&request);
+            for flag in [
+                "--setting-sources=project",
+                "--strict-mcp-config",
+                "--permission-prompts=none",
+            ] {
+                assert!(spec.args.contains(&flag.to_owned()), "{flag}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_bypass_launch_names_its_settings_file_and_the_mode() {
+        let spec = launch(&bypass_request());
+
+        assert!(
+            spec.args
+                .contains(&"--permission-mode=bypassPermissions".to_owned())
+        );
+        assert!(
+            spec.args
+                .contains(&"--settings=/data/run/w-1.settings.json".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_version_floor_is_the_one_of_the_write_block() {
+        assert_eq!(ClaudeCodeAdapter::new().minimum_version(), Some("2.1.314"));
+        assert!(!crate::adapter::version_is_older(
+            "2.1.314",
+            MIN_CLI_VERSION
+        ));
+        assert!(crate::adapter::version_is_older("2.1.313", MIN_CLI_VERSION));
+        assert!(crate::adapter::version_is_older("2.0.999", MIN_CLI_VERSION));
+        assert!(!crate::adapter::version_is_older(
+            "2.1.325",
+            MIN_CLI_VERSION
+        ));
+        assert!(!crate::adapter::version_is_older("3.0.0", MIN_CLI_VERSION));
+        assert!(!crate::adapter::version_is_older(
+            "2.1.314-beta.1",
+            MIN_CLI_VERSION
+        ));
+        // A version nobody can read is not "older": the runner cannot tell.
+        assert!(!crate::adapter::version_is_older(
+            "unknown",
+            MIN_CLI_VERSION
+        ));
+        assert!(!crate::adapter::version_is_older("", MIN_CLI_VERSION));
+    }
+
+    #[test]
+    fn the_guard_debug_output_hides_the_token() {
+        assert!(!format!("{:?}", guard()).contains("hook-secret"));
     }
 }

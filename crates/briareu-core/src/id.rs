@@ -14,14 +14,6 @@ macro_rules! id_type {
         id_type!(@define [] $(#[$meta])* $name);
     };
     // An id whose first user is the conductor (phase 2a step 9).
-    (unused $(#[$meta:meta])* $name:ident) => {
-        id_type!(@define [
-            #[cfg_attr(not(test), expect(
-                dead_code,
-                reason = "phase 2a step 3: the conductor (step 9) is the first to create these ids"
-            ))]
-        ] $(#[$meta])* $name);
-    };
     (@define [$($new_attr:tt)*] $(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
         #[derive(
@@ -110,6 +102,15 @@ id_type!(
 id_type!(
     /// One review summary the leader submitted (phase 2a).
     SummaryId
+);
+
+id_type!(
+    /// One apply of accepted work to the user's folder.
+    ApplyId
+);
+id_type!(
+    /// One item that stays in Needs you until the user dismisses it.
+    NoticeId
 );
 
 impl OrchestrationId {

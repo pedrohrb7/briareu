@@ -1,0 +1,270 @@
+//! The HTTP hook endpoints of Claude Code's `PreToolUse`, `PostToolUse` and `PostToolUseFailure`
+//! events for `Bash` (spec 7.2). They sit on the MCP server, behind the same per-run bearer token
+//! and the same `Origin` refusal (see [`super::auth`]), at `/hooks/pre-tool-use` and
+//! `/hooks/post-tool-use`.
+//!
+//! The endpoint knows no git: it parses the payload, hands it to a [`HookSink`] together with the
+//! [`Caller`] its token resolved to, and answers what the sink says. Only two answers exist
+//! (task 2: an `allow` approves a call even when nothing else would, so it is never sent):
+//!
+//! - `deny` with a reason, as `{"hookSpecificOutput": {"hookEventName": "PreToolUse",
+//!   "permissionDecision": "deny", "permissionDecisionReason": ...}}`;
+//! - an empty `200`, after which the normal permission flow continues.
+//!
+//! A `PreToolUse` payload the endpoint cannot read is a `400`, which the settings turn into a
+//! block (`onFailure: "block"`): the guard fails closed. The post route never blocks anything and
+//! always answers an empty `200` for a payload it could read. Commands and tokens are never
+//! logged here.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use axum::Extension;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::auth::{AuthContext, Caller};
+
+/// The path of the `PreToolUse` route.
+pub(crate) const PRE_TOOL_USE_PATH: &str = "/hooks/pre-tool-use";
+/// The path of the `PostToolUse` and `PostToolUseFailure` route.
+pub(crate) const POST_TOOL_USE_PATH: &str = "/hooks/post-tool-use";
+
+/// Which hook event a call is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HookKind {
+    /// Before the call; the answer can refuse it.
+    Pre,
+    /// After a call that succeeded.
+    Post,
+    /// After a call that failed (`PostToolUseFailure`).
+    PostFailure,
+}
+
+/// A `Bash` call as a hook reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HookCall {
+    pub(crate) kind: HookKind,
+    /// Claude Code's id of the `tool_use`.
+    pub(crate) tool_use_id: String,
+    pub(crate) session_id: Option<String>,
+    /// The directory the command runs in.
+    pub(crate) cwd: Option<String>,
+    pub(crate) command: String,
+}
+
+/// The future of [`HookSink::handle`]: the reason to refuse the call, or `None` to let it go on.
+pub(crate) type HookDelivery<'a> = Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
+
+/// Where hook calls go: implemented by the guard in `orchestrator/guard.rs`. Only a
+/// [`HookKind::Pre`] answer can refuse; the others are observation.
+pub(crate) trait HookSink: Send + Sync + 'static {
+    fn handle(&self, caller: Caller, call: HookCall) -> HookDelivery<'_>;
+}
+
+/// The routes, with the sink as their state and `max_body_bytes` as the largest payload (a
+/// command and, for the post events, its captured output). The auth layer is added by the server
+/// around them.
+pub(crate) fn routes(sink: Arc<dyn HookSink>, max_body_bytes: usize) -> Router {
+    Router::new()
+        .route(PRE_TOOL_USE_PATH, post(pre_tool_use))
+        .route(POST_TOOL_USE_PATH, post(post_tool_use))
+        .layer(DefaultBodyLimit::max(max_body_bytes))
+        .with_state(sink)
+}
+
+#[derive(Deserialize)]
+struct Payload {
+    session_id: Option<String>,
+    cwd: Option<String>,
+    hook_event_name: Option<String>,
+    tool_name: Option<String>,
+    tool_input: Option<Value>,
+    tool_use_id: Option<String>,
+}
+
+/// Why a payload is not a call to judge.
+enum Unusable {
+    /// Not JSON, or fields of the wrong type: refuse (the hook fails closed).
+    Malformed,
+    /// A tool other than `Bash` (the matcher should not send it): nothing to do.
+    OtherTool,
+}
+
+fn parse(kind: HookKind, body: &[u8]) -> Result<HookCall, Unusable> {
+    let payload: Payload = serde_json::from_slice(body).map_err(|_| Unusable::Malformed)?;
+    if payload
+        .tool_name
+        .as_deref()
+        .is_some_and(|name| name != "Bash")
+    {
+        return Err(Unusable::OtherTool);
+    }
+    // The route and the event name must agree: a post payload on the pre route would otherwise
+    // be judged as a call that has not run.
+    let kind = match (kind, payload.hook_event_name.as_deref()) {
+        (HookKind::Pre, Some("PreToolUse") | None) => HookKind::Pre,
+        (HookKind::Post | HookKind::PostFailure, Some("PostToolUse")) => HookKind::Post,
+        (HookKind::Post | HookKind::PostFailure, Some("PostToolUseFailure")) => {
+            HookKind::PostFailure
+        }
+        (HookKind::Post | HookKind::PostFailure, None) => HookKind::Post,
+        _ => return Err(Unusable::Malformed),
+    };
+    let command = payload
+        .tool_input
+        .as_ref()
+        .and_then(|input| input.get("command"))
+        .and_then(Value::as_str)
+        .ok_or(Unusable::Malformed)?
+        .to_owned();
+    let tool_use_id = payload
+        .tool_use_id
+        .filter(|id| !id.is_empty())
+        .ok_or(Unusable::Malformed)?;
+    Ok(HookCall {
+        kind,
+        tool_use_id,
+        session_id: payload.session_id,
+        cwd: payload.cwd,
+        command,
+    })
+}
+
+fn empty() -> Response {
+    StatusCode::OK.into_response()
+}
+
+fn bad_request() -> Response {
+    (StatusCode::BAD_REQUEST, "Bad Request").into_response()
+}
+
+fn deny(reason: &str) -> Response {
+    let body = json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    });
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+async fn pre_tool_use(
+    State(sink): State<Arc<dyn HookSink>>,
+    Extension(auth): Extension<AuthContext>,
+    body: Bytes,
+) -> Response {
+    let call = match parse(HookKind::Pre, &body) {
+        Ok(call) => call,
+        Err(Unusable::OtherTool) => return empty(),
+        Err(Unusable::Malformed) => {
+            tracing::warn!(
+                worker_id = %auth.caller.worker_id(),
+                "refusing a PreToolUse hook payload that cannot be read"
+            );
+            return bad_request();
+        }
+    };
+    match sink.handle(auth.caller, call).await {
+        Some(reason) => deny(&reason),
+        None => empty(),
+    }
+}
+
+async fn post_tool_use(
+    State(sink): State<Arc<dyn HookSink>>,
+    Extension(auth): Extension<AuthContext>,
+    body: Bytes,
+) -> Response {
+    match parse(HookKind::Post, &body) {
+        Ok(call) => {
+            // The answer of an observation hook is never used.
+            let _ = sink.handle(auth.caller, call).await;
+            empty()
+        }
+        Err(Unusable::OtherTool) => empty(),
+        Err(Unusable::Malformed) => bad_request(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pre(value: &Value) -> Result<HookCall, Unusable> {
+        parse(HookKind::Pre, value.to_string().as_bytes())
+    }
+
+    #[test]
+    fn a_pre_payload_yields_the_call() {
+        let call = pre(&json!({
+            "session_id": "s", "cwd": "/w", "hook_event_name": "PreToolUse",
+            "tool_name": "Bash", "tool_input": { "command": "git status" },
+            "tool_use_id": "toolu_1",
+        }))
+        .ok()
+        .expect("a call");
+
+        assert_eq!(call.kind, HookKind::Pre);
+        assert_eq!(call.command, "git status");
+        assert_eq!(call.tool_use_id, "toolu_1");
+        assert_eq!(call.cwd.as_deref(), Some("/w"));
+    }
+
+    #[test]
+    fn a_payload_without_a_command_or_an_id_is_malformed() {
+        for value in [
+            json!({ "tool_name": "Bash", "tool_input": {}, "tool_use_id": "t" }),
+            json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } }),
+            json!({ "tool_name": "Bash", "tool_input": { "command": "ls" }, "tool_use_id": "" }),
+            json!({ "hook_event_name": "PostToolUse", "tool_input": { "command": "ls" },
+                    "tool_use_id": "t" }),
+        ] {
+            assert!(matches!(pre(&value), Err(Unusable::Malformed)), "{value}");
+        }
+        assert!(matches!(
+            parse(HookKind::Pre, b"not json"),
+            Err(Unusable::Malformed)
+        ));
+    }
+
+    #[test]
+    fn another_tool_is_not_judged() {
+        let value = json!({ "tool_name": "Write", "tool_input": { "file_path": "a" },
+                            "tool_use_id": "t" });
+
+        assert!(matches!(pre(&value), Err(Unusable::OtherTool)));
+    }
+
+    #[test]
+    fn the_post_route_tells_success_from_failure_by_the_event_name() {
+        let body = |event: &str| {
+            json!({ "hook_event_name": event, "tool_name": "Bash",
+                    "tool_input": { "command": "ls" }, "tool_use_id": "t" })
+            .to_string()
+        };
+
+        let ok = parse(HookKind::Post, body("PostToolUse").as_bytes()).ok();
+        let failed = parse(HookKind::Post, body("PostToolUseFailure").as_bytes()).ok();
+
+        assert_eq!(ok.map(|call| call.kind), Some(HookKind::Post));
+        assert_eq!(failed.map(|call| call.kind), Some(HookKind::PostFailure));
+        assert!(matches!(
+            parse(HookKind::Post, body("PreToolUse").as_bytes()),
+            Err(Unusable::Malformed)
+        ));
+    }
+}

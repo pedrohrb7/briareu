@@ -19,9 +19,14 @@ model?: string | null,
  */
 allowed_commands: Array<string>, 
 /**
- * The explicit opt-in to `bypassPermissions` (rule 9).
+ * The explicit opt-in to `bypassPermissions` (rule 9). Refused with
+ * `bypass_unavailable` when the sandbox cannot run.
  */
 bypass_permissions: boolean, 
+/**
+ * Agents may use git remotes in this orchestration (rule 2c); off by default.
+ */
+allow_git_remotes: boolean, 
 /**
  * The user saw the dirty working tree warning and wants to go on (rule 4).
  */

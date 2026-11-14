@@ -32,8 +32,14 @@ pub(crate) enum Caller {
         worker_id: WorkerId,
         run: u32,
     },
-    /// A subtask worker.
+    /// A subtask worker of a leader orchestration.
     Worker {
+        orchestration_id: OrchestrationId,
+        worker_id: WorkerId,
+    },
+    /// A worker of a manual orchestration: it has no conductor to call, so its tool list is empty
+    /// and its token serves the hook routes only (spec 7.2).
+    ManualWorker {
         orchestration_id: OrchestrationId,
         worker_id: WorkerId,
     },
@@ -44,6 +50,8 @@ pub(crate) enum Caller {
 pub(crate) enum CallerRole {
     Leader,
     Worker,
+    /// No MCP tools at all.
+    ManualWorker,
 }
 
 impl CallerRole {
@@ -51,6 +59,7 @@ impl CallerRole {
         match self {
             Self::Leader => "leader",
             Self::Worker => "worker",
+            Self::ManualWorker => "manual_worker",
         }
     }
 }
@@ -60,6 +69,7 @@ impl Caller {
         match self {
             Self::Leader { .. } => CallerRole::Leader,
             Self::Worker { .. } => CallerRole::Worker,
+            Self::ManualWorker { .. } => CallerRole::ManualWorker,
         }
     }
 
@@ -70,13 +80,18 @@ impl Caller {
             }
             | Self::Worker {
                 orchestration_id, ..
+            }
+            | Self::ManualWorker {
+                orchestration_id, ..
             } => *orchestration_id,
         }
     }
 
     pub(crate) fn worker_id(&self) -> WorkerId {
         match self {
-            Self::Leader { worker_id, .. } | Self::Worker { worker_id, .. } => *worker_id,
+            Self::Leader { worker_id, .. }
+            | Self::Worker { worker_id, .. }
+            | Self::ManualWorker { worker_id, .. } => *worker_id,
         }
     }
 }
@@ -277,6 +292,24 @@ mod tests {
         assert!(registry.resolve(&secret).is_none());
         assert!(auth.run_ended.is_cancelled(), "pending waits must end");
         assert_eq!(registry.len(), 0);
+    }
+
+    #[test]
+    fn a_manual_worker_token_resolves_to_a_caller_with_no_tools() {
+        let registry = Arc::new(TokenRegistry::default());
+        let caller = Caller::ManualWorker {
+            orchestration_id: OrchestrationId::new(),
+            worker_id: WorkerId::new(),
+        };
+        let token = registry.issue(caller).unwrap();
+
+        let auth = registry.resolve(token.secret()).unwrap();
+
+        assert_eq!(auth.caller, caller);
+        assert_eq!(auth.caller.role(), CallerRole::ManualWorker);
+        assert_eq!(auth.caller.role().as_str(), "manual_worker");
+        assert_eq!(auth.caller.worker_id(), caller.worker_id());
+        assert!(crate::mcp::tools::tools_for(CallerRole::ManualWorker).is_empty());
     }
 
     #[test]

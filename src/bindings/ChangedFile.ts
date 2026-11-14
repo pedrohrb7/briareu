@@ -4,4 +4,9 @@ import type { ChangedFileStatus } from "./ChangedFileStatus";
 /**
  * One file the worker changed in its worktree (rule 16).
  */
-export type ChangedFile = { path: string, status: ChangedFileStatus, };
+export type ChangedFile = { path: string, status: ChangedFileStatus, 
+/**
+ * The path the file had before, `Some` only for `renamed` (Design 16.11). Rows stored
+ * before rename detection have none.
+ */
+old_path?: string, };

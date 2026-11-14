@@ -18,46 +18,47 @@
     <section class="col" style="gap: 2px;" aria-labelledby="gleader-flow">
       <h2 class="label" id="gleader-flow" style="padding: 0 12px;">Leader flow</h2>
       <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">A leader agent plans, workers run in worktrees, you approve and review.</p>
-      <a class="idx-row" href="screens/new.html"><span class="mono t3">01</span><span class="name">New orchestration</span><span class="t2">Goal, repository, who splits the work, model and limits.</span><span></span></a>
+      <a class="idx-row" href="screens/new.html"><span class="mono t3">01</span><span class="name">New orchestration</span><span class="t2">Goal, repository with where the work lands, who splits the work, model, limits and permissions.</span><span></span></a>
       <a class="idx-row" href="screens/plan.html"><span class="mono t3">02</span><span class="name">Plan review</span><span class="t2">Edit the leader's subtasks, then approve the plan.</span><span></span></a>
-      <a class="idx-row" href="screens/running.html"><span class="mono t3">03</span><span class="name">Running</span><span class="t2">Graph with a question from a worker and a message to the leader.</span><span></span></a>
-      <a class="idx-row" href="screens/board.html"><span class="mono t3">04</span><span class="name">Board</span><span class="t2">The same run as lanes, with the worker inspector open.</span><span></span></a>
-      <a class="idx-row" href="screens/activity.html"><span class="mono t3">05</span><span class="name">Activity</span><span class="t2">Leader turns, plans, questions, messages, acceptances and checks in one timeline.</span><span></span></a>
+      <a class="idx-row" href="screens/running.html"><span class="mono t3">03</span><span class="name">Running</span><span class="t2">Graph with a question from a worker, a message to the leader and what is not in your folder yet. Also a worker panel with its code diff, docked and overlaying (2026-11-14).</span><span></span></a>
+      <a class="idx-row" href="screens/board.html"><span class="mono t3">04</span><span class="name">Board</span><span class="t2">The same run as lanes, applied to the folder, with the worker inspector open.</span><span></span></a>
+      <a class="idx-row" href="screens/activity.html"><span class="mono t3">05</span><span class="name">Activity</span><span class="t2">Leader turns, plans, questions, messages, acceptances, checks, applies and git commands in one timeline.</span><span></span></a>
       <a class="idx-row" href="screens/replan.html"><span class="mono t3">06</span><span class="name">Replan review</span><span class="t2">The leader proposes a change after your message.</span><span></span></a>
-      <a class="idx-row" href="screens/summary.html"><span class="mono t3">07</span><span class="name">Final summary</span><span class="t2">What each subtask did, the checks and the changed files.</span><span></span></a>
-      <a class="idx-row" href="screens/completed.html"><span class="mono t3">08</span><span class="name">Completed</span><span class="t2">Merge into main, or copy the git command.</span><span></span></a>
+      <a class="idx-row" href="screens/summary.html"><span class="mono t3">07</span><span class="name">Final summary</span><span class="t2">What each subtask did, the checks and the files changed on the branch. View changes opens each subtask or file as code (2026-11-14). Apply to my folder or approve.</span><span></span></a>
+      <a class="idx-row" href="screens/completed.html"><span class="mono t3">08</span><span class="name">Completed</span><span class="t2">Apply what is pending to your folder, the applies so far, or copy the git command.</span><span></span></a>
+      <a class="idx-row" href="screens/apply.html"><span class="mono t3">09</span><span class="name">Apply to my folder</span><span class="t2">The dialog with the code of each file: preview, combined file, conflicts, the confirmation step before conflict markers, changed since the preview, applying, Apply this result, and 960 by 600 (2026-11-14).</span><span></span></a>
     </section>
     <section class="col" style="gap: 2px;" aria-labelledby="gmanual-flow">
       <h2 class="label" id="gmanual-flow" style="padding: 0 12px;">Manual flow</h2>
-      <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">You write the subtasks. No leader, no graph, nothing merged. The reference for restyling phase 1.</p>
-      <a class="idx-row" href="screens/new-manual.html"><span class="mono t3">09</span><span class="name">New orchestration, manual</span><span class="t2">Subtasks editor, model, parallel limit, commands, permissions.</span><span></span></a>
-      <a class="idx-row" href="screens/manual.html"><span class="mono t3">10</span><span class="name">Manual orchestration</span><span class="t2">Board with the worker inspector on a denied command.</span><span></span></a>
+      <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">You write the subtasks. No leader, no graph; each result reaches your folder when you apply it. The reference for restyling phase 1.</p>
+      <a class="idx-row" href="screens/new-manual.html"><span class="mono t3">10</span><span class="name">New orchestration, manual</span><span class="t2">Subtasks editor, model, parallel limit, commands, permissions and git remotes.</span><span></span></a>
+      <a class="idx-row" href="screens/manual.html"><span class="mono t3">11</span><span class="name">Manual orchestration</span><span class="t2">Board with an applied result, a result to apply, and the worker inspector, with the diff of the result before Apply this result, renames and a removed folder (2026-11-14).</span><span></span></a>
     </section>
     <section class="col" style="gap: 2px;" aria-labelledby="gfirst">
       <h2 class="label" id="gfirst" style="padding: 0 12px;">First run and profiles</h2>
       <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">No accounts and no server: a profile is local. The path a new user takes, and the startup picker when there are several.</p>
-      <a class="idx-row" href="screens/welcome.html"><span class="mono t3">11</span><span class="name">Welcome</span><span class="t2">First open: what it does, the privacy promise, a three-step setup.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/profile-new.html"><span class="mono t3">12</span><span class="name">New profile</span><span class="t2">Name, avatar, data location and agent CLI configuration.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/onboarding-agents.html"><span class="mono t3">13</span><span class="name">Connect your agents</span><span class="t2">What was found: git, Claude Code with plan usage, the rest with install commands.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/profiles.html"><span class="mono t3">14</span><span class="name">Choose a profile</span><span class="t2">The startup picker, shown only when there is more than one profile.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/settings-profile.html"><span class="mono t3">15</span><span class="name">Settings: Profile</span><span class="t2">Current profile, switch, add and remove.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/welcome.html"><span class="mono t3">12</span><span class="name">Welcome</span><span class="t2">First open: what it does, the privacy promise, a three-step setup.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/profile-new.html"><span class="mono t3">13</span><span class="name">New profile</span><span class="t2">Name, avatar, data location and agent CLI configuration.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/onboarding-agents.html"><span class="mono t3">14</span><span class="name">Connect your agents</span><span class="t2">What was found: git, Claude Code with plan usage, the rest with install commands.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/profiles.html"><span class="mono t3">15</span><span class="name">Choose a profile</span><span class="t2">The startup picker, shown only when there is more than one profile.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/settings-profile.html"><span class="mono t3">16</span><span class="name">Settings: Profile</span><span class="t2">Current profile, switch, add and remove.</span><span class="tag">Proposal</span></a>
     </section>
     <section class="col" style="gap: 2px;" aria-labelledby="gapp">
       <h2 class="label" id="gapp" style="padding: 0 12px;">App</h2>
       <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">Everything outside one orchestration.</p>
-      <a class="idx-row" href="screens/home.html"><span class="mono t3">16</span><span class="name">Home</span><span class="t2">Needs you across orchestrations, start, recent, usage, agent status.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/home-empty.html"><span class="mono t3">17</span><span class="name">Home, first run</span><span class="t2">No orchestrations yet, last step of the first run.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/usage.html"><span class="mono t3">18</span><span class="name">Usage</span><span class="t2">Cost and tokens by period, day, model and orchestration. Estimates.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/settings.html"><span class="mono t3">19</span><span class="name">Settings: General</span><span class="t2">Theme, language, notifications and About.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/settings-agents.html"><span class="mono t3">20</span><span class="name">Settings: Defaults</span><span class="t2">Leader, models, parallel limit and commands for new orchestrations.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/integrations.html"><span class="mono t3">21</span><span class="name">Settings: Integrations</span><span class="t2">Agent CLIs and plan usage, local models, knowledge sources over MCP.</span><span class="tag">Proposal</span></a>
-      <a class="idx-row" href="screens/settings-storage.html"><span class="mono t3">22</span><span class="name">Settings: Storage</span><span class="t2">Data directory, sizes and worktrees kept.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/home.html"><span class="mono t3">17</span><span class="name">Home</span><span class="t2">Needs you across orchestrations, start, recent, usage, agent status.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/home-empty.html"><span class="mono t3">18</span><span class="name">Home, first run</span><span class="t2">No orchestrations yet, last step of the first run.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/usage.html"><span class="mono t3">19</span><span class="name">Usage</span><span class="t2">Cost and tokens by period, day, model and orchestration. Estimates.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/settings.html"><span class="mono t3">20</span><span class="name">Settings: General</span><span class="t2">Theme, language, notifications and About.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/settings-agents.html"><span class="mono t3">21</span><span class="name">Settings: Defaults</span><span class="t2">Leader, models, parallel limit and commands for new orchestrations.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/integrations.html"><span class="mono t3">22</span><span class="name">Settings: Integrations</span><span class="t2">Agent CLIs and plan usage, local models, knowledge sources over MCP.</span><span class="tag">Proposal</span></a>
+      <a class="idx-row" href="screens/settings-storage.html"><span class="mono t3">23</span><span class="name">Settings: Storage</span><span class="t2">Data directory, sizes and worktrees kept.</span><span class="tag">Proposal</span></a>
     </section>
     <section class="col" style="gap: 2px;" aria-labelledby="gstates-and-dialogs">
       <h2 class="label" id="gstates-and-dialogs" style="padding: 0 12px;">States and dialogs</h2>
       <p class="t3" style="padding: 2px 12px 8px; font-size: 12px;">Other things that need the user, and the confirmations.</p>
-      <a class="idx-row" href="screens/states.html"><span class="mono t3">23</span><span class="name">Needs you: other states</span><span class="t2">Leader stopped, interrupted, questions, notification, messages.</span><span></span></a>
-      <a class="idx-row" href="screens/dialogs.html"><span class="mono t3">24</span><span class="name">Confirmations</span><span class="t2">Quit while workers run, cancel a worker, dirty working tree, cancel an orchestration.</span><span></span></a>
+      <a class="idx-row" href="screens/states.html"><span class="mono t3">24</span><span class="name">Needs you: other states</span><span class="t2">Leader stopped, interrupted, questions, notification, messages, toasts with Undo, apply notices, the disabled skip-prompts switch, and every state of the code viewer (2026-11-14).</span><span></span></a>
+      <a class="idx-row" href="screens/dialogs.html"><span class="mono t3">25</span><span class="name">Confirmations</span><span class="t2">Quit while workers run, cancel a worker, dirty working tree, cancel an orchestration, the result of an undo.</span><span></span></a>
     </section>
   </main>
 </div>

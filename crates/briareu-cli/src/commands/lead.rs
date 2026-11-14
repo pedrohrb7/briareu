@@ -13,6 +13,8 @@ pub struct LeadArgs {
     pub file: PathBuf,
     /// Start on a dirty working tree (`confirm_dirty`).
     pub yes: bool,
+    /// Agents may use git remotes (`allow_git_remotes`).
+    pub allow_git_remotes: bool,
     pub json: bool,
     pub data_dir: PathBuf,
     pub claude_program: Option<String>,
@@ -21,6 +23,7 @@ pub struct LeadArgs {
 pub async fn execute(args: LeadArgs) -> Result<(), CliError> {
     let mut input = read_input(&args.file).await?;
     input.confirm_dirty |= args.yes;
+    input.allow_git_remotes |= args.allow_git_remotes;
 
     // Handlers first: a signal that arrives while the core opens still ends the run cleanly.
     let mut interrupt = Interrupt::install()

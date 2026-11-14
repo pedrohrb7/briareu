@@ -7,6 +7,8 @@
 //!
 //! - [`auth`]: one bearer token per agent run, the [`Caller`] it resolves to, the layer that
 //!   answers `401` (no or unknown token) and `403` (any `Origin`).
+//! - [`hooks`]: the `/hooks/pre-tool-use` and `/hooks/post-tool-use` routes of Claude Code's
+//!   HTTP hooks (spec 7.2), behind the same auth layer.
 //! - [`tools`]: the per-role tool lists, input schemas and argument validation.
 //! - [`progress`]: the wait for a conductor's answer, with `notifications/progress`.
 //!
@@ -23,6 +25,7 @@
 )]
 
 pub(crate) mod auth;
+pub(crate) mod hooks;
 pub(crate) mod progress;
 pub(crate) mod tools;
 
@@ -144,7 +147,11 @@ pub(crate) struct McpServer {
 
 impl McpServer {
     /// Binds `127.0.0.1:0` and starts serving.
-    pub(crate) async fn start(sink: Arc<dyn ToolSink>, config: McpConfig) -> io::Result<Self> {
+    pub(crate) async fn start(
+        sink: Arc<dyn ToolSink>,
+        hook_sink: Arc<dyn hooks::HookSink>,
+        config: McpConfig,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
         let tokens = Arc::new(TokenRegistry::default());
@@ -171,6 +178,7 @@ impl McpServer {
         // sees it.
         let router = Router::new()
             .route_service(PATH, service)
+            .merge(hooks::routes(hook_sink, config.max_body_bytes))
             .layer(middleware::from_fn_with_state(
                 SessionBinding {
                     sessions: Arc::clone(&sessions),

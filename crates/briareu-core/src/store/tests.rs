@@ -14,7 +14,8 @@ use tokio::sync::broadcast::Receiver;
 use tokio::sync::{broadcast, oneshot};
 
 use super::rows::{
-    CheckPatch, CheckRow, CheckState, InboxPatch, InboxRow, LeaderSetup, OrchestrationInsert,
+    ApplyMode, ApplyPatch, ApplyRow, ApplySource, ApplyState, CheckPatch, CheckRow, CheckState,
+    InboxPatch, InboxRow, LeaderSetup, NoticeKind, NoticePatch, NoticeRow, OrchestrationInsert,
     OrchestrationMode, OrchestrationPatch, OrchestrationPhase, Party, PermissionMode, PlanStatus,
     PlanVersionPatch, PlanVersionRow, QuestionPatch, QuestionRow, QuestionState, SummaryPatch,
     SummaryRow, SummaryState, TaskPatch, TaskRow, WorkerFailure, WorkerInsert, WorkerPatch,
@@ -23,10 +24,14 @@ use super::writer::apply::{ChangeSet, NewEntry, RowChange};
 use super::writer::{Ack, LineOutcome, WriteError, WriteMsg};
 use super::{CommittedBatch, MIGRATIONS, OpenError, Store, StoreConfig, read};
 use crate::event::{AgentEvent, TokenUsage};
-use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
+use crate::id::{
+    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+};
 use crate::log::{
-    BranchFile, ChangedFile, ChangedFileStatus, EntryBody, LastStep, OrchestratorRecord,
-    RunnerRecord, WorkerHint,
+    AppliedFile, AppliedSubtask, ApplyChange, BranchFile, ChangedFile, ChangedFileStatus,
+    EntryBody, FileOutcome, GitReach, HeadChange, LastStep, NoticeBody, OrchestratorRecord,
+    PlannedFile, RefChange, RefChangeKind, RollbackReason, RollbackReport, RunnerRecord, UndoLeft,
+    UndoLeftReason, UndoReport, WorkerHint,
 };
 use crate::state::{
     CancelledBy, InterruptReason, InvalidTransition, StateReason, WorkerFailureReason, WorkerRole,
@@ -87,6 +92,7 @@ fn create(store: &Store, worker_count: usize) -> Created {
         concurrency: 2,
         permission_mode: PermissionMode::AcceptEdits,
         allowed_commands: vec!["cargo".into()],
+        allow_git_remotes: false,
         created_at: 1_000,
         leader: None,
     };
@@ -211,7 +217,7 @@ fn fresh_open_creates_the_schema_at_the_latest_version() {
     let mode: String = conn
         .pragma_query_value(None, "journal_mode", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 6);
     assert_eq!(tables, 5);
     assert_eq!(mode, "wal");
     assert!(!dir.path().join("briareu.sqlite3.bak-v0").exists());
@@ -248,7 +254,7 @@ fn a_newer_schema_is_refused_and_the_file_is_left_alone() {
             error,
             OpenError::SchemaTooNew {
                 found: 99,
-                supported: 3
+                supported: 6
             }
         ),
         "{error:?}"
@@ -266,15 +272,11 @@ fn a_newer_schema_is_refused_and_the_file_is_left_alone() {
 #[test]
 fn a_non_empty_database_is_backed_up_before_pending_migrations() {
     // The migration list is a parameter of `open_with`, so the test applies one more, test-only
-    // migration on top of the real ones to simulate "database at v3, binary at v4".
-    let v3 = [
-        MIGRATIONS[0].clone(),
-        MIGRATIONS[1].clone(),
-        MIGRATIONS[2].clone(),
-        M::up("CREATE TABLE added_in_v3 (x INTEGER);"),
-    ];
+    // migration on top of the real ones to simulate "database at v6, binary at v7".
+    let mut v6 = MIGRATIONS.to_vec();
+    v6.push(M::up("CREATE TABLE added_in_v6 (x INTEGER);"));
     let dir = TempDir::new().unwrap();
-    let backup = dir.path().join("briareu.sqlite3.bak-v3");
+    let backup = dir.path().join("briareu.sqlite3.bak-v6");
     {
         let store = open(dir.path());
         create(&store, 1);
@@ -284,13 +286,13 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
         "a fresh or current database needs no backup"
     );
 
-    let store = Store::open_with(dir.path(), config(2, 10), &v3).expect("migrates");
+    let store = Store::open_with(dir.path(), config(2, 10), &v6).expect("migrates");
 
     let live = store.reader().unwrap();
     let live_version: u32 = live
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(live_version, 4);
+    assert_eq!(live_version, 7);
     assert!(backup.exists());
     let old = Connection::open(&backup).unwrap();
     let old_version: u32 = old
@@ -298,7 +300,7 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
         .unwrap();
     let has_new_table: bool = old
         .query_row(
-            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'added_in_v3'",
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'added_in_v6'",
             [],
             |r| r.get(0),
         )
@@ -306,10 +308,10 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
     let orchestrations: u32 = old
         .query_row("SELECT COUNT(*) FROM orchestrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(old_version, 3);
+    assert_eq!(old_version, 6);
     assert!(!has_new_table, "the backup holds the pre-migration schema");
     assert_eq!(orchestrations, 1, "and its data");
-    assert!(!dir.path().join("briareu.sqlite3.bak-v3.partial").exists());
+    assert!(!dir.path().join("briareu.sqlite3.bak-v6.partial").exists());
 }
 
 #[test]
@@ -1004,6 +1006,7 @@ fn every_row_change_sets_last_event_id_to_the_entry_it_came_with() {
         changed_files: Some(vec![ChangedFile {
             path: "a.rs".into(),
             status: ChangedFileStatus::Added,
+            old_path: None,
         }]),
         ..WorkerPatch::default()
     };
@@ -1330,7 +1333,7 @@ fn migrating_a_phase_1_database_keeps_data_and_ids_and_links() {
     let version: u32 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 3);
+    assert_eq!(version, 6);
     // Backup of the phase 1 file, written before migrating.
     let backup = Connection::open(dir.path().join("briareu.sqlite3.bak-v1")).unwrap();
     let old_version: u32 = backup
@@ -1406,7 +1409,8 @@ fn migrating_a_phase_1_database_keeps_data_and_ids_and_links() {
         ok.changed_files,
         Some(vec![ChangedFile {
             path: "a.rs".into(),
-            status: ChangedFileStatus::Added
+            status: ChangedFileStatus::Added,
+            old_path: None,
         }])
     );
     assert_eq!((ok.started_at, ok.ended_at), (Some(1100), Some(2000)));
@@ -1670,6 +1674,7 @@ fn leader_orchestration(id: OrchestrationId) -> OrchestrationInsert {
         concurrency: 2,
         permission_mode: PermissionMode::AcceptEdits,
         allowed_commands: vec!["cargo test".into()],
+        allow_git_remotes: false,
         created_at: 1_000,
         leader: Some(LeaderSetup {
             leader_provider: "claude_code".into(),
@@ -1706,6 +1711,70 @@ fn apply(
             ack: Some(ack),
         })
     })
+}
+
+/// `create_leader` for a store at schema v3: the writer inserts the column v4 adds, so the
+/// orchestration row is written with the v3 columns by hand.
+fn create_leader_v3(store: &Store, dir: &Path) -> Leader {
+    let orchestration = OrchestrationId::new();
+    let insert = leader_orchestration(orchestration);
+    let setup = insert.leader.clone().unwrap();
+    Connection::open(dir.join("briareu.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT INTO orchestrations (id, short_id, goal, repo_path, base_commit, base_ref, \
+               dirty_at_start, provider, model, concurrency, permission_mode, allowed_commands, \
+               created_at, mode, phase, leader_provider, leader_model, orchestration_branch, \
+               orchestration_worktree, orchestration_tip) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'leader', 'planning', \
+               ?14, ?15, ?16, ?17, ?18)",
+            rusqlite::params![
+                insert.id,
+                insert.short_id,
+                insert.goal,
+                insert.repo_path,
+                insert.base_commit,
+                insert.base_ref,
+                insert.dirty_at_start,
+                insert.provider,
+                insert.model,
+                insert.concurrency,
+                insert.permission_mode,
+                serde_json::to_string(&insert.allowed_commands).unwrap(),
+                insert.created_at,
+                setup.leader_provider,
+                setup.leader_model,
+                setup.orchestration_branch,
+                setup.orchestration_worktree,
+                setup.orchestration_tip,
+            ],
+        )
+        .unwrap();
+    let leader = WorkerId::new();
+    let worker = WorkerInsert {
+        id: leader,
+        orchestration_id: orchestration,
+        task_id: None,
+        role: WorkerRole::Leader,
+        provider: "claude_code".into(),
+        model: Some("opus".into()),
+        branch: format!("briareu/{}", orchestration.short()),
+        worktree_path: format!("/data/worktrees/{}/_orchestration", orchestration.short()),
+        created_at: 1_000,
+        attempt: 1,
+        base_commit: Some("a".repeat(40)),
+    };
+    apply(
+        store,
+        orchestration,
+        vec![stage(leader, "planning")],
+        vec![RowChange::InsertWorker(worker)],
+    )
+    .expect("leader orchestration created");
+    Leader {
+        orchestration,
+        leader,
+    }
 }
 
 fn create_leader(store: &Store) -> Leader {
@@ -1852,6 +1921,7 @@ fn summary_row(orchestration: OrchestrationId) -> SummaryRow {
             status: ChangedFileStatus::Modified,
             added: Some(3),
             removed: Some(1),
+            old_path: None,
         }],
         branch_commit: "c".repeat(40),
         state: SummaryState::Pending,
@@ -3180,6 +3250,7 @@ fn a_summary_stored_before_line_counts_and_verdicts_still_reads() {
             status: ChangedFileStatus::Added,
             added: None,
             removed: None,
+            old_path: None,
         }]
     );
     let body: crate::orchestrator::SummaryBody = serde_json::from_value(serde_json::json!({
@@ -3187,4 +3258,1446 @@ fn a_summary_stored_before_line_counts_and_verdicts_still_reads() {
     }))
     .unwrap();
     assert_eq!(body.verdict, None);
+}
+
+// --- apply to my folder: migration 0004, applies, notices -----------------------------------
+
+fn applied_file(path: &str, outcome: FileOutcome) -> AppliedFile {
+    AppliedFile {
+        path: path.into(),
+        old_path: None,
+        change: ApplyChange::Modified,
+        outcome,
+        agent_version: None,
+    }
+}
+
+fn apply_row(orchestration: OrchestrationId, seq: u32, state: ApplyState) -> ApplyRow {
+    ApplyRow {
+        id: ApplyId::new(),
+        orchestration_id: orchestration,
+        seq,
+        source: ApplySource::Orchestration,
+        worker_id: None,
+        folder: "/repo".into(),
+        folder_head: Some("a".repeat(40)),
+        folder_branch: Some("main".into()),
+        from_commit: "a".repeat(40),
+        to_commit: Some("c".repeat(40)),
+        included_uncommitted: false,
+        mode: ApplyMode::Clean,
+        state,
+        subtasks: vec![AppliedSubtask {
+            task_id: TaskId::new(),
+            reference: Some("s1".into()),
+            title: "Add the parser".into(),
+            accept_commit: Some("c".repeat(40)),
+        }],
+        files: vec![applied_file("src/lib.rs", FileOutcome::Written)],
+        rollback: None,
+        undo_report: None,
+        snapshot_dir: format!("/data/applies/{seq}"),
+        snapshot_pruned: false,
+        created_at: 2_000,
+        applied_at: None,
+        undone_at: None,
+        last_event_id: 0,
+    }
+}
+
+fn notice_row(
+    orchestration: OrchestrationId,
+    worker: WorkerId,
+    apply: Option<ApplyId>,
+) -> NoticeRow {
+    NoticeRow {
+        id: NoticeId::new(),
+        orchestration_id: orchestration,
+        worker_id: worker,
+        kind: NoticeKind::ConflictMarkers,
+        apply_id: apply,
+        body: NoticeBody {
+            files: vec!["src/lib.rs".into()],
+            ..NoticeBody::default()
+        },
+        created_at: 2_001,
+        dismissed_at: None,
+        last_event_id: 0,
+    }
+}
+
+fn prepared(row: &ApplyRow) -> OrchestratorRecord {
+    OrchestratorRecord::ApplyPrepared {
+        apply_id: row.id,
+        seq: row.seq,
+        source: row.source,
+        mode: row.mode,
+        files: vec![PlannedFile {
+            path: "src/lib.rs".into(),
+            old_path: None,
+            change: ApplyChange::Modified,
+            combined: false,
+        }],
+        conflicts_confirmed_at: None,
+    }
+}
+
+fn user_version(conn: &Connection) -> u32 {
+    conn.pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn migrating_a_v3_database_with_real_rows_backs_it_up_and_keeps_every_row() {
+    let dir = TempDir::new().unwrap();
+    let backup = dir.path().join("briareu.sqlite3.bak-v3");
+    let (made, worker, plan, entries_before) = {
+        let store = Store::open_with(dir.path(), config(2, 10), &MIGRATIONS[..3]).unwrap();
+        let made = create_leader_v3(&store, dir.path());
+        let task = leader_task(made.orchestration, "s1", 0);
+        let worker = task_worker(made.orchestration, &task, 1);
+        let worker_id = worker.id;
+        let plan = plan_row(made.orchestration, 1);
+        apply(
+            &store,
+            made.orchestration,
+            vec![stage(made.leader, "running")],
+            vec![
+                RowChange::InsertTask(task),
+                RowChange::InsertWorker(worker),
+                RowChange::InsertPlanVersion(plan.clone()),
+                RowChange::InsertQuestion(question_row(made.orchestration, made.leader, "q1")),
+                RowChange::InsertSummary(summary_row(made.orchestration)),
+            ],
+        )
+        .unwrap();
+        let entries = all_entries(&store);
+        assert_eq!(user_version(&store.reader().unwrap()), 3);
+        (made, worker_id, plan, entries)
+    };
+    assert!(!backup.exists(), "a current database needs no backup");
+
+    let store = open(dir.path());
+
+    // The pre-migration copy is a complete v3 database.
+    let old = Connection::open(&backup).unwrap();
+    assert_eq!(user_version(&old), 3);
+    let old_applies: u32 = old
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('applies', 'notices')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let old_workers: u32 = old
+        .query_row("SELECT COUNT(*) FROM workers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(old_applies, 0);
+    assert_eq!(old_workers, 2);
+    assert!(!dir.path().join("briareu.sqlite3.bak-v3.partial").exists());
+
+    // The live one is at v6 with the rows and the log untouched.
+    let conn = store.reader().unwrap();
+    assert_eq!(user_version(&conn), 6);
+    assert_eq!(all_entries(&store), entries_before);
+    assert_eq!(
+        read::task(&conn, read::tasks(&conn, made.orchestration).unwrap()[0].id)
+            .unwrap()
+            .unwrap()
+            .reference
+            .as_deref(),
+        Some("s1")
+    );
+    assert_eq!(
+        read::plan_version(&conn, made.orchestration, 1)
+            .unwrap()
+            .unwrap(),
+        read::plan_versions(&conn, made.orchestration).unwrap()[0]
+    );
+    assert_eq!(plan.version, 1);
+    assert!(read::worker(&conn, worker).unwrap().is_some());
+    let leftover: (bool, u32, u32) = conn
+        .query_row(
+            "SELECT allow_git_remotes, (SELECT COUNT(*) FROM applies), \
+               (SELECT COUNT(*) FROM notices) FROM orchestrations WHERE id = ?1",
+            [made.orchestration],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        leftover,
+        (false, 0, 0),
+        "no backfill: no applies, remotes off"
+    );
+    let foreign_key_problems: u32 = conn
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .query_map([], |_| Ok(()))
+        .unwrap()
+        .count()
+        .try_into()
+        .unwrap();
+    assert_eq!(foreign_key_problems, 0);
+
+    // And it takes the new rows.
+    let row = apply_row(made.orchestration, 1, ApplyState::Applying);
+    apply(
+        &store,
+        made.orchestration,
+        vec![record(made.leader, prepared(&row))],
+        vec![RowChange::InsertApply(row.clone())],
+    )
+    .unwrap();
+    assert_eq!(
+        read::apply(&conn, row.id).unwrap().unwrap().state,
+        ApplyState::Applying
+    );
+}
+
+#[test]
+fn the_new_columns_checks_and_indexes_exist_in_a_fresh_database() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    let conn = store.reader().unwrap();
+    let names: HashSet<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for index in [
+        "applies_by_last_event",
+        "one_apply_in_flight",
+        "notices_by_last_event",
+        "notices_open",
+    ] {
+        assert!(names.contains(index), "{index}");
+    }
+    let remotes: bool = conn
+        .query_row(
+            "SELECT allow_git_remotes FROM orchestrations WHERE id = ?1",
+            [made.orchestration],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!remotes, "off by default");
+}
+
+#[test]
+fn applies_and_notices_are_inserted_and_patched_with_their_entries() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    let task = leader_task(made.orchestration, "s1", 0);
+    let worker = task_worker(made.orchestration, &task, 1);
+    let worker_id = worker.id;
+    apply(
+        &store,
+        made.orchestration,
+        vec![stage(made.leader, "running")],
+        vec![RowChange::InsertTask(task), RowChange::InsertWorker(worker)],
+    )
+    .unwrap();
+    let mut sub = store.subscribe();
+    let row = apply_row(made.orchestration, 1, ApplyState::Applying);
+    let apply_id = row.id;
+
+    // Insert in `applying`, with its `apply_prepared` entry in the leader's log.
+    let inserted = apply(
+        &store,
+        made.orchestration,
+        vec![record(made.leader, prepared(&row))],
+        vec![RowChange::InsertApply(row.clone())],
+    )
+    .unwrap();
+
+    let conn = store.reader().unwrap();
+    let stored = read::apply(&conn, apply_id).unwrap().unwrap();
+    assert_eq!(
+        stored,
+        ApplyRow {
+            last_event_id: inserted,
+            ..row.clone()
+        }
+    );
+    let entry = all_entries(&store).pop().unwrap();
+    assert_eq!(entry.id, inserted);
+    assert_eq!(entry.worker_id, made.leader);
+    assert_eq!(entry.body.kind(), "apply_prepared");
+
+    // Patch to `applied`: the files get their outcomes, a notice for the markers is inserted.
+    let notice = notice_row(made.orchestration, worker_id, Some(apply_id));
+    let notice_id = notice.id;
+    let files = vec![
+        applied_file("src/lib.rs", FileOutcome::ConflictMarkers),
+        applied_file("README.md", FileOutcome::KeptYours),
+    ];
+    let applied = apply(
+        &store,
+        made.orchestration,
+        vec![
+            record(
+                made.leader,
+                OrchestratorRecord::Applied {
+                    apply_id,
+                    seq: 1,
+                    folder_branch: Some("main".into()),
+                    to_commit: Some("c".repeat(40)),
+                    changed: 2,
+                    combined: 0,
+                    with_markers: 1,
+                    kept_yours: 1,
+                    subtask_refs: vec!["s1".into()],
+                },
+            ),
+            record(
+                worker_id,
+                OrchestratorRecord::LeaderNotified {
+                    notice_kind: "conflict_markers".into(),
+                    inbox_id: InboxId::new(),
+                },
+            ),
+        ],
+        vec![
+            RowChange::PatchApply(
+                apply_id,
+                ApplyPatch {
+                    state: Some(ApplyState::Applied),
+                    files: Some(files.clone()),
+                    applied_at: Some(2_500),
+                    ..ApplyPatch::default()
+                },
+            ),
+            RowChange::InsertNotice(notice.clone()),
+        ],
+    )
+    .unwrap();
+    let stored = read::apply(&conn, apply_id).unwrap().unwrap();
+    assert_eq!(stored.state, ApplyState::Applied);
+    assert_eq!(stored.files, files);
+    assert_eq!(stored.applied_at, Some(2_500));
+    assert_eq!(stored.last_event_id, applied);
+    assert_eq!(stored.subtasks, row.subtasks, "untouched columns stay");
+    let stored_notice = read::notice(&conn, notice_id).unwrap().unwrap();
+    assert_eq!(
+        stored_notice,
+        NoticeRow {
+            last_event_id: applied,
+            ..notice
+        }
+    );
+    assert_eq!(
+        read::open_notices(&conn, made.orchestration).unwrap().len(),
+        1
+    );
+
+    // Undo: `undoing`, then `undone` with the report, and the notice is dismissed.
+    apply(
+        &store,
+        made.orchestration,
+        vec![record(
+            made.leader,
+            OrchestratorRecord::UndoStarted { apply_id },
+        )],
+        vec![RowChange::PatchApply(
+            apply_id,
+            ApplyPatch {
+                state: Some(ApplyState::Undoing),
+                ..ApplyPatch::default()
+            },
+        )],
+    )
+    .unwrap();
+    let report = UndoReport {
+        restored: vec!["README.md".into()],
+        left: vec![UndoLeft {
+            path: "src/lib.rs".into(),
+            reason: UndoLeftReason::ChangedAfter,
+        }],
+    };
+    let undone = apply(
+        &store,
+        made.orchestration,
+        vec![
+            record(
+                made.leader,
+                OrchestratorRecord::Undone {
+                    apply_id,
+                    restored: report.restored.clone(),
+                    left: report.left.clone(),
+                },
+            ),
+            record(worker_id, OrchestratorRecord::NoticeDismissed { notice_id }),
+        ],
+        vec![
+            RowChange::PatchApply(
+                apply_id,
+                ApplyPatch {
+                    state: Some(ApplyState::Undone),
+                    undo_report: Some(report.clone()),
+                    snapshot_pruned: Some(true),
+                    undone_at: Some(3_000),
+                    ..ApplyPatch::default()
+                },
+            ),
+            RowChange::PatchNotice(
+                notice_id,
+                NoticePatch {
+                    dismissed_at: Some(3_000),
+                },
+            ),
+        ],
+    )
+    .unwrap();
+    let stored = read::apply(&conn, apply_id).unwrap().unwrap();
+    assert_eq!(stored.state, ApplyState::Undone);
+    assert_eq!(stored.undo_report, Some(report));
+    assert!(stored.snapshot_pruned);
+    assert_eq!(stored.undone_at, Some(3_000));
+    assert_eq!(stored.last_event_id, undone);
+    assert_eq!(stored.files, files, "the files an earlier patch set stay");
+    let stored_notice = read::notice(&conn, notice_id).unwrap().unwrap();
+    assert_eq!(stored_notice.dismissed_at, Some(3_000));
+    assert_eq!(stored_notice.last_event_id, undone);
+    assert!(
+        read::open_notices(&conn, made.orchestration)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(read::notices(&conn, made.orchestration).unwrap().len(), 1);
+
+    // The subscribers got every changed row with its batch.
+    let published: Vec<_> = drain(&mut sub);
+    let applies: Vec<_> = published.iter().flat_map(|b| b.applies.iter()).collect();
+    let notices: Vec<_> = published.iter().flat_map(|b| b.notices.iter()).collect();
+    assert_eq!(applies.len(), 4, "insert, applied, undoing, undone");
+    assert_eq!(notices.len(), 2, "insert, dismiss");
+    assert_eq!(applies.last().unwrap().state, ApplyState::Undone);
+    assert_eq!(notices.last().unwrap().dismissed_at, Some(3_000));
+    assert!(published.iter().all(|b| !b.is_empty()));
+}
+
+#[test]
+fn rows_changed_after_a_cursor_are_found_and_move_the_orchestration_summary() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    let other = create_leader(&store);
+    let first = apply_row(made.orchestration, 1, ApplyState::Applying);
+    let cursor = apply(
+        &store,
+        made.orchestration,
+        vec![record(made.leader, prepared(&first))],
+        vec![RowChange::InsertApply(first.clone())],
+    )
+    .unwrap();
+    let conn = store.reader().unwrap();
+
+    let changed = read::applies_changed_after(&conn, cursor - 1).unwrap();
+    assert_eq!(changed.iter().map(|a| a.id).collect::<Vec<_>>(), [first.id]);
+    assert!(
+        read::applies_changed_after(&conn, cursor)
+            .unwrap()
+            .is_empty()
+    );
+    let summaries: Vec<_> = read::orchestrations_changed_after(&conn, cursor - 1)
+        .unwrap()
+        .into_iter()
+        .map(|o| o.id)
+        .collect();
+    assert_eq!(
+        summaries,
+        [made.orchestration],
+        "an apply moves its orchestration only"
+    );
+
+    let notice = notice_row(made.orchestration, made.leader, Some(first.id));
+    let cursor = apply(
+        &store,
+        made.orchestration,
+        vec![stage(made.leader, "running")],
+        vec![RowChange::InsertNotice(notice.clone())],
+    )
+    .unwrap();
+    assert_eq!(
+        read::notices_changed_after(&conn, cursor - 1).unwrap()[0].id,
+        notice.id
+    );
+    assert!(
+        read::orchestrations_changed_after(&conn, cursor - 1)
+            .unwrap()
+            .iter()
+            .any(|o| o.id == made.orchestration)
+    );
+    assert!(
+        read::orchestrations_changed_after(&conn, cursor)
+            .unwrap()
+            .iter()
+            .all(|o| o.id != other.orchestration)
+    );
+}
+
+#[test]
+fn one_apply_is_in_flight_per_orchestration() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    let other = create_leader(&store);
+    let conn = store.reader().unwrap();
+    let insert = |orchestration: OrchestrationId, leader: WorkerId, seq: u32, state: ApplyState| {
+        let row = apply_row(orchestration, seq, state);
+        let result = apply(
+            &store,
+            orchestration,
+            vec![record(leader, prepared(&row))],
+            vec![RowChange::InsertApply(row.clone())],
+        );
+        (row, result)
+    };
+    let patch = |orchestration: OrchestrationId, leader: WorkerId, id: ApplyId, state| {
+        apply(
+            &store,
+            orchestration,
+            vec![stage(leader, "running")],
+            vec![RowChange::PatchApply(
+                id,
+                ApplyPatch {
+                    state: Some(state),
+                    ..ApplyPatch::default()
+                },
+            )],
+        )
+    };
+
+    let (first, result) = insert(made.orchestration, made.leader, 1, ApplyState::Applying);
+    result.unwrap();
+    let entries = all_entries(&store).len();
+
+    // A second one is refused whole: no row, no entry, and the first is untouched.
+    let (second, result) = insert(made.orchestration, made.leader, 2, ApplyState::Applying);
+    assert!(matches!(result, Err(WriteError::Database(_))), "{result:?}");
+    assert!(read::apply(&conn, second.id).unwrap().is_none());
+    assert_eq!(all_entries(&store).len(), entries);
+    // An `applied` row is not in flight, but the one that is still blocks a new `undoing`.
+    let (_, result) = insert(made.orchestration, made.leader, 3, ApplyState::Undoing);
+    assert!(result.is_err());
+    assert_eq!(
+        read::apply_in_flight(&conn, made.orchestration)
+            .unwrap()
+            .unwrap()
+            .id,
+        first.id
+    );
+
+    // Another orchestration is not affected.
+    let (_, result) = insert(other.orchestration, other.leader, 1, ApplyState::Applying);
+    result.unwrap();
+
+    // Once the first is settled the next one goes in, and so does one that undoes.
+    patch(
+        made.orchestration,
+        made.leader,
+        first.id,
+        ApplyState::Applied,
+    )
+    .unwrap();
+    assert!(
+        read::apply_in_flight(&conn, made.orchestration)
+            .unwrap()
+            .is_none()
+    );
+    let (second, result) = insert(made.orchestration, made.leader, 2, ApplyState::Applying);
+    result.unwrap();
+    patch(
+        made.orchestration,
+        made.leader,
+        second.id,
+        ApplyState::RolledBack,
+    )
+    .unwrap();
+    let (third, result) = insert(made.orchestration, made.leader, 3, ApplyState::Applying);
+    result.unwrap();
+    patch(
+        made.orchestration,
+        made.leader,
+        third.id,
+        ApplyState::Applied,
+    )
+    .unwrap();
+    patch(
+        made.orchestration,
+        made.leader,
+        third.id,
+        ApplyState::Undoing,
+    )
+    .unwrap();
+    let (_, result) = insert(made.orchestration, made.leader, 4, ApplyState::Applying);
+    assert!(result.is_err(), "an undo in progress blocks an apply");
+
+    // The seq is unique per orchestration.
+    patch(
+        made.orchestration,
+        made.leader,
+        third.id,
+        ApplyState::Undone,
+    )
+    .unwrap();
+    let (_, result) = insert(made.orchestration, made.leader, 3, ApplyState::Applying);
+    assert!(result.is_err());
+
+    let all = read::applies(&conn, made.orchestration).unwrap();
+    assert_eq!(all.iter().map(|a| a.seq).collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(
+        read::latest_apply_in_state(&conn, made.orchestration, ApplyState::Applied)
+            .unwrap()
+            .unwrap()
+            .id,
+        first.id
+    );
+    assert_eq!(
+        read::applies_in_flight(&conn).unwrap().len(),
+        1,
+        "the other orchestration's"
+    );
+}
+
+#[test]
+fn apply_and_notice_changes_cannot_cross_orchestrations_or_name_missing_rows() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    let other = create_leader(&store);
+    let row = apply_row(made.orchestration, 1, ApplyState::Applying);
+    apply(
+        &store,
+        made.orchestration,
+        vec![record(made.leader, prepared(&row))],
+        vec![RowChange::InsertApply(row.clone())],
+    )
+    .unwrap();
+    let entries = all_entries(&store).len();
+    let refused = |orchestration: OrchestrationId, leader: WorkerId, change: RowChange| {
+        let result = apply(
+            &store,
+            orchestration,
+            vec![stage(leader, "running")],
+            vec![change],
+        );
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(all_entries(&store).len(), entries, "the entry went with it");
+    };
+
+    // A row of another orchestration.
+    refused(
+        other.orchestration,
+        other.leader,
+        RowChange::InsertApply(apply_row(made.orchestration, 2, ApplyState::Applying)),
+    );
+    refused(
+        other.orchestration,
+        other.leader,
+        RowChange::PatchApply(row.id, ApplyPatch::default()),
+    );
+    // A worker of another orchestration, as the applied worker and as the notice's worker.
+    refused(
+        made.orchestration,
+        made.leader,
+        RowChange::InsertApply(ApplyRow {
+            source: ApplySource::Worker,
+            worker_id: Some(other.leader),
+            ..apply_row(made.orchestration, 2, ApplyState::Applying)
+        }),
+    );
+    let foreign = notice_row(made.orchestration, other.leader, None);
+    refused(
+        made.orchestration,
+        made.leader,
+        RowChange::InsertNotice(foreign),
+    );
+    // Rows that do not exist.
+    refused(
+        made.orchestration,
+        made.leader,
+        RowChange::PatchApply(ApplyId::new(), ApplyPatch::default()),
+    );
+    refused(
+        made.orchestration,
+        made.leader,
+        RowChange::PatchNotice(NoticeId::new(), NoticePatch::default()),
+    );
+    // A notice of a missing worker or apply fails the foreign keys.
+    refused(
+        made.orchestration,
+        made.leader,
+        RowChange::InsertNotice(notice_row(
+            made.orchestration,
+            made.leader,
+            Some(ApplyId::new()),
+        )),
+    );
+    let conn = store.reader().unwrap();
+    assert!(read::apply(&conn, row.id).unwrap().is_some());
+    assert!(read::notices(&conn, made.orchestration).unwrap().is_empty());
+}
+
+#[test]
+fn a_manual_apply_names_its_worker_and_writes_to_that_workers_log() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create(&store, 1);
+    let worker = made.workers[0];
+    let row = ApplyRow {
+        source: ApplySource::Worker,
+        worker_id: Some(worker),
+        to_commit: None,
+        included_uncommitted: true,
+        mode: ApplyMode::ConflictMarkers,
+        ..apply_row(made.orchestration, 1, ApplyState::Applying)
+    };
+
+    apply(
+        &store,
+        made.orchestration,
+        vec![record(worker, prepared(&row))],
+        vec![RowChange::InsertApply(row.clone())],
+    )
+    .unwrap();
+
+    let conn = store.reader().unwrap();
+    let stored = read::apply(&conn, row.id).unwrap().unwrap();
+    assert_eq!(stored.worker_id, Some(worker));
+    assert_eq!(stored.to_commit, None);
+    assert!(stored.included_uncommitted);
+    assert_eq!(stored.mode, ApplyMode::ConflictMarkers);
+    assert_eq!(all_entries(&store).pop().unwrap().worker_id, worker);
+}
+
+#[test]
+fn a_rolled_back_apply_keeps_its_report() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    let row = apply_row(made.orchestration, 1, ApplyState::Applying);
+    let report = RollbackReport {
+        reason: RollbackReason::FolderChanged,
+        message: "src/lib.rs changed while applying".into(),
+        left: vec![],
+    };
+    apply(
+        &store,
+        made.orchestration,
+        vec![record(made.leader, prepared(&row))],
+        vec![RowChange::InsertApply(row.clone())],
+    )
+    .unwrap();
+
+    apply(
+        &store,
+        made.orchestration,
+        vec![record(
+            made.leader,
+            OrchestratorRecord::ApplyRolledBack {
+                apply_id: row.id,
+                reason: report.reason,
+                message: report.message.clone(),
+                left: report.left.clone(),
+            },
+        )],
+        vec![RowChange::PatchApply(
+            row.id,
+            ApplyPatch {
+                state: Some(ApplyState::RolledBack),
+                rollback: Some(report.clone()),
+                ..ApplyPatch::default()
+            },
+        )],
+    )
+    .unwrap();
+
+    let conn = store.reader().unwrap();
+    let stored = read::apply(&conn, row.id).unwrap().unwrap();
+    assert_eq!(stored.state, ApplyState::RolledBack);
+    assert_eq!(stored.rollback, Some(report));
+    assert_eq!(stored.applied_at, None);
+}
+
+#[test]
+fn the_apply_records_have_the_json_of_the_spec_and_round_trip_through_the_log() {
+    use serde_json::json;
+
+    let apply_id = ApplyId::new();
+    let notice_id = NoticeId::new();
+    let reach = GitReach::Remote { op: "push".into() };
+    let cases = [
+        (
+            OrchestratorRecord::ApplyPrepared {
+                apply_id,
+                seq: 2,
+                source: ApplySource::Worker,
+                mode: ApplyMode::ConflictMarkers,
+                files: vec![PlannedFile {
+                    path: "b.rs".into(),
+                    old_path: Some("a.rs".into()),
+                    change: ApplyChange::Renamed,
+                    combined: true,
+                }],
+                conflicts_confirmed_at: None,
+            },
+            "apply_prepared",
+            json!({
+                "kind": "apply_prepared", "apply_id": apply_id, "seq": 2, "source": "worker",
+                "mode": "conflict_markers",
+                "files": [{ "path": "b.rs", "old_path": "a.rs", "change": "renamed", "combined": true }],
+            }),
+        ),
+        (
+            OrchestratorRecord::Applied {
+                apply_id,
+                seq: 1,
+                folder_branch: None,
+                to_commit: Some("c".repeat(40)),
+                changed: 4,
+                combined: 1,
+                with_markers: 1,
+                kept_yours: 2,
+                subtask_refs: vec!["s1".into(), "s2".into()],
+            },
+            "applied",
+            json!({
+                "kind": "applied", "apply_id": apply_id, "seq": 1, "folder_branch": null,
+                "to_commit": "c".repeat(40), "changed": 4, "combined": 1, "with_markers": 1,
+                "kept_yours": 2, "subtask_refs": ["s1", "s2"],
+            }),
+        ),
+        (
+            OrchestratorRecord::ApplyRolledBack {
+                apply_id,
+                reason: RollbackReason::Interrupted,
+                message: "the app closed".into(),
+                left: vec!["a.rs".into()],
+            },
+            "apply_rolled_back",
+            json!({
+                "kind": "apply_rolled_back", "apply_id": apply_id, "reason": "interrupted",
+                "message": "the app closed", "left": ["a.rs"],
+            }),
+        ),
+        (
+            OrchestratorRecord::UndoStarted { apply_id },
+            "undo_started",
+            json!({ "kind": "undo_started", "apply_id": apply_id }),
+        ),
+        (
+            OrchestratorRecord::Undone {
+                apply_id,
+                restored: vec!["a.rs".into()],
+                left: vec![UndoLeft {
+                    path: "b.rs".into(),
+                    reason: UndoLeftReason::Staged,
+                }],
+            },
+            "undone",
+            json!({
+                "kind": "undone", "apply_id": apply_id, "restored": ["a.rs"],
+                "left": [{ "path": "b.rs", "reason": "staged" }],
+            }),
+        ),
+        (
+            OrchestratorRecord::NoticeDismissed { notice_id },
+            "notice_dismissed",
+            json!({ "kind": "notice_dismissed", "notice_id": notice_id }),
+        ),
+        (
+            OrchestratorRecord::GitCommandRefused {
+                tool_use_id: "toolu_1".into(),
+                command: "git push origin main".into(),
+                reach: reach.clone(),
+                reason: "it reaches a remote".into(),
+            },
+            "git_command_refused",
+            json!({
+                "kind": "git_command_refused", "tool_use_id": "toolu_1",
+                "command": "git push origin main", "reach": { "kind": "remote", "op": "push" },
+                "reason": "it reaches a remote",
+            }),
+        ),
+        (
+            OrchestratorRecord::GitRemoteCommand {
+                tool_use_id: "toolu_2".into(),
+                command: "git -C ../x status".into(),
+                reach: GitReach::OtherRepository {
+                    path: "../x".into(),
+                },
+                summary: "ran".into(),
+            },
+            "git_remote_command",
+            json!({
+                "kind": "git_remote_command", "tool_use_id": "toolu_2",
+                "command": "git -C ../x status",
+                "reach": { "kind": "other_repository", "path": "../x" }, "summary": "ran",
+            }),
+        ),
+        (
+            OrchestratorRecord::RepositoryChanged {
+                refs: vec![RefChange {
+                    name: "refs/heads/brandnew".into(),
+                    change: RefChangeKind::Created,
+                    from: None,
+                    to: Some("d".repeat(40)),
+                }],
+                head: Some(HeadChange {
+                    from: "refs/heads/main".into(),
+                    to: "refs/heads/other".into(),
+                }),
+            },
+            "repository_changed",
+            json!({
+                "kind": "repository_changed",
+                "refs": [{ "name": "refs/heads/brandnew", "change": "created", "from": null,
+                           "to": "d".repeat(40) }],
+                "head": { "from": "refs/heads/main", "to": "refs/heads/other" },
+            }),
+        ),
+        (
+            OrchestratorRecord::RepositoryUnchecked {
+                reason: "git timed out".into(),
+            },
+            "repository_unchecked",
+            json!({ "kind": "repository_unchecked", "reason": "git timed out" }),
+        ),
+        (
+            OrchestratorRecord::GuardBypassed {
+                tool_use_id: "toolu_3".into(),
+                tool: "Bash".into(),
+            },
+            "guard_bypassed",
+            json!({ "kind": "guard_bypassed", "tool_use_id": "toolu_3", "tool": "Bash" }),
+        ),
+    ];
+
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    apply(
+        &store,
+        made.orchestration,
+        cases
+            .iter()
+            .map(|(r, _, _)| record(made.leader, r.clone()))
+            .collect(),
+        Vec::new(),
+    )
+    .unwrap();
+    let stored: Vec<_> = all_entries(&store)
+        .into_iter()
+        .filter(|e| matches!(e.body, EntryBody::Orchestrator { .. }))
+        .skip(1) // the stage_changed of creation
+        .collect();
+    assert_eq!(stored.len(), cases.len());
+    for ((sent, kind, wire), entry) in cases.iter().zip(&stored) {
+        assert_eq!(&serde_json::to_value(sent).unwrap(), wire, "{kind}");
+        assert_eq!(sent.kind(), *kind);
+        assert_eq!(entry.body.kind(), *kind, "the kind column");
+        assert_eq!(
+            entry.body,
+            EntryBody::Orchestrator {
+                record: sent.clone()
+            },
+            "{kind} round-trips"
+        );
+    }
+    // The other two reach kinds.
+    assert_eq!(
+        serde_json::to_value(GitReach::OtherBranch { name: "dev".into() }).unwrap(),
+        json!({ "kind": "other_branch", "name": "dev" })
+    );
+    assert_eq!(
+        serde_json::to_value(GitReach::SharedState { op: "stash".into() }).unwrap(),
+        json!({ "kind": "shared_state", "op": "stash" })
+    );
+}
+
+#[test]
+fn the_json_columns_of_applies_and_notices_have_the_documented_shape() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    let mut row = apply_row(made.orchestration, 1, ApplyState::Applying);
+    row.files = vec![AppliedFile {
+        path: "b.rs".into(),
+        old_path: Some("a.rs".into()),
+        change: ApplyChange::Renamed,
+        outcome: FileOutcome::KeptYours,
+        agent_version: Some(format!("{}:b.rs", "c".repeat(40))),
+    }];
+    let notice = NoticeRow {
+        kind: NoticeKind::GitRemoteCommand,
+        body: NoticeBody {
+            files: vec![],
+            command: Some("git fetch".into()),
+            reach: Some(GitReach::Remote { op: "fetch".into() }),
+            ..NoticeBody::default()
+        },
+        ..notice_row(made.orchestration, made.leader, None)
+    };
+    apply(
+        &store,
+        made.orchestration,
+        vec![record(made.leader, prepared(&row))],
+        vec![
+            RowChange::InsertApply(row.clone()),
+            RowChange::InsertNotice(notice.clone()),
+        ],
+    )
+    .unwrap();
+
+    let conn = store.reader().unwrap();
+    let (subtasks, files, rollback, body): (String, String, Option<String>, String) = conn
+        .query_row(
+            "SELECT a.subtasks, a.files, a.rollback, n.body FROM applies a, notices n",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    let subtasks: serde_json::Value = serde_json::from_str(&subtasks).unwrap();
+    assert_eq!(subtasks[0]["ref"], "s1");
+    assert_eq!(subtasks[0]["title"], "Add the parser");
+    let files: serde_json::Value = serde_json::from_str(&files).unwrap();
+    assert_eq!(
+        files,
+        serde_json::json!([{
+            "path": "b.rs", "old_path": "a.rs", "change": "renamed", "outcome": "kept_yours",
+            "agent_version": format!("{}:b.rs", "c".repeat(40)),
+        }])
+    );
+    assert_eq!(rollback, None);
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "files": [], "command": "git fetch", "reach": { "kind": "remote", "op": "fetch" },
+            "refs": [], "head": null, "message": null,
+        })
+    );
+    // An old notice body without every field still reads.
+    let sparse: NoticeBody = serde_json::from_str(r#"{ "files": ["a"] }"#).unwrap();
+    assert_eq!(sparse.command, None);
+    assert_eq!(
+        read::notice(&conn, notice.id).unwrap().unwrap().body,
+        notice.body
+    );
+}
+
+#[test]
+fn the_check_constraints_of_the_new_tables_reject_unknown_values() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    Migrations::from_slice(MIGRATIONS)
+        .to_latest(&mut conn)
+        .unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let orchestration = OrchestrationId::new();
+    let worker = WorkerId::new();
+    conn.execute(
+        "INSERT INTO orchestrations (id, short_id, goal, repo_path, base_commit, dirty_at_start, \
+           provider, concurrency, permission_mode, allowed_commands, created_at) \
+         VALUES (?1, ?2, 'g', '/repo', 'b', 0, 'claude_code', 1, 'accept_edits', '[]', 1)",
+        params![orchestration, orchestration.short()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO workers (id, orchestration_id, provider, state, branch, worktree_path, \
+           created_at, role, attempt) VALUES (?1, ?2, 'claude_code', 'queued', 'b', '/w', 1, \
+           'leader', 1)",
+        params![worker, orchestration],
+    )
+    .unwrap();
+    let insert_apply = |seq: u32, source: &str, mode: &str, state: &str| {
+        conn.execute(
+            "INSERT INTO applies (id, orchestration_id, seq, source, folder, from_commit, mode, \
+               state, subtasks, files, snapshot_dir, created_at) \
+             VALUES (?1, ?2, ?3, ?4, '/repo', 'a', ?5, ?6, '[]', '[]', '/s', 1)",
+            params![ApplyId::new(), orchestration, seq, source, mode, state],
+        )
+        .is_ok()
+    };
+    let insert_notice = |kind: &str| {
+        conn.execute(
+            "INSERT INTO notices (id, orchestration_id, worker_id, kind, body, created_at) \
+             VALUES (?1, ?2, ?3, ?4, '{}', 1)",
+            params![NoticeId::new(), orchestration, worker, kind],
+        )
+        .is_ok()
+    };
+
+    assert!(!insert_apply(1, "folder", "clean", "applied"));
+    assert!(!insert_apply(1, "worker", "dirty", "applied"));
+    assert!(!insert_apply(1, "worker", "clean", "merged"));
+    assert!(insert_apply(1, "worker", "conflict_markers", "applied"));
+    assert!(!insert_notice("other"));
+    assert!(insert_notice("git_remote_command"));
+    assert!(insert_notice("repository_changed"));
+    assert!(insert_notice("repository_unchecked"));
+    assert!(
+        conn.execute(
+            "UPDATE orchestrations SET allow_git_remotes = 2 WHERE id = ?1",
+            [orchestration]
+        )
+        .is_err()
+    );
+}
+
+// --- repository check: migration 0005, notice kinds, notices_of_kind --------------------------
+
+#[test]
+fn migrating_a_v4_database_rebuilds_notices_keeps_rows_and_accepts_the_new_kinds() {
+    let dir = TempDir::new().unwrap();
+    let backup = dir.path().join("briareu.sqlite3.bak-v4");
+    let (made, kept) = {
+        let store = Store::open_with(dir.path(), config(2, 10), &MIGRATIONS[..4]).unwrap();
+        let made = create_leader(&store);
+        let notice = NoticeRow {
+            kind: NoticeKind::GitRemoteCommand,
+            body: NoticeBody {
+                command: Some("git fetch".into()),
+                reach: Some(GitReach::Remote { op: "fetch".into() }),
+                ..NoticeBody::default()
+            },
+            ..notice_row(made.orchestration, made.leader, None)
+        };
+        apply(
+            &store,
+            made.orchestration,
+            vec![record(
+                made.leader,
+                OrchestratorRecord::NoticeDismissed {
+                    notice_id: notice.id,
+                },
+            )],
+            vec![RowChange::InsertNotice(notice.clone())],
+        )
+        .unwrap();
+        assert_eq!(user_version(&store.reader().unwrap()), 4);
+        (made, notice)
+    };
+    assert!(!backup.exists());
+
+    let store = open(dir.path());
+
+    let old = Connection::open(&backup).unwrap();
+    assert_eq!(user_version(&old), 4);
+    let conn = store.reader().unwrap();
+    assert_eq!(user_version(&conn), 6);
+    let after = read::notice(&conn, kept.id).unwrap().unwrap();
+    assert_eq!(after.body, kept.body);
+    assert_eq!(after.kind, NoticeKind::GitRemoteCommand);
+    assert!(after.last_event_id > 0, "the cursor column survived");
+    let problems = conn
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .query_map([], |_| Ok(()))
+        .unwrap()
+        .count();
+    assert_eq!(problems, 0);
+    let indexes: HashSet<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'notices'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(indexes.contains("notices_by_last_event") && indexes.contains("notices_open"));
+
+    // The new kinds are accepted, an unknown one still is not.
+    let change = NoticeRow {
+        kind: NoticeKind::RepositoryChanged,
+        body: NoticeBody {
+            refs: vec![RefChange {
+                name: "refs/heads/x".into(),
+                change: RefChangeKind::Moved,
+                from: Some("a".repeat(40)),
+                to: Some("b".repeat(40)),
+            }],
+            head: Some(HeadChange {
+                from: "refs/heads/main".into(),
+                to: "refs/heads/x".into(),
+            }),
+            ..NoticeBody::default()
+        },
+        ..notice_row(made.orchestration, made.leader, None)
+    };
+    let unchecked = NoticeRow {
+        kind: NoticeKind::RepositoryUnchecked,
+        body: NoticeBody {
+            message: Some("git timed out".into()),
+            ..NoticeBody::default()
+        },
+        ..notice_row(made.orchestration, made.leader, None)
+    };
+    apply(
+        &store,
+        made.orchestration,
+        vec![record(
+            made.leader,
+            OrchestratorRecord::RepositoryUnchecked { reason: "x".into() },
+        )],
+        vec![
+            RowChange::InsertNotice(change.clone()),
+            RowChange::InsertNotice(unchecked.clone()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        read::notice(&conn, change.id).unwrap().unwrap().body,
+        change.body
+    );
+    assert_eq!(
+        read::notice(&conn, unchecked.id)
+            .unwrap()
+            .unwrap()
+            .body
+            .message,
+        Some("git timed out".into())
+    );
+}
+
+#[test]
+fn notice_bodies_read_with_and_without_the_repository_fields() {
+    let old: NoticeBody = serde_json::from_str(r#"{ "files": ["a"], "command": null }"#).unwrap();
+    assert!(old.refs.is_empty() && old.head.is_none() && old.message.is_none());
+    let new = NoticeBody {
+        refs: vec![RefChange {
+            name: "refs/heads/n".into(),
+            change: RefChangeKind::Broken,
+            from: None,
+            to: None,
+        }],
+        head: None,
+        message: Some("m".into()),
+        ..NoticeBody::default()
+    };
+    assert_eq!(
+        serde_json::from_str::<NoticeBody>(&serde_json::to_string(&new).unwrap()).unwrap(),
+        new
+    );
+}
+
+#[test]
+fn notices_of_kind_lists_dismissed_ones_too_and_only_that_orchestration() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    let other = create_leader(&store);
+    let mk = |m: &Leader, kind: NoticeKind, dismissed: Option<u64>| NoticeRow {
+        kind,
+        dismissed_at: dismissed,
+        ..notice_row(m.orchestration, m.leader, None)
+    };
+    let rows = [
+        mk(&made, NoticeKind::RepositoryChanged, Some(5)),
+        mk(&made, NoticeKind::RepositoryChanged, None),
+        mk(&made, NoticeKind::RepositoryUnchecked, None),
+        mk(&other, NoticeKind::RepositoryChanged, None),
+    ];
+    for row in &rows {
+        apply(
+            &store,
+            row.orchestration_id,
+            vec![record(
+                row.worker_id,
+                OrchestratorRecord::RepositoryUnchecked { reason: "x".into() },
+            )],
+            vec![RowChange::InsertNotice(row.clone())],
+        )
+        .unwrap();
+    }
+    let conn = store.reader().unwrap();
+    let found =
+        read::notices_of_kind(&conn, made.orchestration, NoticeKind::RepositoryChanged).unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().any(|n| n.dismissed_at.is_some()));
+    assert!(
+        found
+            .iter()
+            .all(|n| n.orchestration_id == made.orchestration)
+    );
+}
+
+// --- code diffs: migration 0006, the result columns on WorkerRow and WorkerPatch ---------------
+
+#[test]
+fn migrating_a_v5_database_adds_the_result_columns_with_defaults_and_backs_it_up() {
+    let dir = TempDir::new().unwrap();
+    let backup = dir.path().join("briareu.sqlite3.bak-v5");
+    let (made, entries_before) = {
+        let store = Store::open_with(dir.path(), config(2, 10), &MIGRATIONS[..5]).unwrap();
+        let made = create(&store, 2);
+        assert_eq!(user_version(&store.reader().unwrap()), 5);
+        (made, all_entries(&store))
+    };
+    assert!(!backup.exists(), "a current database needs no backup");
+
+    let store = open(dir.path());
+
+    // The pre-migration copy is a complete v5 database without the columns.
+    let old = Connection::open(&backup).unwrap();
+    assert_eq!(user_version(&old), 5);
+    let old_has_columns: u32 = old
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('workers') \
+             WHERE name IN ('result_commit', 'result_uncommitted')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let old_workers: u32 = old
+        .query_row("SELECT COUNT(*) FROM workers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!((old_has_columns, old_workers), (0, 2));
+    assert!(!dir.path().join("briareu.sqlite3.bak-v5.partial").exists());
+
+    // The live one is at v6: rows and log untouched, both columns at their defaults.
+    let conn = store.reader().unwrap();
+    assert_eq!(user_version(&conn), 6);
+    assert_eq!(all_entries(&store), entries_before);
+    for id in &made.workers {
+        let row = read::worker(&conn, *id).unwrap().unwrap();
+        assert_eq!(row.result_commit, None);
+        assert!(!row.result_uncommitted);
+    }
+    // The flag is a boolean column: anything else is refused.
+    let refused = conn.execute("UPDATE workers SET result_uncommitted = 2", []);
+    assert!(refused.is_err());
+}
+
+#[test]
+fn a_patch_with_the_result_fields_replaces_them_and_an_empty_one_leaves_them() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create(&store, 1);
+    let worker = made.workers[0];
+    let commit = "c".repeat(40);
+    let note = |worker| NewEntry {
+        worker_id: worker,
+        body: EntryBody::Runner {
+            record: RunnerRecord::Stderr { text: "n".into() },
+        },
+    };
+
+    apply(
+        &store,
+        made.orchestration,
+        vec![note(worker)],
+        vec![RowChange::PatchWorker(
+            worker,
+            WorkerPatch {
+                result_commit: Some(commit.clone()),
+                result_uncommitted: Some(true),
+                ..WorkerPatch::default()
+            },
+        )],
+    )
+    .unwrap();
+    let conn = store.reader().unwrap();
+    let row = read::worker(&conn, worker).unwrap().unwrap();
+    assert_eq!(row.result_commit.as_deref(), Some(commit.as_str()));
+    assert!(row.result_uncommitted);
+
+    // `None` leaves both as they are; an explicit false clears the flag.
+    apply(
+        &store,
+        made.orchestration,
+        vec![note(worker)],
+        vec![RowChange::PatchWorker(
+            worker,
+            WorkerPatch {
+                model: Some("m".into()),
+                ..WorkerPatch::default()
+            },
+        )],
+    )
+    .unwrap();
+    let row = read::worker(&conn, worker).unwrap().unwrap();
+    assert_eq!(row.result_commit.as_deref(), Some(commit.as_str()));
+    assert!(row.result_uncommitted);
+    apply(
+        &store,
+        made.orchestration,
+        vec![note(worker)],
+        vec![RowChange::PatchWorker(
+            worker,
+            WorkerPatch {
+                result_uncommitted: Some(false),
+                ..WorkerPatch::default()
+            },
+        )],
+    )
+    .unwrap();
+    let row = read::worker(&conn, worker).unwrap().unwrap();
+    assert_eq!(row.result_commit.as_deref(), Some(commit.as_str()));
+    assert!(!row.result_uncommitted);
+}
+
+#[test]
+fn changed_files_records_read_with_and_without_the_result_fields() {
+    let old: RunnerRecord =
+        serde_json::from_str(r#"{ "kind": "changed_files", "files": [] }"#).unwrap();
+    assert_eq!(
+        old,
+        RunnerRecord::ChangedFiles {
+            files: vec![],
+            result_commit: None,
+            uncommitted: false
+        }
+    );
+    let old_error: RunnerRecord =
+        serde_json::from_str(r#"{ "kind": "changed_files_error", "message": "m" }"#).unwrap();
+    assert_eq!(
+        old_error,
+        RunnerRecord::ChangedFilesError {
+            message: "m".into(),
+            result_commit: None,
+            uncommitted: false
+        }
+    );
+    let new = RunnerRecord::ChangedFiles {
+        files: vec![],
+        result_commit: Some("d".repeat(40)),
+        uncommitted: true,
+    };
+    let round: RunnerRecord = serde_json::from_value(serde_json::to_value(&new).unwrap()).unwrap();
+    assert_eq!(round, new);
+}
+
+#[test]
+fn rename_records_round_trip_and_old_rows_read_without_old_path() {
+    let renamed = RunnerRecord::ChangedFiles {
+        files: vec![ChangedFile {
+            path: "b.rs".into(),
+            status: ChangedFileStatus::Renamed,
+            old_path: Some("a.rs".into()),
+        }],
+        result_commit: None,
+        uncommitted: false,
+    };
+    let value = serde_json::to_value(&renamed).unwrap();
+    assert_eq!(value["files"][0]["old_path"], "a.rs");
+    assert_eq!(
+        serde_json::from_value::<RunnerRecord>(value).unwrap(),
+        renamed
+    );
+
+    // A list stored before rename detection has no `old_path` and never says `renamed`.
+    let old: RunnerRecord = serde_json::from_str(
+        r#"{ "kind": "changed_files", "files": [
+            { "path": "a.rs", "status": "deleted" },
+            { "path": "b.rs", "status": "added" } ] }"#,
+    )
+    .unwrap();
+    let RunnerRecord::ChangedFiles { files, .. } = old else {
+        panic!("a changed_files record")
+    };
+    assert!(files.iter().all(|f| f.old_path.is_none()));
+    assert_eq!(files[0].status, ChangedFileStatus::Deleted);
 }

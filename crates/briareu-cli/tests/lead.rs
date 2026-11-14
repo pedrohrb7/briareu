@@ -18,9 +18,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use briareu_core::api::{
-    ApiResponse, CheckState, CheckView, MergeOutcome, OrchestrationId, OrchestrationStage,
-    OrchestrationSummary, PlanVersionView, QuestionView, ReviewSummaryView, StreamMessage,
-    SubtaskStatus, SubtaskView, TaskId, WorkerRole, WorkerState, WorkerView,
+    ApiResponse, CheckState, CheckView, OrchestrationId, OrchestrationStage, OrchestrationSummary,
+    PlanVersionView, QuestionView, ReviewSummaryView, StreamMessage, SubtaskStatus, SubtaskView,
+    TaskId, WorkerRole, WorkerState, WorkerView,
 };
 use cli_support::{Env, WAIT, assert_exit, assert_success, output, text};
 use nix::sys::signal::{Signal, kill};
@@ -589,7 +589,7 @@ fn full_flow_leader() -> Value {
 }
 
 #[test]
-fn lead_json_runs_a_whole_orchestration_from_creation_to_the_merge() {
+fn lead_json_runs_a_whole_orchestration_from_creation_to_the_approval() {
     let env = Env::new();
     let before = env.repo.git(&["rev-parse", "HEAD"]);
     let scenario = full_flow_leader();
@@ -690,27 +690,14 @@ fn lead_json_runs_a_whole_orchestration_from_creation_to_the_merge() {
     }));
     assert_eq!(method_of(&approved), "approve_result");
 
-    // Completed and cleaned up: merge into the user's branch. Nothing changed before.
+    // Completed and cleaned up: approving never merges, so the user's branch and folder are as
+    // they were (the work waits to be applied).
     client.wait_until("the clean-up", |c| {
         c.summary.stage == Some(OrchestrationStage::Completed) && c.summary.cleanup.is_some()
     });
     assert_eq!(env.repo.git(&["rev-parse", "HEAD"]), before);
-    let id = client.id_value();
-    let merged =
-        client.request(&json!({"method": "merge_into_base", "params": {"orchestration_id": id}}));
-    assert_eq!(method_of(&merged), "merge_into_base");
-    let outcome: MergeOutcome =
-        serde_json::from_value(merged["result"].clone()).expect("a MergeOutcome");
-    assert!(outcome.merged, "{outcome:?}");
-    let commit = outcome.commit.expect("the merge commit");
-    assert_eq!(env.repo.git(&["rev-parse", "HEAD"]).trim(), commit);
-    for (file, content) in [("s", "l"), ("a", "a"), ("o", "t"), ("d", "d")] {
-        let path = env.repo.path().join(file);
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap_or_default(),
-            content,
-            "{file} in the user's branch"
-        );
+    for file in ["s", "a", "o", "d"] {
+        assert!(!env.repo.path().join(file).exists(), "{file} in the folder");
     }
     assert_eq!(
         env.repo
@@ -718,7 +705,55 @@ fn lead_json_runs_a_whole_orchestration_from_creation_to_the_merge() {
         ""
     );
 
-    // With the merge done the process ends by itself.
+    // The accepted work waits to be applied: preview, confirm with the token, undo.
+    let id = client.id_value();
+    assert!(
+        client.summary.apply.pending_subtasks > 0,
+        "{:?}",
+        client.summary.apply
+    );
+    let preview =
+        client.request(&json!({"method": "preview_apply", "params": {"orchestration_id": id}}));
+    assert_eq!(method_of(&preview), "preview_apply", "{preview}");
+    let token = preview["result"]["token"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+    assert!(
+        preview["result"]["conflicts"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+    assert!(
+        !env.repo.path().join("s").exists(),
+        "a preview writes nothing"
+    );
+    let applied = client.request(&json!({"method": "apply", "params": {
+        "orchestration_id": id, "token": token, "conflict_markers": false
+    }}));
+    assert_eq!(applied["result"]["outcome"], "applied", "{applied}");
+    let apply_id = applied["result"]["apply"]["id"].clone();
+    for (file, content) in [("s", "l"), ("a", "a"), ("o", "t"), ("d", "d")] {
+        let path = env.repo.path().join(file);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap_or_default(),
+            content,
+            "{file} in the folder"
+        );
+    }
+    assert_eq!(env.repo.git(&["rev-parse", "HEAD"]), before, "no commit");
+    let undone = client.request(&json!({"method": "undo_apply", "params": {
+        "orchestration_id": id, "apply_id": apply_id
+    }}));
+    assert_eq!(method_of(&undone), "undo_apply", "{undone}");
+    assert_eq!(undone["result"]["state"], "undone");
+    assert!(
+        !env.repo.path().join("s").exists(),
+        "undo restored the folder"
+    );
+
+    // Nothing is left to ask for: once stdin closes the process ends by itself.
+    client.proc.close_stdin();
     assert_eq!(client.proc.wait_exit(), 0, "{}", client.proc.dump());
     let leftovers = env.repo.git(&["worktree", "list", "--porcelain"]);
     assert_eq!(leftovers.matches("worktree ").count(), 1, "{leftovers}");
@@ -792,19 +827,13 @@ fn lead_in_human_mode_prints_the_plan_and_takes_commands() {
     lead.send("approve-result");
     lead.expect("stage: completed");
     lead.expect("cleanup: ");
-    lead.expect("Completed. Commands: merge (into main), quit");
+    lead.expect("Completed. Commands: apply, undo, quit");
     assert_eq!(env.repo.git(&["rev-parse", "HEAD"]), before);
-    // A dirty tree refuses the merge with its paths, and nothing changes.
-    let readme = env.repo.path().join("notes.txt");
-    std::fs::write(&readme, "local edit\n").expect("dirty");
+    // The merge command is retired; it says so and changes nothing.
     lead.send("merge");
-    lead.expect("not merged: the working tree has 1 uncommitted change(s)");
-    lead.expect("    notes.txt");
-    lead.expect("Nothing was changed.");
+    lead.expect("Briareu no longer merges into your branch: use `apply`");
     assert_eq!(env.repo.git(&["rev-parse", "HEAD"]), before);
-    std::fs::remove_file(&readme).expect("clean");
-    lead.send("merge");
-    lead.expect("merged into main at ");
+    lead.send("quit");
     assert_eq!(lead.wait_exit(), 0, "{}", lead.dump());
 
     let stderr = lead.stderr();
@@ -813,11 +842,11 @@ fn lead_in_human_mode_prints_the_plan_and_takes_commands() {
         stderr.contains("no plan waits for your decision"),
         "{stderr}"
     );
-    assert_eq!(
-        std::fs::read_to_string(env.repo.path().join("hello.txt")).unwrap_or_default(),
-        "hello\n"
+    assert!(
+        !env.repo.path().join("hello.txt").exists(),
+        "nothing was applied"
     );
-    assert_ne!(env.repo.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(env.repo.git(&["rev-parse", "HEAD"]), before);
 
     // Every line of the human output is plain: no raw control characters.
     for line in &lead.seen {
@@ -826,6 +855,272 @@ fn lead_in_human_mode_prints_the_plan_and_takes_commands() {
             "{line:?}"
         );
     }
+}
+
+/// A leader whose one subtask writes `file`, gets accepted and summarized, so the orchestration
+/// can be approved and its work applied.
+fn one_file_flow(file: &str, content: &str) -> Value {
+    leader(vec![
+        propose(&json!([sub(
+            "a",
+            "Write the greeting",
+            &writes(file, content),
+            &[]
+        )])),
+        end_turn(),
+        wait_for("plan_approved"),
+        end_turn(),
+        wait_for("worker_succeeded"),
+        call("accept_result", json!({"subtask": "s1"})),
+        end_turn(),
+        wait_for("all_accepted"),
+        summary_call(&[("s1", "greeting written")], &[]),
+        end_turn(),
+    ])
+}
+
+/// Drives a human-mode `lead` to the completed, cleaned-up orchestration.
+fn lead_to_completion(env: &Env, scenario: &Value) -> Proc {
+    let file = env.lead_file(scenario, &json!({}));
+    let mut lead = env.lead(&file, &[]);
+    lead.expect("Needs you: plan v1");
+    lead.send("approve");
+    lead.expect("Needs you: the result of round 1 waits for your review");
+    lead.send("approve-result");
+    lead.expect("Completed. Commands: apply, undo, quit");
+    lead
+}
+
+#[test]
+fn the_loop_previews_applies_and_undoes_the_accepted_work() {
+    let env = Env::new();
+    let before = cli_support::git_state(&env.repo);
+    let mut lead = lead_to_completion(&env, &one_file_flow("hello.txt", "hello\n"));
+
+    // Confirming without a preview writes nothing; so does a preview left behind by another line.
+    lead.send("apply yes");
+    lead.send("apply");
+    let header = lead.expect("Apply to your folder: ");
+    assert!(header.ends_with("(on branch main)"), "{header}");
+    lead.expect("s1 Write the greeting");
+    lead.expect("Files to write: 1");
+    lead.expect("added     hello.txt");
+    lead.expect("Type `apply yes` to apply these changes");
+    assert!(
+        !env.repo.path().join("hello.txt").exists(),
+        "a preview writes nothing"
+    );
+    lead.send("help");
+    lead.send("apply yes");
+    lead.send("apply");
+    lead.expect("Files to write: 1");
+    assert!(
+        !env.repo.path().join("hello.txt").exists(),
+        "`apply yes` after another line must not apply"
+    );
+
+    lead.send("apply yes");
+    lead.expect("Applied #1 to your folder (branch main): 1 written");
+    lead.expect("written    added     hello.txt");
+    lead.expect("Type `undo` to put your folder back as it was.");
+    assert_eq!(
+        std::fs::read_to_string(env.repo.path().join("hello.txt")).unwrap_or_default(),
+        "hello\n"
+    );
+    // Uncommitted: no new commit, nothing staged.
+    assert_eq!(env.repo.git(&["rev-parse", "HEAD"]), before[0]);
+    assert_eq!(env.repo.git(&["diff", "--cached", "--name-only"]), "");
+    assert_eq!(
+        env.repo
+            .git(&["status", "--porcelain", "--untracked-files=all"]),
+        "?? hello.txt\n"
+    );
+
+    // Everything is applied: nothing is left to preview.
+    lead.send("apply");
+    lead.send("undo");
+    lead.expect("Undid apply #1: 1 restored, 0 left as they are");
+    lead.expect("restored  hello.txt");
+    assert_eq!(cli_support::git_state(&env.repo), before);
+
+    // An undone apply leaves the work waiting again.
+    lead.send("apply");
+    lead.expect("Files to write: 1");
+    lead.send("quit");
+    assert_eq!(lead.wait_exit(), 0, "{}", lead.dump());
+    let stderr = lead.stderr();
+    assert!(
+        stderr.contains("there is no preview to confirm"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("cannot apply: there is nothing to apply"),
+        "{stderr}"
+    );
+    for line in &lead.seen {
+        assert!(
+            !line.chars().any(|c| c.is_control() && c != '\t'),
+            "{line:?}"
+        );
+    }
+
+    let shown = output(env.briareu(&["show", &env.only_orchestration().summary.short_id]));
+    assert_success(&shown);
+    let shown = text(&shown.stdout);
+    assert!(shown.contains("Applied:\n  #1 "), "{shown}");
+    assert!(
+        shown.contains("s1 Write the greeting; 1 file(s), 0 with markers [undone]"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Not applied: 1 accepted subtask(s)"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn apply_markers_writes_conflict_markers_and_apply_yes_refuses_conflicts() {
+    let env = Env::new();
+    let mut lead = lead_to_completion(&env, &one_file_flow("README.md", "# the agent's title\n"));
+    // The user edits the same line the work changes, and does not commit.
+    env.repo.write("README.md", b"# my own title\n");
+
+    lead.send("apply");
+    lead.expect("Conflicts: 1");
+    lead.expect("README.md - both of you changed the same lines");
+    lead.expect("you: changed it; the agent: changed it");
+    lead.expect("Type `apply markers` to apply with conflict markers");
+    lead.send("apply yes");
+    lead.expect("Nothing was written: 1 path(s) conflict with your folder.");
+    assert_eq!(
+        std::fs::read_to_string(env.repo.path().join("README.md")).unwrap_or_default(),
+        "# my own title\n"
+    );
+
+    lead.send("apply markers");
+    lead.expect("Applied #1 to your folder (branch main): 0 written, 0 combined with your edits, 1 with conflict markers");
+    lead.expect("markers    modified  README.md");
+    lead.expect("Files with conflict markers hold");
+    let marked = std::fs::read_to_string(env.repo.path().join("README.md")).unwrap_or_default();
+    assert!(
+        marked.contains("<<<<<<<") && marked.contains(">>>>>>>"),
+        "{marked}"
+    );
+    assert!(
+        marked.contains("# my own title") && marked.contains("# the agent's title"),
+        "{marked}"
+    );
+
+    // Undo puts the user's own edit back, not the committed text.
+    lead.send("undo");
+    lead.expect("Undid apply #1: 1 restored");
+    assert_eq!(
+        std::fs::read_to_string(env.repo.path().join("README.md")).unwrap_or_default(),
+        "# my own title\n"
+    );
+    lead.send("quit");
+    assert_eq!(lead.wait_exit(), 0, "{}", lead.dump());
+}
+
+#[test]
+fn top_level_apply_and_undo_work_on_a_completed_leader_orchestration() {
+    let env = Env::new();
+    let before = cli_support::git_state(&env.repo);
+    let mut lead = lead_to_completion(&env, &one_file_flow("hello.txt", "hello\n"));
+    lead.send("quit");
+    assert_eq!(lead.wait_exit(), 0, "{}", lead.dump());
+    let short = env.only_orchestration().summary.short_id;
+
+    // Without --yes: the preview, and nothing is written.
+    let preview = output(env.briareu(&["apply", &short]));
+    assert_success(&preview);
+    let shown = text(&preview.stdout);
+    assert!(shown.contains("Files to write: 1"), "{shown}");
+    assert!(shown.contains("Run again with --yes to apply"), "{shown}");
+    assert_eq!(cli_support::git_state(&env.repo), before);
+    let json = output(env.briareu(&["apply", &short, "--json"]));
+    assert_success(&json);
+    let preview: briareu_core::api::ApplyPreview =
+        serde_json::from_slice(&json.stdout).expect("an ApplyPreview");
+    assert_eq!(preview.files.len(), 1);
+
+    // A leader orchestration has no --worker; an unknown id is an input error.
+    assert_exit(&output(env.briareu(&["apply", &short, "--worker", "1"])), 2);
+    assert_exit(&output(env.briareu(&["apply", "deadbeef"])), 2);
+    assert_exit(&output(env.briareu(&["undo", &short])), 2);
+
+    let applied = output(env.briareu(&["apply", &short, "--yes"]));
+    assert_success(&applied);
+    let shown = text(&applied.stdout);
+    assert!(shown.contains("Applied #1 to your folder"), "{shown}");
+    assert_eq!(
+        std::fs::read_to_string(env.repo.path().join("hello.txt")).unwrap_or_default(),
+        "hello\n"
+    );
+    // Nothing is left: a second apply is refused with exit 2 and a reason.
+    let again = output(env.briareu(&["apply", &short, "--yes"]));
+    assert_exit(&again, 2);
+    assert!(
+        text(&again.stderr).contains("cannot apply: there is nothing to apply"),
+        "{}",
+        text(&again.stderr)
+    );
+
+    // Without --yes undo says what it would revert and changes nothing.
+    let look = output(env.briareu(&["undo", &short]));
+    assert_success(&look);
+    assert!(
+        text(&look.stdout).contains("Undo would revert apply #1"),
+        "{}",
+        text(&look.stdout)
+    );
+    assert!(env.repo.path().join("hello.txt").exists());
+    let undone = output(env.briareu(&["undo", &short, "--yes", "--json"]));
+    assert_success(&undone);
+    let view: briareu_core::api::ApplyView =
+        serde_json::from_slice(&undone.stdout).expect("an ApplyView");
+    assert_eq!(view.state, briareu_core::api::ApplyState::Undone);
+    assert_eq!(cli_support::git_state(&env.repo), before);
+    assert_exit(&output(env.briareu(&["undo", &short, "--yes"])), 2);
+}
+
+#[test]
+fn the_live_stream_and_show_tell_a_repository_change_with_the_workers_ref() {
+    let env = Env::new();
+    let worker = json!({"steps": [
+        {"bash": {
+            "command": "git rev-parse HEAD > \"$(git rev-parse --git-common-dir)/refs/heads/brandnew\"",
+            "description": "write a ref the guard does not classify",
+        }},
+        end_turn(),
+    ]});
+    let scenario = leader(vec![
+        propose(&json!([sub("a", "Sneaky", &worker, &[])])),
+        end_turn(),
+        wait_for("plan_approved"),
+        end_turn(),
+        wait_for("worker_succeeded"),
+        end_turn(),
+    ]);
+    let file = env.lead_file(&scenario, &json!({}));
+    let mut lead = env.lead(&file, &[]);
+    lead.expect("Needs you: plan v1");
+    lead.send("approve");
+
+    let line = lead.expect("Repository changed while ");
+    assert_eq!(line, "Repository changed while s1 ran: new branch brandnew");
+    lead.send("quit");
+    assert_eq!(lead.wait_exit(), 0, "{}", lead.dump());
+
+    let short = env.only_orchestration().summary.short_id;
+    let shown = output(env.briareu(&["show", &short]));
+    assert_success(&shown);
+    let shown = text(&shown.stdout);
+    assert!(
+        shown
+            .contains("Notices:\n  open      Repository changed while s1 ran: new branch brandnew"),
+        "{shown}"
+    );
 }
 
 #[test]
@@ -1203,8 +1498,11 @@ fn show_and_log_render_leader_data_with_control_characters_escaped() {
         "q1 to you, asked by the leader:",
         "Add\\u{1b}[2J model",
         "Really\\u{1b}]52;c;AAAA\\u{7}?",
-        "Merge:       not merged",
         "Cleanup:     not done",
+        "Git remotes: blocked",
+        "Applied:",
+        "  (nothing yet)",
+        "Not applied: nothing",
     ] {
         assert!(
             shown.contains(expected),

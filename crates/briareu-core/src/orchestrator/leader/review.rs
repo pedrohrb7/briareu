@@ -1,5 +1,6 @@
-//! Review, approval, clean-up and the merge into the user's branch (spec 6.5, 6.6, rules 30 to
-//! 35 and 39).
+//! Review, approval and clean-up (spec 6.5, rules 30 to 35). Nothing here touches the user's
+//! folder: approving never merges anything (rule 21); the work reaches the folder through
+//! [`super::super::apply`].
 //!
 //! - `submit_summary` stores the leader's summary with the files changed on the orchestration
 //!   branch and moves the phase to `awaiting_review`.
@@ -8,9 +9,6 @@
 //!   worktree and branch and the orchestration worktree go, the orchestration branch stays.
 //!   Errors do not undo the approval; they are listed in the [`CleanupReport`].
 //! - `request_changes` sends the phase back to `planning` and tells the leader.
-//! - [`Orchestrator::merge_status`] and [`Orchestrator::merge_into_base`] work on a completed
-//!   orchestration, which has no conductor any more, straight from the database and git, under
-//!   the repository lock.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,25 +19,21 @@ use serde_json::{Value, json};
 use super::prompts::LeaderNotice;
 use super::tools::ToolFailure;
 use super::{Conductor, ConductorCommand, LeaderError, Model, Res};
-use crate::git::{Git, Hooks, MergeOutcome};
+use crate::git::Git;
 use crate::id::{OrchestrationId, SummaryId};
 use crate::log::{BranchFile, ChangedFile, OrchestratorRecord};
 use crate::mcp::tools::{SubmitSummaryArgs, VerdictArg};
-use crate::orchestrator::dispatch::repo_present;
 use crate::orchestrator::{FieldError, Inner, Orchestrator, OrchestratorError};
 use crate::state::StopReason;
 use crate::store::rows::{
-    CheckState, OrchestrationPatch, OrchestrationPhase, OrchestrationRow, SummaryPatch, SummaryRow,
-    SummaryState, WorkerRow,
+    CheckState, OrchestrationPatch, OrchestrationPhase, SummaryPatch, SummaryRow, SummaryState,
+    WorkerRow,
 };
 use crate::store::unix_millis;
-use crate::store::writer::WriteMsg;
-use crate::store::writer::apply::{ChangeSet, NewEntry, RowChange};
+use crate::store::writer::apply::RowChange;
 
 /// The longest feedback, like the other free texts of the user.
 const FEEDBACK_MAX: usize = crate::mcp::tools::TEXT_MAX;
-/// How many dirty paths a `dirty_tree` blocker lists.
-const DIRTY_PATHS_LISTED: usize = 20;
 
 // ---------------------------------------------------------------------------------------------
 // Types
@@ -97,52 +91,6 @@ pub struct CleanupReport {
     pub removed_worktrees: Vec<String>,
     pub deleted_branches: Vec<String>,
     pub errors: Vec<CleanupError>,
-}
-
-/// Why the merge into the user's branch is not available (spec 6.6, in this order).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error, ts_rs::TS)]
-#[ts(export)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum MergeBlocker {
-    #[error("the orchestration is not completed")]
-    NotCompleted,
-    #[error("the orchestration started from a detached HEAD, so there is no branch to merge into")]
-    DetachedStart,
-    #[error("the orchestration branch is already merged")]
-    AlreadyMerged,
-    #[error("the repository is no longer available")]
-    RepoMissing,
-    #[error("the orchestration branch no longer exists")]
-    OrchestrationBranchMissing,
-    #[error("the orchestration branch was changed outside Briareu")]
-    OrchestrationBranchChanged,
-    #[error("the branch to merge into is not checked out ({})", .current.as_deref().unwrap_or("detached HEAD"))]
-    BranchNotCheckedOut { current: Option<String> },
-    #[error("the working tree has {count} uncommitted change(s)")]
-    DirtyTree { count: usize, paths: Vec<String> },
-}
-
-/// Whether and how the orchestration can be merged now (`get_merge_status`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct MergeStatus {
-    pub(crate) base_ref: Option<String>,
-    pub(crate) orchestration_branch: String,
-    /// `None` when the merge can be done now.
-    pub(crate) blocker: Option<MergeBlocker>,
-    pub(crate) merged_at: Option<u64>,
-    pub(crate) merge_commit: Option<String>,
-}
-
-/// What a merge into the user's branch did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MergeResult {
-    Merged {
-        commit: String,
-    },
-    /// The merge would conflict; it was aborted and nothing changed.
-    Conflicts {
-        files: Vec<String>,
-    },
 }
 
 /// Where the clean-up after the approval stands.
@@ -631,7 +579,7 @@ async fn remove_worktree(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Merge into the user's branch (rule 39)
+// Startup and the orchestrator's entry points
 // ---------------------------------------------------------------------------------------------
 
 impl Inner {
@@ -661,72 +609,6 @@ impl Inner {
                 }
             }
         }
-    }
-
-    /// Writes a change set for an orchestration that has no conductor.
-    async fn apply_direct(
-        &self,
-        id: OrchestrationId,
-        entries: Vec<NewEntry>,
-        changes: Vec<RowChange>,
-    ) -> Result<(), OrchestratorError> {
-        let (ack, answer) = tokio::sync::oneshot::channel();
-        self.send(WriteMsg::Apply(ChangeSet {
-            orchestration_id: id,
-            entries,
-            changes,
-            ack: Some(ack),
-        }))
-        .await?;
-        answer.await.map_err(|_| OrchestratorError::ShutDown)??;
-        Ok(())
-    }
-
-    /// The first blocker of spec 6.6, or `None` when the merge can be done.
-    async fn merge_blocker(
-        &self,
-        row: &OrchestrationRow,
-    ) -> Result<Option<MergeBlocker>, OrchestratorError> {
-        let limit = self.config.timing.git_timeout;
-        let within = |_: tokio::time::error::Elapsed| OrchestratorError::GitTimeout(limit);
-        if row.phase != Some(OrchestrationPhase::Completed) {
-            return Ok(Some(MergeBlocker::NotCompleted));
-        }
-        let Some(base_ref) = row.base_ref.as_deref() else {
-            return Ok(Some(MergeBlocker::DetachedStart));
-        };
-        if row.merged_at.is_some() {
-            return Ok(Some(MergeBlocker::AlreadyMerged));
-        }
-        let repo = PathBuf::from(&row.repo_path);
-        if !repo_present(&repo).await {
-            return Ok(Some(MergeBlocker::RepoMissing));
-        }
-        let branch = row.orchestration_branch.clone().unwrap_or_default();
-        let tip = tokio::time::timeout(limit, self.git.branch_tip(&repo, &branch))
-            .await
-            .map_err(within)??;
-        match tip {
-            None => return Ok(Some(MergeBlocker::OrchestrationBranchMissing)),
-            Some(tip) if Some(&tip) != row.orchestration_tip.as_ref() => {
-                return Ok(Some(MergeBlocker::OrchestrationBranchChanged));
-            }
-            Some(_) => {}
-        }
-        let current = tokio::time::timeout(limit, self.git.head_ref(&repo))
-            .await
-            .map_err(within)??;
-        if current.as_deref() != Some(base_ref) {
-            return Ok(Some(MergeBlocker::BranchNotCheckedOut { current }));
-        }
-        let (count, paths) =
-            tokio::time::timeout(limit, self.git.dirty_paths(&repo, DIRTY_PATHS_LISTED))
-                .await
-                .map_err(within)??;
-        if count > 0 {
-            return Ok(Some(MergeBlocker::DirtyTree { count, paths }));
-        }
-        Ok(None)
     }
 }
 
@@ -759,110 +641,11 @@ impl Orchestrator {
         )
         .await
     }
-
-    /// Whether the orchestration branch can be merged into the user's branch now (rule 39).
-    pub(crate) async fn merge_status(&self, id: OrchestrationId) -> Res<MergeStatus> {
-        let inner = &self.inner;
-        inner.ensure_running()?;
-        let row = load_leader_orchestration(inner, id).await?;
-        let blocker = inner.merge_blocker(&row).await?;
-        Ok(MergeStatus {
-            base_ref: row.base_ref,
-            orchestration_branch: row.orchestration_branch.unwrap_or_default(),
-            blocker,
-            merged_at: row.merged_at,
-            merge_commit: row.merge_commit,
-        })
-    }
-
-    /// Merges the orchestration branch into the user's branch (rule 39). Re-checks every
-    /// blocker under the repository lock; a blocker or a conflict changes nothing.
-    pub(crate) async fn merge_into_base(&self, id: OrchestrationId) -> Res<MergeResult> {
-        let inner = &self.inner;
-        inner.ensure_running()?;
-        let first = load_leader_orchestration(inner, id).await?;
-        let repo = PathBuf::from(&first.repo_path);
-        let lock = inner.registry().repo_lock(&repo);
-        let _guard = lock.lock().await;
-        // Read again under the lock: another merge may have finished meanwhile.
-        let row = load_leader_orchestration(inner, id).await?;
-        if let Some(blocker) = inner.merge_blocker(&row).await? {
-            return Err(LeaderError::MergeBlocked(blocker).into());
-        }
-        let branch = row.orchestration_branch.clone().unwrap_or_default();
-        let base_ref = row.base_ref.clone().unwrap_or_default();
-        let leader = leader_id(inner, id).await?;
-        let limit = inner.config.timing.git_timeout;
-        let message = format!("Briareu: {} ({})", goal_title(&row.goal), row.short_id);
-        let outcome = tokio::time::timeout(
-            limit,
-            inner.git.merge_branch(&repo, &branch, &message, Hooks::Run),
-        )
-        .await
-        .map_err(|_| OrchestratorError::GitTimeout(limit))?
-        .map_err(|error| LeaderError::MergeFailed(error.to_string()))?;
-        match outcome {
-            MergeOutcome::Conflicts { files } => {
-                let entry = super::entry(
-                    leader,
-                    OrchestratorRecord::MergeIntoBase {
-                        branch: base_ref,
-                        outcome: "conflicts".to_owned(),
-                    },
-                );
-                inner.apply_direct(id, vec![entry], Vec::new()).await?;
-                Ok(MergeResult::Conflicts { files })
-            }
-            MergeOutcome::Merged { tip } => {
-                let entry = super::entry(
-                    leader,
-                    OrchestratorRecord::MergeIntoBase {
-                        branch: base_ref,
-                        outcome: "merged".to_owned(),
-                    },
-                );
-                let change = RowChange::PatchOrchestration(OrchestrationPatch {
-                    merged_at: Some(unix_millis()),
-                    merge_commit: Some(tip.clone()),
-                    ..OrchestrationPatch::default()
-                });
-                inner.apply_direct(id, vec![entry], vec![change]).await?;
-                Ok(MergeResult::Merged { commit: tip })
-            }
-        }
-    }
 }
 
-async fn load_leader_orchestration(
-    inner: &Inner,
-    id: OrchestrationId,
-) -> Result<OrchestrationRow, OrchestratorError> {
-    let row = inner
-        .read(move |conn| crate::store::read::orchestration(conn, id))
-        .await?
-        .ok_or(LeaderError::NotFound(id))?;
-    if row.mode != crate::store::rows::OrchestrationMode::Leader {
-        return Err(LeaderError::NotLeaderOrchestration(id).into());
-    }
-    Ok(row)
-}
-
-async fn leader_id(
-    inner: &Inner,
-    id: OrchestrationId,
-) -> Result<crate::id::WorkerId, OrchestratorError> {
-    let workers = inner
-        .read(move |conn| crate::store::read::workers_of(conn, id))
-        .await?;
-    workers
-        .into_iter()
-        .find(|worker| worker.role == crate::state::WorkerRole::Leader)
-        .map(|worker| worker.id)
-        .ok_or_else(|| LeaderError::NotLeaderOrchestration(id).into())
-}
-
-/// The changed files with their line counts. Both lists come from the same two commits without
-/// rename detection, so a path is in both; one missing from `counts` keeps no counts.
+/// The changed files with their line counts. Both lists come from the same two commits with the
+/// same rename detection, so a path (the new one, for a rename) is in both; one missing from
+/// `counts` keeps no counts.
 fn branch_files(
     changed: Vec<ChangedFile>,
     counts: Vec<crate::git::NumstatEntry>,
@@ -880,6 +663,7 @@ fn branch_files(
                 status: file.status,
                 added,
                 removed,
+                old_path: file.old_path,
             }
         })
         .collect()
@@ -893,14 +677,4 @@ impl From<VerdictArg> for SummaryVerdict {
             VerdictArg::NotReady => Self::NotReady,
         }
     }
-}
-
-/// The first line of the goal, cut for a commit subject.
-fn goal_title(goal: &str) -> String {
-    let line = goal.lines().next().unwrap_or("").trim();
-    let mut title: String = line.chars().take(72).collect();
-    if line.chars().count() > 72 {
-        title.push_str("...");
-    }
-    title
 }

@@ -41,6 +41,7 @@ pub fn run() -> Result<i32, StartError> {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::api_call,
             commands::api_subscribe,
@@ -48,6 +49,8 @@ pub fn run() -> Result<i32, StartError> {
             commands::pick_directory,
             commands::notify_user,
             commands::set_window_theme,
+            commands::open_worktree,
+            commands::open_repository_folder,
         ])
         .setup(|app| {
             #[cfg(unix)]
@@ -80,6 +83,17 @@ fn setup(app: &mut App) {
         }
     };
 
+    let temp_root = match data_dir::resolve_tmp_root(std::env::var_os(data_dir::TMP_ROOT_ENV_VAR)) {
+        Ok(root) => root,
+        Err(error) => {
+            app.manage(Desktop::new(None));
+            fail_startup(app.handle(), &format!("Briareu cannot start.\n\n{error}"));
+            return;
+        }
+    };
+    // `open_worktree` opens only paths under this folder.
+    app.manage(commands::DataDir(data_dir.clone()));
+
     let filter = std::env::var(logging::ENV_VAR).ok();
     match logging::init(&data_dir, filter.as_deref()) {
         Ok(guard) => {
@@ -90,7 +104,11 @@ fn setup(app: &mut App) {
     tracing::info!(data_dir = %data_dir.display(), "starting");
 
     let runtime = tauri::async_runtime::handle().inner().clone();
-    match tauri::async_runtime::block_on(Briareu::open(CoreConfig::new(&data_dir), runtime)) {
+    let mut config = CoreConfig::new(&data_dir);
+    if let Some(root) = temp_root {
+        config.temp_root = root;
+    }
+    match tauri::async_runtime::block_on(Briareu::open(config, runtime)) {
         Ok(core) => {
             app.manage(Desktop::new(Some(core)));
             show_window_later(app.handle().clone());

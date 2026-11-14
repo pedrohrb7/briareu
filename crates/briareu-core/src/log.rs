@@ -5,9 +5,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::event::AgentEvent;
-use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, WorkerId};
+use crate::id::{
+    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+};
 use crate::orchestrator::FieldError;
 use crate::state::{StateReason, WorkerState};
+use crate::store::rows::{ApplyMode, ApplySource};
 
 /// Something the runner or orchestrator observed about a worker process (not the agent).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -37,10 +40,24 @@ pub enum RunnerRecord {
         code: Option<i32>,
         signal: Option<i32>,
     },
-    /// Files changed in the worktree, computed after the worker ended.
-    ChangedFiles { files: Vec<ChangedFile> },
-    /// Git could not compute the changed files.
-    ChangedFilesError { message: String },
+    /// Files changed in the worktree, computed after the worker ended. `result_commit` is the
+    /// worktree `HEAD` then (after any leftover commit) and `uncommitted` says it held changes
+    /// beyond it; both are absent in records written before schema v6.
+    ChangedFiles {
+        files: Vec<ChangedFile>,
+        #[serde(default)]
+        result_commit: Option<String>,
+        #[serde(default)]
+        uncommitted: bool,
+    },
+    /// Git could not compute the changed files. The result fields are as in `ChangedFiles`.
+    ChangedFilesError {
+        message: String,
+        #[serde(default)]
+        result_commit: Option<String>,
+        #[serde(default)]
+        uncommitted: bool,
+    },
     /// Restart recovery killed a leftover process group.
     OrphanTerminated { pid: u32 },
     /// Restart recovery found a process with the worker's recorded pid that it could not tie to
@@ -85,6 +102,186 @@ pub(crate) const fn agent_kind(event: &AgentEvent) -> &'static str {
         AgentEvent::Error { .. } => "error",
         AgentEvent::Completed(_) => "completed",
     }
+}
+
+/// A subtask whose accepted work an apply carried (`applies.subtasks`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AppliedSubtask {
+    pub task_id: TaskId,
+    /// `t3`; a manual orchestration's task has none.
+    #[serde(rename = "ref")]
+    pub reference: Option<String>,
+    pub title: String,
+    /// The commit the leader accepted; `None` for a manual worker applied from its worktree.
+    pub accept_commit: Option<String>,
+}
+
+text_enum! {
+    /// What the agent's work does to one path.
+    #[derive(TS)]
+    #[ts(export)]
+    pub enum ApplyChange {
+        Added => "added",
+        Modified => "modified",
+        Deleted => "deleted",
+        Renamed => "renamed",
+        ModeChanged => "mode_changed",
+    }
+}
+
+text_enum! {
+    /// What an apply did with one path.
+    #[derive(TS)]
+    #[ts(export)]
+    pub enum FileOutcome {
+        Written => "written",
+        Combined => "combined",
+        ConflictMarkers => "conflict_markers",
+        KeptYours => "kept_yours",
+        Unchanged => "unchanged",
+    }
+}
+
+/// One path of an apply as it was written (`applies.files`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AppliedFile {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub change: ApplyChange,
+    pub outcome: FileOutcome,
+    /// Where the agent's version of a kept path can be read (a ref and path, or a file).
+    pub agent_version: Option<String>,
+}
+
+/// One path an apply is about to write, before the outcome is known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PlannedFile {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub change: ApplyChange,
+    /// The folder's version and the agent's are merged (both changed the file).
+    pub combined: bool,
+}
+
+text_enum! {
+    /// Why an apply was rolled back.
+    #[derive(TS)]
+    #[ts(export)]
+    pub enum RollbackReason {
+        FolderChanged => "folder_changed",
+        IoError => "io_error",
+        Interrupted => "interrupted",
+    }
+}
+
+/// How a rolled-back apply ended (`applies.rollback`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RollbackReport {
+    pub reason: RollbackReason,
+    pub message: String,
+    /// Paths that could not be restored (normally none).
+    pub left: Vec<String>,
+}
+
+text_enum! {
+    /// Why Undo left a path as it is (rule 13).
+    #[derive(TS)]
+    #[ts(export)]
+    pub enum UndoLeftReason {
+        ChangedAfter => "changed_after",
+        Committed => "committed",
+        Staged => "staged",
+    }
+}
+
+/// A path Undo did not restore.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UndoLeft {
+    pub path: String,
+    pub reason: UndoLeftReason,
+}
+
+/// What Undo did (`applies.undo_report`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UndoReport {
+    pub restored: Vec<String>,
+    pub left: Vec<UndoLeft>,
+}
+
+/// What a git command reached beyond the agent's worktree (rule 2b). The classifier of
+/// `git_guard` returns it; the store keeps it in records and notices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GitReach {
+    Remote { op: String },
+    OtherRepository { path: String },
+    OtherBranch { name: String },
+    SharedState { op: String },
+}
+
+/// The payload of a notice (`notices.body`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct NoticeBody {
+    /// The files that hold conflict markers (`conflict_markers` notices).
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// The command that ran (`git_remote_command` notices).
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub reach: Option<GitReach>,
+    /// The ref changes the repository check found (`repository_changed` notices).
+    #[serde(default)]
+    pub refs: Vec<RefChange>,
+    /// The change of the user's `HEAD`, when there was one (`repository_changed` notices).
+    #[serde(default)]
+    pub head: Option<HeadChange>,
+    /// Why the check could not finish (`repository_unchecked` notices).
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// How one ref of the user's repository differs after a worker ran (Design 8.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum RefChangeKind {
+    /// Only after.
+    Created,
+    /// The object id differs.
+    Moved,
+    /// Only before.
+    Deleted,
+    /// Git names the ref as broken after, and did not before.
+    Broken,
+}
+
+/// One ref that changed. `name` is the full ref name and the ids are in full; the side that does
+/// not exist is `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct RefChange {
+    pub name: String,
+    pub change: RefChangeKind,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// The change of `HEAD`: a full ref name for a symbolic `HEAD` (an unborn one included) or a full
+/// object id when detached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct HeadChange {
+    pub from: String,
+    pub to: String,
 }
 
 /// A decision or event of the orchestrator itself (spec 3.4), written by the conductor with the
@@ -209,7 +406,8 @@ pub enum OrchestratorRecord {
     CleanupFinished {
         report: serde_json::Value,
     },
-    /// The merge into the user's branch (rule 39).
+    /// The merge into the user's branch (rule 39). Read-only history: only entries written
+    /// before Apply replaced the merge have it, and nothing writes it any more.
     MergeIntoBase {
         branch: String,
         outcome: String,
@@ -241,6 +439,81 @@ pub enum OrchestratorRecord {
     DispatchHalted {
         reason: String,
         message: String,
+    },
+    /// An apply row was inserted in `applying`, after its snapshot was written.
+    ApplyPrepared {
+        apply_id: ApplyId,
+        seq: u32,
+        source: ApplySource,
+        mode: ApplyMode,
+        files: Vec<PlannedFile>,
+        /// When the core received the user's conflict-markers confirmation (rule 56); `None`
+        /// when the preview had no conflicts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        conflicts_confirmed_at: Option<u64>,
+    },
+    /// The accepted work reached the user's folder.
+    Applied {
+        apply_id: ApplyId,
+        seq: u32,
+        folder_branch: Option<String>,
+        to_commit: Option<String>,
+        /// Paths written, whatever the outcome.
+        changed: u32,
+        combined: u32,
+        with_markers: u32,
+        kept_yours: u32,
+        /// The `ref` of every applied subtask that has one.
+        subtask_refs: Vec<String>,
+    },
+    /// The apply was undone by itself: nothing reached the folder.
+    ApplyRolledBack {
+        apply_id: ApplyId,
+        reason: RollbackReason,
+        message: String,
+        left: Vec<String>,
+    },
+    UndoStarted {
+        apply_id: ApplyId,
+    },
+    Undone {
+        apply_id: ApplyId,
+        restored: Vec<String>,
+        left: Vec<UndoLeft>,
+    },
+    /// The user dismissed a notice (written in the log of the worker the notice names).
+    NoticeDismissed {
+        notice_id: NoticeId,
+    },
+    /// A git command that reaches beyond the worktree was refused (rule 2d).
+    GitCommandRefused {
+        tool_use_id: String,
+        command: String,
+        reach: GitReach,
+        reason: String,
+    },
+    /// A command that reaches a remote ran because the orchestration allows it (rule 2b).
+    GitRemoteCommand {
+        tool_use_id: String,
+        command: String,
+        reach: GitReach,
+        summary: String,
+    },
+    /// A worker ran a tool the guard never saw; the worker is stopped (spec 7.4).
+    GuardBypassed {
+        tool_use_id: String,
+        tool: String,
+    },
+    /// The repository check after a worker found changes outside the orchestration's namespace
+    /// (Design 8.2), written with its notice.
+    RepositoryChanged {
+        refs: Vec<RefChange>,
+        head: Option<HeadChange>,
+    },
+    /// The repository check could not finish.
+    RepositoryUnchecked {
+        reason: String,
     },
 }
 
@@ -277,6 +550,17 @@ impl OrchestratorRecord {
             Self::WorkerCancelRequested { .. } => "worker_cancel_requested",
             Self::LeaderNotified { .. } => "leader_notified",
             Self::DispatchHalted { .. } => "dispatch_halted",
+            Self::ApplyPrepared { .. } => "apply_prepared",
+            Self::Applied { .. } => "applied",
+            Self::ApplyRolledBack { .. } => "apply_rolled_back",
+            Self::UndoStarted { .. } => "undo_started",
+            Self::Undone { .. } => "undone",
+            Self::NoticeDismissed { .. } => "notice_dismissed",
+            Self::GitCommandRefused { .. } => "git_command_refused",
+            Self::GitRemoteCommand { .. } => "git_remote_command",
+            Self::GuardBypassed { .. } => "guard_bypassed",
+            Self::RepositoryChanged { .. } => "repository_changed",
+            Self::RepositoryUnchecked { .. } => "repository_unchecked",
         }
     }
 }
@@ -347,6 +631,7 @@ text_enum! {
         Modified => "modified",
         Deleted => "deleted",
         TypeChanged => "type_changed",
+        Renamed => "renamed",
     }
 }
 
@@ -356,6 +641,11 @@ text_enum! {
 pub struct ChangedFile {
     pub path: String,
     pub status: ChangedFileStatus,
+    /// The path the file had before, `Some` only for `renamed` (Design 16.11). Rows stored
+    /// before rename detection have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub old_path: Option<String>,
 }
 
 /// One file that differs on the orchestration branch, with its line counts (rule 32).
@@ -370,6 +660,10 @@ pub struct BranchFile {
     /// Lines removed; `None` as for `added`.
     #[serde(default)]
     pub removed: Option<u64>,
+    /// The path the file had before, `Some` only for `renamed` (Design 16.11).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub old_path: Option<String>,
 }
 
 /// Advice the worker panel shows next to a failure.
@@ -432,9 +726,15 @@ mod tests {
                 code: Some(0),
                 signal: None,
             },
-            RunnerRecord::ChangedFiles { files: vec![] },
+            RunnerRecord::ChangedFiles {
+                files: vec![],
+                result_commit: Some("c".repeat(40)),
+                uncommitted: true,
+            },
             RunnerRecord::ChangedFilesError {
                 message: "m".into(),
+                result_commit: None,
+                uncommitted: false,
             },
             RunnerRecord::OrphanTerminated { pid: 2 },
             RunnerRecord::OrphanUnverified { pid: 3 },
@@ -509,10 +809,42 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ChangedFile {
                 path: "a".into(),
-                status: ChangedFileStatus::TypeChanged
+                status: ChangedFileStatus::TypeChanged,
+                old_path: None,
             })
             .unwrap(),
             json!({ "path": "a", "status": "type_changed" })
+        );
+    }
+
+    #[test]
+    fn a_renamed_file_round_trips_with_its_old_path_and_old_rows_read_without_it() {
+        let renamed = ChangedFile {
+            path: "new.rs".into(),
+            status: ChangedFileStatus::Renamed,
+            old_path: Some("old.rs".into()),
+        };
+        let value = serde_json::to_value(&renamed).unwrap();
+        assert_eq!(
+            value,
+            json!({ "path": "new.rs", "status": "renamed", "old_path": "old.rs" })
+        );
+        assert_eq!(
+            serde_json::from_value::<ChangedFile>(value).unwrap(),
+            renamed
+        );
+
+        let old: ChangedFile =
+            serde_json::from_value(json!({ "path": "a", "status": "added" })).unwrap();
+        assert_eq!(old.old_path, None);
+        let branch: BranchFile = serde_json::from_value(
+            json!({ "path": "a", "status": "deleted", "added": 0, "removed": 2 }),
+        )
+        .unwrap();
+        assert_eq!(branch.old_path, None);
+        assert_eq!(
+            serde_json::to_value(&branch).unwrap(),
+            json!({ "path": "a", "status": "deleted", "added": 0, "removed": 2 })
         );
     }
 }

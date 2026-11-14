@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use super::Conductor;
 use super::prompts::LeaderNotice;
 use super::tools::ToolFailure;
-use crate::git::{Hooks, MergeOutcome};
-use crate::log::OrchestratorRecord;
+use crate::git::MergeOutcome;
+use crate::log::{ChangedFile, OrchestratorRecord};
 use crate::mcp::tools::{AcceptResultArgs, ReadResultArgs};
 use crate::state::WorkerState;
 use crate::store::rows::{
@@ -58,10 +58,12 @@ impl Conductor {
                     "this attempt has no base commit".to_owned(),
                 ));
             };
+            // A renamed file is asked for by its new path; the diff also needs the old one.
+            let old_path = old_path_of(worker.changed_files.as_deref(), &path);
             let diff = self
                 .inner
                 .git
-                .file_diff(&repo, base, &worker.branch, &path, DIFF_MAX_BYTES)
+                .file_diff(&repo, base, &worker.branch, &path, old_path, DIFF_MAX_BYTES)
                 .await
                 .map_err(|error| ToolFailure::Refused(format!("cannot read the diff: {error}")))?;
             return Ok(json!({
@@ -165,12 +167,7 @@ impl Conductor {
             );
             let merge = tokio::time::timeout(
                 git_timeout,
-                git.merge_branch(
-                    std::path::Path::new(&worktree),
-                    &worker.branch,
-                    &message,
-                    Hooks::Skip,
-                ),
+                git.merge_branch(std::path::Path::new(&worktree), &worker.branch, &message),
             )
             .await;
             let outcome = match merge {
@@ -262,4 +259,12 @@ impl Conductor {
             None => json!({ "merged": false, "reason": "no changes" }),
         })
     }
+}
+
+/// The path a changed file had before, when the recorded list says it was renamed to `path`.
+pub(super) fn old_path_of<'a>(files: Option<&'a [ChangedFile]>, path: &str) -> Option<&'a str> {
+    files?
+        .iter()
+        .find(|file| file.path == path)
+        .and_then(|file| file.old_path.as_deref())
 }

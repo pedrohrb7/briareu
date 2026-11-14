@@ -128,7 +128,7 @@ impl Conductor {
                     ));
                 }
             }
-            Caller::Worker { .. } => {
+            Caller::Worker { .. } | Caller::ManualWorker { .. } => {
                 return Err(ToolFailure::Refused(format!(
                     "`{}` is not a tool of workers",
                     request.name()

@@ -17,6 +17,7 @@ use briareu_core::api::{
 };
 
 use super::render;
+use crate::apply_text;
 use crate::format;
 
 /// Something that waits for the user. Printed once per appearance.
@@ -306,13 +307,13 @@ impl Model {
         }
 
         lines.push(String::new());
-        match &summary.merge {
-            Some(merge) => lines.push(format!(
-                "Merge:       merged at {} ({})",
+        // Briareu no longer merges; only an orchestration merged before Apply has a record.
+        if let Some(merge) = &summary.merge {
+            lines.push(format!(
+                "Merge:       merged at {} ({}), before Apply replaced the merge",
                 render::commit(&merge.commit),
                 format::timestamp(merge.at)
-            )),
-            None => lines.push("Merge:       not merged".to_owned()),
+            ));
         }
         match &summary.cleanup {
             Some(report) => {
@@ -543,10 +544,41 @@ impl Model {
                 continue;
             }
             if let EntryBody::Orchestrator { record } = &entry.body {
-                record_line(record, &mut lines);
+                self.record_line(entry.worker_id, record, &mut lines);
             }
         }
         lines
+    }
+
+    /// The worker's subtask ref (`s2`) for a sentence, else `the worker`.
+    fn subject(&self, worker_id: WorkerId) -> String {
+        self.workers
+            .get(&worker_id)
+            .and_then(|worker| worker.task_id)
+            .and_then(|task_id| self.subtasks.get(&task_id))
+            .map_or_else(
+                || "the worker".to_owned(),
+                |subtask| subtask.reference.clone(),
+            )
+    }
+
+    /// Entries that no row tells: refusals the user may want to know about, and the two
+    /// repository records (Design 8.2).
+    fn record_line(
+        &self,
+        worker_id: WorkerId,
+        record: &OrchestratorRecord,
+        lines: &mut Vec<String>,
+    ) {
+        match record {
+            OrchestratorRecord::RepositoryChanged { refs, head } => lines.push(
+                apply_text::repository_changed(&self.subject(worker_id), refs, head.as_ref()),
+            ),
+            OrchestratorRecord::RepositoryUnchecked { reason } => lines.push(
+                apply_text::repository_unchecked(&self.subject(worker_id), reason),
+            ),
+            other => free_record_line(other, lines),
+        }
     }
 
     fn summary_lines(&self, next: &OrchestrationSummary, lines: &mut Vec<String>) {
@@ -825,7 +857,7 @@ fn summary_line(
 }
 
 /// Entries that no row tells: refusals the user may want to know about.
-fn record_line(record: &OrchestratorRecord, lines: &mut Vec<String>) {
+fn free_record_line(record: &OrchestratorRecord, lines: &mut Vec<String>) {
     match record {
         OrchestratorRecord::PlanRefused { errors } => {
             lines.push("the leader's plan was refused:".to_owned());

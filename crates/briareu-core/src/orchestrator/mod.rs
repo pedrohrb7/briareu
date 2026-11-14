@@ -32,10 +32,15 @@
 //! Dropping the orchestrator without `shutdown` stops the work (best effort, without blocking)
 //! and lets the store close once the dispatchers finished settling their workers.
 
+pub(crate) mod apply;
+pub(crate) mod diff;
 mod dispatch;
+pub(crate) mod guard;
 mod leader;
 mod recovery;
 mod registry;
+pub(crate) mod repo_check;
+pub(crate) mod sandbox;
 #[cfg(test)]
 mod tests;
 mod validate;
@@ -60,9 +65,8 @@ pub use self::leader::plan::{
 };
 pub(crate) use self::leader::plan::{PlanBody, diff as plan_diff, held_refs};
 pub(crate) use self::leader::prompts::CheckCommandResult;
-pub(crate) use self::leader::review::MergeResult;
 pub use self::leader::review::{
-    CleanupError, CleanupReport, MergeBlocker, SummaryBody, SummarySubtask, SummaryVerdict,
+    CleanupError, CleanupReport, SummaryBody, SummarySubtask, SummaryVerdict,
 };
 pub(crate) use self::leader::{LeaderError, NewLeaderOrchestration};
 pub(crate) use self::recovery::RecoveryReport;
@@ -70,7 +74,7 @@ use self::registry::{OrchestrationEntry, Registry, WorkerSlot};
 use crate::adapter::AgentAdapter;
 use crate::adapter::claude_code::ClaudeCodeAdapter;
 use crate::git::{Git, GitError};
-use crate::id::{OrchestrationId, TaskId, WorkerId};
+use crate::id::{ApplyId, NoticeId, OrchestrationId, TaskId, WorkerId};
 use crate::log::RunnerRecord;
 use crate::runner::Timing;
 use crate::slug;
@@ -177,9 +181,13 @@ pub struct NewOrchestration {
     /// The command allowlist (rule 9a).
     #[serde(default)]
     pub allowed_commands: Vec<String>,
-    /// The explicit opt-in to `bypassPermissions` (rule 9).
+    /// The explicit opt-in to `bypassPermissions` (rule 9). Refused with
+    /// `bypass_unavailable` when the sandbox cannot run.
     #[serde(default)]
     pub bypass_permissions: bool,
+    /// Agents may use git remotes in this orchestration (rule 2c); off by default.
+    #[serde(default)]
+    pub allow_git_remotes: bool,
     /// The user saw the dirty working tree warning and wants to go on (rule 4).
     #[serde(default)]
     pub confirm_dirty: bool,
@@ -228,18 +236,27 @@ pub(crate) struct OrchestratorConfig {
     /// How often the repository watcher looks while an orchestration has active workers.
     pub(crate) watcher_interval: Duration,
     pub(crate) limits: Limits,
+    /// Where workers' private temporary folders go (spec 7.3): `<home>/.config/briareu/tmp` by
+    /// default. The core never reads the environment for it; the CLI and the desktop app read
+    /// `BRIAREU_TMP_ROOT` and set it.
+    pub(crate) temp_root: PathBuf,
+    /// Overrides the sandbox detection (tests); `None` looks at the machine at each creation.
+    pub(crate) sandbox_support: Option<sandbox::SandboxSupport>,
 }
 
 impl OrchestratorConfig {
     /// The defaults of the spec for `data_dir`.
     pub(crate) fn new(data_dir: impl Into<PathBuf>) -> Self {
+        let data_dir = data_dir.into();
         Self {
-            data_dir: data_dir.into(),
+            temp_root: sandbox::default_temp_root(&data_dir),
+            data_dir,
             agent_program: "claude".to_owned(),
             timing: Timing::default(),
             store: StoreConfig::default(),
             watcher_interval: Duration::from_secs(5),
             limits: Limits::default(),
+            sandbox_support: None,
         }
     }
 }
@@ -250,6 +267,9 @@ pub(crate) enum OrchestratorError {
     /// The input broke the rules of spec 5.4; every problem is listed.
     #[error("invalid input: {}", describe(.0))]
     InvalidInput(Vec<FieldError>),
+    /// `bypass_permissions` was asked and Claude Code's sandbox cannot run here (spec 8).
+    #[error("skipping permission prompts is unavailable: {reason}")]
+    BypassUnavailable { reason: String },
     #[error("the repository path does not exist or is not a directory: {}", .path.display())]
     RepoNotFound { path: PathBuf },
     #[error("not a git repository: {}", .path.display())]
@@ -270,6 +290,16 @@ pub(crate) enum OrchestratorError {
     GitTimeout(Duration),
     #[error("worker {0} not found")]
     WorkerNotFound(WorkerId),
+    #[error("apply {0} not found")]
+    ApplyNotFound(ApplyId),
+    #[error("notice {0} not found")]
+    NoticeNotFound(NoticeId),
+    /// An apply or undo cannot start (spec 2.9); nothing changed.
+    #[error("cannot apply: {0}")]
+    ApplyBlocked(apply::Blocker),
+    /// The apply engine failed on I/O or a task (not a git timeout or a refusal).
+    #[error("the apply failed: {0}")]
+    Apply(String),
     /// The worker cannot be cancelled: it already ended (or is being settled right now).
     #[error("worker {worker_id} is {} and cannot be cancelled", .state.as_str())]
     Conflict {
@@ -356,6 +386,45 @@ struct Inner {
     mcp: tokio::sync::Mutex<Option<crate::mcp::McpServer>>,
     /// Serializes the lazy creation of conductors, so two commands never create two.
     conductor_gate: tokio::sync::Mutex<()>,
+    /// What the hook endpoint knows about the running workers (spec 7.2, 7.4).
+    guard: Arc<guard::Guard>,
+    /// The file versions of the latest apply preview per orchestration (or manual worker),
+    /// for the diffs of the apply dialog (spec 16.5). Never held across an await.
+    previews: Mutex<diff::PreviewCache>,
+}
+
+impl Inner {
+    /// Where the private temporary folders of this data directory's workers go.
+    pub(crate) fn temp_settings(&self) -> sandbox::TempSettings {
+        sandbox::TempSettings::new(self.config.temp_root.clone(), &self.config.data_dir)
+    }
+
+    /// The guard of one worker launch: a token for `caller` and the settings file at
+    /// `<data dir>/run/<worker id>-<attempt>.settings.json`. Starts the local server on first
+    /// use; its `/hooks` routes sit next to `/mcp`.
+    pub(crate) async fn guard_attachment(
+        self: &Arc<Self>,
+        caller: crate::mcp::auth::Caller,
+        attempt: u32,
+        allow_remotes: bool,
+    ) -> Result<(crate::mcp::auth::RunToken, crate::adapter::GuardAttachment), OrchestratorError>
+    {
+        let worker_id = caller.worker_id();
+        let settings_path = self
+            .config
+            .data_dir
+            .join("run")
+            .join(format!("{worker_id}-{attempt}.settings.json"));
+        let (token, mcp) = self.mcp_attachment(caller, settings_path.clone()).await?;
+        let base = mcp.url.strip_suffix(crate::mcp::PATH).unwrap_or(&mcp.url);
+        let guard = crate::adapter::GuardAttachment {
+            hook_url: format!("{base}/hooks"),
+            bearer_token: mcp.bearer_token,
+            settings_path,
+            allow_remotes,
+        };
+        Ok((token, guard))
+    }
 }
 
 impl Drop for Inner {
@@ -390,6 +459,23 @@ impl Inner {
 
     fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(Ordering::Acquire)
+    }
+
+    /// Refuses `bypass_permissions` when the sandbox cannot run (spec 8): CONSTRAINTS.md lets
+    /// permission-skipping modes run only confined.
+    fn check_bypass(&self, bypass: bool) -> Result<(), OrchestratorError> {
+        if !bypass {
+            return Ok(());
+        }
+        let support = self
+            .config
+            .sandbox_support
+            .clone()
+            .unwrap_or_else(sandbox::SandboxSupport::detect);
+        match support.refusal() {
+            None => Ok(()),
+            Some(reason) => Err(OrchestratorError::BypassUnavailable { reason }),
+        }
     }
 
     fn ensure_running(&self) -> Result<(), OrchestratorError> {
@@ -580,6 +666,7 @@ impl Orchestrator {
             .map_err(|error| OrchestratorError::Task(error.to_string()))??;
         let tx = store.sender();
 
+        let guard = guard::Guard::new(tx.clone());
         let mut inner = Inner {
             config,
             runtime,
@@ -592,11 +679,31 @@ impl Orchestrator {
             recovery: RecoveryReport::default(),
             mcp: tokio::sync::Mutex::new(None),
             conductor_gate: tokio::sync::Mutex::new(()),
+            guard,
+            previews: Mutex::new(diff::PreviewCache::default()),
         };
         // Configuration files of runs a crash left behind hold dead tokens (spec 3.1).
         let run_dir = inner.config.data_dir.join("run");
         if let Err(error) = crate::runner::sweep_mcp_configs(&run_dir).await {
             tracing::warn!(%error, "could not remove leftover MCP configuration files");
+        }
+        // Private temporary folders of workers a crash left behind. No worker runs yet, so none
+        // is active.
+        let temp = inner.temp_settings();
+        match tokio::task::spawn_blocking(move || {
+            sandbox::sweep(&temp, &std::collections::HashSet::new())
+        })
+        .await
+        {
+            Ok(report) if report != sandbox::SweepReport::default() => {
+                tracing::info!(
+                    workers = report.workers,
+                    orchestrations = report.orchestrations,
+                    "removed leftover temporary folders"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "the temporary folder sweep failed"),
         }
         // If recovery fails, `inner` drops here and the store with it, releasing the lock.
         inner.recovery = recovery::recover(&inner).await?;
@@ -615,6 +722,12 @@ impl Orchestrator {
     /// The agent CLIs the core can launch, with whether each can lead an orchestration.
     pub(crate) fn agents(&self) -> Vec<(&'static str, bool)> {
         vec![(PROVIDER, self.inner.adapter.supports_leader())]
+    }
+
+    /// The configured sandbox support (tests); `None` means the machine decides, through
+    /// [`sandbox::SandboxSupport::detect`], which reads the file system.
+    pub(crate) fn sandbox_override(&self) -> Option<sandbox::SandboxSupport> {
+        self.inner.config.sandbox_support.clone()
     }
 
     /// The limits input is validated against.
@@ -695,6 +808,7 @@ impl Orchestrator {
         if !errors.is_empty() {
             return Err(OrchestratorError::InvalidInput(errors));
         }
+        inner.check_bypass(input.bypass_permissions)?;
 
         let preflight = self
             .preflight_repository(Path::new(input.repo_path.trim()))
@@ -731,6 +845,7 @@ impl Orchestrator {
                 PermissionMode::AcceptEdits
             },
             allowed_commands: input.allowed_commands,
+            allow_git_remotes: input.allow_git_remotes,
             created_at,
             leader: None,
         };

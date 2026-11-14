@@ -1,13 +1,21 @@
-//! Conductor tests for step 11: checks, review, approval, clean-up and the merge into the
-//! user's branch. The leader and the workers are scripted fake agents; the check commands are
+//! Conductor tests for step 11: checks, review, approval, clean-up and, after the approval, apply
+//! and undo on the user's folder. The leader and the workers are scripted fake agents; the check commands are
 //! small scripts committed to the temporary repository.
 
 use serde_json::{Value, json};
 
 use super::workers::{approve_pending, orch_row, planning, replan, sub, task_of};
 use super::*;
+use crate::apply::ConflictKind;
+use crate::id::{ApplyId, NoticeId, WorkerId};
+use crate::log::{FileOutcome, RollbackReason};
+use crate::orchestrator::apply::{ApplyPreviewData, ApplyResult, Blocker, MarkersConfirmation};
 use crate::orchestrator::leader::review as rv;
-use crate::store::rows::{CheckRow, CheckState, SummaryRow, SummaryState};
+use crate::store::rows::{
+    ApplyMode, ApplyPatch, ApplyRow, ApplySource, ApplyState, CheckRow, CheckState, NoticeKind,
+    SummaryRow, SummaryState,
+};
+use crate::store::writer::apply::RowChange;
 
 fn script(repo: &TempRepo, name: &str, body: &str) {
     use std::os::unix::fs::PermissionsExt;
@@ -561,181 +569,360 @@ async fn review_rounds_approval_and_cleanup() {
     h.finish().await;
 }
 
-// ---- merge into the user's branch -------------------------------------------------------------
+// ---- apply to the user's folder ---------------------------------------------------------------
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_merge_waits_for_the_branch_and_a_clean_tree_then_merges_once() {
-    let mut h = Harness::new().await;
-    let id = h.create(one_subtask_leader("model.txt", "m")).await;
-    // Not completed yet.
-    assert_eq!(
-        h.orch().merge_status(id).await.expect("status").blocker,
-        Some(rv::MergeBlocker::NotCompleted)
-    );
-    approve_pending(&mut h, id).await;
-    wait_phase(&mut h, id, OrchestrationPhase::AwaitingReview).await;
-    let summary = summaries_of(&h.conn, id).remove(0).id;
-    h.orch()
-        .approve_result(id, summary)
+/// The blocker an apply call was refused with.
+fn blocker_of<T>(result: &Result<T, OrchestratorError>) -> Option<&Blocker> {
+    match result {
+        Err(OrchestratorError::ApplyBlocked(blocker)) => Some(blocker),
+        _ => None,
+    }
+}
+
+async fn preview_of(h: &Harness, id: OrchestrationId) -> ApplyPreviewData {
+    h.orch().preview_apply(id, None).await.expect("preview")
+}
+
+/// Previews and applies in clean mode; the apply must go through.
+async fn apply_clean(h: &Harness, id: OrchestrationId) -> ApplyRow {
+    let token = preview_of(h, id).await.preview.token;
+    match h
+        .orch()
+        .apply_with_confirmation(id, None, &token, None)
         .await
-        .expect("approved");
-    h.wait("the clean-up report", move |conn| {
-        orch_row(conn, id).cleanup.is_some()
-    })
-    .await;
-    let before = h.repo.git(&["rev-parse", "HEAD"]);
+        .expect("apply")
+    {
+        ApplyResult::Applied(row) => row,
+        other => panic!("expected an applied result, got {other:?}"),
+    }
+}
 
-    // A different branch is checked out.
-    h.repo.git(&["checkout", "--quiet", "-b", "elsewhere"]);
-    let status = h.orch().merge_status(id).await.expect("status");
-    assert_eq!(status.base_ref.as_deref(), Some("main"));
-    assert_eq!(
-        status.blocker,
-        Some(rv::MergeBlocker::BranchNotCheckedOut {
-            current: Some("elsewhere".into())
-        })
-    );
-    assert!(matches!(
-        h.orch().merge_into_base(id).await,
-        Err(OrchestratorError::Leader(LeaderError::MergeBlocked(
-            rv::MergeBlocker::BranchNotCheckedOut { .. }
-        )))
-    ));
-    h.repo.git(&["checkout", "--quiet", "main"]);
+fn applies_of(conn: &Connection, id: OrchestrationId) -> Vec<ApplyRow> {
+    read::applies(conn, id).expect("applies")
+}
 
-    // An untracked file makes the tree dirty.
-    std::fs::write(h.repo.path().join("scratch.txt"), "x").expect("file");
-    let status = h.orch().merge_status(id).await.expect("status");
-    assert!(matches!(
-        status.blocker,
-        Some(rv::MergeBlocker::DirtyTree { count: 1, ref paths }) if paths == &["scratch.txt"]
-    ));
-    assert!(h.orch().merge_into_base(id).await.is_err());
-    assert_eq!(
-        h.repo.git(&["rev-parse", "HEAD"]),
-        before,
-        "nothing changed"
-    );
-    std::fs::remove_file(h.repo.path().join("scratch.txt")).expect("remove");
-
-    // The user's branch moved on meanwhile: the merge still works.
-    h.repo.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "--quiet",
-        "--allow-empty",
-        "-m",
-        "moved",
-    ]);
-    assert_eq!(
-        h.orch().merge_status(id).await.expect("status").blocker,
-        None
-    );
-    let merged = h.orch().merge_into_base(id).await.expect("merged");
-    let rv::MergeResult::Merged { commit } = merged else {
-        panic!("expected a merge, got {merged:?}");
-    };
-    assert_eq!(h.repo.git(&["rev-parse", "HEAD"]).trim(), commit);
-    assert_eq!(
-        std::fs::read_to_string(h.repo.path().join("model.txt")).expect("file"),
-        "m"
-    );
-    let row = h.orchestration(id);
-    assert_eq!(row.merge_commit.as_deref(), Some(commit.as_str()));
-    assert!(row.merged_at.is_some());
-    assert!(h.records(id).iter().any(|r| matches!(
-        r,
-        OrchestratorRecord::MergeIntoBase { outcome, .. } if outcome == "merged"
-    )));
-    assert_eq!(
-        h.orch().merge_status(id).await.expect("status").blocker,
-        Some(rv::MergeBlocker::AlreadyMerged)
-    );
-    assert!(matches!(
-        h.orch().merge_into_base(id).await,
-        Err(OrchestratorError::Leader(LeaderError::MergeBlocked(
-            rv::MergeBlocker::AlreadyMerged
-        )))
-    ));
-    h.finish().await;
+fn folder_file(h: &Harness, name: &str) -> Option<String> {
+    std::fs::read_to_string(h.repo.path().join(name)).ok()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_merge_conflict_aborts_and_leaves_the_users_branch_unchanged() {
+async fn approving_never_merges_and_leaves_the_folder_alone() {
     let mut h = Harness::new().await;
-    let id = completed(&mut h, "shared.txt", "from the orchestration\n").await;
-    std::fs::write(h.repo.path().join("shared.txt"), "from the user\n").expect("file");
-    h.repo.git(&["add", "shared.txt"]);
-    h.repo.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "--quiet",
-        "-m",
-        "user change",
-    ]);
-    let before = h.repo.git(&["rev-parse", "HEAD"]);
+    let head = h.repo.git(&["rev-parse", "HEAD"]);
+    let id = completed(&mut h, "model.txt", "m").await;
 
-    let result = h.orch().merge_into_base(id).await.expect("answered");
-    assert_eq!(
-        result,
-        rv::MergeResult::Conflicts {
-            files: vec!["shared.txt".into()]
-        }
-    );
-    assert_eq!(h.repo.git(&["rev-parse", "HEAD"]), before);
+    assert_eq!(h.repo.git(&["rev-parse", "HEAD"]), head);
     assert_eq!(h.repo.git(&["status", "--porcelain"]), "");
-    assert_eq!(
-        std::fs::read_to_string(h.repo.path().join("shared.txt")).expect("file"),
-        "from the user\n"
-    );
+    assert_eq!(folder_file(&h, "model.txt"), None);
     let row = h.orchestration(id);
     assert_eq!((row.merged_at, row.merge_commit), (None, None));
-    // The orchestration branch is still there for a manual merge.
+    assert!(applies_of(&h.conn, id).is_empty());
     assert!(
-        h.git_branches()
-            .contains(&row.orchestration_branch.expect("branch"))
+        !h.records(id)
+            .iter()
+            .any(|r| matches!(r, OrchestratorRecord::MergeIntoBase { .. })),
+        "nothing writes the merge record any more"
     );
+
+    // The accepted work waits to be applied, on a completed orchestration too (rule 17, 21).
+    let preview = preview_of(&h, id).await;
+    assert_eq!(preview.source, ApplySource::Orchestration);
+    assert_eq!(preview.start_branch.as_deref(), Some("main"));
+    assert!(!preview.branch_differs);
+    assert_eq!(preview.subtasks.len(), 1);
+    assert_eq!(preview.subtasks[0].reference.as_deref(), Some("s1"));
+    assert_eq!(preview.preview.files.len(), 1);
+    assert_eq!(preview.preview.files[0].path, "model.txt");
+    assert!(preview.preview.conflicts.is_empty());
+    assert_eq!(
+        h.repo.git(&["status", "--porcelain"]),
+        "",
+        "a preview writes nothing"
+    );
+    h.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_undo_and_apply_again_after_completion() {
+    let mut h = Harness::new().await;
+    let head = h.repo.git(&["rev-parse", "HEAD"]);
+    let id = completed(&mut h, "model.txt", "m").await;
+    let orchestration = h.orchestration(id);
+
+    let first = apply_clean(&h, id).await;
+    assert_eq!((first.seq, first.state), (1, ApplyState::Applied));
+    assert_eq!(first.source, ApplySource::Orchestration);
+    assert_eq!(first.worker_id, None);
+    assert_eq!(first.from_commit, orchestration.base_commit);
+    assert_eq!(first.to_commit, orchestration.orchestration_tip);
+    assert_eq!(first.folder_branch.as_deref(), Some("main"));
+    assert_eq!(first.folder_head.as_deref(), Some(head.trim()));
+    assert_eq!(first.subtasks[0].reference.as_deref(), Some("s1"));
+    assert_eq!(first.files[0].path, "model.txt");
+    assert_eq!(first.files[0].outcome, FileOutcome::Written);
+    assert!(first.applied_at.is_some() && !first.snapshot_pruned);
+    assert_eq!(folder_file(&h, "model.txt").as_deref(), Some("m"));
+    assert_eq!(h.repo.git(&["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(h.repo.git(&["status", "--porcelain"]), "?? model.txt\n");
+    let records = h.records(id);
+    assert!(records.iter().any(|r| matches!(
+        r,
+        OrchestratorRecord::ApplyPrepared { seq: 1, files, .. } if files.len() == 1
+    )));
+    assert!(records.iter().any(|r| matches!(
+        r,
+        OrchestratorRecord::Applied { seq: 1, changed: 1, with_markers: 0, subtask_refs, .. }
+            if subtask_refs == &["s1"]
+    )));
+
+    // Nothing is pending any more (rule 3).
+    let again = h.orch().preview_apply(id, None).await;
+    assert_eq!(blocker_of(&again), Some(&Blocker::NothingToApply));
+
+    // Undo (rules 12, 14): the folder is as it was and the work is pending again.
+    let undone = h.orch().undo_apply(id, first.id).await.expect("undone");
+    assert_eq!(undone.state, ApplyState::Undone);
+    let report = undone.undo_report.clone().expect("report");
+    assert_eq!(report.restored, ["model.txt"]);
+    assert!(report.left.is_empty());
+    assert_eq!(folder_file(&h, "model.txt"), None);
+    assert!(undone.snapshot_pruned && undone.undone_at.is_some());
+    let snapshot = std::path::Path::new(&undone.snapshot_dir);
+    assert!(!snapshot.join("before").exists() && snapshot.join("manifest.json").exists());
     assert!(h.records(id).iter().any(|r| matches!(
         r,
-        OrchestratorRecord::MergeIntoBase { outcome, .. } if outcome == "conflicts"
+        OrchestratorRecord::UndoStarted { apply_id } if *apply_id == first.id
     )));
+    assert!(h.records(id).iter().any(|r| matches!(
+        r,
+        OrchestratorRecord::Undone { apply_id, restored, .. }
+            if *apply_id == first.id && restored == &["model.txt"]
+    )));
+    let twice = h.orch().undo_apply(id, first.id).await;
+    assert_eq!(blocker_of(&twice), Some(&Blocker::AlreadyUndone));
+    let unknown = h.orch().undo_apply(id, ApplyId::new()).await;
+    assert!(matches!(unknown, Err(OrchestratorError::ApplyNotFound(_))));
+
+    // Apply, undo, apply (rule 14): the base of the second apply is the base commit again.
+    let second = apply_clean(&h, id).await;
+    assert_eq!(
+        (second.seq, second.from_commit),
+        (2, orchestration.base_commit)
+    );
+    assert_eq!(folder_file(&h, "model.txt").as_deref(), Some("m"));
+    let late = h.orch().undo_apply(id, first.id).await;
+    assert_eq!(blocker_of(&late), Some(&Blocker::AlreadyUndone));
     h.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_orchestration_started_from_a_detached_head_has_no_merge_action() {
+async fn a_stale_token_and_conflicts_write_nothing_and_markers_leave_a_notice() {
     let mut h = Harness::new().await;
-    h.repo.git(&["checkout", "--quiet", "--detach"]);
-    let id = completed(&mut h, "model.txt", "m").await;
-    let status = h.orch().merge_status(id).await.expect("status");
-    assert_eq!(status.base_ref, None);
-    assert_eq!(status.blocker, Some(rv::MergeBlocker::DetachedStart));
-    assert!(h.orch().merge_into_base(id).await.is_err());
+    let id = completed(&mut h, "README.md", "agent\n").await;
+    let token = preview_of(&h, id).await.preview.token;
+
+    // The user edits the same lines meanwhile: the token is stale and the new preview shows it.
+    std::fs::write(h.repo.path().join("README.md"), "user\n").expect("edit");
+    let ApplyResult::Changed(changed) = h
+        .orch()
+        .apply_with_confirmation(id, None, &token, None)
+        .await
+        .expect("answered")
+    else {
+        panic!("expected a changed preview");
+    };
+    assert_eq!(changed.preview.conflicts.len(), 1);
+    assert_eq!(changed.preview.conflicts[0].kind, ConflictKind::SameLines);
+    assert!(applies_of(&h.conn, id).is_empty());
+
+    // Confirmed, but clean mode refuses conflicts and writes nothing.
+    let token = changed.preview.token.clone();
+    let result = h
+        .orch()
+        .apply_with_confirmation(id, None, &token, None)
+        .await
+        .expect("answered");
+    assert!(matches!(result, ApplyResult::Conflicts(_)), "{result:?}");
+    assert!(applies_of(&h.conn, id).is_empty());
+    assert_eq!(folder_file(&h, "README.md").as_deref(), Some("user\n"));
+
+    // With conflict markers the file holds both sides and a notice asks the user to look.
+    let ApplyResult::Applied(row) = h
+        .orch()
+        .apply_with_confirmation(
+            id,
+            None,
+            &token,
+            Some(MarkersConfirmation {
+                with_markers: 1,
+                keep_yours: 0,
+            }),
+        )
+        .await
+        .expect("applied")
+    else {
+        panic!("expected an applied result");
+    };
+    assert_eq!(row.mode, ApplyMode::ConflictMarkers);
+    assert_eq!(row.files[0].outcome, FileOutcome::ConflictMarkers);
+    let text = folder_file(&h, "README.md").expect("file");
+    assert!(text.contains("<<<<<<<") && text.contains("user") && text.contains("agent"));
+    let notices = read::open_notices(&h.conn, id).expect("notices");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, NoticeKind::ConflictMarkers);
+    assert_eq!(notices[0].apply_id, Some(row.id));
+    assert_eq!(notices[0].body.files, ["README.md"]);
+    assert_eq!(notices[0].worker_id, h.leader(id).id);
+
+    // Dismissing keeps the record, removes it from Needs you, and is idempotent.
+    let notice_id = notices[0].id;
+    let dismissed = h
+        .orch()
+        .dismiss_notice(id, notice_id)
+        .await
+        .expect("dismissed");
+    assert!(dismissed.dismissed_at.is_some());
+    assert!(read::open_notices(&h.conn, id).expect("notices").is_empty());
+    assert_eq!(read::notices(&h.conn, id).expect("notices").len(), 1);
+    let again = h.orch().dismiss_notice(id, notice_id).await.expect("again");
+    assert_eq!(again.dismissed_at, dismissed.dismissed_at);
+    assert_eq!(
+        h.records(id)
+            .iter()
+            .filter(|r| matches!(r, OrchestratorRecord::NoticeDismissed { .. }))
+            .count(),
+        1
+    );
+    let unknown = h.orch().dismiss_notice(id, NoticeId::new()).await;
+    assert!(matches!(unknown, Err(OrchestratorError::NoticeNotFound(_))));
     h.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_changed_orchestration_branch_blocks_the_merge() {
+async fn blockers_name_the_reason_and_change_nothing() {
     let mut h = Harness::new().await;
     let id = completed(&mut h, "model.txt", "m").await;
-    let branch = h.orchestration(id).orchestration_branch.expect("branch");
-    h.repo.git(&["branch", "-f", &branch, "main"]);
+    let head = h.repo.git(&["rev-parse", "HEAD"]);
+
+    // A leader orchestration has no worker to choose.
+    let refused = h.orch().preview_apply(id, Some(WorkerId::new())).await;
+    assert!(matches!(refused, Err(OrchestratorError::InvalidInput(_))));
+
+    // A merge the user has not finished (rule: operation in progress).
+    std::fs::write(
+        h.repo.path().join(".git/MERGE_HEAD"),
+        format!("{}\n", head.trim()),
+    )
+    .expect("merge head");
+    let preview = h.orch().preview_apply(id, None).await;
     assert_eq!(
-        h.orch().merge_status(id).await.expect("status").blocker,
-        Some(rv::MergeBlocker::OrchestrationBranchChanged)
+        blocker_of(&preview),
+        Some(&Blocker::OperationInProgress {
+            operation: "merge".into()
+        })
     );
-    h.repo.git(&["branch", "-D", &branch]);
-    assert_eq!(
-        h.orch().merge_status(id).await.expect("status").blocker,
-        Some(rv::MergeBlocker::OrchestrationBranchMissing)
-    );
+    let applied = h
+        .orch()
+        .apply_with_confirmation(id, None, "any", None)
+        .await;
+    assert!(matches!(
+        blocker_of(&applied),
+        Some(Blocker::OperationInProgress { .. })
+    ));
+    std::fs::remove_file(h.repo.path().join(".git/MERGE_HEAD")).expect("remove");
+    assert!(applies_of(&h.conn, id).is_empty());
+
+    // The repository went away.
+    let applied = apply_clean(&h, id).await;
+    std::fs::rename(h.repo.path().join(".git"), h.repo.path().join(".git-away")).expect("move");
+    let preview = h.orch().preview_apply(id, None).await;
+    assert_eq!(blocker_of(&preview), Some(&Blocker::RepoMissing));
+    let undo = h.orch().undo_apply(id, applied.id).await;
+    assert_eq!(blocker_of(&undo), Some(&Blocker::RepoMissing));
+    std::fs::rename(h.repo.path().join(".git-away"), h.repo.path().join(".git")).expect("back");
+    assert_eq!(folder_file(&h, "model.txt").as_deref(), Some("m"));
     h.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_rolls_back_an_interrupted_apply_and_finishes_an_interrupted_undo() {
+    let mut h = Harness::new().await;
+    let id = completed(&mut h, "model.txt", "m").await;
+    let leader = h.leader(id).id;
+
+    // A crash in the middle of an apply: the row says `applying`, the file is in the folder.
+    let row = apply_clean(&h, id).await;
+    set_state(&h, id, leader, row.id, ApplyState::Applying).await;
+    assert_eq!(folder_file(&h, "model.txt").as_deref(), Some("m"));
+    let blocked = h.orch().preview_apply(id, None).await;
+    assert_eq!(blocker_of(&blocked), Some(&Blocker::ApplyInProgress));
+    h.reopen().await;
+
+    let recovered = read::apply(&h.conn, row.id).expect("query").expect("row");
+    assert_eq!(recovered.state, ApplyState::RolledBack);
+    let report = recovered.rollback.expect("report");
+    assert_eq!(report.reason, RollbackReason::Interrupted);
+    assert!(report.left.is_empty());
+    assert_eq!(folder_file(&h, "model.txt"), None, "nothing was applied");
+    assert!(!std::path::Path::new(&recovered.snapshot_dir).exists());
+    assert_eq!(h.orch().recovery().rolled_back_applies, [row.id]);
+    assert!(h.records(id).iter().any(|r| matches!(
+        r,
+        OrchestratorRecord::ApplyRolledBack { apply_id, reason: RollbackReason::Interrupted, .. }
+            if *apply_id == row.id
+    )), "the record is in the leader's log");
+
+    // A crash in the middle of an undo: it is done again.
+    let second = apply_clean(&h, id).await;
+    assert_eq!(second.seq, 2);
+    set_state(&h, id, leader, second.id, ApplyState::Undoing).await;
+    h.reopen().await;
+    let recovered = read::apply(&h.conn, second.id)
+        .expect("query")
+        .expect("row");
+    assert_eq!(recovered.state, ApplyState::Undone);
+    assert_eq!(
+        recovered.undo_report.expect("report").restored,
+        ["model.txt"]
+    );
+    assert_eq!(folder_file(&h, "model.txt"), None);
+    assert!(recovered.snapshot_pruned);
+    assert_eq!(h.orch().recovery().finished_undos, [second.id]);
+    assert!(h.records(id).iter().any(|r| matches!(
+        r,
+        OrchestratorRecord::Undone { apply_id, .. } if *apply_id == second.id
+    )));
+    // The work can be applied again.
+    assert_eq!(apply_clean(&h, id).await.seq, 3);
+    h.finish().await;
+}
+
+/// Puts an apply row back in `state`, like the row a crash leaves.
+async fn set_state(
+    h: &Harness,
+    id: OrchestrationId,
+    leader: WorkerId,
+    apply: ApplyId,
+    state: ApplyState,
+) {
+    h.orch()
+        .inner
+        .write_changes(
+            id,
+            vec![crate::orchestrator::leader::entry(
+                leader,
+                OrchestratorRecord::UndoStarted { apply_id: apply },
+            )],
+            vec![RowChange::PatchApply(
+                apply,
+                ApplyPatch {
+                    state: Some(state),
+                    ..ApplyPatch::default()
+                },
+            )],
+        )
+        .await
+        .expect("the row is patched");
 }
 
 // ---- the approval never blocks the clean-up ----------------------------------------------------

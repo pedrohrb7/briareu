@@ -3,6 +3,7 @@
 //! Wiring only: argument parsing, the runtime, and the exit code. Each command lives in
 //! `commands/` and reaches the core through `briareu_core::api`.
 
+mod apply_text;
 mod commands;
 mod data_dir;
 mod entry;
@@ -19,6 +20,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
+use commands::apply::ApplyArgs;
 use commands::lead::LeadArgs;
 use commands::replay::ProviderArg;
 use commands::run::RunArgs;
@@ -26,8 +28,10 @@ use error::{CliError, EXIT_INTERNAL};
 
 /// Exit codes: 0 every worker succeeded (or a leader orchestration ended well); 1 a worker did not
 /// succeed, or a leader orchestration was cancelled; 2 invalid input, repository
-/// error, unconfirmed dirty working tree or unknown id; 3 the data directory is in use by another
-/// Briareu process; 4 the data directory cannot be opened or the core failed; 130 interrupted. A closed stdout (`briareu ... | head`) is also 0 for list,
+/// error, unconfirmed dirty working tree, unknown id, an apply or undo that cannot start, or an
+/// apply that left conflicts unapplied; 3 the data directory is in use by another
+/// Briareu process; 4 the data directory cannot be opened, an apply failed and was rolled back, a
+/// git call timed out, or the core failed; 130 interrupted. A closed stdout (`briareu ... | head`) is also 0 for list,
 /// show, log and replay, and 130 for run, lead and resume (the workers are stopped and marked
 /// interrupted) unless the work had already ended.
 #[derive(Parser)]
@@ -63,6 +67,10 @@ enum Command {
         /// Start even when the repository has uncommitted changes.
         #[arg(long)]
         yes: bool,
+        /// Let the agents use git remotes (push, pull, fetch, clone, ...) in this orchestration.
+        /// Off by default; the same as `allow_git_remotes` in the file.
+        #[arg(long)]
+        allow_git_remotes: bool,
         /// Print one stream message as JSON per line on stdout, and nothing else.
         #[arg(long)]
         json: bool,
@@ -81,6 +89,10 @@ enum Command {
         /// Start even when the repository has uncommitted changes.
         #[arg(long)]
         yes: bool,
+        /// Let the agents use git remotes (push, pull, fetch, clone, ...) in this orchestration.
+        /// Off by default; the same as `allow_git_remotes` in the file.
+        #[arg(long)]
+        allow_git_remotes: bool,
         /// Print one stream message as JSON per line on stdout; each stdin line is an
         /// ApiRequest, answered as {"response": ...}.
         #[arg(long)]
@@ -103,6 +115,44 @@ enum Command {
         /// The agent program to launch instead of `claude`.
         #[arg(long, value_name = "PROGRAM")]
         claude_program: Option<String>,
+    },
+    /// Put an orchestration's finished work into your folder as uncommitted changes. Without
+    /// `--yes` it prints what would change and writes nothing. Works for any orchestration,
+    /// manual or with a leader, running or completed. Exit 0 when previewed or applied, 2 when
+    /// conflicts were left unapplied.
+    Apply {
+        /// The orchestration id, or the 8-character short id `list` prints.
+        id: String,
+        /// Manual orchestrations: the result to apply, as a task slug, a worker id or the
+        /// task's position (1, 2, ...).
+        #[arg(long, value_name = "WORKER")]
+        worker: Option<String>,
+        /// Write the changes (the preview is printed first).
+        #[arg(long)]
+        yes: bool,
+        /// With `--yes`: write conflict markers where both of you changed the same lines, and
+        /// keep your version of the other conflicts, instead of writing nothing.
+        #[arg(long)]
+        conflict_markers: bool,
+        /// Print the preview, or with `--yes` the outcome, as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        data: DataDirArg,
+    },
+    /// Take the latest apply of an orchestration back. Without `--yes` it prints what it would
+    /// revert and changes nothing. Files you changed after the apply are left as they are and
+    /// listed.
+    Undo {
+        /// The orchestration id, or the 8-character short id `list` prints.
+        id: String,
+        /// Undo now.
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        data: DataDirArg,
     },
     /// List the recorded orchestrations, newest first.
     List {
@@ -167,6 +217,7 @@ async fn execute(command: Command) -> Result<(), CliError> {
         Command::Run {
             file,
             yes,
+            allow_git_remotes,
             json,
             data,
             claude_program,
@@ -175,6 +226,7 @@ async fn execute(command: Command) -> Result<(), CliError> {
             commands::run::execute(RunArgs {
                 file,
                 yes,
+                allow_git_remotes,
                 json,
                 data_dir,
                 claude_program,
@@ -184,6 +236,7 @@ async fn execute(command: Command) -> Result<(), CliError> {
         Command::Lead {
             file,
             yes,
+            allow_git_remotes,
             json,
             data,
             claude_program,
@@ -192,6 +245,7 @@ async fn execute(command: Command) -> Result<(), CliError> {
             commands::lead::execute(LeadArgs {
                 file,
                 yes,
+                allow_git_remotes,
                 json,
                 data_dir,
                 claude_program,
@@ -207,6 +261,30 @@ async fn execute(command: Command) -> Result<(), CliError> {
             let data_dir = data_dir::resolve(data.data_dir)?;
             commands::resume::execute(&data_dir, &id, json, claude_program.as_deref()).await
         }
+        Command::Apply {
+            id,
+            worker,
+            yes,
+            conflict_markers,
+            json,
+            data,
+        } => {
+            commands::apply::apply(ApplyArgs {
+                id,
+                worker,
+                yes,
+                conflict_markers,
+                json,
+                data_dir: data_dir::resolve(data.data_dir)?,
+            })
+            .await
+        }
+        Command::Undo {
+            id,
+            yes,
+            json,
+            data,
+        } => commands::apply::undo(&data_dir::resolve(data.data_dir)?, &id, yes, json).await,
         Command::List { json, data } => {
             commands::list::execute(&data_dir::resolve(data.data_dir)?, json).await
         }

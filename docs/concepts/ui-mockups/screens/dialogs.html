@@ -6,15 +6,20 @@
 <title>Confirmations - Briareu prototype</title>
 <link rel="stylesheet" href="../assets/app.css">
 <link rel="stylesheet" href="../assets/proto.css">
+<style>
+.dgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.dgrid .scrim { min-height: 280px; padding: 24px 20px; }
+.dgrid .crow { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+</style>
 </head>
 <body data-title="Confirmations">
 <div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
-<div class="q sheet">
+<div class="q sheet wide">
   <div class="col" style="gap: 4px; margin-bottom: 24px;">
     <h1 class="title">Confirmations</h1>
-    <p class="t3">One question, the safe choice first, the risky one named by what it does.</p>
+    <p class="t3">One question, the safe choice first, the risky one named by what it does. The last one reports an undo.</p>
   </div>
-  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px;">
+  <div class="dgrid">
       <div class="variant">
         <span class="label">Quit while workers run</span>
         <div class="scrim">
@@ -52,6 +57,25 @@
             <h2 id="d4-t">Cancel "Add a CSV export to the sales report"?</h2>
             <div id="d4-d" class="col" style="gap: 10px;"><p class="t2">The leader and 2 workers stop and their worktrees are removed. The branches keep the work done so far. This cannot be undone.</p><label class="row" style="gap: 8px;"><input type="checkbox"><span>Delete the branches too</span></label></div>
             <div class="dialog-actions"><button class="btn ghost" type="button">Keep going</button><button class="btn danger" type="button">Cancel orchestration</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="variant">
+        <span class="label">Undo last apply: the result</span>
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-modal="false" aria-labelledby="d5-t" aria-describedby="d5-d">
+            <h2 id="d5-t">Undid the apply of 4 subtasks</h2>
+            <div id="d5-d" class="col" style="gap: 10px;">
+              <span class="st ok" style="font-size: 13px;"><span class="dot ok"></span>2 files restored to how they were before</span>
+              <span class="label">Left as they are <span class="num">3</span></span>
+              <div class="crows">
+                <div class="crow"><span class="mono ell">tests/export.test.ts</span><span class="why">You changed it after the apply.</span></div>
+                <div class="crow"><span class="mono ell">README.md</span><span class="why">You committed it: it matches your last commit, not the apply.</span></div>
+                <div class="crow"><span class="mono ell">src/client/SalesReport.tsx</span><span class="why">You staged it after the apply.</span></div>
+              </div>
+              <p class="t3" style="font-size: 12px;">Fix these by hand. Nothing you did after the apply was touched.</p>
+            </div>
+            <div class="dialog-actions"><button class="btn primary" type="button">Close</button></div>
           </div>
         </div>
       </div>

@@ -3,4 +3,4 @@
 /**
  * How a file differs from the base commit.
  */
-export type ChangedFileStatus = "added" | "modified" | "deleted" | "type_changed";
+export type ChangedFileStatus = "added" | "modified" | "deleted" | "type_changed" | "renamed";

@@ -56,6 +56,8 @@ pub struct TurnSummary<'a> {
     pub is_error: bool,
     pub num_turns: u64,
     pub duration_ms: u64,
+    /// The calls a hook refused this turn, as `permission_denials` lists them.
+    pub denials: &'a [Value],
 }
 
 pub fn init(
@@ -184,6 +186,144 @@ pub fn tool_result(
     })
 }
 
+/// Who decided a `Bash` call, as `tool_result_meta.permission_decision` records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decider {
+    /// A `PreToolUse` hook was called (`source: "hook"`).
+    Hook,
+    /// No hook was involved (`source: "config"`, like every other tool call of the fake).
+    Config,
+}
+
+/// The `user` line of a `Bash` call that a `PreToolUse` hook refused (or that failed with
+/// `onFailure: "block"`): no execution, `is_error`, and the content is a plain string
+/// `PreToolUse:Bash hook error: <reason>`.
+pub fn bash_refused(ids: &mut Ids, session_id: &str, tool_use_id: &str, reason: &str) -> Value {
+    let text = format!("PreToolUse:Bash hook error: {reason}");
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{
+            "type": "tool_result",
+            "content": text,
+            "is_error": true,
+            "tool_use_id": tool_use_id,
+        }] },
+        "parent_tool_use_id": null,
+        "session_id": session_id,
+        "uuid": ids.uuid(),
+        "timestamp": timestamp(),
+        "tool_use_result": format!("Error: {text}"),
+        "tool_result_meta": [{
+            "id": tool_use_id,
+            "non_execution_kind": "permission-rule",
+            "permission_decision": {
+                "decision": "reject",
+                "source": "hook",
+                "reason_type": "hook",
+            },
+        }],
+    })
+}
+
+/// The `user` line of a `Bash` call that ran. Success: the content is the output and
+/// `tool_use_result` is `{stdout, stderr, interrupted, ...}`. Failure (`error` is the text
+/// `Exit code N` and the output): `is_error`, and `tool_use_result` is `Error: <text>`.
+pub fn bash_result(
+    ids: &mut Ids,
+    session_id: &str,
+    tool_use_id: &str,
+    outcome: &BashOutcome<'_>,
+    decider: Decider,
+) -> Value {
+    let (content, is_error, detail) = match outcome {
+        BashOutcome::Succeeded { stdout, stderr } => (
+            join_output(stdout, stderr),
+            false,
+            json!({
+                "stdout": stdout,
+                "stderr": stderr,
+                "interrupted": false,
+                "isImage": false,
+                "noOutputExpected": false,
+            }),
+        ),
+        BashOutcome::Failed { error } => (
+            (*error).to_owned(),
+            true,
+            Value::String(format!("Error: {error}")),
+        ),
+    };
+    let block = json!({
+        "tool_use_id": tool_use_id,
+        "type": "tool_result",
+        "content": content,
+        "is_error": is_error,
+    });
+    let (source, reason_type) = match decider {
+        Decider::Hook => ("hook", "hook"),
+        Decider::Config => ("config", "rule"),
+    };
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": [block] },
+        "parent_tool_use_id": null,
+        "session_id": session_id,
+        "uuid": ids.uuid(),
+        "timestamp": timestamp(),
+        "tool_use_result": detail,
+        "tool_result_meta": [{
+            "id": tool_use_id,
+            "permission_decision": {
+                "decision": "accept",
+                "source": source,
+                "reason_type": reason_type,
+            },
+        }],
+    })
+}
+
+/// How a `Bash` command ended, for `bash_result`.
+#[derive(Debug)]
+pub enum BashOutcome<'a> {
+    Succeeded { stdout: &'a str, stderr: &'a str },
+    Failed { error: &'a str },
+}
+
+/// The tool result text of a successful command: stdout, then stderr when there is any.
+fn join_output(stdout: &str, stderr: &str) -> String {
+    match (stdout.is_empty(), stderr.is_empty()) {
+        (_, true) => stdout.to_owned(),
+        (true, false) => stderr.to_owned(),
+        (false, false) => format!("{stdout}\n{stderr}"),
+    }
+}
+
+/// An RFC 3339 UTC time with milliseconds, like the `timestamp` of recorded `user` lines.
+fn timestamp() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = now.as_secs();
+    let (days, rem) = (secs / 86_400, secs % 86_400);
+    // Civil date from a day count (Howard Hinnant's algorithm).
+    let z = i64::try_from(days).unwrap_or(0) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60,
+        now.subsec_millis()
+    )
+}
+
 /// `modelUsage` for the session so far: one entry for `model`, cumulative.
 fn model_usage(model: &str, totals: &Totals) -> Value {
     json!({
@@ -232,7 +372,7 @@ pub fn result(
             "service_tier": "standard",
         },
         "modelUsage": model_usage(model, totals),
-        "permission_denials": [],
+        "permission_denials": turn.denials,
         "terminal_reason": if turn.is_error { "api_error" } else { "completed" },
         "uuid": ids.uuid(),
         "result_index": totals.turns.saturating_sub(1),
@@ -263,12 +403,55 @@ mod tests {
             is_error: false,
             num_turns: 1,
             duration_ms: 3,
+            denials: &[],
         };
         let line = result(&mut ids, "s", "m", &totals, &turn);
         assert_eq!(line["total_cost_usd"], 0.5);
         assert_eq!(line["modelUsage"]["m"]["costUSD"], 0.5);
         assert_eq!(line["modelUsage"]["m"]["outputTokens"], 2 * TURN_OUTPUT);
         assert_eq!(line["usage"]["output_tokens"], TURN_OUTPUT);
+    }
+
+    #[test]
+    fn bash_lines_have_the_shapes_the_cli_records() {
+        let mut ids = Ids::default();
+        let refused = bash_refused(&mut ids, "s", "t", "no push");
+        assert_eq!(
+            refused["message"]["content"][0]["content"],
+            "PreToolUse:Bash hook error: no push"
+        );
+        assert_eq!(refused["message"]["content"][0]["is_error"], true);
+        assert_eq!(
+            refused["tool_result_meta"][0]["permission_decision"]["source"],
+            "hook"
+        );
+
+        let ok = BashOutcome::Succeeded {
+            stdout: "out",
+            stderr: "err",
+        };
+        let line = bash_result(&mut ids, "s", "t", &ok, Decider::Hook);
+        assert_eq!(line["message"]["content"][0]["content"], "out\nerr");
+        assert_eq!(line["message"]["content"][0]["is_error"], false);
+        assert_eq!(line["tool_use_result"]["interrupted"], false);
+
+        let failed = BashOutcome::Failed {
+            error: "Exit code 3\nout",
+        };
+        let line = bash_result(&mut ids, "s", "t", &failed, Decider::Config);
+        assert_eq!(line["message"]["content"][0]["is_error"], true);
+        assert_eq!(line["tool_use_result"], "Error: Exit code 3\nout");
+        assert_eq!(
+            line["tool_result_meta"][0]["permission_decision"]["source"],
+            "config"
+        );
+    }
+
+    #[test]
+    fn the_timestamp_is_rfc_3339_with_milliseconds() {
+        let text = timestamp();
+        assert_eq!(text.len(), 24, "{text}");
+        assert!(text.ends_with('Z') && text.as_bytes()[10] == b'T', "{text}");
     }
 
     #[test]

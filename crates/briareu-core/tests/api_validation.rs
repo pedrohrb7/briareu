@@ -32,6 +32,7 @@ async fn every_invalid_field_is_reported_at_once() {
         model: Some("  ".into()),
         allowed_commands: vec!["ok".into(), "bad(".into(), "ok".into()],
         bypass_permissions: false,
+        allow_git_remotes: false,
         confirm_dirty: false,
     };
 

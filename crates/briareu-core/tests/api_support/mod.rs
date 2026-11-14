@@ -27,6 +27,8 @@ pub fn core_config(data: &Path) -> CoreConfig {
     config.kill_grace = Duration::from_secs(10);
     config.batch_window = Duration::from_millis(2);
     config.watcher_interval = Duration::from_millis(100);
+    // Workers' private temporary folders never go under the real home.
+    config.temp_root = data.join("tmp-root");
     config
 }
 
@@ -64,6 +66,7 @@ impl Env {
             model: None,
             allowed_commands: Vec::new(),
             bypass_permissions: false,
+            allow_git_remotes: false,
             confirm_dirty: false,
         }
     }
@@ -80,11 +83,12 @@ impl Env {
     }
 }
 
-/// A task whose brief is a fake agent scenario.
+/// A task whose brief is a fake agent scenario, in the fenced block Briareu's footer leaves
+/// intact (every worker's brief ends with notes, so the whole text is no longer JSON).
 pub fn scenario_task(title: &str, scenario: &Value) -> NewTask {
     NewTask {
         title: title.into(),
-        brief: scenario.to_string(),
+        brief: format!("```fake-agent-scenario\n{scenario}\n```"),
     }
 }
 
@@ -334,6 +338,7 @@ impl Env {
             model: None,
             allowed_commands: Vec::new(),
             bypass_permissions: false,
+            allow_git_remotes: false,
             confirm_dirty: false,
         }
     }

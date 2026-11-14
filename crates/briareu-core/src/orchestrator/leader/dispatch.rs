@@ -26,8 +26,11 @@ use crate::mcp::auth::Caller;
 use crate::mcp::tools::CancelWorkerArgs;
 use crate::orchestrator::OrchestratorError;
 use crate::orchestrator::dispatch::repo_present;
+use crate::orchestrator::guard::WorkerSpec;
 use crate::orchestrator::registry::WorkerSlot;
-use crate::runner::{WorkerContext, WorkerOutcome, run_worker};
+use crate::orchestrator::repo_check::{self, CheckTarget};
+use crate::orchestrator::sandbox::sandbox_spec;
+use crate::runner::{RunExtras, WorkerContext, WorkerOutcome, run_worker_with};
 use crate::slug;
 use crate::state::{CancelledBy, StateReason, WorkerFailureReason, WorkerState};
 use crate::store::read;
@@ -242,7 +245,7 @@ impl Conductor {
         let rerun = previous_branch
             .as_deref()
             .map(|branch| PreviousAttempt { attempt, branch });
-        let brief = worker_brief(&task.brief, rerun.as_ref());
+        let brief = worker_brief(&task.brief, rerun.as_ref(), orchestration.allow_git_remotes);
 
         let config_path = self
             .inner
@@ -250,16 +253,29 @@ impl Conductor {
             .data_dir
             .join("run")
             .join(format!("{worker_id}-{attempt}.mcp.json"));
-        let (token, attachment) = self
-            .inner
-            .mcp_attachment(
-                Caller::Worker {
-                    orchestration_id: self.id,
-                    worker_id,
-                },
-                config_path,
-            )
-            .await?;
+        let caller = Caller::Worker {
+            orchestration_id: self.id,
+            worker_id,
+        };
+        let (token, attachment) = self.inner.mcp_attachment(caller, config_path).await?;
+        // The same token authenticates the worker's hooks (spec 7.2).
+        let guard = crate::adapter::GuardAttachment {
+            hook_url: format!(
+                "{}/hooks",
+                attachment
+                    .url
+                    .strip_suffix(crate::mcp::PATH)
+                    .unwrap_or(&attachment.url)
+            ),
+            bearer_token: attachment.bearer_token.clone(),
+            settings_path: self
+                .inner
+                .config
+                .data_dir
+                .join("run")
+                .join(format!("{worker_id}-{attempt}.settings.json")),
+            allow_remotes: orchestration.allow_git_remotes,
+        };
 
         // The subtask's own model wins; else the workers' model of the orchestration; else the
         // CLI's default.
@@ -306,6 +322,30 @@ impl Conductor {
             return Ok(false);
         }
 
+        let registration = self.inner.guard.register(WorkerSpec {
+            orchestration_id: self.id,
+            worker_id,
+            worktree: worktree.clone(),
+            branch: branch.clone(),
+            allow_remotes: orchestration.allow_git_remotes,
+        });
+        let snapshot_path =
+            repo_check::snapshot_path(&self.inner.config.data_dir, worker_id, attempt);
+        let extras = RunExtras {
+            observer: Some(registration.observer()),
+            snapshot_path: Some(snapshot_path.clone()),
+        };
+        let target = CheckTarget {
+            orchestration_id: self.id,
+            worker_id,
+            repo_root: PathBuf::from(&orchestration.repo_path),
+            snapshot_path,
+            remotes_allowed: orchestration.allow_git_remotes,
+            snapshot_error: None,
+            spawned: false,
+        };
+        let check_inner = Arc::clone(&self.inner);
+
         let mut request = LaunchRequest::new(brief, &worktree);
         request.model = model;
         request.permission_mode = match orchestration.permission_mode {
@@ -316,6 +356,8 @@ impl Conductor {
             .allowed_commands
             .clone_from(&orchestration.allowed_commands);
         request.mcp = Some(attachment);
+        request.sandbox = sandbox_spec(&orchestration, orchestration.allow_git_remotes);
+        request.guard = Some(guard);
         request.role = AgentRole::Worker;
 
         let (started, started_rx) = oneshot::channel();
@@ -335,6 +377,7 @@ impl Conductor {
             started: Some(started),
             leader: None,
             leftover_commit: true,
+            temp: self.inner.temp_settings(),
         };
         let guard = SlotGuard {
             inner: Arc::clone(&self.inner),
@@ -347,7 +390,18 @@ impl Conductor {
                 // leaves the registry.
                 let _token = token;
                 let _guard = guard;
-                run_worker(context, stop).await
+                let _registration = registration;
+                let run = run_worker_with(context, stop, extras).await;
+                // After every worker, in both modes (Design 8.2): what the guard and the sandbox
+                // did not stop is reported before the leader hears the worker ended.
+                check_inner
+                    .check_repository(CheckTarget {
+                        snapshot_error: run.snapshot_error,
+                        spawned: run.spawned,
+                        ..target
+                    })
+                    .await;
+                run.outcome
             },
             &self.inner.runtime,
         );

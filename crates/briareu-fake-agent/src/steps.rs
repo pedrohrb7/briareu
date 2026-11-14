@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::Receiver;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,8 +13,9 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::hooks::{Hooks, PreDecision};
 use crate::mcp::McpClient;
-use crate::stream::{self, Ids, Totals, TurnSummary};
+use crate::stream::{self, BashOutcome, Decider, Ids, Totals, TurnSummary};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,6 +24,8 @@ pub enum Step {
     Wait(WaitStep),
     /// Call an MCP tool, printing the `tool_use` and `tool_result` lines around it.
     Call(CallStep),
+    /// Run a `Bash` command the way the CLI does, with the hooks of `--settings`.
+    Bash(BashStep),
     /// Print an assistant text line.
     Say(SayStep),
     /// Print the `result` line that ends the turn.
@@ -76,6 +80,21 @@ pub enum Expect {
     Error,
     /// Either.
     Any,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BashStep {
+    /// Run with `sh -c` in the working directory (unless a hook refuses it first). Its exit
+    /// code decides between `PostToolUse` (0) and `PostToolUseFailure`.
+    pub command: String,
+    /// The tool input's `description`.
+    #[serde(default)]
+    pub description: String,
+    /// Run the command without calling any hook, like a CLI whose hooks were lost: the
+    /// guard's observation test needs a `Bash` call the hook never saw.
+    #[serde(default)]
+    pub skip_hooks: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +166,8 @@ pub struct Session {
     pub mcp: Option<McpClient>,
     pub totals: Totals,
     pub totals_file: Option<StateFile>,
+    /// The HTTP hooks of `--settings=<file>`, when the CLI was given one.
+    pub hooks: Option<Hooks>,
     ids: Ids,
     started: bool,
     tools: Vec<String>,
@@ -155,6 +176,8 @@ pub struct Session {
     turn_started: Option<Instant>,
     turn_lines: u64,
     last_text: String,
+    /// `permission_denials` of the open turn: the calls a hook refused.
+    denials: Vec<Value>,
 }
 
 impl Session {
@@ -175,6 +198,7 @@ impl Session {
             mcp,
             totals,
             totals_file,
+            hooks: None,
             ids: Ids::default(),
             started: false,
             tools: Vec::new(),
@@ -183,6 +207,7 @@ impl Session {
             turn_started: None,
             turn_lines: 0,
             last_text: String::new(),
+            denials: Vec::new(),
         }
     }
 
@@ -196,6 +221,7 @@ impl Session {
                     self.open_turn()?;
                 }
                 Step::Call(call) => self.call(call)?,
+                Step::Bash(bash) => self.bash(bash)?,
                 Step::Say(say) => {
                     self.open_turn()?;
                     self.last_text.clone_from(&say.text);
@@ -279,6 +305,7 @@ impl Session {
         self.turn_started = Some(Instant::now());
         self.turn_lines = 0;
         self.last_text.clear();
+        self.denials.clear();
         Ok(())
     }
 
@@ -327,6 +354,81 @@ impl Session {
         }
     }
 
+    /// One `Bash` call: the `tool_use` line, `PreToolUse`, the command, `PostToolUse` (or
+    /// `PostToolUseFailure`) and the `tool_result` line. A refusal or a blocking hook failure
+    /// ends the call before the command runs.
+    fn bash(&mut self, bash: &BashStep) -> io::Result<()> {
+        self.open_turn()?;
+        let tool_use_id = self.ids.tool_use();
+        let mut input = serde_json::json!({ "command": bash.command });
+        if !bash.description.is_empty() {
+            input["description"] = Value::String(bash.description.clone());
+        }
+        let line = stream::assistant_tool_use(
+            &mut self.ids,
+            &self.session_id,
+            &self.model,
+            &tool_use_id,
+            "Bash",
+            &input,
+        );
+        self.print(&line)?;
+
+        let hooks = self
+            .hooks
+            .as_ref()
+            .filter(|hooks| !bash.skip_hooks && !hooks.is_empty());
+        if let Some(hooks) = hooks {
+            let refusal = match hooks.pre_tool_use(&bash.command, &bash.description, &tool_use_id) {
+                PreDecision::Proceed => None,
+                PreDecision::Denied(reason) | PreDecision::Blocked(reason) => Some(reason),
+            };
+            if let Some(reason) = refusal {
+                self.denials.push(serde_json::json!({
+                    "tool_name": "Bash",
+                    "tool_use_id": tool_use_id,
+                    "tool_input": input,
+                }));
+                let line =
+                    stream::bash_refused(&mut self.ids, &self.session_id, &tool_use_id, &reason);
+                return self.print(&line);
+            }
+        }
+
+        let started = Instant::now();
+        let ran = run_shell(&bash.command)?;
+        let error = ran.failure_text();
+        let outcome = match &error {
+            None => BashOutcome::Succeeded {
+                stdout: &ran.stdout,
+                stderr: &ran.stderr,
+            },
+            Some(error) => BashOutcome::Failed { error },
+        };
+        if let Some(hooks) = hooks {
+            hooks.post_tool_use(
+                &bash.command,
+                &bash.description,
+                &tool_use_id,
+                &outcome,
+                started.elapsed(),
+            );
+        }
+        let decider = if hooks.is_some() {
+            Decider::Hook
+        } else {
+            Decider::Config
+        };
+        let line = stream::bash_result(
+            &mut self.ids,
+            &self.session_id,
+            &tool_use_id,
+            &outcome,
+            decider,
+        );
+        self.print(&line)
+    }
+
     fn end_turn(&mut self, end: &EndTurnStep) -> io::Result<()> {
         self.open_turn()?;
         self.totals.cost_usd += end.cost_usd;
@@ -344,6 +446,7 @@ impl Session {
                 is_error: end.is_error,
                 num_turns: self.turn_lines.max(1),
                 duration_ms,
+                denials: &self.denials,
             },
         );
         self.print(&line)?;
@@ -361,6 +464,48 @@ impl Session {
         writeln!(stdout, "{line}")?;
         stdout.flush()
     }
+}
+
+/// What a shell command left behind.
+struct Ran {
+    code: i32,
+    /// Trailing whitespace removed, like the CLI's tool output.
+    stdout: String,
+    stderr: String,
+}
+
+impl Ran {
+    /// The text of a failed call (`Exit code N`, then the output), `None` on exit code 0.
+    fn failure_text(&self) -> Option<String> {
+        if self.code == 0 {
+            return None;
+        }
+        let mut text = format!("Exit code {}", self.code);
+        for part in [&self.stdout, &self.stderr] {
+            if !part.is_empty() {
+                text.push('\n');
+                text.push_str(part);
+            }
+        }
+        Some(text)
+    }
+}
+
+fn run_shell(command: &str) -> io::Result<Ran> {
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .stdin(Stdio::null())
+        .output()?;
+    Ok(Ran {
+        code: output.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&output.stdout)
+            .trim_end()
+            .to_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr)
+            .trim_end()
+            .to_owned(),
+    })
 }
 
 #[cfg(test)]
@@ -392,10 +537,15 @@ mod tests {
                 {"say":{"text":"hi"}},
                 {"end_turn":{"cost_usd":0.5}},
                 {"exit":{"code":4}},
+                {"bash":{"command":"true","skip_hooks":true}},
                 "hang"]"#,
         )
         .unwrap();
-        assert_eq!(steps.len(), 6);
+        assert_eq!(steps.len(), 7);
+        let Step::Bash(bash) = &steps[5] else {
+            panic!("a bash step")
+        };
+        assert!(bash.skip_hooks);
         let Step::Call(call) = &steps[1] else {
             panic!("a call")
         };
@@ -407,6 +557,14 @@ mod tests {
     fn steps_reject_unknown_fields() {
         assert!(serde_json::from_str::<Step>(r#"{"say":{"txt":"hi"}}"#).is_err());
         assert!(serde_json::from_str::<Step>(r#"{"wait":{"contain":"x"}}"#).is_err());
+        assert!(serde_json::from_str::<Step>(r#"{"bash":{"command":"x","skip":true}}"#).is_err());
+    }
+
+    #[test]
+    fn a_failed_command_reports_its_code_and_output() {
+        let ran = run_shell("echo out; echo err >&2; exit 3").unwrap();
+        assert_eq!(ran.failure_text().as_deref(), Some("Exit code 3\nout\nerr"));
+        assert!(run_shell("true").unwrap().failure_text().is_none());
     }
 
     #[test]

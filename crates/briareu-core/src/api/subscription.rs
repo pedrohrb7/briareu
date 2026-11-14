@@ -12,12 +12,13 @@
 //! 4. on `Lagged`, catches up again from the cursor it last sent.
 //!
 //! Summaries are recomputed from the database for every orchestration that has a changed row
-//! or a changed worker, plan version, question or review summary, because an orchestration's
+//! or a changed worker, plan version, question, review summary, apply or notice, because an orchestration's
 //! totals, counts and `needs_user` change when only one of those does, while the orchestration
 //! row (and the store's `CommittedBatch`) does not say so.
 //!
 //! The detail rows of the leader tables (subtasks, plans, questions, checks, review summaries,
-//! messages) are sent only for the orchestrations in the entry scope, like entries. Their views
+//! messages; of any orchestration, applies and notices) are sent only for the orchestrations in the
+//! entry scope, like entries. Their views
 //! are made of several rows (a subtask follows its workers, the plan versions and its
 //! dependencies), so for every orchestration with a change in any of those tables the views
 //! are rebuilt and the ones with a `last_event_id` above the cursor are sent.
@@ -32,9 +33,9 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::types::{
-    CheckView, EntryScope, LeaderMessageView, LogBatch, OrchestrationSummary, PlanVersionView,
-    QuestionView, ReviewSummaryView, StreamMessage, SubscribeRequest, SubscriptionId, SubtaskView,
-    WorkerView,
+    ApplyView, CheckView, EntryScope, LeaderMessageView, LogBatch, NoticeView,
+    OrchestrationSummary, PlanVersionView, QuestionView, ReviewSummaryView, StreamMessage,
+    SubscribeRequest, SubscriptionId, SubtaskView, WorkerView,
 };
 use super::views::{Reader, Rows, entry_view, summary_of};
 use crate::id::OrchestrationId;
@@ -112,6 +113,8 @@ struct Detail {
     checks: Vec<CheckView>,
     summaries: Vec<ReviewSummaryView>,
     leader_messages: Vec<LeaderMessageView>,
+    applies: Vec<ApplyView>,
+    notices: Vec<NoticeView>,
 }
 
 impl Detail {
@@ -122,10 +125,13 @@ impl Detail {
             && self.checks.is_empty()
             && self.summaries.is_empty()
             && self.leader_messages.is_empty()
+            && self.applies.is_empty()
+            && self.notices.is_empty()
     }
 
-    /// The detail rows with a `last_event_id` above `after` of the leader orchestrations in
-    /// `touched` that are in `scope`.
+    /// The detail rows with a `last_event_id` above `after` of the orchestrations in `touched`
+    /// that are in `scope`: every row of a leader orchestration, and the applies and notices of
+    /// a manual one.
     fn read(
         conn: &Connection,
         scope: EntryScope,
@@ -137,10 +143,20 @@ impl Detail {
             let Some(row) = read::orchestration(conn, *id)? else {
                 continue;
             };
+            let rows = Rows::load(conn, &row, true)?;
+            // A new apply changes whether the older ones can be undone, so all of them go when
+            // any changed.
+            if rows.applies.iter().any(|apply| apply.last_event_id > after) {
+                detail.applies.extend(rows.apply_views());
+            }
+            detail.notices.extend(
+                rows.notice_views()
+                    .into_iter()
+                    .filter(|notice| notice.last_event_id > after),
+            );
             if row.mode != OrchestrationMode::Leader {
                 continue;
             }
-            let rows = Rows::load(conn, &row, true)?;
             detail.subtasks.extend(
                 rows.subtask_views()
                     .into_iter()
@@ -179,6 +195,24 @@ impl Detail {
         }
         Ok(detail)
     }
+}
+
+/// `workers` plus every other worker of the orchestrations whose own row changed. A worker view
+/// holds facts read from disk (`worktree_exists`) that change with the orchestration (its
+/// clean-up) and not with the worker's row, so a changed orchestration sends them again.
+fn with_siblings(
+    conn: &Connection,
+    changed: &[OrchestrationId],
+    mut workers: Vec<WorkerRow>,
+) -> rusqlite::Result<Vec<WorkerRow>> {
+    for id in changed {
+        for worker in read::workers_of(conn, *id)? {
+            if !workers.iter().any(|known| known.id == worker.id) {
+                workers.push(worker);
+            }
+        }
+    }
+    Ok(workers)
 }
 
 /// Appends `id` unless it is there already.
@@ -242,6 +276,8 @@ fn batch_of(
         checks: detail.checks,
         summaries: detail.summaries,
         leader_messages: detail.leader_messages,
+        applies: detail.applies,
+        notices: detail.notices,
     }
 }
 
@@ -335,7 +371,10 @@ impl Feed {
                 let tx = conn.unchecked_transaction()?;
                 let end = read::max_event_id(&tx)?;
                 let orchestration_rows = read::orchestrations_changed_after(&tx, from)?;
-                let worker_rows = read::workers_changed_after(&tx, from)?;
+                let changed: Vec<OrchestrationId> =
+                    orchestration_rows.iter().map(|row| row.id).collect();
+                let worker_rows =
+                    with_siblings(&tx, &changed, read::workers_changed_after(&tx, from)?)?;
                 let first = match filter {
                     Some(filter) => read::entries_between(&tx, filter, from, end, PAGE)?,
                     None => Vec::new(),
@@ -373,6 +412,16 @@ impl Feed {
                     )
                     .chain(
                         read::summaries_changed_after(&tx, from)?
+                            .into_iter()
+                            .map(|row| row.orchestration_id),
+                    )
+                    .chain(
+                        read::applies_changed_after(&tx, from)?
+                            .into_iter()
+                            .map(|row| row.orchestration_id),
+                    )
+                    .chain(
+                        read::notices_changed_after(&tx, from)?
                             .into_iter()
                             .map(|row| row.orchestration_id),
                     );
@@ -473,7 +522,7 @@ impl Feed {
             .cloned()
             .collect();
         // The summary of an orchestration changes with its own row, its workers, plan
-        // versions, questions and review summaries.
+        // versions, questions, review summaries, applies and notices.
         let mut touched: Vec<OrchestrationId> = Vec::new();
         let ids = batch
             .orchestrations
@@ -498,6 +547,20 @@ impl Feed {
             .chain(
                 batch
                     .summaries
+                    .iter()
+                    .filter(|row| row.last_event_id > cursor)
+                    .map(|row| row.orchestration_id),
+            )
+            .chain(
+                batch
+                    .applies
+                    .iter()
+                    .filter(|row| row.last_event_id > cursor)
+                    .map(|row| row.orchestration_id),
+            )
+            .chain(
+                batch
+                    .notices
                     .iter()
                     .filter(|row| row.last_event_id > cursor)
                     .map(|row| row.orchestration_id),
@@ -534,6 +597,12 @@ impl Feed {
             return true;
         }
 
+        let changed: Vec<OrchestrationId> = batch
+            .orchestrations
+            .iter()
+            .filter(|row| row.last_event_id > cursor)
+            .map(|row| row.id)
+            .collect();
         let Some((worker_views, orchestrations, detail)) =
             self
                 .blocking(
@@ -542,6 +611,7 @@ impl Feed {
                         Vec<OrchestrationSummary>,
                         Detail,
                     )> {
+                        let workers = with_siblings(conn, &changed, workers)?;
                         let views = Reader::default().worker_views(conn, &workers)?;
                         let mut summaries = Vec::with_capacity(touched.len());
                         for id in touched {

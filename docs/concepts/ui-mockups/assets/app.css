@@ -326,3 +326,203 @@ a.ptile:hover { background: var(--surface-2); }
 .ptile .name { font-size: 15px; line-height: 22px; font-weight: 600; }
 .cmd-line { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border-radius: 6px; background: var(--bg); font-family: var(--mono); font-size: 12px; color: var(--text-2); }
 .cmd-line > span { flex: 1; min-width: 0; }
+
+/* ---------------------------------------------------------------------------
+   Apply the work to my folder (docs/features/apply-to-my-folder, Design 13).
+   Two new measures: the apply dialog width and the height of its file lists.
+   --------------------------------------------------------------------------- */
+.q { --dialog-apply-width: 520px; --dialog-list-height: 168px; }
+
+/* The orchestration header's second line: what is not in the folder yet, and the actions */
+.applybar { flex: none; display: flex; align-items: center; gap: 12px; margin: 0 24px 12px; min-height: 30px; }
+.applybar .count { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--text-2); }
+.applybar .count svg { width: 16px; height: 16px; flex: none; color: var(--text-3); }
+.applybar .count b { color: var(--text); font-weight: 600; }
+.applybar .acts { display: flex; align-items: center; gap: 4px; flex: none; }
+.btn.sm svg { width: 13px; height: 13px; }
+.btn.sm.ghost { color: var(--text-2); }
+.chip.flag { gap: 6px; color: var(--st-warn); }
+.st svg { width: 12px; height: 12px; flex: none; }
+
+/* A card with its own action: the card body stays one button, the action is a sibling */
+.card.has-act { cursor: default; }
+.card-hit { display: flex; flex-direction: column; gap: 8px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.card-act { display: flex; align-items: center; gap: 8px; }
+
+/* Apply dialog */
+.sheet.wide { width: 1440px !important; padding: 24px 40px; }
+.scrim.fit { min-height: 0; padding: 12px; align-items: flex-start; }
+.dialog.apply { width: var(--dialog-apply-width); gap: 10px; }
+.dialog .where { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border-radius: 8px; background: var(--bg); min-width: 0; }
+.dialog .where .mono { color: var(--text-2); }
+.dialog .where .on { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-3); }
+.dfiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; max-height: var(--dialog-list-height); overflow: hidden; }
+.dfiles .fl { height: 22px; }
+.dfiles .label { padding-bottom: 2px; }
+.k-r { color: var(--st-wait); }
+.k-c { color: var(--st-fail); }
+.crows { display: flex; flex-direction: column; max-height: var(--dialog-list-height); overflow: hidden; }
+.crow { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); align-items: baseline; }
+.crow:first-child { border-top: 0; }
+.crow .why { font-size: 12px; color: var(--text-2); }
+.progress { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.progress > i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.dialog .warn-line { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border-radius: 8px; background: var(--bg); color: var(--text-2); font-size: 12px; line-height: 18px; }
+.dialog .warn-line .dot { margin-top: 5px; }
+
+/* Toast with an action (same surface, radius and width as the app's toast) */
+.toast { width: 360px; display: flex; align-items: flex-start; gap: 8px; padding: 12px 14px; border-radius: 10px; background: var(--dialog); box-shadow: 0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4); }
+.q.light .toast { box-shadow: 0 4px 12px rgb(22 23 26 / 0.12), 0 1px 3px rgb(22 23 26 / 0.08); }
+.toast .icon { flex: none; display: flex; align-items: center; height: 20px; }
+.toast .icon svg { width: 14px; height: 14px; }
+.toast .msg { flex: 1; min-width: 0; }
+.toast .detail { margin-top: 4px; color: var(--text-2); font-size: 12px; line-height: 18px; }
+
+/* Switch that cannot be turned on, with the reason beside it */
+button.switch[disabled] { opacity: 0.45; cursor: not-allowed; }
+.reason { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--st-warn); }
+
+/* ---------------------------------------------------------------------------
+   Code diffs and the conflict-markers step (docs/features/apply-to-my-folder, Design 13 and 16,
+   task 23, addendum 2026-11-14).
+
+   PROPOSED tokens, not in DESIGN_SYSTEM.md until the user approves them with this prototype
+   (Design 16.10). The mockup variable is on the left, the proposed design token in the comment;
+   the values are the Quiet theme columns. Everything else the diff draws reuses tokens that exist:
+   --add-soft (--color-added-subtle), --st-ok (--color-success), --st-fail (--color-danger),
+   --st-wait (--color-info), --text-3 (--color-text-tertiary), --side (--color-sidebar),
+   --line (--color-border-subtle), --accent outline (--color-focus-ring).
+   --------------------------------------------------------------------------- */
+.q {
+  --removed-soft: rgb(248 113 113 / 0.1);  /* PROPOSED --color-removed-subtle: background of a removed line */
+  --marker-soft: rgb(96 165 250 / 0.12);   /* PROPOSED --color-marker-subtle: a conflict-marker line Briareu would add */
+  --dialog-diff-width: 1120px;             /* PROPOSED --measure-dialog-diff: apply and changes dialogs (window minus 24px each side when smaller) */
+  --diff-files-width: 280px;               /* PROPOSED --size-diff-files: file list beside the viewer */
+  --diff-number-width: 48px;               /* PROPOSED --size-diff-number: each line-number column */
+  --diff-sign-width: 20px;                 /* PROPOSED --size-diff-sign: the sign column */
+}
+.q.light { --removed-soft: rgb(185 28 28 / 0.08); --marker-soft: rgb(11 97 184 / 0.1); }
+
+.sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.is-focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Frames that are not 1440 by 900 */
+.q.min { width: 960px; height: 600px; position: relative; }
+.q.cap { width: 1440px; height: auto; display: block; padding: 14px 24px; }
+.q.cap .heading { font-size: 13px; }
+.q.has-ov { position: relative; }
+.ov { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: rgb(8 9 10 / 0.7); }
+.q.light .ov { background: rgb(22 23 26 / 0.38); }
+.ov .dialog.diffdlg { width: min(var(--dialog-diff-width), calc(100% - 48px)); height: 700px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.5); }
+
+/* The wide dialog: file list beside the viewer */
+.dialog.diffdlg { width: min(var(--dialog-diff-width), 100%); height: var(--dd-h, 720px); }
+.dialog.diffdlg .where { flex: none; }
+.dialog.diffdlg > p, .dialog.diffdlg > .warn-line { flex: none; }
+.winmin { width: 960px; height: 600px; display: flex; padding: 24px; border-radius: 12px; background: var(--scrim); overflow: hidden; }
+.winmin .dialog.diffdlg { width: 100%; height: 100%; }
+.dpane { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--diff-files-width) minmax(0, 1fr); gap: 12px; }
+.dpane > * { min-width: 0; min-height: 0; }
+.dvw { display: flex; flex-direction: column; gap: 8px; }
+.dvw > .dvp { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.dv-tabs { padding: 0; gap: 20px; flex: none; }
+.dv-cap { flex: none; font-size: 12px; line-height: 18px; color: var(--text-2); }
+.dv-rule { flex: none; font-size: 12px; line-height: 18px; color: var(--text-2); }
+
+/* File list */
+.dlist { display: flex; flex-direction: column; border-radius: 10px; background: var(--bg); overflow: hidden; }
+.dlist-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 6px 2px 12px; font-size: 12px; color: var(--text-3); }
+.dlist-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 0 6px 6px; }
+.dlist-body .label { padding: 10px 6px 2px; }
+.dlist-foot { flex: none; padding: 8px 12px 10px; font-size: 12px; line-height: 18px; color: var(--text-2); }
+.dfile { display: flex; align-items: center; gap: 8px; flex: none; width: 100%; min-height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text); font-family: var(--mono); font-size: 12px; line-height: 20px; text-align: left; cursor: pointer; }
+.dfile[aria-selected="true"] { background: var(--surface-3); }
+.dfile .k { flex: none; width: 12px; text-align: center; font-weight: 600; }
+.dfile .pth { display: flex; flex: 1; min-width: 0; white-space: nowrap; }
+.dfile .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.dfile .nm { flex: none; }
+.dfile.two { padding-top: 5px; padding-bottom: 5px; align-items: flex-start; }
+.dfile.two .k { padding-top: 0; }
+.dfile .rn { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.dfile .rn .pth.old .nm { color: var(--text-2); }
+.dfile .arr { flex: none; margin-right: 6px; color: var(--text-3); }
+.dfile .subl { font-family: var(--font); font-size: 12px; line-height: 18px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dfile .subl .mono { color: var(--text-2); }
+.dfile .tail { flex: none; margin-left: auto; font-family: var(--font); font-size: 12px; color: var(--text-3); }
+.k-n { color: var(--text-3); }
+.cfile { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; padding: 7px 8px; border-radius: 6px; cursor: pointer; flex: none; }
+.cfile[aria-selected="true"] { background: var(--surface-3); }
+.cfile .why { grid-column: 1 / -1; font-size: 12px; line-height: 18px; color: var(--text-2); }
+.dnone { padding: 4px 6px; font-size: 12px; color: var(--text-3); }
+
+/* The viewer: one column, line numbers of both versions, a sign, no wrapping */
+.dv { display: flex; flex-direction: column; border-radius: 10px; background: var(--bg); overflow: hidden; min-width: 0; min-height: 0; }
+.dv-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px 0; min-height: 30px; }
+.dv-head h3 { flex: 0 1 auto; min-width: 0; font-size: 12px; line-height: 20px; font-weight: 600; }
+.dv-what { flex: none; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.dv-cnt { flex: none; display: inline-flex; gap: 8px; margin-left: auto; font-family: var(--mono); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dv-cnt .p { color: var(--st-ok); }
+.dv-cnt .m { color: var(--st-fail); }
+.dv-sub { flex: none; padding: 0 12px; font-size: 12px; line-height: 20px; color: var(--text-2); }
+.dv-sub .mono { color: var(--text); }
+.dv-bar { flex: none; display: flex; align-items: center; gap: 2px; padding: 4px 8px 6px 12px; }
+.dv-bar .pos { font-size: 12px; color: var(--text-3); margin-right: auto; white-space: nowrap; }
+.dv-bar .btn.sm { height: 26px; }
+.dv-bar .ib { width: 26px; height: 26px; }
+.dv-body { position: relative; flex: 1; min-height: 0; overflow: auto; }
+.dv-rows { width: max-content; min-width: 100%; }
+.dv-state { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 8px; padding: 16px 20px; font-size: 13px; line-height: 20px; color: var(--text-2); }
+.dv-state .lead { color: var(--text); font-weight: 500; }
+.dv-state .mono { color: var(--text); }
+.dv-state.mid { align-items: center; text-align: center; }
+.dv-state .sizes { font-variant-numeric: tabular-nums; }
+
+.dl { display: grid; grid-template-columns: var(--diff-number-width) var(--diff-number-width) var(--diff-sign-width) minmax(0, 1fr); height: 16px;
+  font-family: var(--mono); font-size: 11px; line-height: 16px; }
+.dl .n { padding-right: 8px; text-align: right; color: var(--text-3); font-variant-numeric: tabular-nums; user-select: none; }
+.dl.ctx .n { background: var(--side); }
+.dl .sg { text-align: center; font-weight: 600; user-select: none; }
+.dl code { font: inherit; white-space: pre; tab-size: 4; padding-right: 16px; }
+.dl.add { background: var(--add-soft); }
+.dl.add .sg, .dl.mk .sg { color: var(--st-ok); }
+.dl.rem { background: var(--removed-soft); }
+.dl.rem .sg { color: var(--st-fail); }
+.dl.mk { background: var(--marker-soft); }
+.dl.fold { display: block; height: 20px; line-height: 20px; padding-left: calc(var(--diff-number-width) * 2 + var(--diff-sign-width)); background: var(--side);
+  font-family: var(--font); font-size: 11px; color: var(--text-3); }
+.dl.note { display: block; padding-left: calc(var(--diff-number-width) * 2 + var(--diff-sign-width)); color: var(--text-3); font-style: italic; }
+.dblk { border-radius: 2px; }
+.dblk.cur { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ltag { margin-left: 12px; padding: 0 6px; border-radius: 4px; background: var(--bg); color: var(--text-3); font-family: var(--font); font-size: 11px; font-weight: 600; user-select: none; }
+.ltag.info { color: var(--st-wait); }
+.dl.mk .ltag.info { background: var(--bg); }
+
+/* The worker panel and the files of the inspector */
+.pwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pbasis { flex: none; padding: 8px 20px; font-size: 12px; line-height: 18px; color: var(--text-3); }
+.pback { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px 0; }
+.pnote { flex: none; margin: 4px 20px 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); font-size: 12px; line-height: 18px; color: var(--text-2); }
+.pwrap .dv { flex: 1; margin: 8px 12px 12px; }
+.pfiles { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; padding: 0 12px; }
+.inspector.overlay { position: absolute; top: 0; right: 0; bottom: 0; z-index: 4; box-shadow: 0 8px 24px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4); }
+.q.light .inspector.overlay { box-shadow: 0 8px 24px rgb(22 23 26 / 0.16), 0 1px 3px rgb(22 23 26 / 0.1); }
+.inspector .tabs { flex: none; }
+.dvspec { height: 232px; display: flex; flex-direction: column; }
+.dvspec > .dv { flex: 1; }
+.dvspec.tall { height: 292px; }
+
+/* Final review: View changes on a subtask, the files of the branch as buttons */
+.did.has-view { grid-template-columns: 28px 150px minmax(0, 1fr) auto; }
+.link.sm { font-size: 12px; white-space: nowrap; }
+.fl.btn-row { width: 100%; padding: 0 6px; margin: 0 -6px; border: 0; border-radius: 6px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.fl.btn-row:hover { background: var(--surface); }
+.fl.btn-row .nm { flex: none; }
+.fl.btn-row .pth { display: flex; flex: 1; min-width: 0; white-space: nowrap; }
+.fl.btn-row .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.fl.btn-row .cnt { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.fl.two { height: auto; min-height: 40px; align-items: flex-start; padding-top: 6px; padding-bottom: 6px; }
+.fl.two .rn { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.fl.two .arr { flex: none; margin-right: 6px; color: var(--text-3); }
+.dvw > .dv, .dvp > .dv { flex: 1; min-height: 0; }
+.inspector { min-height: 0; overflow: hidden; }

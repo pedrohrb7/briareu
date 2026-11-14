@@ -12,4 +12,8 @@ added: number | null,
 /**
  * Lines removed; `None` as for `added`.
  */
-removed: number | null, };
+removed: number | null, 
+/**
+ * The path the file had before, `Some` only for `renamed` (Design 16.11).
+ */
+old_path?: string, };

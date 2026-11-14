@@ -4,7 +4,8 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use briareu_core::api::{
-    LastStep, OrchestrationState, Totals, WorkerCounts, WorkerFailure, WorkerHint,
+    LastStep, OrchestrationState, Totals, WorkerCounts, WorkerFailure, WorkerFailureReason,
+    WorkerHint,
 };
 use briareu_core::event::TokenUsage;
 
@@ -125,6 +126,21 @@ pub fn failure(failure: &WorkerFailure) -> String {
     match &failure.message {
         Some(message) => format!("{}: {message}", failure.reason),
         None => failure.reason.to_string(),
+    }
+}
+
+/// What to do about the failures that have a known way out (the guard, the sandbox and the
+/// agent CLI's version), or `None`.
+pub const fn failure_advice(failure: &WorkerFailure) -> Option<&'static str> {
+    match failure.reason {
+        WorkerFailureReason::GuardBypassed => Some(
+            "Briareu's git guard did not see a command, so the worker was stopped; read its log with `briareu log <worker id>`, then run the work again",
+        ),
+        WorkerFailureReason::SandboxUnavailable => Some(
+            "skipping permission prompts needs Claude Code's sandbox (bubblewrap and socat on Linux); install it, or run again without bypass_permissions",
+        ),
+        WorkerFailureReason::CliTooOld => Some("update the agent CLI (Claude Code) and run again"),
+        _ => None,
     }
 }
 
@@ -283,6 +299,27 @@ mod tests {
     fn total_tokens_are_marked_only_when_unconfirmed() {
         assert!(!total_tokens(&totals(None, false, true, true)).contains("est."));
         assert!(total_tokens(&totals(None, true, false, false)).ends_with("(est.)"));
+    }
+
+    #[test]
+    fn the_guard_sandbox_and_version_failures_come_with_advice() {
+        let failure = |reason| WorkerFailure {
+            reason,
+            message: None,
+        };
+
+        for reason in [
+            WorkerFailureReason::GuardBypassed,
+            WorkerFailureReason::SandboxUnavailable,
+            WorkerFailureReason::CliTooOld,
+        ] {
+            assert!(failure_advice(&failure(reason)).is_some(), "{reason}");
+        }
+        assert!(failure_advice(&failure(WorkerFailureReason::ExitNonzero)).is_none());
+        assert!(
+            failure_advice(&failure(WorkerFailureReason::SandboxUnavailable))
+                .is_some_and(|text| text.contains("bubblewrap and socat"))
+        );
     }
 
     #[test]

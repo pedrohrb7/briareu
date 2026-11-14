@@ -26,8 +26,8 @@ use rusqlite_migration::{M, Migrations};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use self::rows::{
-    CheckRow, InboxRow, OrchestrationRow, PlanVersionRow, QuestionRow, SummaryRow, TaskRow,
-    WorkerRow,
+    ApplyRow, CheckRow, InboxRow, NoticeRow, OrchestrationRow, PlanVersionRow, QuestionRow,
+    SummaryRow, TaskRow, WorkerRow,
 };
 use self::writer::{WriteMsg, WriterConfig};
 use crate::log::LogEntry;
@@ -43,6 +43,17 @@ const MIGRATIONS: &[M<'static>] = &[
     M::up(include_str!("migrations/0002_leader.sql")).foreign_key_check(),
     // The leader's suggested answer to a question for the user.
     M::up(include_str!("migrations/0003_question_suggestion.sql")),
+    // Applies of accepted work to the user's folder, the notices that stay in Needs you, and
+    // the git-remotes opt-in. Nothing is rebuilt, and there is no down migration: the backup
+    // taken before it (`.bak-v3`) is the way back.
+    M::up(include_str!("migrations/0004_apply.sql")),
+    // Rebuilds `notices` (SQLite cannot alter a CHECK) for the repository check's two kinds. No
+    // down migration: the backup taken before it (`.bak-v4`) is the way back.
+    M::up(include_str!("migrations/0005_repository_notices.sql")).foreign_key_check(),
+    // The commit each worker's result ended on and whether it left uncommitted files, so a
+    // worker's diff survives its worktree. Two added columns, no down migration: the backup
+    // taken before it (`.bak-v5`) is the way back.
+    M::up(include_str!("migrations/0006_worker_result.sql")),
 ];
 
 /// Tuning knobs of the store. The defaults are the ones of spec 4.1 and 4.2; tests shrink them.
@@ -114,6 +125,9 @@ pub(crate) struct CommittedBatch {
     pub(crate) inbox: Vec<InboxRow>,
     pub(crate) checks: Vec<CheckRow>,
     pub(crate) summaries: Vec<SummaryRow>,
+    // The rows of the apply feature the commit changed.
+    pub(crate) applies: Vec<ApplyRow>,
+    pub(crate) notices: Vec<NoticeRow>,
 }
 
 impl CommittedBatch {
@@ -128,6 +142,8 @@ impl CommittedBatch {
             && self.inbox.is_empty()
             && self.checks.is_empty()
             && self.summaries.is_empty()
+            && self.applies.is_empty()
+            && self.notices.is_empty()
     }
 }
 

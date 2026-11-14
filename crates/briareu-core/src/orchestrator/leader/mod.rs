@@ -141,12 +141,6 @@ pub(crate) enum LeaderError {
     SummaryNotFound(String),
     #[error("summary {0} is not waiting for a decision")]
     SummaryNotPending(String),
-    /// The merge into the user's branch is not available (rule 39); nothing changed.
-    #[error("cannot merge into the user's branch: {0}")]
-    MergeBlocked(review::MergeBlocker),
-    /// git refused the merge; nothing changed.
-    #[error("git refused the merge: {0}")]
-    MergeFailed(String),
 }
 
 /// What the user asks of a conductor (spec 7 wraps these in step 12).
@@ -812,7 +806,8 @@ impl Inner {
                 },
                 ..crate::mcp::McpConfig::default()
             };
-            let server = crate::mcp::McpServer::start(sink, config)
+            let hooks = Arc::clone(&self.guard) as Arc<dyn crate::mcp::hooks::HookSink>;
+            let server = crate::mcp::McpServer::start(sink, hooks, config)
                 .await
                 .map_err(|error| LeaderError::Mcp(error.to_string()))?;
             *slot = Some(server);

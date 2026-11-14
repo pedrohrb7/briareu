@@ -26,7 +26,9 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use super::rows::{OrchestrationInsert, TaskRow, WorkerFailure, WorkerInsert, WorkerPatch};
 use super::{CommittedBatch, read, unix_millis};
 use crate::event::AgentEvent;
-use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
+use crate::id::{
+    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+};
 use crate::log::{EntryBody, LogEntry, OrchestratorRecord, RunnerRecord};
 use crate::state::{
     InterruptReason, InvalidTransition, StateReason, WorkerRole, WorkerState, check_transition,
@@ -192,6 +194,8 @@ struct BatchState {
     inbox: Vec<InboxId>,
     checks: Vec<CheckId>,
     summaries: Vec<SummaryId>,
+    applies: Vec<ApplyId>,
+    notices: Vec<NoticeId>,
     deferred: Vec<Deferred>,
     /// While a change set is applied: every row it touched, so each gets the set's last entry
     /// as `last_event_id` (also rows the batch already listed).
@@ -210,6 +214,8 @@ struct BatchMark {
     inbox: usize,
     checks: usize,
     summaries: usize,
+    applies: usize,
+    notices: usize,
 }
 
 fn note_once<T: PartialEq>(list: &mut Vec<T>, item: T) {
@@ -230,6 +236,8 @@ impl BatchState {
             inbox: self.inbox.len(),
             checks: self.checks.len(),
             summaries: self.summaries.len(),
+            applies: self.applies.len(),
+            notices: self.notices.len(),
         }
     }
 
@@ -243,6 +251,8 @@ impl BatchState {
         self.inbox.truncate(mark.inbox);
         self.checks.truncate(mark.checks);
         self.summaries.truncate(mark.summaries);
+        self.applies.truncate(mark.applies);
+        self.notices.truncate(mark.notices);
         self.set_touched = None;
     }
 
@@ -257,6 +267,8 @@ impl BatchState {
             inbox: 0,
             checks: 0,
             summaries: 0,
+            applies: 0,
+            notices: 0,
         });
     }
 
@@ -304,6 +316,16 @@ impl BatchState {
     fn note_summary(&mut self, id: SummaryId) {
         note_once(&mut self.summaries, id);
         self.touch(apply::Touched::Summary(id));
+    }
+
+    fn note_apply(&mut self, id: ApplyId) {
+        note_once(&mut self.applies, id);
+        self.touch(apply::Touched::Apply(id));
+    }
+
+    fn note_notice(&mut self, id: NoticeId) {
+        note_once(&mut self.notices, id);
+        self.touch(apply::Touched::Notice(id));
     }
 }
 
@@ -459,6 +481,12 @@ impl Writer {
         let summaries = reread(&batch.summaries, "a summary", |id| {
             read::summary(&self.conn, *id)
         });
+        let applies = reread(&batch.applies, "an apply", |id| {
+            read::apply(&self.conn, *id)
+        });
+        let notices = reread(&batch.notices, "a notice", |id| {
+            read::notice(&self.conn, *id)
+        });
 
         if let Some(last) = batch.entries.last() {
             self.cursor = last.id;
@@ -474,6 +502,8 @@ impl Writer {
             inbox,
             checks,
             summaries,
+            applies,
+            notices,
         };
         if !published.is_empty() {
             // No receivers is fine: nobody is subscribed yet.
@@ -717,6 +747,8 @@ impl Writer {
                    waiting_since = CASE WHEN :waiting_since_set \
                      THEN :waiting_since ELSE waiting_since END, \
                    leftover_commit = COALESCE(:leftover_commit, leftover_commit), \
+                   result_commit = COALESCE(:result_commit, result_commit), \
+                   result_uncommitted = COALESCE(:result_uncommitted, result_uncommitted), \
                    last_event_id = COALESCE(:last_event_id, last_event_id) \
                  WHERE id = :id",
             )?
@@ -753,6 +785,8 @@ impl Writer {
                 ":waiting_since_set": patch.waiting_since.is_some(),
                 ":waiting_since": patch.waiting_since.flatten(),
                 ":leftover_commit": patch.leftover_commit,
+                ":result_commit": patch.result_commit,
+                ":result_uncommitted": patch.result_uncommitted,
                 ":last_event_id": last_event_id,
             })?;
         batch.note_worker(worker_id);
@@ -794,9 +828,9 @@ impl Writer {
             "INSERT INTO orchestrations (id, short_id, goal, repo_path, base_commit, base_ref, \
                dirty_at_start, provider, model, concurrency, permission_mode, allowed_commands, \
                created_at, mode, phase, leader_provider, leader_model, orchestration_branch, \
-               orchestration_worktree, orchestration_tip) \
+               orchestration_worktree, orchestration_tip, allow_git_remotes) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-               ?18, ?19, ?20)",
+               ?18, ?19, ?20, ?21)",
             params![
                 orchestration.id,
                 orchestration.short_id,
@@ -818,6 +852,7 @@ impl Writer {
                 leader.map(|l| l.orchestration_branch.as_str()),
                 leader.map(|l| l.orchestration_worktree.as_str()),
                 leader.map(|l| l.orchestration_tip.as_str()),
+                orchestration.allow_git_remotes,
             ],
         )?;
         batch.note_orchestration(orchestration.id);

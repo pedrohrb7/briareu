@@ -10,6 +10,7 @@
 //! The usual client flow: load a snapshot ([`Briareu::list_orchestrations`] or
 //! [`Briareu::get_orchestration`]), then subscribe from its `cursor`.
 
+mod diff;
 mod dispatch;
 mod error;
 mod subscription;
@@ -23,20 +24,33 @@ use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
+pub use self::diff::{
+    ApplyDiffView, ApplyFileDiff, ApplyFileView, ChangeDiff, ChangeSource, ConflictResolution,
+    DiffReadFrom, GetApplyDiffParams, GetChangeDiffParams, MarkersConfirmation, MarkersView,
+};
 pub use self::dispatch::{ApiRequest, ApiResponse};
 pub use self::error::{ApiError, ApiErrorCode, ApiErrorDetails};
 pub use self::subscription::Subscription;
 pub use self::types::*;
-use crate::git::Git;
-pub use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
-pub use crate::log::{
-    BranchFile, ChangedFile, ChangedFileStatus, EntryBody, LastStep, OrchestratorRecord,
-    RunnerRecord, WorkerHint,
+pub use crate::diff::{
+    CodeChange, CodeDiff, CodeDiffBody, CodeHunk, CodeLine, CodeLineKind, CodeVersion,
+    CodeVersionKind, DiffUnavailableReason, FolderRef, LineEnding, ModeChange, TooLargeReason,
 };
+use crate::git::Git;
+pub use crate::id::{
+    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+};
+pub use crate::log::{
+    AppliedFile, AppliedSubtask, ApplyChange, BranchFile, ChangedFile, ChangedFileStatus,
+    EntryBody, FileOutcome, GitReach, HeadChange, LastStep, OrchestratorRecord, PlannedFile,
+    RefChange, RefChangeKind, RollbackReason, RollbackReport, RunnerRecord, UndoLeft,
+    UndoLeftReason, UndoReport, WorkerHint,
+};
+use crate::orchestrator::apply::ApplyResult;
 pub use crate::orchestrator::{
     CleanupError, CleanupReport, ConcurrencyLimits, DiffChange, DiffSubtask, FieldError, Limits,
-    MergeBlocker, NewOrchestration, NewTask, PlanDiff, PlanField, PlanInput, PlanSubtaskInput,
-    SummaryBody, SummarySubtask, SummaryVerdict,
+    NewOrchestration, NewTask, PlanDiff, PlanField, PlanInput, PlanSubtaskInput, SummaryBody,
+    SummarySubtask, SummaryVerdict,
 };
 use crate::orchestrator::{
     NewLeaderOrchestration as CoreNewLeaderOrchestration, Orchestrator, OrchestratorConfig,
@@ -49,8 +63,9 @@ pub use crate::store::OpenError;
 use crate::store::StoreConfig;
 use crate::store::read;
 pub use crate::store::rows::{
-    CheckState, OrchestrationMode, Party, PermissionMode as OrchestrationPermissionMode,
-    PlanStatus, QuestionState, SummaryState, WorkerFailure,
+    ApplyMode, ApplySource, ApplyState, CheckState, NoticeKind, OrchestrationMode, Party,
+    PermissionMode as OrchestrationPermissionMode, PlanStatus, QuestionState, SummaryState,
+    WorkerFailure,
 };
 
 /// Most entries or lines one page returns.
@@ -78,6 +93,10 @@ pub struct CoreConfig {
     pub broadcast_capacity: usize,
     /// How often the repository watcher looks while an orchestration has active workers.
     pub watcher_interval: Duration,
+    /// Where workers' private temporary folders go (`TMPDIR`). Must be absolute; the default is
+    /// `<home>/.config/briareu/tmp`. The core never reads the environment: the CLI and the
+    /// desktop app read `BRIAREU_TMP_ROOT` and set this.
+    pub temp_root: PathBuf,
 }
 
 impl CoreConfig {
@@ -94,6 +113,7 @@ impl CoreConfig {
             batch_window: orchestrator.store.batch_window,
             broadcast_capacity: orchestrator.store.broadcast_capacity,
             watcher_interval: orchestrator.watcher_interval,
+            temp_root: orchestrator.temp_root,
         }
     }
 
@@ -110,6 +130,7 @@ impl CoreConfig {
             ..StoreConfig::default()
         };
         config.watcher_interval = self.watcher_interval;
+        config.temp_root.clone_from(&self.temp_root);
         config
     }
 }
@@ -168,6 +189,19 @@ impl Briareu {
             .await
             .map_err(ApiError::internal)?;
         let git_version = self.git.version().await.ok();
+        let sandbox = match self.orchestrator.sandbox_override() {
+            Some(support) => support,
+            None => self
+                .runtime
+                .spawn_blocking(crate::orchestrator::sandbox::SandboxSupport::detect)
+                .await
+                .map_err(ApiError::internal)?,
+        };
+        let claude_version = self
+            .orchestrator
+            .read(views::claude_version)
+            .await
+            .map_err(error::from_orchestrator)?;
         let last_leader = self
             .orchestrator
             .read(read::newest_leader)
@@ -197,6 +231,8 @@ impl Briareu {
             tools: ToolStatus {
                 git_version,
                 claude_found,
+                claude_version,
+                sandbox: sandbox.into(),
             },
             leaders,
             last_leader,
@@ -437,6 +473,7 @@ impl Briareu {
                 allowed_commands: input.allowed_commands,
                 bypass_permissions: input.bypass_permissions,
                 confirm_dirty: input.confirm_dirty,
+                allow_git_remotes: input.allow_git_remotes,
             })
             .await
             .map_err(error::from_orchestrator)?;
@@ -597,60 +634,6 @@ impl Briareu {
         self.get_orchestration(orchestration_id).await
     }
 
-    /// Whether the orchestration branch can be merged into the user's branch now (rule 39).
-    /// A blocker is a normal answer, not an error.
-    pub async fn get_merge_status(
-        &self,
-        orchestration_id: OrchestrationId,
-    ) -> Result<MergeStatus, ApiError> {
-        let status = self
-            .orchestrator
-            .merge_status(orchestration_id)
-            .await
-            .map_err(error::from_orchestrator)?;
-        Ok(MergeStatus {
-            target_branch: status.base_ref,
-            orchestration_branch: status.orchestration_branch,
-            available: status.blocker.is_none(),
-            blocker: status.blocker,
-            merged_at: status.merged_at,
-            merge_commit: status.merge_commit,
-        })
-    }
-
-    /// Merges the orchestration branch into the user's branch (rule 39), re-checking every
-    /// blocker under the repository lock. A blocker or a conflict changes nothing and is
-    /// reported in the outcome.
-    pub async fn merge_into_base(
-        &self,
-        orchestration_id: OrchestrationId,
-    ) -> Result<MergeOutcome, ApiError> {
-        use crate::orchestrator::{LeaderError, MergeResult};
-        match self.orchestrator.merge_into_base(orchestration_id).await {
-            Ok(MergeResult::Merged { commit }) => Ok(MergeOutcome {
-                merged: true,
-                commit: Some(commit),
-                blocker: None,
-                conflicts: None,
-            }),
-            Ok(MergeResult::Conflicts { files }) => Ok(MergeOutcome {
-                merged: false,
-                commit: None,
-                blocker: None,
-                conflicts: Some(files),
-            }),
-            Err(OrchestratorError::Leader(LeaderError::MergeBlocked(blocker))) => {
-                Ok(MergeOutcome {
-                    merged: false,
-                    commit: None,
-                    blocker: Some(blocker),
-                    conflicts: None,
-                })
-            }
-            Err(other) => Err(error::from_orchestrator(other)),
-        }
-    }
-
     /// Starts a failed or interrupted leader again with its session (rules 37, 38).
     ///
     /// Errors: `not_found`, `conflict` (the leader is not stopped, or the orchestration is
@@ -680,6 +663,169 @@ impl Briareu {
             .await
             .map_err(error::from_orchestrator)?;
         self.get_orchestration(orchestration_id).await
+    }
+
+    // ---- apply to the user's folder ------------------------------------------------------------
+
+    /// What an apply would do now (rule 6): the files it writes, the conflicts and the `token`
+    /// that confirms it. In a manual orchestration `worker_id` names the result to apply; in a
+    /// leader orchestration it is refused and the pending accepted subtasks are the work. Writes
+    /// nothing.
+    ///
+    /// Errors: `not_found`, `invalid_input` (`worker_id` missing or not allowed),
+    /// `apply_blocked` (nothing to apply, the repository is gone or in the middle of an
+    /// operation, ...), `git_timeout`.
+    pub async fn preview_apply(
+        &self,
+        orchestration_id: OrchestrationId,
+        worker_id: Option<WorkerId>,
+    ) -> Result<ApplyPreview, ApiError> {
+        self.orchestrator
+            .preview_apply(orchestration_id, worker_id)
+            .await
+            .map(ApplyPreview::from)
+            .map_err(error::from_orchestrator)
+    }
+
+    /// Puts the pending work into the user's folder as uncommitted changes (rules 3 to 10).
+    /// `token` is the one the preview gave: when the folder or the work changed since, nothing
+    /// is written and the outcome is `changed` with the new preview. With conflicts and no
+    /// `conflict_markers` nothing is written either (`conflicts`); with the counts of this
+    /// preview's two groups the conflicting files get markers (rules 52 to 56).
+    ///
+    /// Errors: as `preview_apply`, plus `apply_failed` (the write failed and was rolled back)
+    /// and `invalid_input` (the confirmation's counts do not match the preview).
+    pub async fn apply(
+        &self,
+        orchestration_id: OrchestrationId,
+        worker_id: Option<WorkerId>,
+        token: String,
+        conflict_markers: Option<MarkersConfirmation>,
+    ) -> Result<ApplyOutcome, ApiError> {
+        let result = self
+            .orchestrator
+            .apply_with_confirmation(
+                orchestration_id,
+                worker_id,
+                &token,
+                conflict_markers.map(Into::into),
+            )
+            .await
+            .map_err(error::from_orchestrator)?;
+        match result {
+            ApplyResult::Applied(row) => Ok(ApplyOutcome::Applied {
+                apply: self.apply_view(row.id).await?,
+            }),
+            ApplyResult::RolledBack(row) => {
+                let apply = self.apply_view(row.id).await?;
+                let message = apply.rollback.as_ref().map_or_else(
+                    || "the apply failed and was rolled back".to_owned(),
+                    |report| format!("the apply was rolled back: {}", report.message),
+                );
+                Err(ApiError {
+                    details: Some(ApiErrorDetails::ApplyFailed {
+                        apply: Box::new(apply),
+                    }),
+                    ..ApiError::new(ApiErrorCode::ApplyFailed, message)
+                })
+            }
+            ApplyResult::Changed(preview) => Ok(ApplyOutcome::Changed {
+                preview: (*preview).into(),
+            }),
+            ApplyResult::Conflicts(preview) => Ok(ApplyOutcome::Conflicts {
+                preview: (*preview).into(),
+            }),
+        }
+    }
+
+    /// One file of the apply preview with `token`, as it was when the preview was computed
+    /// (rules 25, 26, 41): what the apply writes, or the two changes of a conflict and what the
+    /// markers mode would write. Writes nothing and does not lock the repository.
+    ///
+    /// Errors: `preview_expired` (no cached preview has this token), `not_found` (the path is
+    /// not in the preview).
+    pub async fn get_apply_diff(
+        &self,
+        orchestration_id: OrchestrationId,
+        worker_id: Option<WorkerId>,
+        token: String,
+        path: String,
+        whole_file: Option<ApplyDiffView>,
+    ) -> Result<ApplyFileDiff, ApiError> {
+        self.orchestrator
+            .get_apply_diff(
+                orchestration_id,
+                worker_id,
+                &token,
+                &path,
+                whole_file.map(Into::into),
+            )
+            .await
+            .map(ApplyFileDiff::from)
+            .map_err(error::from_diff)
+    }
+
+    /// One file of a worker's result or of the orchestration branch, read when asked from the
+    /// worker's worktree or the commit recorded for its result (rules 28 to 30, 42 to 45).
+    /// Writes nothing.
+    ///
+    /// Errors: `not_found` (the orchestration, worker, summary or path), `conflict` (the worker
+    /// has not ended), `git_timeout`.
+    pub async fn get_change_diff(
+        &self,
+        orchestration_id: OrchestrationId,
+        source: ChangeSource,
+        path: String,
+        whole_file: bool,
+    ) -> Result<ChangeDiff, ApiError> {
+        self.orchestrator
+            .get_change_diff(orchestration_id, source.into(), &path, whole_file)
+            .await
+            .map(ChangeDiff::from)
+            .map_err(error::from_diff)
+    }
+
+    /// Undoes the latest apply (rules 12 to 14): every path that still holds what the apply
+    /// wrote goes back, the others are left and listed in `undo`.
+    ///
+    /// Errors: `not_found`, `apply_blocked` (`not_last_apply`, `already_undone`,
+    /// `apply_in_progress`, the repository is gone).
+    pub async fn undo_apply(
+        &self,
+        orchestration_id: OrchestrationId,
+        apply_id: ApplyId,
+    ) -> Result<ApplyView, ApiError> {
+        let row = self
+            .orchestrator
+            .undo_apply(orchestration_id, apply_id)
+            .await
+            .map_err(error::from_orchestrator)?;
+        self.apply_view(row.id).await
+    }
+
+    /// Dismisses a notice: it leaves Needs you and stays on record. Dismissing a dismissed
+    /// notice changes nothing.
+    ///
+    /// Errors: `not_found` (no such notice in this orchestration).
+    pub async fn dismiss_notice(
+        &self,
+        orchestration_id: OrchestrationId,
+        notice_id: NoticeId,
+    ) -> Result<NoticeView, ApiError> {
+        self.orchestrator
+            .dismiss_notice(orchestration_id, notice_id)
+            .await
+            .map(|row| views::notice_view(&row))
+            .map_err(error::from_orchestrator)
+    }
+
+    /// The view of an apply, read after the orchestrator acknowledged its change.
+    async fn apply_view(&self, id: ApplyId) -> Result<ApplyView, ApiError> {
+        self.orchestrator
+            .read(move |conn| views::apply_by_id(conn, id))
+            .await
+            .map_err(error::from_orchestrator)?
+            .ok_or_else(|| ApiError::internal(format!("apply {id} was not stored")))
     }
 
     /// Follows the log from a cursor (spec 5.3): everything after `request.from` first, then

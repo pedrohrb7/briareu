@@ -90,6 +90,9 @@ pub(super) struct Registry {
     workers: HashMap<WorkerId, Arc<WorkerSlot>>,
     orchestrations: HashMap<OrchestrationId, OrchestrationEntry>,
     repo_locks: HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>,
+    /// Repositories whose mutex an apply, undo or preview uses: it is never dropped, so an apply
+    /// holding it and the next one always meet on the same mutex.
+    pinned_repos: std::collections::HashSet<PathBuf>,
 }
 
 impl Registry {
@@ -116,12 +119,25 @@ impl Registry {
         Arc::clone(self.repo_locks.entry(root.to_path_buf()).or_default())
     }
 
+    /// [`Self::repo_lock`] for an apply, undo or preview, which run on orchestrations that may
+    /// have ended: the mutex stays registered for good. Otherwise the end of the last running
+    /// orchestration of the repository would drop it while an apply holds it, and the next apply
+    /// would create a second mutex for the same folder.
+    pub(super) fn pinned_repo_lock(
+        &mut self,
+        root: &std::path::Path,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        self.pinned_repos.insert(root.to_path_buf());
+        self.repo_lock(root)
+    }
+
     /// Drops the mutex of `root` when no orchestration uses the repository.
     pub(super) fn prune_repo_lock(&mut self, root: &std::path::Path) {
         if !self
             .orchestrations
             .values()
             .any(|entry| entry.repo_root == root)
+            && !self.pinned_repos.contains(root)
         {
             self.repo_locks.remove(root);
         }
@@ -182,6 +198,7 @@ impl Registry {
             .orchestrations
             .values()
             .any(|other| other.repo_root == entry.repo_root)
+            && !self.pinned_repos.contains(&entry.repo_root)
         {
             self.repo_locks.remove(&entry.repo_root);
         }

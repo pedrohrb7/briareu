@@ -47,6 +47,12 @@ text_enum! {
         CommitFailed => "commit_failed",
         /// The leader process ended without Briareu closing its stdin.
         SessionEnded => "session_ended",
+        /// A tool ran that the git guard never saw (spec 7.4).
+        GuardBypassed => "guard_bypassed",
+        /// Bypass permissions were asked and the sandbox is not available.
+        SandboxUnavailable => "sandbox_unavailable",
+        /// The agent CLI is older than the version the guard needs.
+        CliTooOld => "cli_too_old",
     }
 }
 

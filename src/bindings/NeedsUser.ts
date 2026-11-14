@@ -22,4 +22,10 @@ review: SummaryId | null,
 /**
  * The leader process is gone and the user can bring it back.
  */
-leader_action: LeaderAction | null, };
+leader_action: LeaderAction | null, 
+/**
+ * How many notices nobody dismissed yet (conflict markers, git remote commands, repository
+ * changes and checks that could not finish). Also counted in manual mode and after the
+ * orchestration ended: a notice stays until the user dismisses it.
+ */
+notices: number, };

@@ -20,8 +20,11 @@ use crate::adapter::{
 };
 use crate::event::AgentEvent;
 use crate::id::OrchestrationId;
-use crate::log::{ChangedFileStatus, EntryBody, LogEntry, WorkerHint};
+use crate::log::{
+    ChangedFileStatus, EntryBody, GitReach, LogEntry, RefChange, RefChangeKind, WorkerHint,
+};
 use crate::state::{InterruptReason, WorkerFailureReason};
+use crate::store::rows::{NoticeKind, NoticeRow};
 use crate::support::fake_agent::{claude_fixture, fake_agent};
 use crate::support::repo::{TempRepo, temp_repo};
 
@@ -42,6 +45,8 @@ fn config(data: &Path) -> OrchestratorConfig {
         ..StoreConfig::default()
     };
     config.watcher_interval = Duration::from_millis(100);
+    // Workers' private temporary folders never go under the real home.
+    config.temp_root = data.join("tmp-root");
     config
 }
 
@@ -85,6 +90,7 @@ impl Harness {
             model: None,
             allowed_commands: Vec::new(),
             bypass_permissions: false,
+            allow_git_remotes: false,
             confirm_dirty: false,
         }
     }
@@ -173,10 +179,12 @@ fn quick(fixture: &str) -> Value {
     json!({ "fixture": claude_fixture(fixture) })
 }
 
+/// A task whose brief is a scenario in the fenced block Briareu's footer leaves intact (every
+/// worker's brief ends with notes, so the whole text is no longer JSON).
 fn task(title: &str, scenario: &Value) -> NewTask {
     NewTask {
         title: title.into(),
-        brief: scenario.to_string(),
+        brief: format!("```fake-agent-scenario\n{scenario}\n```"),
     }
 }
 
@@ -784,6 +792,7 @@ fn valid_input() -> NewOrchestration {
         model: None,
         allowed_commands: Vec::new(),
         bypass_permissions: false,
+        allow_git_remotes: false,
         confirm_dirty: false,
     }
 }
@@ -1015,6 +1024,7 @@ fn several_problems_are_reported_together_with_their_field_paths() {
         model: Some(" ".into()),
         allowed_commands: vec!["bad(".into()],
         bypass_permissions: false,
+        allow_git_remotes: false,
         confirm_dirty: false,
     };
 
@@ -1202,11 +1212,74 @@ async fn a_clean_tree_is_not_dirty_at_start() {
     h.wait_all_final(&created).await;
 }
 
+// ---- the sandbox and the git remotes opt-in -------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bypass_is_refused_without_the_sandbox_and_nothing_is_created() {
+    use super::sandbox::SandboxSupport;
+    for (support, text) in [
+        (
+            SandboxSupport::Missing {
+                packages: vec!["bwrap".into(), "socat".into()],
+            },
+            "bubblewrap and socat",
+        ),
+        (SandboxSupport::UnsupportedPlatform, "Windows"),
+    ] {
+        let h = Harness::with(|config| config.sandbox_support = Some(support)).await;
+        let mut input = h.input(vec![task("a", &quick("bash_tool.jsonl"))], 1);
+        input.bypass_permissions = true;
+        let error = h.orch.create(input).await.expect_err("refused");
+        let OrchestratorError::BypassUnavailable { reason } = &error else {
+            panic!("unexpected error: {error:?}");
+        };
+        assert!(reason.contains(text), "{reason}");
+        let rows: i64 = h
+            .conn
+            .query_row("SELECT COUNT(*) FROM orchestrations", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(rows, 0);
+        // Without bypass the same input is not affected.
+        assert!(
+            h.orch
+                .create(h.input(vec![task("a", &quick("bash_tool.jsonl"))], 1))
+                .await
+                .is_ok()
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn allow_git_remotes_is_stored_and_defaults_to_off() {
+    let mut h = Harness::new().await;
+    let quick_task = quick("bash_tool.jsonl");
+    let off = h.create(vec![task("a", &quick_task)], 1).await;
+    assert!(!off.orchestration.allow_git_remotes);
+    let mut input = h.input(vec![task("b", &quick_task)], 1);
+    input.allow_git_remotes = true;
+    let on = h.orch.create(input).await.expect("created");
+    assert!(on.orchestration.allow_git_remotes);
+    let stored: bool = h
+        .conn
+        .query_row(
+            "SELECT allow_git_remotes FROM orchestrations WHERE id = ?1",
+            [on.orchestration.id],
+            |row| row.get(0),
+        )
+        .expect("stored");
+    assert!(stored);
+    h.wait_all_final(&off).await;
+    h.wait_all_final(&on).await;
+}
+
 // ---- what create stores ---------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
 async fn slugs_branches_and_worktree_paths_follow_slug_rs_including_duplicates() {
-    let mut h = Harness::new().await;
+    let mut h = Harness::with(|config| {
+        config.sandbox_support = Some(super::sandbox::SandboxSupport::Available);
+    })
+    .await;
     let quick_task = quick("bash_tool.jsonl");
     let mut input = h.input(
         vec![
@@ -1533,6 +1606,7 @@ async fn seed(
         concurrency: 2,
         permission_mode: PermissionMode::AcceptEdits,
         allowed_commands: Vec::new(),
+        allow_git_remotes: false,
         created_at: 1,
         leader: None,
     };
@@ -2168,5 +2242,1633 @@ async fn nothing_can_be_started_or_cancelled_while_shutting_down() {
         h.orch.cancel(WorkerId::new()).await,
         Err(OrchestratorError::ShutDown)
     ));
+    h.orch.shutdown().await;
+}
+
+// ---- apply to the user's folder (manual mode, the repository lock, recovery) -------------------
+
+use self::apply::{ApplyResult, Blocker, pending_workers};
+use crate::log::{FileOutcome, OrchestratorRecord, RollbackReason};
+use crate::store::rows::{ApplyMode, ApplyPatch, ApplyRow, ApplySource, ApplyState};
+use crate::store::writer::apply::RowChange;
+
+/// A worker that writes `file` (and commits when asked) and succeeds.
+fn writing(file: &str, content: &str, commit: bool) -> Value {
+    let mut scenario = quick("write_edit.jsonl");
+    scenario["write_files"] = json!([{ "path": file, "content": content }]);
+    if commit {
+        scenario["commit"] = json!(true);
+    }
+    scenario
+}
+
+fn blocker_of<T>(result: &Result<T, OrchestratorError>) -> Option<&Blocker> {
+    match result {
+        Err(OrchestratorError::ApplyBlocked(blocker)) => Some(blocker),
+        _ => None,
+    }
+}
+
+fn applies_of(conn: &Connection, id: OrchestrationId) -> Vec<ApplyRow> {
+    read::applies(conn, id).expect("applies")
+}
+
+/// Puts an apply row back in `state` with an entry in `worker`'s log, like a crash leaves it.
+async fn set_state(
+    orch: &Orchestrator,
+    id: OrchestrationId,
+    worker: WorkerId,
+    apply: crate::id::ApplyId,
+    state: ApplyState,
+) {
+    orch.inner
+        .write_changes(
+            id,
+            vec![leader::entry(
+                worker,
+                OrchestratorRecord::UndoStarted { apply_id: apply },
+            )],
+            vec![RowChange::PatchApply(
+                apply,
+                ApplyPatch {
+                    state: Some(state),
+                    ..ApplyPatch::default()
+                },
+            )],
+        )
+        .await
+        .expect("patched");
+}
+
+/// Previews and applies one worker's result in clean mode; the apply must go through.
+async fn apply_worker(orch: &Orchestrator, id: OrchestrationId, worker: WorkerId) -> ApplyRow {
+    let token = orch
+        .preview_apply(id, Some(worker))
+        .await
+        .expect("preview")
+        .preview
+        .token;
+    match orch
+        .apply_with_confirmation(id, Some(worker), &token, None)
+        .await
+        .expect("apply")
+    {
+        ApplyResult::Applied(row) => row,
+        other => panic!("expected an applied result, got {other:?}"),
+    }
+}
+
+fn folder_file(repo: &TempRepo, name: &str) -> Option<String> {
+    std::fs::read_to_string(repo.path().join(name)).ok()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manual_worker_is_applied_once_and_again_after_an_undo() {
+    let mut h = Harness::new().await;
+    let created = h
+        .create(
+            vec![
+                task("uncommitted", &writing("a.txt", "a", false)),
+                task("committed", &writing("b.txt", "b", true)),
+                task("hangs", &hang()),
+            ],
+            3,
+        )
+        .await;
+    let id = created.orchestration.id;
+    let [a, b, hanging] = [0, 1, 2].map(|i| created.workers[i].id);
+    h.wait_final(a).await;
+    h.wait_final(b).await;
+    h.wait_state(hanging, WorkerState::Running).await;
+
+    // A worker is required, and only a succeeded one can be applied.
+    let none = h.orch.preview_apply(id, None).await;
+    assert!(matches!(none, Err(OrchestratorError::InvalidInput(_))));
+    let running = h.orch.preview_apply(id, Some(hanging)).await;
+    assert!(matches!(
+        blocker_of(&running),
+        Some(Blocker::NotApplicable { .. })
+    ));
+    let unknown = h.orch.preview_apply(id, Some(WorkerId::new())).await;
+    assert!(matches!(unknown, Err(OrchestratorError::WorkerNotFound(_))));
+
+    // Pending: both succeeded workers (rule 19).
+    let workers = read::workers_of(&h.conn, id).expect("workers");
+    let pending: Vec<_> = pending_workers(&workers, &[])
+        .iter()
+        .map(|w| w.id)
+        .collect();
+    assert_eq!(pending, [a, b]);
+
+    // The uncommitted result is applied from the worktree.
+    let preview = h.orch.preview_apply(id, Some(a)).await.expect("preview");
+    assert_eq!(preview.source, ApplySource::Worker);
+    assert!(preview.preview.included_uncommitted);
+    assert_eq!(preview.subtasks[0].reference, None);
+    assert_eq!(preview.subtasks[0].accept_commit, None);
+    assert_eq!(preview.preview.files[0].path, "a.txt");
+    let first = apply_worker(&h.orch, id, a).await;
+    assert_eq!((first.seq, first.state), (1, ApplyState::Applied));
+    assert_eq!(first.worker_id, Some(a));
+    assert!(first.included_uncommitted);
+    assert_eq!(first.from_commit, created.orchestration.base_commit);
+    assert_eq!(folder_file(&h.repo, "a.txt").as_deref(), Some("a"));
+
+    // At most once (rule 19).
+    let again = h.orch.preview_apply(id, Some(a)).await;
+    assert!(matches!(
+        blocker_of(&again),
+        Some(Blocker::NotApplicable { .. })
+    ));
+    let workers = read::workers_of(&h.conn, id).expect("workers");
+    let applies = applies_of(&h.conn, id);
+    let pending: Vec<_> = pending_workers(&workers, &applies)
+        .iter()
+        .map(|w| w.id)
+        .collect();
+    assert_eq!(pending, [b]);
+
+    // The committed one is applied from its branch commit; the first is no longer undoable.
+    let second = apply_worker(&h.orch, id, b).await;
+    assert_eq!(second.seq, 2);
+    assert!(!second.included_uncommitted);
+    assert_eq!(folder_file(&h.repo, "b.txt").as_deref(), Some("b"));
+    let late = h.orch.undo_apply(id, first.id).await;
+    assert_eq!(blocker_of(&late), Some(&Blocker::NotLastApply));
+
+    // Undo the latest: its worker is pending again (rule 19), the first apply stays.
+    let undone = h.orch.undo_apply(id, second.id).await.expect("undone");
+    assert_eq!(undone.state, ApplyState::Undone);
+    assert_eq!(folder_file(&h.repo, "b.txt"), None);
+    assert_eq!(folder_file(&h.repo, "a.txt").as_deref(), Some("a"));
+    let stuck = h.orch.undo_apply(id, first.id).await;
+    assert_eq!(
+        blocker_of(&stuck),
+        Some(&Blocker::NotLastApply),
+        "its snapshot went away when the next apply succeeded"
+    );
+    let third = apply_worker(&h.orch, id, b).await;
+    assert_eq!(third.seq, 3);
+    assert_eq!(folder_file(&h.repo, "b.txt").as_deref(), Some("b"));
+    assert_eq!(third.files[0].outcome, FileOutcome::Written);
+
+    h.orch.cancel(hanging).await.expect("cancel");
+    h.wait_final(hanging).await;
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_orchestrations_of_one_repository_never_apply_at_once() {
+    let mut h = Harness::new().await;
+    let first = h
+        .create(vec![task("first", &writing("one.txt", "1", true))], 1)
+        .await;
+    let second = h
+        .create(vec![task("second", &writing("two.txt", "2", true))], 1)
+        .await;
+    let (a, b) = (first.workers[0].id, second.workers[0].id);
+    h.wait_final(a).await;
+    h.wait_final(b).await;
+    let (id_a, id_b) = (first.orchestration.id, second.orchestration.id);
+    h.registry_is_empty().await;
+
+    // Whoever holds the repository's mutex (another apply, an accept merge) blocks the others.
+    let repo = PathBuf::from(&first.orchestration.repo_path);
+    let lock = h.orch.inner.registry().pinned_repo_lock(&repo);
+    let guard = lock.lock().await;
+    let blocked = h
+        .orch
+        .apply_with_confirmation(id_b, Some(b), "any", None)
+        .await;
+    assert_eq!(blocker_of(&blocked), Some(&Blocker::ApplyInProgress));
+    let waiting = tokio::time::timeout(
+        Duration::from_millis(300),
+        h.orch.preview_apply(id_a, Some(a)),
+    )
+    .await;
+    assert!(waiting.is_err(), "a preview waits for the lock");
+    assert!(applies_of(&h.conn, id_a).is_empty() && applies_of(&h.conn, id_b).is_empty());
+    drop(guard);
+
+    // Released, both go through, one after the other.
+    let applied_a = apply_worker(&h.orch, id_a, a).await;
+    let applied_b = apply_worker(&h.orch, id_b, b).await;
+    assert_eq!(
+        (applied_a.seq, applied_b.seq),
+        (1, 1),
+        "seq is per orchestration"
+    );
+    assert_eq!(folder_file(&h.repo, "one.txt").as_deref(), Some("1"));
+    assert_eq!(folder_file(&h.repo, "two.txt").as_deref(), Some("2"));
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn startup_recovers_manual_applies_into_the_workers_log() {
+    let mut h = Harness::new().await;
+    let created = h
+        .create(
+            vec![
+                task("one", &writing("one.txt", "1", true)),
+                task("two", &writing("two.txt", "2", true)),
+            ],
+            2,
+        )
+        .await;
+    let id = created.orchestration.id;
+    let (a, b) = (created.workers[0].id, created.workers[1].id);
+    h.wait_final(a).await;
+    h.wait_final(b).await;
+
+    // An apply was cut short (the row says `applying`, the file is in the folder).
+    let rolled = apply_worker(&h.orch, id, a).await;
+    set_state(&h.orch, id, a, rolled.id, ApplyState::Applying).await;
+    assert_eq!(folder_file(&h.repo, "one.txt").as_deref(), Some("1"));
+    let Harness {
+        data, orch, repo, ..
+    } = h;
+    orch.shutdown().await;
+    let orch = reopen(data.path()).await;
+    let conn = orch.reader().expect("reader");
+    let rolled_row = read::apply(&conn, rolled.id).expect("query").expect("row");
+    assert_eq!(rolled_row.state, ApplyState::RolledBack);
+    assert_eq!(
+        rolled_row.rollback.expect("report").reason,
+        RollbackReason::Interrupted
+    );
+    assert_eq!(folder_file(&repo, "one.txt"), None);
+    assert_eq!(orch.recovery().rolled_back_applies, [rolled.id]);
+
+    // An undo was cut short: it is done again.
+    let undoing = apply_worker(&orch, id, b).await;
+    set_state(&orch, id, b, undoing.id, ApplyState::Undoing).await;
+    orch.shutdown().await;
+    let orch = reopen(data.path()).await;
+    let conn = orch.reader().expect("reader");
+    let undone_row = read::apply(&conn, undoing.id).expect("query").expect("row");
+    assert_eq!(undone_row.state, ApplyState::Undone);
+    assert_eq!(folder_file(&repo, "two.txt"), None);
+    assert_eq!(orch.recovery().finished_undos, [undoing.id]);
+
+    // The records are in the applied workers' logs.
+    let entries = log_of(&conn, id);
+    let in_log = |worker: WorkerId, wanted: fn(&OrchestratorRecord) -> bool| {
+        entries.iter().any(|entry| {
+            entry.worker_id == worker
+                && matches!(&entry.body, EntryBody::Orchestrator { record } if wanted(record))
+        })
+    };
+    assert!(in_log(a, |r| matches!(
+        r,
+        OrchestratorRecord::ApplyRolledBack { .. }
+    )));
+    assert!(in_log(b, |r| matches!(
+        r,
+        OrchestratorRecord::Undone { .. }
+    )));
+    orch.shutdown().await;
+}
+
+// ---- guard hooks and the repository check (apply feature, task 11) --------------------------
+
+fn orch_records(entries: &[LogEntry], worker: WorkerId) -> Vec<OrchestratorRecord> {
+    entries
+        .iter()
+        .filter(|entry| entry.worker_id == worker)
+        .filter_map(|entry| match &entry.body {
+            EntryBody::Orchestrator { record } => Some(record.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A worker that runs the `bash` steps in order, then ends its turn.
+fn bash_steps(bashes: &[Value]) -> Value {
+    let mut steps: Vec<Value> = bashes.iter().map(|bash| json!({ "bash": bash })).collect();
+    steps.push(json!({ "end_turn": {} }));
+    json!({ "steps": steps })
+}
+
+fn refs_files(data: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(data.join("run"))
+        .map(|dir| {
+            dir.filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| path.to_string_lossy().ends_with(".refs.json"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `git rev-parse HEAD > <common dir>/refs/heads/brandnew`: a new ref the guard does not
+/// classify, because it is a shell redirect.
+fn brandnew_redirect() -> Value {
+    json!({
+        "command": "git rev-parse HEAD > \"$(git rev-parse --git-common-dir)/refs/heads/brandnew\"",
+        "description": "write a ref by hand",
+    })
+}
+
+fn notices(h: &Harness, id: OrchestrationId) -> Vec<NoticeRow> {
+    read::notices(&h.conn, id).expect("notices")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_push_is_denied_and_recorded_and_the_worker_finishes() {
+    let mut h = Harness::new().await;
+    let push = json!({ "command": "git push origin main", "description": "push" });
+    let created = h.create(vec![task("push", &bash_steps(&[push]))], 1).await;
+    let id = created.orchestration.id;
+    let worker = created.workers[0].id;
+
+    h.wait_all_final(&created).await;
+    h.registry_is_empty().await;
+
+    assert_eq!(h.row(worker).state, WorkerState::Succeeded);
+    let records = orch_records(&h.log(id), worker);
+    assert!(
+        matches!(
+            records.as_slice(),
+            [OrchestratorRecord::GitCommandRefused {
+                command,
+                reach: GitReach::Remote { op },
+                ..
+            }] if command == "git push origin main" && op == "push"
+        ),
+        "{records:?}"
+    );
+    assert!(
+        notices(&h, id).is_empty(),
+        "a refusal is a record, not a notice"
+    );
+    assert!(
+        refs_files(h.data.path()).is_empty(),
+        "the snapshot file is deleted"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_the_hook_never_saw_stops_the_worker_with_guard_bypassed() {
+    let mut h = Harness::new().await;
+    let unseen = json!({ "command": "echo unseen", "skip_hooks": true });
+    let created = h
+        .create(vec![task("skip", &bash_steps(&[unseen]))], 1)
+        .await;
+    let id = created.orchestration.id;
+    let worker = created.workers[0].id;
+
+    h.wait_all_final(&created).await;
+    h.registry_is_empty().await;
+
+    let entries = h.log(id);
+    assert_eq!(
+        final_reason(&entries, worker),
+        Some(StateReason::Failure(WorkerFailureReason::GuardBypassed))
+    );
+    let records = orch_records(&entries, worker);
+    assert!(
+        matches!(
+            records.as_slice(),
+            [OrchestratorRecord::GuardBypassed { tool, .. }] if tool == "Bash"
+        ),
+        "{records:?}"
+    );
+    assert_eq!(h.row(worker).state, WorkerState::Failed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hooked_command_that_is_not_refused_does_not_stop_the_worker() {
+    let mut h = Harness::new().await;
+    let status = json!({ "command": "git status --short", "description": "look" });
+    let created = h
+        .create(vec![task("status", &bash_steps(&[status]))], 1)
+        .await;
+    let id = created.orchestration.id;
+
+    h.wait_all_final(&created).await;
+    h.registry_is_empty().await;
+
+    assert_eq!(h.row(created.workers[0].id).state, WorkerState::Succeeded);
+    assert!(orch_records(&h.log(id), created.workers[0].id).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_redirect_that_creates_a_ref_gives_one_record_and_one_notice() {
+    let mut h = Harness::new().await;
+    let created = h
+        .create(
+            vec![task("redirect", &bash_steps(&[brandnew_redirect()]))],
+            1,
+        )
+        .await;
+    let id = created.orchestration.id;
+    let worker = created.workers[0].id;
+
+    h.wait("the repository notice", move |conn| {
+        !read::notices(conn, id).expect("notices").is_empty()
+    })
+    .await;
+    h.wait_all_final(&created).await;
+    h.registry_is_empty().await;
+
+    let rows = notices(&h, id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, NoticeKind::RepositoryChanged);
+    assert_eq!(rows[0].worker_id, worker);
+    assert!(rows[0].apply_id.is_none() && rows[0].dismissed_at.is_none());
+    let [change] = rows[0].body.refs.as_slice() else {
+        panic!("one ref change expected: {:?}", rows[0].body);
+    };
+    assert_eq!(change.name, "refs/heads/brandnew");
+    assert_eq!(change.change, RefChangeKind::Created);
+    assert!(change.from.is_none() && change.to.as_deref().is_some_and(|oid| oid.len() == 40));
+    assert!(rows[0].body.head.is_none());
+    let records = orch_records(&h.log(id), worker);
+    assert!(
+        matches!(
+            records.as_slice(),
+            [OrchestratorRecord::RepositoryChanged { refs, head: None }] if refs == &rows[0].body.refs
+        ),
+        "{records:?}"
+    );
+    assert!(refs_files(h.data.path()).is_empty());
+    assert!(
+        h.repo
+            .git(&["branch", "--list", "brandnew"])
+            .contains("brandnew")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_that_cannot_be_read_or_is_gone_gives_repository_unchecked() {
+    let mut h = Harness::new().await;
+    let run = h.data.path().join("run").display().to_string();
+    let spoil = json!({
+        "command": format!("for f in {run}/*.refs.json; do echo garbage > \"$f\"; done"),
+        "description": "spoil the snapshot",
+    });
+    let remove = json!({
+        "command": format!("rm -f {run}/*.refs.json"),
+        "description": "remove the snapshot",
+    });
+    // One at a time, so each worker's glob sees only its own file.
+    let created = h
+        .create(
+            vec![
+                task("spoil", &bash_steps(&[spoil])),
+                task("remove", &bash_steps(&[remove])),
+            ],
+            1,
+        )
+        .await;
+    let id = created.orchestration.id;
+
+    h.wait("both notices", move |conn| {
+        read::notices(conn, id).expect("notices").len() == 2
+    })
+    .await;
+    h.wait_all_final(&created).await;
+    h.registry_is_empty().await;
+
+    let rows = notices(&h, id);
+    assert!(
+        rows.iter()
+            .all(|row| row.kind == NoticeKind::RepositoryUnchecked)
+    );
+    let messages: Vec<String> = rows
+        .iter()
+        .map(|row| row.body.message.clone().expect("a reason"))
+        .collect();
+    assert!(
+        messages.iter().any(|m| m.contains("could not be read")),
+        "{messages:?}"
+    );
+    assert!(
+        messages.iter().any(|m| m.contains("is missing")),
+        "{messages:?}"
+    );
+    let records = orch_records(&h.log(id), created.workers[0].id);
+    assert!(matches!(
+        records.as_slice(),
+        [OrchestratorRecord::RepositoryUnchecked { .. }]
+    ));
+}
+
+/// The repository check on a real repository, without an agent: the orchestration is created
+/// with one quick worker, and the test writes a snapshot, changes the repository and calls the
+/// check itself.
+struct CheckBed {
+    h: Harness,
+    created: CreatedOrchestration,
+}
+
+impl CheckBed {
+    async fn new() -> Self {
+        let mut h = Harness::new().await;
+        let mut quick_worker = quick("write_edit.jsonl");
+        quick_worker["write_files"] = json!([{ "path": "q.txt", "content": "q" }]);
+        let created = h.create(vec![task("quick", &quick_worker)], 1).await;
+        h.wait_all_final(&created).await;
+        h.registry_is_empty().await;
+        Self { h, created }
+    }
+
+    fn id(&self) -> OrchestrationId {
+        self.created.orchestration.id
+    }
+
+    async fn snapshot(&self) -> crate::git::RefSnapshot {
+        crate::git::Git::default()
+            .ref_snapshot(self.h.repo.path())
+            .await
+            .expect("snapshot")
+    }
+
+    /// Runs the check against `before` and returns the notices of the orchestration now.
+    async fn check(
+        &self,
+        before: &crate::git::RefSnapshot,
+        remotes_allowed: bool,
+    ) -> Vec<NoticeRow> {
+        let path = self.h.data.path().join("run").join("bed.refs.json");
+        std::fs::create_dir_all(path.parent().expect("dir")).expect("run dir");
+        std::fs::write(&path, serde_json::to_vec(before).expect("json")).expect("snapshot file");
+        self.check_target(repo_check::CheckTarget {
+            orchestration_id: self.id(),
+            worker_id: self.created.workers[0].id,
+            repo_root: self.h.repo.path().to_owned(),
+            snapshot_path: path,
+            remotes_allowed,
+            snapshot_error: None,
+            spawned: true,
+        })
+        .await
+    }
+
+    async fn check_target(&self, target: repo_check::CheckTarget) -> Vec<NoticeRow> {
+        let path = target.snapshot_path.clone();
+        self.h.orch.inner.check_repository(target).await;
+        assert!(!path.exists(), "the snapshot file is deleted");
+        notices(&self.h, self.id())
+    }
+
+    async fn check_without_file(
+        &self,
+        path: &Path,
+        spawned: bool,
+        error: Option<&str>,
+    ) -> Vec<NoticeRow> {
+        self.check_target(repo_check::CheckTarget {
+            orchestration_id: self.id(),
+            worker_id: self.created.workers[0].id,
+            repo_root: self.h.repo.path().to_owned(),
+            snapshot_path: path.to_owned(),
+            remotes_allowed: false,
+            snapshot_error: error.map(str::to_owned),
+            spawned,
+        })
+        .await
+    }
+}
+
+fn change<'a>(row: &'a NoticeRow, name: &str) -> &'a RefChange {
+    row.body
+        .refs
+        .iter()
+        .find(|change| change.name == name)
+        .unwrap_or_else(|| panic!("no change for {name}: {:?}", row.body))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repository_that_did_not_change_writes_nothing() {
+    let bed = CheckBed::new().await;
+    let before = bed.snapshot().await;
+
+    let rows = bed.check(&before, false).await;
+
+    assert!(rows.is_empty());
+    assert!(
+        orch_records(&bed.h.log(bed.id()), bed.created.workers[0].id)
+            .iter()
+            .all(|record| !matches!(
+                record,
+                OrchestratorRecord::RepositoryChanged { .. }
+                    | OrchestratorRecord::RepositoryUnchecked { .. }
+            ))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_kind_of_change_is_reported_with_its_oids_and_the_head() {
+    let bed = CheckBed::new().await;
+    let repo = &bed.h.repo;
+    let branch = repo
+        .git(&["symbolic-ref", "--short", "HEAD"])
+        .trim()
+        .to_owned();
+    repo.git(&["tag", "v1"]);
+    let before = bed.snapshot().await;
+    let old_tip = repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+
+    repo.write("moved.txt", b"x");
+    let new_tip = repo.commit_all("move the branch");
+    repo.git(&["tag", "-d", "v1"]);
+    repo.git(&["branch", "brandnew"]);
+    std::fs::write(repo.path().join(".git/refs/heads/hollow"), "").expect("empty ref file");
+    repo.git(&["checkout", "--quiet", "--detach"]);
+
+    let rows = bed.check(&before, false).await;
+
+    let [row] = rows.as_slice() else {
+        panic!("one notice expected: {rows:?}");
+    };
+    assert_eq!(row.kind, NoticeKind::RepositoryChanged);
+    let moved = change(row, &format!("refs/heads/{branch}"));
+    assert_eq!(moved.change, RefChangeKind::Moved);
+    assert_eq!(moved.from.as_deref(), Some(old_tip.as_str()));
+    assert_eq!(moved.to.as_deref(), Some(new_tip.as_str()));
+    assert_eq!(
+        change(row, "refs/heads/brandnew").change,
+        RefChangeKind::Created
+    );
+    let deleted = change(row, "refs/tags/v1");
+    assert_eq!(deleted.change, RefChangeKind::Deleted);
+    assert_eq!(deleted.from.as_deref(), Some(old_tip.as_str()));
+    assert_eq!(
+        change(row, "refs/heads/hollow").change,
+        RefChangeKind::Broken
+    );
+    let head = row.body.head.as_ref().expect("HEAD changed");
+    assert_eq!(head.from, format!("refs/heads/{branch}"));
+    assert_eq!(head.to, new_tip);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_orchestrations_own_branches_and_recorded_ones_are_ignored_but_a_stranger_is_not() {
+    let bed = CheckBed::new().await;
+    let repo = &bed.h.repo;
+    let short = bed.id().short();
+    let worker_branch = bed.created.workers[0].branch.clone();
+    let before = bed.snapshot().await;
+    repo.git(&["branch", &format!("briareu/{short}/extra")]);
+    // Briareu itself moves a recorded branch (an accept merge) and an unrecorded one is a
+    // stranger's.
+    repo.write("later.txt", b"l");
+    let tip = repo.commit_all("later");
+    repo.git(&["update-ref", &format!("refs/heads/{worker_branch}"), &tip]);
+    repo.git(&["branch", "briareu/ffffffff/other-1"]);
+
+    let rows = bed.check(&before, false).await;
+
+    let [row] = rows.as_slice() else {
+        panic!("one notice expected: {rows:?}");
+    };
+    let names: Vec<&str> = row.body.refs.iter().map(|c| c.name.as_str()).collect();
+    assert!(
+        names.contains(&"refs/heads/briareu/ffffffff/other-1"),
+        "{names:?}"
+    );
+    assert!(
+        names
+            .iter()
+            .all(|name| !name.contains(&short) && !name.ends_with(&worker_branch)),
+        "{names:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_tracking_refs_are_ignored_only_when_remotes_are_allowed() {
+    let bed = CheckBed::new().await;
+    let tip = bed.h.repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let before = bed.snapshot().await;
+    bed.h
+        .repo
+        .git(&["update-ref", "refs/remotes/origin/feature", &tip]);
+
+    let allowed = bed.check(&before, true).await;
+    assert!(allowed.is_empty(), "{allowed:?}");
+    let refused = bed.check(&before, false).await;
+    let [row] = refused.as_slice() else {
+        panic!("one notice expected: {refused:?}");
+    };
+    assert_eq!(
+        change(row, "refs/remotes/origin/feature").change,
+        RefChangeKind::Created
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_overlapping_workers_report_the_same_change_once() {
+    let bed = CheckBed::new().await;
+    let before = bed.snapshot().await;
+    bed.h.repo.git(&["branch", "brandnew"]);
+
+    let first = bed.check(&before, false).await;
+    assert_eq!(first.len(), 1);
+    // Dismissed or not, the change is not reported again.
+    bed.h
+        .orch
+        .dismiss_notice(bed.id(), first[0].id)
+        .await
+        .expect("dismissed");
+    let second = bed.check(&before, false).await;
+    assert_eq!(second.len(), 1, "{second:?}");
+
+    bed.h.repo.git(&["branch", "second"]);
+    let third = bed.check(&before, false).await;
+    assert_eq!(third.len(), 2, "a change that is new is reported");
+    assert_eq!(
+        change(&third[1], "refs/heads/second").change,
+        RefChangeKind::Created
+    );
+    assert!(
+        third[1]
+            .body
+            .refs
+            .iter()
+            .all(|c| c.name != "refs/heads/brandnew"),
+        "{:?}",
+        third[1].body
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_failure_gives_repository_unchecked_with_the_reason() {
+    let bed = CheckBed::new().await;
+    let before = bed.snapshot().await;
+    let path = bed.h.data.path().join("run").join("failing.refs.json");
+    std::fs::create_dir_all(path.parent().expect("dir")).expect("run dir");
+    std::fs::write(&path, serde_json::to_vec(&before).expect("json")).expect("file");
+
+    let rows = bed
+        .check_target(repo_check::CheckTarget {
+            orchestration_id: bed.id(),
+            worker_id: bed.created.workers[0].id,
+            repo_root: bed.h.data.path().join("no-such-repository"),
+            snapshot_path: path,
+            remotes_allowed: false,
+            snapshot_error: None,
+            spawned: true,
+        })
+        .await;
+
+    let [row] = rows.as_slice() else {
+        panic!("one notice expected: {rows:?}");
+    };
+    assert_eq!(row.kind, NoticeKind::RepositoryUnchecked);
+    assert!(
+        row.body
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("git could not read")),
+        "{:?}",
+        row.body
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_never_spawned_has_no_snapshot_and_no_check() {
+    let bed = CheckBed::new().await;
+    let missing = bed.h.data.path().join("run").join("never.refs.json");
+
+    let nothing = bed.check_without_file(&missing, false, None).await;
+    let recorded_late = bed
+        .check_without_file(&missing, false, Some("git is slow"))
+        .await;
+
+    assert!(nothing.is_empty());
+    let [row] = recorded_late.as_slice() else {
+        panic!("one notice expected: {recorded_late:?}");
+    };
+    assert_eq!(row.kind, NoticeKind::RepositoryUnchecked);
+    assert!(
+        row.body
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("git is slow"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn recovery_checks_an_interrupted_worker_from_its_snapshot_and_sweeps_the_rest() {
+    let data = tempfile::tempdir().expect("data");
+    let repo = temp_repo();
+    let (id, workers) = seed(
+        data.path(),
+        repo.path(),
+        vec![
+            SeedWorker {
+                title: "running",
+                worktree: data.path().join("worktrees").join("a"),
+                steps: vec![step(WorkerState::Starting), step(WorkerState::Running)],
+            },
+            SeedWorker {
+                title: "done",
+                worktree: data.path().join("worktrees").join("b"),
+                steps: vec![
+                    step(WorkerState::Starting),
+                    step(WorkerState::Running),
+                    step(WorkerState::Succeeded),
+                ],
+            },
+        ],
+    )
+    .await;
+    let before = crate::git::Git::default()
+        .ref_snapshot(repo.path())
+        .await
+        .expect("snapshot");
+    let write = |worker: WorkerId| {
+        let path = repo_check::snapshot_path(data.path(), worker, 1);
+        std::fs::create_dir_all(path.parent().expect("dir")).expect("run dir");
+        std::fs::write(&path, serde_json::to_vec(&before).expect("json")).expect("file");
+        path
+    };
+    let interrupted_file = write(workers[0]);
+    let finished_file = write(workers[1]);
+    repo.git(&["branch", "while-the-app-was-away"]);
+
+    let orch = Orchestrator::open(config(data.path()), Handle::current())
+        .await
+        .expect("opens");
+
+    assert_eq!(orch.recovery().interrupted, [workers[0]]);
+    let conn = orch.reader().expect("reader");
+    let rows = read::notices(&conn, id).expect("notices");
+    let [row] = rows.as_slice() else {
+        panic!("one notice expected: {rows:?}");
+    };
+    assert_eq!(row.kind, NoticeKind::RepositoryChanged);
+    assert_eq!(row.worker_id, workers[0]);
+    assert_eq!(row.body.refs[0].name, "refs/heads/while-the-app-was-away");
+    assert!(!interrupted_file.exists() && !finished_file.exists());
+    orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn in_bypass_a_refused_push_is_denied_and_a_redirect_is_reported() {
+    let mut h = Harness::new().await;
+    let push = json!({ "command": "git push origin main", "description": "push" });
+    let scenario = bash_steps(&[push, brandnew_redirect()]);
+    let mut input = h.input(vec![task("bypass", &scenario)], 1);
+    input.bypass_permissions = true;
+    let created = h.orch.create(input).await.expect("created");
+    let id = created.orchestration.id;
+    let worker = created.workers[0].id;
+
+    h.wait("the repository notice", move |conn| {
+        !read::notices(conn, id).expect("notices").is_empty()
+    })
+    .await;
+    h.wait_all_final(&created).await;
+    h.registry_is_empty().await;
+
+    assert_eq!(h.row(worker).state, WorkerState::Succeeded);
+    let records = orch_records(&h.log(id), worker);
+    assert!(
+        records.iter().any(|record| matches!(
+            record,
+            OrchestratorRecord::GitCommandRefused {
+                reach: GitReach::Remote { .. },
+                ..
+            }
+        )),
+        "{records:?}"
+    );
+    let rows = notices(&h, id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].body.refs[0].name, "refs/heads/brandnew");
+}
+
+// ---- code diffs: preview cache, diff sources, markers confirmation (apply feature, task 27) ---
+
+use self::apply::MarkersConfirmation;
+use self::diff::{
+    ApplyDiffView, ApplyFileViewData, ChangeSource, ConflictViews, DiffError, MarkersViewData,
+    ReadFrom,
+};
+use crate::diff::{CodeChange, CodeDiff, CodeDiffBody, CodeLineKind, DiffUnavailableReason};
+use crate::id::SummaryId;
+use crate::store::rows::{SummaryRow, SummaryState};
+
+/// A worker that writes every `(path, content)` and optionally commits.
+fn writes(files: &[(&str, &str)], commit: bool) -> Value {
+    let mut scenario = quick("write_edit.jsonl");
+    let files: Vec<Value> = files
+        .iter()
+        .map(|(path, content)| json!({ "path": path, "content": content }))
+        .collect();
+    scenario["write_files"] = json!(files);
+    if commit {
+        scenario["commit"] = json!(true);
+    }
+    scenario
+}
+
+/// A manual orchestration of one worker that already ended.
+async fn one_worker(h: &mut Harness, scenario: &Value) -> (OrchestrationId, WorkerId) {
+    let created = h.create(vec![task("w", scenario)], 1).await;
+    let worker = created.workers[0].id;
+    h.wait_final(worker).await;
+    (created.orchestration.id, worker)
+}
+
+/// `(kind, text, marker)` of every line of a text diff.
+fn lines_of(diff: &CodeDiff) -> Vec<(CodeLineKind, String, bool)> {
+    let CodeDiffBody::Text { hunks, .. } = &diff.body else {
+        panic!("expected a text diff, got {:?}", diff.body);
+    };
+    hunks
+        .iter()
+        .flat_map(|hunk| &hunk.lines)
+        .map(|line| (line.kind, line.text.clone(), line.marker))
+        .collect()
+}
+
+fn has(diff: &CodeDiff, kind: CodeLineKind, text: &str) -> bool {
+    lines_of(diff)
+        .iter()
+        .any(|(k, t, _)| *k == kind && t == text)
+}
+
+fn is_marker_text(text: &str) -> bool {
+    ["<<<<<<<", "=======", ">>>>>>>", "|||||||"]
+        .iter()
+        .any(|marker| text.starts_with(marker))
+}
+
+fn write_diff(view: ApplyFileViewData) -> (CodeDiff, bool) {
+    match view {
+        ApplyFileViewData::Write { diff, combined } => (diff, combined),
+        other => panic!("expected a write view, got {other:?}"),
+    }
+}
+
+fn set_folder(h: &Harness, path: &str, content: &str) {
+    std::fs::write(h.repo.path().join(path), content).expect("edit the folder");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_diffs_show_the_preview_moment_and_the_markers_need_a_confirmation() {
+    let mut h = Harness::new().await;
+    let scenario = writes(&[("new.txt", "n\n"), ("README.md", "agent\n")], true);
+    let (id, w) = one_worker(&mut h, &scenario).await;
+    let preview = h.orch.preview_apply(id, Some(w)).await.expect("preview");
+    let token = preview.preview.token.clone();
+
+    // The views of rule 25.
+    let created = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "new.txt", None)
+        .await
+        .expect("diff");
+    assert_eq!(created.as_of, preview.as_of);
+    let (diff, combined) = write_diff(created.view);
+    assert!(!combined);
+    assert_eq!(diff.change, CodeChange::Added);
+    assert!(has(&diff, CodeLineKind::Added, "n"));
+    let readme = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "README.md", Some(ApplyDiffView::Write))
+        .await
+        .expect("diff");
+    let (diff, _) = write_diff(readme.view);
+    assert!(has(&diff, CodeLineKind::Removed, "# test repository"));
+    assert!(has(&diff, CodeLineKind::Added, "agent"));
+    assert!(matches!(
+        diff.body,
+        CodeDiffBody::Text {
+            whole_file: true,
+            ..
+        }
+    ));
+
+    // Unknown token, another key and an unlisted path.
+    let expired = h
+        .orch
+        .get_apply_diff(id, Some(w), "other", "new.txt", None)
+        .await;
+    assert!(matches!(expired, Err(DiffError::PreviewExpired)));
+    let other_key = h
+        .orch
+        .get_apply_diff(id, None, &token, "new.txt", None)
+        .await;
+    assert!(matches!(other_key, Err(DiffError::PreviewExpired)));
+    let missing = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "nope.txt", None)
+        .await;
+    assert!(matches!(missing, Err(DiffError::PathNotFound(path)) if path == "nope.txt"));
+
+    // An edit after the preview does not change the diff (rule 41) ...
+    set_folder(&h, "README.md", "user\n");
+    let still = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "README.md", None)
+        .await
+        .expect("diff");
+    let (diff, _) = write_diff(still.view);
+    assert!(has(&diff, CodeLineKind::Removed, "# test repository"));
+    assert!(!has(&diff, CodeLineKind::Removed, "user"));
+
+    // ... and what the apply writes is decided by the token: it is stale.
+    let ApplyResult::Changed(changed) = h
+        .orch
+        .apply_with_confirmation(id, Some(w), &token, None)
+        .await
+        .expect("answered")
+    else {
+        panic!("expected a changed preview");
+    };
+    assert_eq!(changed.preview.conflicts.len(), 1);
+    assert!(applies_of(&h.conn, id).is_empty());
+    let expired = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "new.txt", None)
+        .await;
+    assert!(
+        matches!(expired, Err(DiffError::PreviewExpired)),
+        "the new preview replaced the old one"
+    );
+
+    // The three views of a conflict (rule 26).
+    let token = changed.preview.token.clone();
+    let conflict = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "README.md", None)
+        .await
+        .expect("diff");
+    let ApplyFileViewData::Conflict(views) = conflict.view else {
+        panic!("expected a conflict view");
+    };
+    let ConflictViews {
+        yours,
+        agents,
+        markers,
+        ..
+    } = *views;
+    assert!(has(&yours, CodeLineKind::Removed, "# test repository"));
+    assert!(has(&yours, CodeLineKind::Added, "user"));
+    assert!(has(&agents, CodeLineKind::Added, "agent"));
+    let MarkersViewData::WithMarkers {
+        diff: marked,
+        marker_lines,
+    } = markers
+    else {
+        panic!("expected the markers view");
+    };
+    let flagged: Vec<String> = lines_of(&marked)
+        .into_iter()
+        .filter(|(_, _, marker)| *marker)
+        .map(|(kind, text, _)| {
+            assert_eq!(kind, CodeLineKind::Added, "{text}");
+            text
+        })
+        .collect();
+    assert!(flagged.len() >= 3, "{flagged:?}");
+    assert!(
+        flagged.iter().all(|text| is_marker_text(text)),
+        "{flagged:?}"
+    );
+    assert_eq!(usize::try_from(marker_lines).unwrap(), flagged.len());
+    assert!(has(&marked, CodeLineKind::Added, "agent"));
+    assert!(
+        !lines_of(&marked)
+            .iter()
+            .any(|(_, text, marker)| !marker && is_marker_text(text))
+    );
+
+    // Rule 52: nothing writes markers without the counts of this preview.
+    let none = h
+        .orch
+        .apply_with_confirmation(id, Some(w), &token, None)
+        .await
+        .expect("answered");
+    assert!(matches!(none, ApplyResult::Conflicts(_)), "{none:?}");
+    let wrong = h
+        .orch
+        .apply_with_confirmation(
+            id,
+            Some(w),
+            &token,
+            Some(MarkersConfirmation {
+                with_markers: 0,
+                keep_yours: 1,
+            }),
+        )
+        .await;
+    assert!(
+        matches!(wrong, Err(OrchestratorError::InvalidInput(_))),
+        "{wrong:?}"
+    );
+    assert!(applies_of(&h.conn, id).is_empty());
+    assert_eq!(folder_file(&h.repo, "README.md").as_deref(), Some("user\n"));
+
+    // The confirmation is recorded with the time the core received the call.
+    let before = crate::store::unix_millis();
+    let ApplyResult::Applied(row) = h
+        .orch
+        .apply_with_confirmation(
+            id,
+            Some(w),
+            &token,
+            Some(MarkersConfirmation {
+                with_markers: 1,
+                keep_yours: 0,
+            }),
+        )
+        .await
+        .expect("applied")
+    else {
+        panic!("expected an applied result");
+    };
+    let after = crate::store::unix_millis();
+    assert_eq!(row.mode, ApplyMode::ConflictMarkers);
+    assert!((before..=after).contains(&row.created_at));
+    let entries = log_of(&h.conn, id);
+    let confirmed: Vec<Option<u64>> = orch_records(&entries, w)
+        .into_iter()
+        .filter_map(|record| match record {
+            OrchestratorRecord::ApplyPrepared {
+                conflicts_confirmed_at,
+                ..
+            } => Some(conflicts_confirmed_at),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(confirmed, [Some(row.created_at)]);
+    let gone = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "README.md", None)
+        .await;
+    assert!(
+        matches!(gone, Err(DiffError::PreviewExpired)),
+        "an apply that reached the folder drops its preview"
+    );
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_without_conflicts_is_applied_clean_whatever_the_confirmation_says() {
+    let mut h = Harness::new().await;
+    let (id, w) = one_worker(&mut h, &writes(&[("new.txt", "n\n")], true)).await;
+    let token = h
+        .orch
+        .preview_apply(id, Some(w))
+        .await
+        .expect("preview")
+        .preview
+        .token;
+    let ApplyResult::Applied(row) = h
+        .orch
+        .apply_with_confirmation(
+            id,
+            Some(w),
+            &token,
+            Some(MarkersConfirmation {
+                with_markers: 3,
+                keep_yours: 4,
+            }),
+        )
+        .await
+        .expect("applied")
+    else {
+        panic!("expected an applied result");
+    };
+    assert_eq!(row.mode, ApplyMode::Clean);
+    let entries = log_of(&h.conn, id);
+    assert!(orch_records(&entries, w).iter().any(|record| matches!(
+        record,
+        OrchestratorRecord::ApplyPrepared {
+            conflicts_confirmed_at: None,
+            ..
+        }
+    )));
+    assert_eq!(folder_file(&h.repo, "new.txt").as_deref(), Some("n\n"));
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_diffs_of_kept_conflicts_unchanged_files_and_renames() {
+    let mut h = Harness::new().await;
+    let scenario = writes(&[("README.md", "agent\n"), ("same.txt", "s\n")], true);
+    let (id, w) = one_worker(&mut h, &scenario).await;
+    // The user deleted the file the agent edited, and already has the agent's other file.
+    std::fs::remove_file(h.repo.path().join("README.md")).expect("delete");
+    set_folder(&h, "same.txt", "s\n");
+    let preview = h.orch.preview_apply(id, Some(w)).await.expect("preview");
+    let token = preview.preview.token.clone();
+    assert_eq!(preview.preview.unchanged, ["same.txt"]);
+
+    let same = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "same.txt", None)
+        .await
+        .expect("diff");
+    assert_eq!(same.view, ApplyFileViewData::AlreadyInFolder);
+    let kept = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "README.md", None)
+        .await
+        .expect("diff");
+    let ApplyFileViewData::Conflict(views) = kept.view else {
+        panic!("expected a conflict view");
+    };
+    let ConflictViews {
+        conflict,
+        yours,
+        agents,
+        markers,
+    } = *views;
+    assert_eq!(conflict.kind, crate::apply::ConflictKind::DeletedByYou);
+    assert_eq!(yours.change, CodeChange::Deleted);
+    assert_eq!(agents.change, CodeChange::Modified);
+    assert!(matches!(
+        markers,
+        MarkersViewData::KeepsYours {
+            agent_version: Some(_)
+        }
+    ));
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_renamed_by_the_user_is_shown_at_its_new_name() {
+    let mut h = Harness::new().await;
+    let (id, w) = one_worker(&mut h, &writes(&[("README.md", "agent\n")], true)).await;
+    h.repo.git(&["mv", "README.md", "DOCS.md"]);
+    let token = h
+        .orch
+        .preview_apply(id, Some(w))
+        .await
+        .expect("preview")
+        .preview
+        .token;
+    let answer = h
+        .orch
+        .get_apply_diff(id, Some(w), &token, "README.md", None)
+        .await
+        .expect("diff");
+    let ApplyFileViewData::Conflict(views) = answer.view else {
+        panic!("expected a conflict view");
+    };
+    let ConflictViews {
+        conflict, yours, ..
+    } = *views;
+    assert_eq!(conflict.kind, crate::apply::ConflictKind::RenamedByYou);
+    assert_eq!(yours.path, "DOCS.md");
+    assert_eq!(yours.old_path.as_deref(), Some("README.md"));
+    assert_eq!(yours.change, CodeChange::Renamed);
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_diff_is_read_from_the_worktree_then_from_the_recorded_commit() {
+    let mut h = Harness::new().await;
+    let scenario = writes(&[("x.txt", "x\n"), ("README.md", "changed\n")], true);
+    let (id, w) = one_worker(&mut h, &scenario).await;
+    let source = ChangeSource::Worker(w);
+    let events = read::max_event_id(&h.conn).expect("event id");
+
+    let added = h
+        .orch
+        .get_change_diff(id, source, "x.txt", false)
+        .await
+        .expect("diff");
+    assert_eq!(added.read_from, ReadFrom::Worktree);
+    assert!(!added.uncommitted_unavailable);
+    assert_eq!(added.diff.change, CodeChange::Added);
+    assert!(has(&added.diff, CodeLineKind::Added, "x"));
+    let readme = h
+        .orch
+        .get_change_diff(id, source, "README.md", true)
+        .await
+        .expect("diff");
+    assert!(has(
+        &readme.diff,
+        CodeLineKind::Removed,
+        "# test repository"
+    ));
+    assert!(matches!(
+        readme.diff.body,
+        CodeDiffBody::Text {
+            whole_file: true,
+            ..
+        }
+    ));
+    let unlisted = h.orch.get_change_diff(id, source, "nope.txt", false).await;
+    assert!(matches!(unlisted, Err(DiffError::PathNotFound(_))));
+
+    // Neither method writes an entry or waits for the repository lock (rule 47).
+    let lock = h
+        .orch
+        .inner
+        .registry()
+        .pinned_repo_lock(&PathBuf::from(&h.repo.path()));
+    let guard = lock.lock().await;
+    let held = tokio::time::timeout(
+        Duration::from_secs(20),
+        h.orch.get_change_diff(id, source, "x.txt", false),
+    )
+    .await
+    .expect("does not wait for the repository lock")
+    .expect("diff");
+    assert_eq!(held, added);
+    drop(guard);
+
+    // After the clean-up of the worker's folder the same diff comes from its commit.
+    let row = h.row(w);
+    h.repo
+        .git(&["worktree", "remove", "--force", &row.worktree_path]);
+    let from_commit = h
+        .orch
+        .get_change_diff(id, source, "x.txt", false)
+        .await
+        .expect("diff");
+    assert_eq!(
+        from_commit.read_from,
+        ReadFrom::Commit(row.result_commit.clone().expect("recorded"))
+    );
+    assert_eq!(from_commit.diff, added.diff);
+    assert_eq!(read::max_event_id(&h.conn).expect("event id"), events);
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_worker_has_no_diff_yet() {
+    let mut h = Harness::new().await;
+    let created = h.create(vec![task("hangs", &hang())], 1).await;
+    let (id, w) = (created.orchestration.id, created.workers[0].id);
+    h.wait_state(w, WorkerState::Running).await;
+    let running = h
+        .orch
+        .get_change_diff(id, ChangeSource::Worker(w), "a.txt", false)
+        .await;
+    assert!(matches!(
+        running,
+        Err(DiffError::Orchestrator(OrchestratorError::Conflict { .. }))
+    ));
+    h.orch.cancel(w).await.expect("cancel");
+    h.wait_final(w).await;
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_diff_follows_the_working_tree_form_of_the_files() {
+    let mut h = Harness::new().await;
+    h.repo.write(".gitattributes", b"*.txt text eol=crlf\n");
+    h.repo.commit_all("attributes");
+    let (id, w) = one_worker(&mut h, &writes(&[("x.txt", "a\r\nb\r\n")], true)).await;
+    let source = ChangeSource::Worker(w);
+    let from_worktree = h
+        .orch
+        .get_change_diff(id, source, "x.txt", false)
+        .await
+        .expect("diff");
+    h.repo
+        .git(&["worktree", "remove", "--force", &h.row(w).worktree_path]);
+    let from_commit = h
+        .orch
+        .get_change_diff(id, source, "x.txt", false)
+        .await
+        .expect("diff");
+    assert!(matches!(from_commit.read_from, ReadFrom::Commit(_)));
+    assert_eq!(from_commit.diff, from_worktree.diff);
+    assert!(has(&from_worktree.diff, CodeLineKind::Added, "a"));
+    h.orch.shutdown().await;
+}
+
+fn unavailable_reason(data: &diff::ChangeDiffData) -> DiffUnavailableReason {
+    assert_eq!(data.read_from, ReadFrom::None);
+    match &data.diff.body {
+        CodeDiffBody::Unavailable { reason, message } => {
+            assert_eq!(message, reason.message());
+            *reason
+        }
+        other => panic!("expected an unavailable body, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_unavailable_reason_of_a_worker_diff() {
+    let mut h = Harness::new().await;
+    let created = h
+        .create(
+            vec![
+                task("gc", &writes(&[("a.txt", "a\n")], true)),
+                task("unrecorded", &writes(&[("b.txt", "b\n")], true)),
+                task("loose", &writes(&[("c.txt", "c\n")], false)),
+                task("linked", &writes(&[("sub/f.txt", "f\n")], false)),
+            ],
+            4,
+        )
+        .await;
+    h.wait_all_final(&created).await;
+    let id = created.orchestration.id;
+    let [gc, unrecorded, loose, linked] = [0, 1, 2, 3].map(|i| created.workers[i].id);
+    let diff_of = |worker: WorkerId, path: &'static str| {
+        h.orch
+            .get_change_diff(id, ChangeSource::Worker(worker), path, false)
+    };
+
+    // Outside the folder: a directory on the way became a symbolic link.
+    let worktree = PathBuf::from(h.row(linked).worktree_path);
+    std::fs::remove_dir_all(worktree.join("sub")).expect("remove");
+    let away = tempfile::tempdir().expect("elsewhere");
+    std::os::unix::fs::symlink(away.path(), worktree.join("sub")).expect("link");
+    let data = diff_of(linked, "sub/f.txt").await.expect("answered");
+    assert_eq!(
+        unavailable_reason(&data),
+        DiffUnavailableReason::OutsideFolder
+    );
+
+    // Clean up every worker's folder.
+    for worker in [gc, unrecorded, loose, linked] {
+        h.repo.git(&[
+            "worktree",
+            "remove",
+            "--force",
+            &h.row(worker).worktree_path,
+        ]);
+    }
+
+    // Uncommitted files left with the folder (rule 44).
+    let data = diff_of(loose, "c.txt").await.expect("answered");
+    assert_eq!(
+        unavailable_reason(&data),
+        DiffUnavailableReason::UncommittedGone
+    );
+    assert!(data.uncommitted_unavailable);
+
+    // The repository no longer has the commit: its branch is gone and git cleaned up.
+    h.repo.git(&["branch", "-D", &h.row(gc).branch]);
+    h.repo.git(&["reflog", "expire", "--expire=now", "--all"]);
+    h.repo.git(&["gc", "--quiet", "--prune=now"]);
+    let data = diff_of(gc, "a.txt").await.expect("answered");
+    assert_eq!(
+        unavailable_reason(&data),
+        DiffUnavailableReason::CommitMissing
+    );
+    assert!(!data.uncommitted_unavailable);
+
+    // A worker of an older version: nothing was recorded and the branch is gone.
+    let db = rusqlite::Connection::open(h.orch.db_path().expect("path")).expect("database");
+    db.execute(
+        "UPDATE workers SET result_commit = NULL, leftover_commit = NULL WHERE id = ?1",
+        rusqlite::params![unrecorded],
+    )
+    .expect("update");
+    h.repo.git(&["branch", "-D", &h.row(unrecorded).branch]);
+    let data = diff_of(unrecorded, "b.txt").await.expect("answered");
+    assert_eq!(
+        unavailable_reason(&data),
+        DiffUnavailableReason::NoRecordedCommit
+    );
+
+    // The repository itself is gone.
+    let git_dir = h.repo.path().join(".git");
+    let hidden = h.repo.path().join(".git-away");
+    std::fs::rename(&git_dir, &hidden).expect("hide");
+    let data = diff_of(gc, "a.txt").await.expect("answered");
+    assert_eq!(
+        unavailable_reason(&data),
+        DiffUnavailableReason::RepositoryMissing
+    );
+    std::fs::rename(&hidden, &git_dir).expect("restore");
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_branch_diff_compares_the_base_with_the_summarized_tip() {
+    let mut h = Harness::new().await;
+    let (id, w) = one_worker(&mut h, &writes(&[("a.txt", "a\n")], true)).await;
+    let base = read::orchestration(&h.conn, id)
+        .expect("query")
+        .expect("row")
+        .base_commit;
+    h.repo.git(&["checkout", "-q", "-b", "side"]);
+    h.repo.write("side.txt", b"s\n");
+    h.repo.write("README.md", b"# side\n");
+    let tip = h.repo.commit_all("side work");
+    h.repo.git(&["checkout", "-q", "main"]);
+    let summary = SummaryRow {
+        id: SummaryId::new(),
+        orchestration_id: id,
+        round: 1,
+        plan_version: 1,
+        body: json!({ "recommendation": "merge" }),
+        changed_files: vec![
+            crate::log::BranchFile {
+                path: "side.txt".into(),
+                status: crate::log::ChangedFileStatus::Added,
+                added: Some(1),
+                removed: Some(0),
+                old_path: None,
+            },
+            crate::log::BranchFile {
+                path: "README.md".into(),
+                status: crate::log::ChangedFileStatus::Modified,
+                added: Some(1),
+                removed: Some(1),
+                old_path: None,
+            },
+        ],
+        branch_commit: tip.clone(),
+        state: SummaryState::Pending,
+        feedback: None,
+        created_at: 1,
+        decided_at: None,
+        last_event_id: 0,
+    };
+    let summary_id = summary.id;
+    h.orch
+        .inner
+        .write_changes(
+            id,
+            vec![leader::entry(
+                w,
+                OrchestratorRecord::UndoStarted {
+                    apply_id: crate::id::ApplyId::new(),
+                },
+            )],
+            vec![RowChange::InsertSummary(summary)],
+        )
+        .await
+        .expect("summary inserted");
+
+    let source = ChangeSource::Branch(summary_id);
+    let added = h
+        .orch
+        .get_change_diff(id, source, "side.txt", false)
+        .await
+        .expect("diff");
+    assert_eq!(added.read_from, ReadFrom::Commit(tip.clone()));
+    assert_eq!(added.diff.change, CodeChange::Added);
+    let readme = h
+        .orch
+        .get_change_diff(id, source, "README.md", false)
+        .await
+        .expect("diff");
+    assert!(has(
+        &readme.diff,
+        CodeLineKind::Removed,
+        "# test repository"
+    ));
+    assert!(has(&readme.diff, CodeLineKind::Added, "# side"));
+    let unlisted = h.orch.get_change_diff(id, source, "a.txt", false).await;
+    assert!(matches!(unlisted, Err(DiffError::PathNotFound(_))));
+    let unknown = h
+        .orch
+        .get_change_diff(
+            id,
+            ChangeSource::Branch(SummaryId::new()),
+            "side.txt",
+            false,
+        )
+        .await;
+    assert!(matches!(
+        unknown,
+        Err(DiffError::Orchestrator(OrchestratorError::Leader(_)))
+    ));
+
+    // The tip is gone from the repository.
+    h.repo.git(&["branch", "-D", "side"]);
+    h.repo.git(&["reflog", "expire", "--expire=now", "--all"]);
+    h.repo.git(&["gc", "--quiet", "--prune=now"]);
+    let gone = h
+        .orch
+        .get_change_diff(id, source, "side.txt", false)
+        .await
+        .expect("answered");
+    assert_eq!(
+        unavailable_reason(&gone),
+        DiffUnavailableReason::CommitMissing
+    );
+    let _ = base;
+    h.orch.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_diff_falls_back_to_the_branch_tip_when_the_recorded_commit_is_gone() {
+    let mut h = Harness::new().await;
+    let (id, w) = one_worker(&mut h, &writes(&[("a.txt", "a\n")], true)).await;
+    let row = h.row(w);
+    h.repo
+        .git(&["worktree", "remove", "--force", &row.worktree_path]);
+    // The recorded commit is not in the repository; the branch still points at the result.
+    let db = rusqlite::Connection::open(h.orch.db_path().expect("path")).expect("database");
+    db.execute(
+        "UPDATE workers SET result_commit = ?2, leftover_commit = NULL WHERE id = ?1",
+        rusqlite::params![w, "1".repeat(40)],
+    )
+    .expect("update");
+    let tip = h.repo.git(&["rev-parse", &row.branch]).trim().to_owned();
+    let data = h
+        .orch
+        .get_change_diff(id, ChangeSource::Worker(w), "a.txt", false)
+        .await
+        .expect("diff");
+    assert_eq!(data.read_from, ReadFrom::Commit(tip));
+    assert!(has(&data.diff, CodeLineKind::Added, "a"));
     h.orch.shutdown().await;
 }

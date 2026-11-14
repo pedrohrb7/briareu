@@ -9,6 +9,11 @@
 //!    `may_still_be_running` hint, carried by an `orphan_unverified` entry so the row change has
 //!    a log entry).
 //!
+//! 3. Applies ([`recover_applies`], spec 2.6 and 2.7): an apply left in `applying` is rolled back
+//!    (reason `interrupted`: the user never saw its result), an undo left in `undoing` is done
+//!    again (undo is idempotent). The entries go to the leader row's log (orchestration apply) or
+//!    the applied worker's log (manual apply). This runs before any conductor resumes.
+//!
 //! # What proves a process is the worker's
 //!
 //! Only Linux can tell: `/proc/<pid>/cwd` must resolve to the worker's worktree (or a directory
@@ -23,11 +28,14 @@ use std::path::PathBuf;
 
 use tokio::sync::oneshot;
 
+use super::apply::{finish_rollback, finish_undo};
 use super::{Inner, OrchestratorError};
-use crate::id::WorkerId;
+use crate::apply::Engine;
+use crate::id::{ApplyId, WorkerId};
 use crate::log::{RunnerRecord, WorkerHint};
+use crate::state::WorkerRole;
 use crate::store::read;
-use crate::store::rows::{WorkerPatch, WorkerRow};
+use crate::store::rows::{ApplyRow, ApplyState, WorkerPatch, WorkerRow};
 use crate::store::writer::WriteMsg;
 
 /// What recovery did, for the caller and the tests.
@@ -40,6 +48,10 @@ pub(crate) struct RecoveryReport {
     /// Workers with a live process that could not be tied to them (hint added, process left
     /// alone).
     pub(crate) unverified: Vec<WorkerId>,
+    /// Applies that were `applying` and are now `rolled_back` (reason `interrupted`).
+    pub(crate) rolled_back_applies: Vec<ApplyId>,
+    /// Undos that were `undoing` and are now `undone`.
+    pub(crate) finished_undos: Vec<ApplyId>,
 }
 
 /// What [`inspect`] found, and did.
@@ -116,7 +128,125 @@ pub(super) async fn recover(inner: &Inner) -> Result<RecoveryReport, Orchestrato
             }
         }
     }
+    check_interrupted_repositories(inner, &report.interrupted).await;
+    recover_applies(inner, &mut report).await?;
     Ok(report)
+}
+
+/// Design 8.2, recovery: a worker the crash interrupted may have changed the user's repository,
+/// so the check runs from its snapshot file (the "after" is now), once the worker rows are
+/// settled and its process is gone. The snapshot files left by workers in a final state are then
+/// deleted. A failure to check one worker is logged and does not stop the others.
+async fn check_interrupted_repositories(inner: &Inner, interrupted: &[WorkerId]) {
+    for worker_id in interrupted {
+        let id = *worker_id;
+        let loaded = inner
+            .read(move |conn| {
+                let Some(worker) = read::worker(conn, id)? else {
+                    return Ok(None);
+                };
+                let orchestration = read::orchestration(conn, worker.orchestration_id)?;
+                Ok(orchestration.map(|orchestration| (worker, orchestration)))
+            })
+            .await;
+        let (worker, orchestration) = match loaded {
+            Ok(Some(found)) => found,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(%error, worker_id = %id, "could not load a recovered worker for the repository check");
+                continue;
+            }
+        };
+        let snapshot_path =
+            super::repo_check::snapshot_path(&inner.config.data_dir, worker.id, worker.attempt);
+        if !snapshot_path.exists() {
+            continue;
+        }
+        inner
+            .check_repository(super::repo_check::CheckTarget {
+                orchestration_id: orchestration.id,
+                worker_id: worker.id,
+                repo_root: PathBuf::from(&orchestration.repo_path),
+                snapshot_path,
+                remotes_allowed: orchestration.allow_git_remotes,
+                snapshot_error: None,
+                spawned: true,
+            })
+            .await;
+    }
+    match super::repo_check::sweep(&inner.config.data_dir.join("run")).await {
+        Ok(0) => {}
+        Ok(removed) => tracing::info!(removed, "removed leftover repository snapshot files"),
+        Err(error) => tracing::warn!(%error, "could not remove leftover repository snapshot files"),
+    }
+}
+
+/// Finishes what a crash cut short in the user's folder. A failure of one apply (for example its
+/// snapshot cannot be read) is logged and leaves its row as it is; the others go on.
+async fn recover_applies(
+    inner: &Inner,
+    report: &mut RecoveryReport,
+) -> Result<(), OrchestratorError> {
+    let rows = inner.read(read::applies_in_flight).await?;
+    let engine = Engine::new(inner.git.clone());
+    for apply in rows {
+        let Some(worker) = entry_worker(inner, &apply).await? else {
+            tracing::warn!(apply_id = %apply.id, "an apply has no row to write its record to");
+            continue;
+        };
+        let dir = std::path::PathBuf::from(&apply.snapshot_dir);
+        match apply.state {
+            ApplyState::Applying => match engine.recover_applying(&dir).await {
+                Ok(rolled_back) => {
+                    tracing::info!(apply_id = %apply.id, "rolled back an interrupted apply");
+                    finish_rollback(inner, apply.orchestration_id, worker, apply.id, rolled_back)
+                        .await?;
+                    report.rolled_back_applies.push(apply.id);
+                }
+                Err(error) => {
+                    tracing::error!(%error, apply_id = %apply.id, "could not roll back an interrupted apply");
+                }
+            },
+            ApplyState::Undoing => match engine.recover_undoing(&dir).await {
+                Ok(undone) => {
+                    tracing::info!(apply_id = %apply.id, "finished an interrupted undo");
+                    finish_undo(
+                        inner,
+                        apply.orchestration_id,
+                        worker,
+                        apply.id,
+                        &apply.snapshot_dir,
+                        undone,
+                    )
+                    .await?;
+                    report.finished_undos.push(apply.id);
+                }
+                Err(error) => {
+                    tracing::error!(%error, apply_id = %apply.id, "could not finish an interrupted undo");
+                }
+            },
+            ApplyState::Applied | ApplyState::RolledBack | ApplyState::Undone => {}
+        }
+    }
+    Ok(())
+}
+
+/// The row whose log holds an apply's records: the applied worker, or the leader.
+async fn entry_worker(
+    inner: &Inner,
+    apply: &ApplyRow,
+) -> Result<Option<WorkerId>, OrchestratorError> {
+    if let Some(worker) = apply.worker_id {
+        return Ok(Some(worker));
+    }
+    let orchestration = apply.orchestration_id;
+    let workers = inner
+        .read(move |conn| read::workers_of(conn, orchestration))
+        .await?;
+    Ok(workers
+        .into_iter()
+        .find(|worker| worker.role == WorkerRole::Leader)
+        .map(|worker| worker.id))
 }
 
 /// The row's hints plus `hint` (a patch replaces the whole list).

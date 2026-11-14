@@ -39,6 +39,9 @@ pub(crate) struct NewLeaderOrchestration {
     pub(crate) bypass_permissions: bool,
     #[serde(default)]
     pub(crate) confirm_dirty: bool,
+    /// Agents may use git remotes (rule 2c); off by default.
+    #[serde(default)]
+    pub(crate) allow_git_remotes: bool,
 }
 
 /// An orchestration as [`Orchestrator::create_leader_orchestration`] left it: re-read before the
@@ -78,6 +81,7 @@ impl Orchestrator {
             allowed_commands: input.allowed_commands.clone(),
             bypass_permissions: input.bypass_permissions,
             confirm_dirty: input.confirm_dirty,
+            allow_git_remotes: input.allow_git_remotes,
         };
         let mut errors = validate::validate(&shared, &limits);
         if input
@@ -93,6 +97,7 @@ impl Orchestrator {
         if !errors.is_empty() {
             return Err(OrchestratorError::InvalidInput(errors));
         }
+        inner.check_bypass(input.bypass_permissions)?;
 
         let leader_provider = input
             .leader_provider
@@ -149,6 +154,7 @@ impl Orchestrator {
                 PermissionMode::AcceptEdits
             },
             allowed_commands: input.allowed_commands,
+            allow_git_remotes: input.allow_git_remotes,
             created_at,
             leader: Some(LeaderSetup {
                 leader_provider: leader_provider.clone(),

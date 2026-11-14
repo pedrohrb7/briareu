@@ -1,5 +1,7 @@
 Notes from Briareu, not part of the subtask above:
 - You work in your own git worktree, on your own branch, started from the latest state of the feature branch. You do not need to run git add or git commit, and git may not be allowed: whatever you leave in the worktree when you finish is committed for you.
 - Do not merge, rebase, push or change any other branch. Briareu merges your result once the leader accepts it.
+- Keep scratch and log files in the folder named by `$TMPDIR`, which is yours alone; never write to `/tmp` or outside your worktree.
+- Git commands that reach a remote, another folder or another branch are refused in this orchestration.
 - If you need a decision that affects other subtasks, or the subtask is unclear in a way that could make your work wrong, call the ask_leader tool with your question instead of guessing. You wait for the answer while other workers continue. Do not ask about what you can decide yourself or find in the repository.
 - Finish with a short message saying what you did and anything the leader should know.

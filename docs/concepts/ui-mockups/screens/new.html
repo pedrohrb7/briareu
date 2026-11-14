@@ -32,6 +32,7 @@
             <button class="btn" type="button">Browse</button>
           </div>
           <span class="st ok" style="font-size: 12px;"><span class="dot ok"></span>main, clean working tree</span>
+          <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
         </div>
 
         <div class="field">
@@ -72,10 +73,16 @@
           </div>
         </div>
 
-        <label class="row" style="gap: 10px; cursor: pointer;">
-          <span class="switch" aria-hidden="true"></span>
-          <span class="col"><span>Let workers skip permission prompts</span><span class="hint">Inside their worktrees only, never the leader.</span></span>
-        </label>
+        <div class="col" style="gap: 14px;">
+          <div class="row" style="gap: 10px; align-items: flex-start;">
+            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l" aria-describedby="skip-d" style="margin-top: 1px;"></button>
+            <span class="col" style="gap: 2px;"><span id="skip-l">Let workers skip permission prompts</span><span id="skip-d" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree. Never the leader.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
+          </div>
+          <div class="row" style="gap: 10px; align-items: flex-start;">
+            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l" aria-describedby="rem-d" style="margin-top: 1px;"></button>
+            <span class="col" style="gap: 2px;"><span id="rem-l">Let agents use git remotes</span><span id="rem-d" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
+          </div>
+        </div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">

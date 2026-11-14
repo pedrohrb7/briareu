@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use briareu_core::api::{OrchestrationDetail, OrchestrationMode, TaskId, WorkerRole, WorkerView};
 
+use crate::apply_text;
 use crate::format;
 use crate::leader::Model;
 
@@ -75,6 +76,9 @@ pub fn run_summary(detail: &OrchestrationDetail, worktree_root: &str) -> Vec<Str
                 slug(&tasks, worker),
                 format::failure(failure)
             ));
+            if let Some(advice) = format::failure_advice(failure) {
+                lines.push(format!("  {}: hint: {advice}", slug(&tasks, worker)));
+            }
         }
         for hint in &worker.hints {
             lines.push(format!(
@@ -84,6 +88,7 @@ pub fn run_summary(detail: &OrchestrationDetail, worktree_root: &str) -> Vec<Str
             ));
         }
     }
+    lines.extend(apply_text::notices_section(detail));
     let totals = &detail.summary.totals;
     lines.push(format!(
         "Total: {} workers ({}); tokens {}, cache {}; cost {}",
@@ -125,6 +130,10 @@ pub fn show(detail: &OrchestrationDetail) -> Vec<String> {
     ));
     lines.push(format!("Permissions: {}", summary.permission_mode));
     lines.push(format!(
+        "Git remotes: {}",
+        apply_text::git_remotes(summary.allow_git_remotes)
+    ));
+    lines.push(format!(
         "Allowlist:   {}",
         if summary.allowed_commands.is_empty() {
             "(none)".to_owned()
@@ -161,6 +170,14 @@ pub fn show(detail: &OrchestrationDetail) -> Vec<String> {
         lines.extend(Model::from_detail(detail).show_sections());
     }
 
+    lines.push(String::new());
+    lines.extend(apply_text::applied_section(detail));
+    let notices = apply_text::notices_section(detail);
+    if !notices.is_empty() {
+        lines.push(String::new());
+        lines.extend(notices);
+    }
+
     for worker in &detail.workers {
         lines.push(String::new());
         lines.extend(worker_block(&tasks, worker));
@@ -180,6 +197,9 @@ fn worker_block(tasks: &HashMap<TaskId, &str>, worker: &WorkerView) -> Vec<Strin
         state.push_str(&format!(" - {}", format::failure(failure)));
     }
     lines.push(format!("  state:     {state}"));
+    if let Some(advice) = worker.failure.as_ref().and_then(format::failure_advice) {
+        lines.push(format!("  hint:      {advice}"));
+    }
     for hint in &worker.hints {
         lines.push(format!("  hint:      {}", format::hint(hint)));
     }
@@ -225,7 +245,12 @@ fn worker_block(tasks: &HashMap<TaskId, &str>, worker: &WorkerView) -> Vec<Strin
         Some(files) => {
             lines.push(format!("  changed:   {} file(s)", files.len()));
             for file in files {
-                lines.push(format!("    {} {}", file.status, file.path));
+                lines.push(file_line(
+                    &file.status,
+                    &file.path,
+                    file.old_path.as_deref(),
+                    None,
+                ));
             }
         }
     }
@@ -238,4 +263,39 @@ fn worker_block(tasks: &HashMap<TaskId, &str>, worker: &WorkerView) -> Vec<Strin
         ));
     }
     lines
+}
+
+/// One changed-file line: the status word, the path (a rename reads `old -> new`) and the line
+/// counts when known. Paths come from the repository, so they pass through `terminal_safe`.
+pub(crate) fn file_line(
+    status: &impl std::fmt::Display,
+    path: &str,
+    old_path: Option<&str>,
+    counts: Option<(u64, u64)>,
+) -> String {
+    let path = format::terminal_safe(path);
+    let mut line = match old_path {
+        Some(old) => format!("    {status} {} -> {path}", format::terminal_safe(old)),
+        None => format!("    {status} {path}"),
+    };
+    if let Some((added, removed)) = counts {
+        line.push_str(&format!(" +{added} -{removed}"));
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_line;
+
+    #[test]
+    fn a_renamed_file_reads_old_arrow_new_with_counts_and_safe_paths() {
+        assert_eq!(
+            file_line(&"renamed", "src/b.rs", Some("src/a.rs"), Some((3, 1))),
+            "    renamed src/a.rs -> src/b.rs +3 -1"
+        );
+        assert_eq!(file_line(&"added", "x.rs", None, None), "    added x.rs");
+        let line = file_line(&"renamed", "n\u{1b}[31m", Some("o\u{1b}[2J"), None);
+        assert!(!line.contains('\u{1b}'), "{line:?}");
+    }
 }

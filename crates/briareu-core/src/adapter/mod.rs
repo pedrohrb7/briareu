@@ -59,6 +59,67 @@ pub struct McpAttachment {
     pub config_path: PathBuf,
 }
 
+/// How a worker's launch reaches Briareu's command guard: the HTTP hooks of the settings file.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GuardAttachment {
+    /// The base URL of the hook routes on Briareu's local server, for example
+    /// `http://127.0.0.1:4711/hooks`. The adapter appends the route of each event.
+    pub hook_url: String,
+    /// The per-run bearer token the hooks send. Never logged.
+    pub bearer_token: String,
+    /// Where the runner writes [`AgentAdapter::settings_file`] (mode 0600) before spawning and
+    /// deletes it when the run ends.
+    pub settings_path: PathBuf,
+    /// The orchestration lets agents use git remotes: the remote commands are not denied by rule
+    /// and, in a sandbox, bypass the proxy.
+    pub allow_remotes: bool,
+}
+
+impl std::fmt::Debug for GuardAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GuardAttachment")
+            .field("hook_url", &self.hook_url)
+            .field("bearer_token", &"<redacted>")
+            .field("settings_path", &self.settings_path)
+            .field("allow_remotes", &self.allow_remotes)
+            .finish()
+    }
+}
+
+impl GuardAttachment {
+    fn validate(&self) -> Result<(), LaunchError> {
+        if self.hook_url.trim().is_empty() {
+            return Err(LaunchError::Empty {
+                field: "guard.hook_url",
+            });
+        }
+        if self.bearer_token.trim().is_empty() {
+            return Err(LaunchError::Empty {
+                field: "guard.bearer_token",
+            });
+        }
+        if self.settings_path.as_os_str().is_empty() {
+            return Err(LaunchError::Empty {
+                field: "guard.settings_path",
+            });
+        }
+        Ok(())
+    }
+}
+
+/// The OS sandbox of a worker that skips permission prompts (`bypass_permissions`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SandboxSpec {
+    /// Folders outside the worktree the sandbox lets the worker write to (package caches).
+    pub allow_write: Vec<PathBuf>,
+    /// Paths of the shared repository the sandbox makes read-only. Filled by the runner at
+    /// launch, from what exists then.
+    pub deny_write: Vec<PathBuf>,
+    /// Let the git remote commands leave the sandbox (SSH remotes cannot pass its proxy). Only
+    /// set when the orchestration allows git remotes.
+    pub exclude_remote_commands: bool,
+}
+
 impl std::fmt::Debug for McpAttachment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpAttachment")
@@ -94,6 +155,13 @@ pub struct LaunchRequest {
     /// `npm test`) the worker may run without approval. Each adapter renders them in its own
     /// syntax; anything else that needs approval is denied.
     pub allowed_commands: Vec<String>,
+    /// The command guard of a worker (hooks, deny rules, write block). A worker without it is
+    /// refused ([`LaunchError::WorkerWithoutGuard`]); the leader has no shell and takes none.
+    pub guard: Option<GuardAttachment>,
+    /// The sandbox of a worker with bypassed permissions. Required in that mode.
+    pub sandbox: Option<SandboxSpec>,
+    /// Environment variables for the process, on top of the inherited ones (`TMPDIR`, ...).
+    pub env: Vec<(String, String)>,
 }
 
 impl LaunchRequest {
@@ -109,6 +177,9 @@ impl LaunchRequest {
             role: AgentRole::Worker,
             multi_turn: false,
             allowed_commands: Vec::new(),
+            guard: None,
+            sandbox: None,
+            env: Vec::new(),
         }
     }
 
@@ -160,6 +231,31 @@ impl LaunchRequest {
         }
         if self.role == AgentRole::Leader && !adapter.supports_leader() {
             return Err(LaunchError::LeaderUnsupported);
+        }
+        self.validate_guard()?;
+        self.validate_env()
+    }
+
+    /// No code path launches a worker without the guard, or a bypass worker without the sandbox.
+    fn validate_guard(&self) -> Result<(), LaunchError> {
+        if self.role != AgentRole::Worker {
+            return Ok(());
+        }
+        let Some(guard) = &self.guard else {
+            return Err(LaunchError::WorkerWithoutGuard);
+        };
+        guard.validate()?;
+        if self.permission_mode == PermissionMode::BypassPermissions && self.sandbox.is_none() {
+            return Err(LaunchError::BypassWithoutSandbox);
+        }
+        Ok(())
+    }
+
+    fn validate_env(&self) -> Result<(), LaunchError> {
+        for (name, _) in &self.env {
+            if name.is_empty() || name.contains(['=', '\0']) {
+                return Err(LaunchError::InvalidEnv { name: name.clone() });
+            }
         }
         Ok(())
     }
@@ -235,6 +331,12 @@ pub enum LaunchError {
     MultiTurnUnsupported,
     #[error("the adapter cannot run a leader")]
     LeaderUnsupported,
+    #[error("a worker needs the command guard to be launched")]
+    WorkerWithoutGuard,
+    #[error("a worker with bypassed permissions needs the sandbox to be launched")]
+    BypassWithoutSandbox,
+    #[error("`{name}` cannot be an environment variable name")]
+    InvalidEnv { name: String },
     #[error("`mcp.{field}` is not valid: use letters, digits and `-` only")]
     InvalidMcp { field: &'static str },
     #[error("allowed command `{command}` {reason}")]
@@ -259,6 +361,28 @@ pub struct LaunchSpec {
     /// The runner keeps stdin open and forwards [`AgentAdapter::encode_input`] lines instead of
     /// closing it after `stdin`.
     pub keep_stdin_open: bool,
+    /// Environment variables set on top of the inherited ones.
+    pub env: Vec<(String, String)>,
+}
+
+/// Whether `version` (dotted numbers, an optional suffix after `-` or `+` ignored) is older than
+/// `floor`. A version that cannot be read is never "older": the runner cannot tell, so it goes on.
+pub fn version_is_older(version: &str, floor: &str) -> bool {
+    fn parts(text: &str) -> Option<Vec<u64>> {
+        let core = text.trim().split(['-', '+']).next()?;
+        core.split('.').map(|part| part.parse().ok()).collect()
+    }
+    let (Some(version), Some(floor)) = (parts(version), parts(floor)) else {
+        return false;
+    };
+    for index in 0..version.len().max(floor.len()) {
+        let have = version.get(index).copied().unwrap_or(0);
+        let need = floor.get(index).copied().unwrap_or(0);
+        if have != need {
+            return have < need;
+        }
+    }
+    false
 }
 
 /// Knows how to launch one CLI and how to read its output.
@@ -276,6 +400,17 @@ pub trait AgentAdapter: Send + Sync {
     /// The contents the runner writes at [`McpAttachment::config_path`] (mode 0600) before
     /// spawning. `None` when the CLI cannot connect to an HTTP MCP server.
     fn mcp_config_file(&self, _mcp: &McpAttachment) -> Option<String> {
+        None
+    }
+    /// The contents the runner writes at [`GuardAttachment::settings_path`] (mode 0600) before
+    /// spawning: the hooks, the write block and, with a sandbox, its settings. `None` when the
+    /// request has no guard (a leader) or the CLI has no settings file.
+    fn settings_file(&self, _request: &LaunchRequest) -> Option<String> {
+        None
+    }
+    /// The oldest CLI version the guard relies on, as dotted numbers. A run that reports an
+    /// older one is stopped. `None` when the adapter sets no floor.
+    fn minimum_version(&self) -> Option<&'static str> {
         None
     }
     /// Whether the CLI can be a leader: MCP tools plus multi-turn input.

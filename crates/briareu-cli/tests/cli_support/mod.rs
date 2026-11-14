@@ -108,11 +108,26 @@ impl Env {
     }
 }
 
+/// A scenario as a brief: in the fenced block Briareu's footer leaves intact (every worker's
+/// brief now ends with notes, so the whole text is no longer JSON).
+pub fn fenced(scenario: &Value) -> String {
+    format!("```fake-agent-scenario\n{scenario}\n```")
+}
+
+/// The folder every spawned `briareu` takes its workers' private temporary folders from, so no
+/// test writes under the real home. Inside cargo's per-package scratch folder.
+pub fn tmp_root() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("briareu-tmp-root")
+}
+
 /// The binary without any data directory argument, and without the variable the tests must
-/// never inherit.
+/// never inherit. `BRIAREU_TMP_ROOT` always points at [`tmp_root`].
 pub fn bare() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_briareu"));
-    command.env_remove("BRIAREU_DATA_DIR").stdin(Stdio::null());
+    command
+        .env_remove("BRIAREU_DATA_DIR")
+        .env("BRIAREU_TMP_ROOT", tmp_root())
+        .stdin(Stdio::null());
     command
 }
 
@@ -160,7 +175,7 @@ pub fn fixture_task(title: &str, fixture: &str, extra: Value) -> Value {
 
 /// A task whose brief is a fake agent scenario.
 pub fn task(title: &str, scenario: &Value) -> Value {
-    json!({ "title": title, "brief": scenario.to_string() })
+    json!({ "title": title, "brief": fenced(scenario) })
 }
 
 /// A task that replays a fixture and then hangs until killed.

@@ -320,6 +320,85 @@ impl Git {
         Ok((total, paths))
     }
 
+    /// Whether the worktree holds changes beyond its `HEAD`: `git status --porcelain=v1 -z
+    /// --untracked-files=normal` prints anything (ignored files do not count).
+    pub(crate) async fn has_uncommitted(&self, dir: &Path) -> Result<bool, GitError> {
+        let output = self
+            .read(
+                dir,
+                &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+            )
+            .await?;
+        Ok(!output.stdout.is_empty())
+    }
+
+    /// The mode and object id of `path` (taken literally) in the tree of `commit`: `git
+    /// ls-tree -z <commit> -- <path>`. `None` when the commit has nothing at that path. Mode
+    /// `0o160000` is a submodule, `0o120000` a symbolic link.
+    pub(crate) async fn tree_entry(
+        &self,
+        dir: &Path,
+        commit: &str,
+        path: &str,
+    ) -> Result<Option<(u32, String)>, GitError> {
+        let output = self
+            .read(
+                dir,
+                &["--literal-pathspecs", "ls-tree", "-z", commit, "--", path],
+            )
+            .await?;
+        for record in nul_fields(&output.stdout)? {
+            let bad = || output.unexpected(format!("malformed tree entry {record:?}"));
+            let (meta, name) = record.split_once('\t').ok_or_else(bad)?;
+            if name != path {
+                continue;
+            }
+            let parts: Vec<&str> = meta.split(' ').collect();
+            let [mode, _kind, oid] = parts[..] else {
+                return Err(bad());
+            };
+            let mode = u32::from_str_radix(mode, 8).map_err(|_| bad())?;
+            return Ok(Some((mode, oid.to_owned())));
+        }
+        Ok(None)
+    }
+
+    /// The size in bytes of the object `oid`: `git cat-file -s`. Lets a caller refuse to read a
+    /// blob that is too large.
+    pub(crate) async fn object_size(&self, dir: &Path, oid: &str) -> Result<u64, GitError> {
+        let output = self.read(dir, &["cat-file", "-s", oid]).await?;
+        let text = output.line()?;
+        text.trim()
+            .parse()
+            .map_err(|_| output.unexpected(format!("malformed object size {text:?}")))
+    }
+
+    /// Whether the repository has the commit `commit` (`git cat-file -e <commit>^{commit}`):
+    /// false for a missing object, one that is not a commit, or a name git cannot resolve.
+    pub(crate) async fn commit_exists(&self, dir: &Path, commit: &str) -> Result<bool, GitError> {
+        let spec = format!("{commit}^{{commit}}");
+        let args = ["cat-file", "-e", spec.as_str()].map(OsStr::new);
+        let output = self.run(Some(dir), &args, true).await?;
+        Ok(output.success())
+    }
+
+    /// The second parent of the merge commit `commit`; `None` when it has none or is not in
+    /// the repository.
+    pub(crate) async fn second_parent(
+        &self,
+        dir: &Path,
+        commit: &str,
+    ) -> Result<Option<String>, GitError> {
+        let spec = format!("{commit}^2");
+        let args = ["rev-parse", "--verify", "--quiet", spec.as_str()].map(OsStr::new);
+        let output = self.run(Some(dir), &args, true).await?;
+        if output.success() {
+            Ok(Some(output.line()?))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Whether the local branch `branch` exists.
     pub(crate) async fn branch_exists(&self, root: &Path, branch: &str) -> Result<bool, GitError> {
         let reference = format!("refs/heads/{branch}");
@@ -365,7 +444,8 @@ impl Git {
     }
 
     /// Files that differ from `base` in `worktree`: commits on the branch, staged and unstaged
-    /// changes, plus untracked files (reported as added; ignored files are not). Sorted by path.
+    /// changes (a tracked move is one `renamed` row), plus untracked files (reported as added;
+    /// ignored files are not). Sorted by path.
     pub(crate) async fn changed_files(
         &self,
         worktree: &Path,
@@ -378,7 +458,7 @@ impl Git {
                     "diff",
                     "--name-status",
                     "-z",
-                    "--no-renames",
+                    "-M",
                     "--no-ext-diff",
                     base,
                     "--",
@@ -397,6 +477,7 @@ impl Git {
             files.push(ChangedFile {
                 path,
                 status: ChangedFileStatus::Added,
+                old_path: None,
             });
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -405,26 +486,58 @@ impl Git {
     }
 }
 
-/// Parses `git diff --name-status -z --no-renames` output.
+/// Parses `git diff --name-status -z -M` output. A rename is `R<score>`, old path, new path
+/// (the score is dropped); a copy (`C<score>`, which `-M` does not ask for but a configuration
+/// could add) reads as the new path added.
 fn parse_name_status(output: &Output) -> Result<Vec<ChangedFile>, GitError> {
     let mut files = Vec::new();
     let mut fields = nul_fields(&output.stdout)?.into_iter();
     while let Some(letter) = fields.next() {
-        let status = match letter.as_str() {
-            "A" => ChangedFileStatus::Added,
-            "M" => ChangedFileStatus::Modified,
-            "D" => ChangedFileStatus::Deleted,
-            "T" => ChangedFileStatus::TypeChanged,
-            other => {
-                return Err(output.unexpected(format!("unknown status letter {other:?}")));
+        let (status, two_paths) = match name_status_letter(&letter) {
+            Some(('A', None)) => (ChangedFileStatus::Added, false),
+            Some(('M', None)) => (ChangedFileStatus::Modified, false),
+            Some(('D', None)) => (ChangedFileStatus::Deleted, false),
+            Some(('T', None)) => (ChangedFileStatus::TypeChanged, false),
+            Some(('R', Some(_))) => (ChangedFileStatus::Renamed, true),
+            Some(('C', Some(_))) => (ChangedFileStatus::Added, true),
+            _ => {
+                return Err(output.unexpected(format!("unknown status letter {letter:?}")));
             }
         };
-        let path = fields
+        let first = fields
             .next()
             .ok_or_else(|| output.unexpected("status letter without a path"))?;
-        files.push(ChangedFile { path, status });
+        let (path, old_path) = if two_paths {
+            let second = fields
+                .next()
+                .ok_or_else(|| output.unexpected("rename or copy without a second path"))?;
+            let old = (status == ChangedFileStatus::Renamed).then_some(first);
+            (second, old)
+        } else {
+            (first, None)
+        };
+        files.push(ChangedFile {
+            path,
+            status,
+            old_path,
+        });
     }
     Ok(files)
+}
+
+/// Splits a name-status field into its letter and, for `R` and `C`, the similarity score:
+/// `M` is `(M, None)`, `R087` is `(R, Some(87))`. `None` when the field is neither.
+fn name_status_letter(field: &str) -> Option<(char, Option<u32>)> {
+    let mut chars = field.chars();
+    let letter = chars.next()?;
+    let rest = chars.as_str();
+    if rest.is_empty() {
+        return Some((letter, None));
+    }
+    if rest.bytes().all(|b| b.is_ascii_digit()) {
+        return Some((letter, Some(rest.parse().ok()?)));
+    }
+    None
 }
 
 /// The identity Briareu commits with when the repository has none configured (spec 6.2).
@@ -435,6 +548,8 @@ const FALLBACK_EMAIL: &str = "briareu@localhost";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct NumstatEntry {
     pub(crate) path: String,
+    /// The path before, for a rename (matched by the new `path`).
+    pub(crate) old_path: Option<String>,
     /// Lines added; `None` for a binary file.
     pub(crate) added: Option<u64>,
     /// Lines removed; `None` for a binary file.
@@ -458,15 +573,6 @@ pub(crate) enum MergeOutcome {
     /// The merge would conflict. It was aborted: the branch, the index and the working tree are
     /// as they were.
     Conflicts { files: Vec<String> },
-}
-
-/// Whether the repository's merge hooks run during a merge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Hooks {
-    /// Briareu's own merges into the orchestration branch (`--no-verify`).
-    Skip,
-    /// The merge into the user's branch (rule 39): the user's hooks apply.
-    Run,
 }
 
 impl Git {
@@ -582,7 +688,7 @@ impl Git {
     }
 
     /// Lines added and removed per file between `base` and `branch`, sorted by path as git
-    /// prints them. Renames are not detected (a rename is a delete plus an add).
+    /// prints them. Renames are detected (`-M`): the entry is the new path with its `old_path`.
     pub(crate) async fn numstat(
         &self,
         root: &Path,
@@ -597,7 +703,7 @@ impl Git {
                     "diff",
                     "--numstat",
                     "-z",
-                    "--no-renames",
+                    "-M",
                     "--no-ext-diff",
                     base,
                     branch.as_str(),
@@ -605,35 +711,46 @@ impl Git {
                 ],
             )
             .await?;
-        nul_fields(&output.stdout)?
-            .into_iter()
-            .map(|record| {
-                let mut parts = record.splitn(3, '\t');
-                let (Some(added), Some(removed), Some(path)) =
-                    (parts.next(), parts.next(), parts.next())
-                else {
+        let count = |text: &str, record: &str| -> Result<Option<u64>, GitError> {
+            if text == "-" {
+                return Ok(None);
+            }
+            text.parse()
+                .map(Some)
+                .map_err(|_| output.unexpected(format!("malformed numstat {record:?}")))
+        };
+        let mut fields = nul_fields(&output.stdout)?.into_iter();
+        let mut entries = Vec::new();
+        while let Some(record) = fields.next() {
+            let mut parts = record.splitn(3, '\t');
+            let (Some(added), Some(removed), Some(path)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(output.unexpected(format!("malformed numstat {record:?}")));
+            };
+            let (added, removed) = (count(added, &record)?, count(removed, &record)?);
+            // A rename record has an empty path field, then the old and the new path.
+            let (path, old_path) = if path.is_empty() {
+                let (Some(old), Some(new)) = (fields.next(), fields.next()) else {
                     return Err(output.unexpected(format!("malformed numstat {record:?}")));
                 };
-                let count = |text: &str| -> Result<Option<u64>, GitError> {
-                    if text == "-" {
-                        return Ok(None);
-                    }
-                    text.parse()
-                        .map(Some)
-                        .map_err(|_| output.unexpected(format!("malformed numstat {record:?}")))
-                };
-                Ok(NumstatEntry {
-                    path: path.to_owned(),
-                    added: count(added)?,
-                    removed: count(removed)?,
-                })
-            })
-            .collect()
+                (new, Some(old))
+            } else {
+                (path.to_owned(), None)
+            };
+            entries.push(NumstatEntry {
+                path,
+                old_path,
+                added,
+                removed,
+            });
+        }
+        Ok(entries)
     }
 
     /// The files that differ between the commit `base` and the tip of `branch`, sorted by path:
     /// `git diff --name-status` between the two commits, so untracked or ignored files in a
-    /// worktree never show up. Renames are not detected.
+    /// worktree never show up. Renames are detected (`-M`).
     pub(crate) async fn changed_files_between(
         &self,
         root: &Path,
@@ -648,7 +765,7 @@ impl Git {
                     "diff",
                     "--name-status",
                     "-z",
-                    "--no-renames",
+                    "-M",
                     "--no-ext-diff",
                     base,
                     branch.as_str(),
@@ -662,31 +779,32 @@ impl Git {
     }
 
     /// The diff of one file between `base` and `branch`, cut to `max_bytes` (on a character
-    /// boundary). `path` is taken literally: no pathspec magic or globs.
+    /// boundary). `path` is taken literally: no pathspec magic or globs. With `old_path` (a
+    /// renamed file) both paths are listed and `-M` pairs them, so the diff shows the rename
+    /// and the content change.
     pub(crate) async fn file_diff(
         &self,
         root: &Path,
         base: &str,
         branch: &str,
         path: &str,
+        old_path: Option<&str>,
         max_bytes: usize,
     ) -> Result<FileDiff, GitError> {
         let branch = branch_ref(branch);
-        let output = self
-            .read(
-                root,
-                &[
-                    "--literal-pathspecs",
-                    "diff",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    base,
-                    branch.as_str(),
-                    "--",
-                    path,
-                ],
-            )
-            .await?;
+        let mut args = vec![
+            "--literal-pathspecs",
+            "diff",
+            "-M",
+            "--no-ext-diff",
+            "--no-textconv",
+            base,
+            branch.as_str(),
+            "--",
+        ];
+        args.extend(old_path);
+        args.push(path);
+        let output = self.read(root, &args).await?;
         let truncated = output.stdout.len() > max_bytes;
         let mut end = output.stdout.len().min(max_bytes);
         // Never cut inside a UTF-8 sequence (continuation bytes are 0b10xx_xxxx).
@@ -711,7 +829,6 @@ impl Git {
         dir: &Path,
         branch: &str,
         message: &str,
-        hooks: Hooks,
     ) -> Result<MergeOutcome, GitError> {
         let Some(before) = self.head_commit(dir).await? else {
             return Err(GitError::UnexpectedOutput {
@@ -721,15 +838,9 @@ impl Git {
         };
         let target = branch_ref(branch);
         let mut args = self.identity_flags(dir).await?;
-        // Briareu's own merges never wait for a signing prompt; the user's branch follows the
-        // user's configuration.
-        if hooks == Hooks::Skip {
-            args.extend(["-c", "commit.gpgsign=false"].map(str::to_owned));
-        }
-        args.extend(["merge", "--no-ff", "--no-edit"].map(str::to_owned));
-        if hooks == Hooks::Skip {
-            args.push("--no-verify".to_owned());
-        }
+        // Briareu's own merges never wait for a signing prompt and never run the user's hooks.
+        args.extend(["-c", "commit.gpgsign=false"].map(str::to_owned));
+        args.extend(["merge", "--no-ff", "--no-edit", "--no-verify"].map(str::to_owned));
         args.extend(["-m".to_owned(), message.to_owned(), target]);
         let refs: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
         let merge = self.run(Some(dir), &refs, false).await?;
@@ -840,6 +951,632 @@ fn describe(cmd: &std::process::Command) -> String {
         .join(" ")
 }
 
+// ---------------------------------------------------------------------------------------------
+// Plumbing for applies (spec "apply-to-my-folder", design 2). Read-only: nothing here writes to
+// a repository, an index or a ref.
+// ---------------------------------------------------------------------------------------------
+
+/// Paths per git call when a list is passed as arguments (keeps the command line short).
+const PATH_CHUNK: usize = 256;
+
+/// How one path changed in a raw diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RawStatus {
+    Added,
+    Modified,
+    Deleted,
+    TypeChanged,
+    /// Only with rename detection.
+    Renamed,
+    /// Only with copy detection (never requested here, parsed for completeness).
+    Copied,
+    Unmerged,
+}
+
+/// One record of `git diff --raw -z --no-abbrev`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RawChange {
+    pub(crate) status: RawStatus,
+    /// Git file mode before (octal value, for example `0o100644`); `0` when absent.
+    pub(crate) old_mode: u32,
+    /// Git file mode after; `0` when absent.
+    pub(crate) new_mode: u32,
+    /// Full blob id before; all zeros when absent.
+    pub(crate) old_oid: String,
+    /// Full blob id after; all zeros when absent, and also for a working-tree side that git did
+    /// not hash (an unstaged edit).
+    pub(crate) new_oid: String,
+    /// The path (the new path of a rename).
+    pub(crate) path: String,
+    /// The previous path of a rename or copy.
+    pub(crate) old_path: Option<String>,
+}
+
+/// One entry of the index (`git ls-files -s`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IndexEntry {
+    pub(crate) mode: u32,
+    pub(crate) oid: String,
+    /// 0 for a normal entry, 1 to 3 while a merge is unresolved.
+    pub(crate) stage: u8,
+    pub(crate) path: String,
+}
+
+/// How `git merge-file` writes conflicts (`merge.conflictStyle`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ConflictStyle {
+    #[default]
+    Merge,
+    Diff3,
+    /// Needs git 2.35 or newer.
+    Zdiff3,
+}
+
+impl ConflictStyle {
+    /// The style a `merge.conflictStyle` value names; anything else is the default style.
+    pub(crate) fn from_config(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some(v) if v.eq_ignore_ascii_case("diff3") => Self::Diff3,
+            Some(v) if v.eq_ignore_ascii_case("zdiff3") => Self::Zdiff3,
+            _ => Self::Merge,
+        }
+    }
+}
+
+/// The result of `git merge-file -p`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MergeFileOutcome {
+    /// Merged without conflicts; the merged bytes.
+    Clean(Vec<u8>),
+    /// `conflicts` conflicts (git caps the count at 127); `content` has the markers.
+    Conflicted { conflicts: u32, content: Vec<u8> },
+    /// git refused: an input is binary.
+    Binary,
+}
+
+/// An operation that leaves state in the repository and must finish first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GitOperation {
+    Merge,
+    CherryPick,
+    Revert,
+    /// A rebase (also `git am`, which shares `rebase-apply/`).
+    Rebase,
+}
+
+impl GitOperation {
+    /// Stable wire name.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::CherryPick => "cherry_pick",
+            Self::Revert => "revert",
+            Self::Rebase => "rebase",
+        }
+    }
+}
+
+/// Parses `git diff --raw -z --no-abbrev` (and `diff-tree`) output.
+fn parse_raw(output: &Output) -> Result<Vec<RawChange>, GitError> {
+    let mut changes = Vec::new();
+    let mut fields = nul_fields(&output.stdout)?.into_iter();
+    while let Some(meta) = fields.next() {
+        let bad = || output.unexpected(format!("malformed raw record {meta:?}"));
+        let body = meta.strip_prefix(':').ok_or_else(bad)?;
+        let parts: Vec<&str> = body.split(' ').collect();
+        let [old_mode, new_mode, old_oid, new_oid, status] = parts[..] else {
+            return Err(bad());
+        };
+        let mode = |text: &str| u32::from_str_radix(text, 8).map_err(|_| bad());
+        let status = match status.chars().next() {
+            Some('A') => RawStatus::Added,
+            Some('M') => RawStatus::Modified,
+            Some('D') => RawStatus::Deleted,
+            Some('T') => RawStatus::TypeChanged,
+            Some('R') => RawStatus::Renamed,
+            Some('C') => RawStatus::Copied,
+            Some('U') => RawStatus::Unmerged,
+            _ => return Err(bad()),
+        };
+        let first = fields
+            .next()
+            .ok_or_else(|| output.unexpected("raw record without a path"))?;
+        let (path, old_path) = if matches!(status, RawStatus::Renamed | RawStatus::Copied) {
+            let second = fields
+                .next()
+                .ok_or_else(|| output.unexpected("rename without its new path"))?;
+            (second, Some(first))
+        } else {
+            (first, None)
+        };
+        changes.push(RawChange {
+            status,
+            old_mode: mode(old_mode)?,
+            new_mode: mode(new_mode)?,
+            old_oid: old_oid.to_owned(),
+            new_oid: new_oid.to_owned(),
+            path,
+            old_path,
+        });
+    }
+    Ok(changes)
+}
+
+impl Git {
+    /// What changed between two commits: `git diff-tree -r -z --raw --no-abbrev [--no-renames |
+    /// -M] <base> <tip>`, with modes and full blob ids on both sides. Without `renames` a rename
+    /// is a delete plus an add. Sorted as git prints them (by path).
+    pub(crate) async fn diff_commits_raw(
+        &self,
+        dir: &Path,
+        base: &str,
+        tip: &str,
+        renames: bool,
+    ) -> Result<Vec<RawChange>, GitError> {
+        let rename_flag = if renames { "-M" } else { "--no-renames" };
+        let output = self
+            .read(
+                dir,
+                &[
+                    "diff-tree",
+                    "-r",
+                    "-z",
+                    "--raw",
+                    "--no-abbrev",
+                    "--no-ext-diff",
+                    rename_flag,
+                    base,
+                    tip,
+                    "--",
+                ],
+            )
+            .await?;
+        parse_raw(&output)
+    }
+
+    /// What differs between the commit `base` and the working tree of `dir`, through the index:
+    /// `git diff --raw -z --no-abbrev [--no-renames | -M] <base> --`. Staged and unstaged edits
+    /// both show (an unstaged edit has the all-zero new blob id), and so does a path removed from
+    /// the index but still on disk (as deleted). Untracked files do not (see
+    /// [`Self::untracked_files`]). A mode-only change counts only when the bit changed on disk.
+    pub(crate) async fn diff_worktree_raw(
+        &self,
+        dir: &Path,
+        base: &str,
+        renames: bool,
+    ) -> Result<Vec<RawChange>, GitError> {
+        let rename_flag = if renames { "-M" } else { "--no-renames" };
+        let output = self
+            .read(
+                dir,
+                &[
+                    "diff",
+                    "--raw",
+                    "-z",
+                    "--no-abbrev",
+                    "--no-ext-diff",
+                    rename_flag,
+                    base,
+                    "--",
+                ],
+            )
+            .await?;
+        parse_raw(&output)
+    }
+
+    /// Files that are neither tracked nor ignored: `git ls-files --others --exclude-standard
+    /// -z`, in git's order.
+    pub(crate) async fn untracked_files(&self, dir: &Path) -> Result<Vec<String>, GitError> {
+        let output = self
+            .read(dir, &["ls-files", "--others", "--exclude-standard", "-z"])
+            .await?;
+        nul_fields(&output.stdout)
+    }
+
+    /// The index entries of `paths` (taken literally): `git ls-files -s -z`. A path that is not
+    /// in the index has no entry; a path with an unresolved merge has one per stage.
+    pub(crate) async fn index_entries(
+        &self,
+        dir: &Path,
+        paths: &[String],
+    ) -> Result<Vec<IndexEntry>, GitError> {
+        let mut entries = Vec::new();
+        for chunk in paths.chunks(PATH_CHUNK) {
+            let mut args = vec!["--literal-pathspecs", "ls-files", "-s", "-z", "--"];
+            args.extend(chunk.iter().map(String::as_str));
+            let output = self.read(dir, &args).await?;
+            for record in nul_fields(&output.stdout)? {
+                let bad = || output.unexpected(format!("malformed index entry {record:?}"));
+                let (meta, path) = record.split_once('\t').ok_or_else(bad)?;
+                let parts: Vec<&str> = meta.split(' ').collect();
+                let [mode, oid, stage] = parts[..] else {
+                    return Err(bad());
+                };
+                entries.push(IndexEntry {
+                    mode: u32::from_str_radix(mode, 8).map_err(|_| bad())?,
+                    oid: oid.to_owned(),
+                    stage: stage.parse().map_err(|_| bad())?,
+                    path: path.to_owned(),
+                });
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Which of `paths` (taken literally) have the skip-worktree bit (sparse checkout):
+    /// `git ls-files -t -z`, tag `S`.
+    pub(crate) async fn skip_worktree_paths(
+        &self,
+        dir: &Path,
+        paths: &[String],
+    ) -> Result<Vec<String>, GitError> {
+        let mut skipped = Vec::new();
+        for chunk in paths.chunks(PATH_CHUNK) {
+            let mut args = vec!["--literal-pathspecs", "ls-files", "-t", "-z", "--"];
+            args.extend(chunk.iter().map(String::as_str));
+            let output = self.read(dir, &args).await?;
+            for record in nul_fields(&output.stdout)? {
+                if let Some(path) = record.strip_prefix("S ") {
+                    skipped.push(path.to_owned());
+                }
+            }
+        }
+        Ok(skipped)
+    }
+
+    /// The blob `oid` in working-tree form, as `path` would be checked out in `dir` (its
+    /// `.gitattributes`, end-of-line settings and smudge filters apply): `git cat-file --filters
+    /// --path=<path> <oid>`, read to the end. One call per file, because with `--batch` the
+    /// header carries the stored size, not the converted one.
+    pub(crate) async fn filtered_blob(
+        &self,
+        dir: &Path,
+        oid: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, GitError> {
+        let path_flag = format!("--path={path}");
+        let args = ["cat-file", "--filters", path_flag.as_str(), oid].map(OsStr::new);
+        let output = self.run(Some(dir), &args, true).await?;
+        if output.success() {
+            Ok(output.stdout)
+        } else {
+            Err(output.failed())
+        }
+    }
+
+    /// The stored bytes of `path` in the commit `rev` (no conversion): `git cat-file blob
+    /// <rev>:<path>`.
+    pub(crate) async fn show_file(
+        &self,
+        dir: &Path,
+        rev: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, GitError> {
+        let spec = format!("{rev}:{path}");
+        let args = ["cat-file", "blob", spec.as_str()].map(OsStr::new);
+        let output = self.run(Some(dir), &args, true).await?;
+        if output.success() {
+            Ok(output.stdout)
+        } else {
+            Err(output.failed())
+        }
+    }
+
+    /// Three-way merge of three files on disk, printed instead of written: `git merge-file -p
+    /// -L <ours> -L <base> -L <theirs> [--diff3|--zdiff3] [--marker-size=<n>] <ours> <base>
+    /// <theirs>`. `marker_size` is the length of the marker runs (git's default is 7); the engine
+    /// passes `None` for what it writes and another size to tell marker lines from content. Exit 0 is
+    /// clean, a count up to 127 is the number of conflicts, 255 with a "binary" message is a
+    /// refused binary input; anything else is an error.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "three files, three labels, the style and the marker size are one git call"
+    )]
+    pub(crate) async fn merge_file(
+        &self,
+        dir: &Path,
+        ours: &Path,
+        base: &Path,
+        theirs: &Path,
+        labels: [&str; 3],
+        style: ConflictStyle,
+        marker_size: Option<u8>,
+    ) -> Result<MergeFileOutcome, GitError> {
+        let size_arg = marker_size.map(|n| format!("--marker-size={n}"));
+        let mut args: Vec<&OsStr> = vec![OsStr::new("merge-file"), OsStr::new("-p")];
+        for label in labels {
+            args.extend([OsStr::new("-L"), OsStr::new(label)]);
+        }
+        match style {
+            ConflictStyle::Merge => {}
+            ConflictStyle::Diff3 => args.push(OsStr::new("--diff3")),
+            ConflictStyle::Zdiff3 => args.push(OsStr::new("--zdiff3")),
+        }
+        if let Some(arg) = &size_arg {
+            args.push(OsStr::new(arg));
+        }
+        args.extend([ours.as_os_str(), base.as_os_str(), theirs.as_os_str()]);
+        let output = self.run(Some(dir), &args, true).await?;
+        match output.status {
+            Some(0) => Ok(MergeFileOutcome::Clean(output.stdout)),
+            Some(count @ 1..=127) => Ok(MergeFileOutcome::Conflicted {
+                conflicts: u32::try_from(count).unwrap_or(127),
+                content: output.stdout,
+            }),
+            Some(255)
+                if output.stdout.is_empty() && output.stderr.to_lowercase().contains("binary") =>
+            {
+                Ok(MergeFileOutcome::Binary)
+            }
+            _ => Err(output.failed()),
+        }
+    }
+
+    /// Which of `paths` an ignore rule matches, in input order: `git check-ignore --no-index
+    /// -z --stdin`. `--no-index` also reports a tracked path that a rule matches, and a path
+    /// that does not exist yet.
+    pub(crate) async fn ignored_paths(
+        &self,
+        dir: &Path,
+        paths: &[String],
+    ) -> Result<Vec<String>, GitError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let args = ["check-ignore", "--no-index", "-z", "--stdin"].map(OsStr::new);
+        let output = self
+            .run_with_input(Some(dir), &args, &nul_joined(paths), true)
+            .await?;
+        match output.status {
+            Some(0 | 1) => nul_fields(&output.stdout),
+            _ => Err(output.failed()),
+        }
+    }
+
+    /// Which of `paths` must never be merged as text because `.gitattributes` says `merge=binary`
+    /// or `-merge` (also what the `binary` macro sets): `git check-attr -z --stdin merge`.
+    pub(crate) async fn binary_merge_paths(
+        &self,
+        dir: &Path,
+        paths: &[String],
+    ) -> Result<Vec<String>, GitError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let args = ["check-attr", "-z", "--stdin", "merge"].map(OsStr::new);
+        let output = self
+            .run_with_input(Some(dir), &args, &nul_joined(paths), true)
+            .await?;
+        if !output.success() {
+            return Err(output.failed());
+        }
+        // Records: <path> NUL <attribute> NUL <value> NUL.
+        let fields: Vec<String> = output
+            .stdout
+            .split(|b| *b == 0)
+            .map(decode)
+            .collect::<Result<_, _>>()?;
+        let mut binary = Vec::new();
+        for record in fields.chunks(3).filter(|r| r.len() == 3) {
+            if matches!(record[2].as_str(), "unset" | "binary") {
+                binary.push(record[0].clone());
+            }
+        }
+        Ok(binary)
+    }
+
+    /// A configuration value as the repository in `dir` sees it, or `None` when unset:
+    /// `git config --get <key>`.
+    pub(crate) async fn config_get(
+        &self,
+        dir: &Path,
+        key: &str,
+    ) -> Result<Option<String>, GitError> {
+        let args = ["config", "--get", key].map(OsStr::new);
+        let output = self.run(Some(dir), &args, true).await?;
+        match output.status {
+            Some(0) => Ok(Some(output.line()?)),
+            Some(1) => Ok(None),
+            _ => Err(output.failed()),
+        }
+    }
+
+    /// A boolean configuration value (`true`, `yes`, `on`, `1` and their opposites), `false`
+    /// when unset: `git config --bool --get <key>`.
+    pub(crate) async fn config_bool(&self, dir: &Path, key: &str) -> Result<bool, GitError> {
+        let args = ["config", "--bool", "--get", key].map(OsStr::new);
+        let output = self.run(Some(dir), &args, true).await?;
+        match output.status {
+            Some(0) => Ok(output.line()? == "true"),
+            Some(1) => Ok(false),
+            _ => Err(output.failed()),
+        }
+    }
+
+    /// The folder's `merge.conflictStyle`.
+    pub(crate) async fn conflict_style(&self, dir: &Path) -> Result<ConflictStyle, GitError> {
+        let value = self.config_get(dir, "merge.conflictstyle").await?;
+        Ok(ConflictStyle::from_config(value.as_deref()))
+    }
+
+    /// The operation in progress in the checkout `dir` (per worktree): `MERGE_HEAD`,
+    /// `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `rebase-merge/` or `rebase-apply/`, located with
+    /// `git rev-parse --git-path`.
+    pub(crate) async fn operation_in_progress(
+        &self,
+        dir: &Path,
+    ) -> Result<Option<GitOperation>, GitError> {
+        const MARKERS: [(&str, GitOperation); 5] = [
+            ("MERGE_HEAD", GitOperation::Merge),
+            ("CHERRY_PICK_HEAD", GitOperation::CherryPick),
+            ("REVERT_HEAD", GitOperation::Revert),
+            ("rebase-merge", GitOperation::Rebase),
+            ("rebase-apply", GitOperation::Rebase),
+        ];
+        for (name, operation) in MARKERS {
+            let output = self.read(dir, &["rev-parse", "--git-path", name]).await?;
+            // Relative output is relative to `dir` (git ran with `-C dir`).
+            let located = dir.join(output.line()?);
+            if tokio::fs::try_exists(&located)
+                .await
+                .map_err(|source| GitError::Spawn {
+                    program: located.display().to_string(),
+                    source,
+                })?
+            {
+                return Ok(Some(operation));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The shared git directory of the repository `dir` belongs to, absolute: the `.git` folder
+    /// of the user's checkout, the same one from inside a linked worktree.
+    /// `git rev-parse --path-format=absolute --git-common-dir`.
+    pub(crate) async fn common_git_dir(&self, dir: &Path) -> Result<PathBuf, GitError> {
+        let output = self
+            .read(
+                dir,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            )
+            .await?;
+        Ok(PathBuf::from(output.line()?))
+    }
+
+    /// The git directory of the checkout `dir` itself, absolute: for a linked worktree its
+    /// administrative folder under `<common dir>/worktrees/`. `git rev-parse --absolute-git-dir`.
+    pub(crate) async fn absolute_git_dir(&self, dir: &Path) -> Result<PathBuf, GitError> {
+        let output = self.read(dir, &["rev-parse", "--absolute-git-dir"]).await?;
+        Ok(PathBuf::from(output.line()?))
+    }
+
+    /// Whether the repository stores its refs as files (`refs/`, `packed-refs`), the only backend
+    /// older git has. `git rev-parse --show-ref-format` (2.45 and later); a git that does not
+    /// know the option has the files backend.
+    pub(crate) async fn ref_storage_is_files(&self, dir: &Path) -> Result<bool, GitError> {
+        let args = ["rev-parse", "--show-ref-format"].map(OsStr::new);
+        let output = self.run(Some(dir), &args, true).await?;
+        if output.success() {
+            Ok(output.line()? == "files")
+        } else {
+            Ok(true)
+        }
+    }
+
+    /// The repository's refs and `HEAD` as the repository check compares them (Design 8.2): every
+    /// ref with its object id (`git for-each-ref`), the refs git names as broken on stderr, and
+    /// `HEAD` (the full ref name when symbolic, an unborn branch included, else the object id).
+    pub(crate) async fn ref_snapshot(&self, dir: &Path) -> Result<RefSnapshot, GitError> {
+        let listing = self
+            .read(
+                dir,
+                &["for-each-ref", "--format=%(refname)%00%(objectname)"],
+            )
+            .await?;
+        let mut refs = std::collections::BTreeMap::new();
+        for line in decode(&listing.stdout)?.lines() {
+            let Some((name, oid)) = line.split_once('\0') else {
+                return Err(listing.unexpected(format!("not a ref line: {line:?}")));
+            };
+            refs.insert(name.to_owned(), oid.to_owned());
+        }
+        let broken = listing
+            .stderr
+            .lines()
+            .filter_map(|line| line.split_once("ignoring broken ref "))
+            .map(|(_, name)| name.trim().to_owned())
+            .collect();
+
+        let symbolic = self
+            .run(
+                Some(dir),
+                &["symbolic-ref", "-q", "HEAD"].map(OsStr::new),
+                true,
+            )
+            .await?;
+        let head = match symbolic.status {
+            Some(0) => Some(symbolic.line()?),
+            Some(1) => {
+                let detached = self
+                    .run(
+                        Some(dir),
+                        &["rev-parse", "-q", "--verify", "HEAD"].map(OsStr::new),
+                        true,
+                    )
+                    .await?;
+                match detached.status {
+                    Some(0) => Some(detached.line()?),
+                    Some(1) => None,
+                    _ => return Err(detached.failed()),
+                }
+            }
+            _ => return Err(symbolic.failed()),
+        };
+        Ok(RefSnapshot { refs, broken, head })
+    }
+
+    /// Like [`Self::run`] with `input` on stdin.
+    async fn run_with_input(
+        &self,
+        dir: Option<&Path>,
+        args: &[&OsStr],
+        input: &[u8],
+        read_only: bool,
+    ) -> Result<Output, GitError> {
+        use tokio::io::AsyncWriteExt;
+
+        let mut cmd = self.command(dir, args, read_only);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let command = describe(cmd.as_std());
+        let spawn_error = |source| GitError::Spawn {
+            program: self.program.display().to_string(),
+            source,
+        };
+        let mut child = cmd.spawn().map_err(spawn_error)?;
+        let stdin = child.stdin.take();
+        // Written while the output is read, so a large input cannot deadlock on a full pipe.
+        // git may stop reading early; a broken pipe is not an error here, the exit status is.
+        let feed = async move {
+            if let Some(mut stdin) = stdin {
+                let _ = stdin.write_all(input).await;
+            }
+        };
+        let (_, output) = tokio::join!(feed, child.wait_with_output());
+        let output = output.map_err(spawn_error)?;
+        Ok(Output {
+            status: output.status.code(),
+            stdout: output.stdout,
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            command,
+        })
+    }
+}
+
+/// The refs and `HEAD` of a repository at one moment, as the repository check after a worker
+/// compares them. Stored in `run/<worker id>-<attempt>.refs.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RefSnapshot {
+    /// Full ref name to full object id.
+    pub(crate) refs: std::collections::BTreeMap<String, String>,
+    /// Full names of the refs git reports as broken (`ignoring broken ref <name>`).
+    pub(crate) broken: std::collections::BTreeSet<String>,
+    /// A full ref name when `HEAD` is symbolic, a full object id when detached, `None` when
+    /// neither can be read.
+    pub(crate) head: Option<String>,
+}
+
+/// `paths` as NUL-terminated records, the input format of `-z --stdin`.
+fn nul_joined(paths: &[String]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for path in paths {
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -902,7 +1639,26 @@ mod tests {
         ChangedFile {
             path: path.to_owned(),
             status,
+            old_path: None,
         }
+    }
+
+    fn renamed(path: &str, old_path: &str) -> ChangedFile {
+        ChangedFile {
+            path: path.to_owned(),
+            status: ChangedFileStatus::Renamed,
+            old_path: Some(old_path.to_owned()),
+        }
+    }
+
+    /// Ten distinct lines, so a rename with a small edit stays above git's 50% similarity.
+    fn body(edit: Option<&str>) -> String {
+        let mut text: String = (0..10).map(|n| format!("line {n}\n")).collect();
+        if let Some(edit) = edit {
+            text.push_str(edit);
+            text.push('\n');
+        }
+        text
     }
 
     #[tokio::test]
@@ -1070,6 +1826,128 @@ mod tests {
         assert_eq!((total, paths.len()), (5, 2));
         let (total, paths) = g.dirty_paths(&root, 0).await.expect("dirty");
         assert_eq!((total, paths.len()), (5, 0));
+    }
+
+    #[tokio::test]
+    async fn has_uncommitted_sees_untracked_and_modified_files_but_not_ignored_ones() {
+        let (_tmp, root) = repo();
+        let g = Git::default();
+        assert!(!g.has_uncommitted(&root).await.expect("clean"));
+
+        std::fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+        git(&root, &["add", ".gitignore"]);
+        git(&root, &["commit", "-q", "-m", "ignore"]);
+        std::fs::write(root.join("ignored.txt"), "x").unwrap();
+        assert!(!g.has_uncommitted(&root).await.expect("ignored only"));
+
+        std::fs::write(root.join("new.txt"), "x").unwrap();
+        assert!(g.has_uncommitted(&root).await.expect("untracked"));
+
+        git(&root, &["add", "new.txt"]);
+        git(&root, &["commit", "-q", "-m", "new"]);
+        assert!(!g.has_uncommitted(&root).await.expect("committed"));
+
+        std::fs::write(root.join("new.txt"), "changed").unwrap();
+        assert!(g.has_uncommitted(&root).await.expect("modified"));
+    }
+
+    #[tokio::test]
+    async fn tree_entry_reads_files_symlinks_gitlinks_and_misses() {
+        let (_tmp, root) = repo();
+        write(&root, "dir/b.txt", "b\n");
+        write(&root, "we*ird.txt", "w\n");
+        std::os::unix::fs::symlink("a.txt", root.join("link")).unwrap();
+        git(&root, &["add", "."]);
+        git(
+            &root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "160000,1111111111111111111111111111111111111111,sub",
+            ],
+        );
+        git(&root, &["commit", "-q", "-m", "more"]);
+        let head = head(&root);
+        let g = Git::default();
+        let (mode, oid) = g
+            .tree_entry(&root, &head, "dir/b.txt")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(mode, 0o100_644);
+        assert_eq!(oid, git(&root, &["rev-parse", "HEAD:dir/b.txt"]).trim());
+        assert_eq!(
+            g.tree_entry(&root, &head, "link").await.unwrap().unwrap().0,
+            0o120_000
+        );
+        let sub = g.tree_entry(&root, &head, "sub").await.unwrap().unwrap();
+        assert_eq!(sub, (0o160_000, "1".repeat(40)));
+        // Literal: a glob matches nothing, a name with a star matches itself.
+        assert_eq!(g.tree_entry(&root, &head, "*.txt").await.unwrap(), None);
+        assert!(
+            g.tree_entry(&root, &head, "we*ird.txt")
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(
+            g.tree_entry(&root, &head, "missing.txt").await.unwrap(),
+            None
+        );
+        assert_eq!(
+            g.tree_entry(&root, &head, "dir/missing").await.unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn object_size_and_commit_exists_after_gc() {
+        let (_tmp, root) = repo();
+        let g = Git::default();
+        let oid = git(&root, &["rev-parse", "HEAD:a.txt"]).trim().to_owned();
+        assert_eq!(g.object_size(&root, &oid).await.unwrap(), 4);
+        assert!(g.object_size(&root, &"0".repeat(40)).await.is_err());
+
+        let first = head(&root);
+        assert!(g.commit_exists(&root, &first).await.unwrap());
+        assert!(
+            !g.commit_exists(&root, &oid).await.unwrap(),
+            "a blob is not a commit"
+        );
+        assert!(!g.commit_exists(&root, &"0".repeat(40)).await.unwrap());
+
+        // An unreachable commit is gone after gc.
+        git(&root, &["checkout", "-q", "-b", "tmp"]);
+        write(&root, "x.txt", "x\n");
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "lost"]);
+        let lost = head(&root);
+        assert!(g.commit_exists(&root, &lost).await.unwrap());
+        git(&root, &["checkout", "-q", "main"]);
+        git(&root, &["branch", "-D", "tmp"]);
+        git(&root, &["reflog", "expire", "--expire=now", "--all"]);
+        git(&root, &["gc", "-q", "--prune=now"]);
+        assert!(!g.commit_exists(&root, &lost).await.unwrap());
+        assert!(g.commit_exists(&root, &first).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn second_parent_is_the_merged_tip() {
+        let (_tmp, root) = repo();
+        git(&root, &["checkout", "-q", "-b", "side"]);
+        write(&root, "s.txt", "s\n");
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "side"]);
+        let side = head(&root);
+        git(&root, &["checkout", "-q", "main"]);
+        write(&root, "m.txt", "m\n");
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "main"]);
+        git(&root, &["merge", "-q", "--no-ff", "-m", "merge", "side"]);
+        let g = Git::default();
+        assert_eq!(g.second_parent(&root, "HEAD").await.unwrap(), Some(side));
+        assert_eq!(g.second_parent(&root, "HEAD^").await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -1273,7 +2151,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn changed_files_deleted_file_and_rename_as_delete_plus_add() {
+    async fn changed_files_a_staged_move_is_a_rename_and_a_delete_stays_a_delete() {
         let (_tmp, _root, wt, base) = worktree().await;
         write(&wt, "b.txt", "b\n");
         git(&wt, &["add", "."]);
@@ -1288,13 +2166,25 @@ mod tests {
         assert_eq!(
             files,
             [
-                file("a.txt", ChangedFileStatus::Deleted),
                 file("b.txt", ChangedFileStatus::Deleted),
-                file("moved.txt", ChangedFileStatus::Added),
+                renamed("moved.txt", "a.txt"),
             ]
         );
         // Against the first base, b.txt was never there.
         let files = g.changed_files(&wt, &base).await.expect("changed");
+        assert_eq!(files, [renamed("moved.txt", "a.txt")]);
+    }
+
+    #[tokio::test]
+    async fn changed_files_an_untracked_move_stays_deleted_plus_added() {
+        let (_tmp, _root, wt, base) = worktree().await;
+        // A plain `mv`: nothing is staged, the new file is untracked.
+        fs::rename(wt.join("a.txt"), wt.join("moved.txt")).expect("mv");
+
+        let files = Git::default()
+            .changed_files(&wt, &base)
+            .await
+            .expect("changed");
         assert_eq!(
             files,
             [
@@ -1302,6 +2192,117 @@ mod tests {
                 file("moved.txt", ChangedFileStatus::Added),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn changed_files_a_rename_with_edits_and_a_committed_pure_rename() {
+        let (_tmp, _root, wt, _base) = worktree().await;
+        write(&wt, "big.txt", &body(None));
+        write(&wt, "plain.txt", &body(Some("plain")));
+        commit_all(&wt, "files");
+        let base = head(&wt);
+
+        fs::create_dir_all(wt.join("dir")).expect("mkdir");
+        git(&wt, &["mv", "big.txt", "dir/big2.txt"]);
+        write(&wt, "dir/big2.txt", &body(Some("added")));
+        git(&wt, &["mv", "plain.txt", "plain2.txt"]);
+        commit_all(&wt, "moves");
+
+        let files = Git::default()
+            .changed_files(&wt, &base)
+            .await
+            .expect("changed");
+        assert_eq!(
+            files,
+            [
+                renamed("dir/big2.txt", "big.txt"),
+                renamed("plain2.txt", "plain.txt")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn changed_files_keeps_detecting_renames_with_diff_renames_off() {
+        let (_tmp, _root, wt, base) = worktree().await;
+        git(&wt, &["config", "diff.renames", "false"]);
+        git(&wt, &["mv", "a.txt", "moved.txt"]);
+
+        let files = Git::default()
+            .changed_files(&wt, &base)
+            .await
+            .expect("changed");
+        assert_eq!(files, [renamed("moved.txt", "a.txt")]);
+    }
+
+    #[tokio::test]
+    async fn changed_files_between_and_numstat_report_a_rename() {
+        let (tmp, root) = repo();
+        let g = Git::default();
+        write(&root, "old name.txt", &body(None));
+        commit_all(&root, "seed");
+        let base = head(&root);
+        let wt = tmp.path().join("wt");
+        g.add_worktree(&root, &wt, "orq/w/r", &base)
+            .await
+            .expect("worktree");
+        fs::create_dir_all(wt.join("dir")).expect("mkdir");
+        git(&wt, &["mv", "old name.txt", "dir/new é.txt"]);
+        write(&wt, "dir/new é.txt", &body(Some("extra")));
+        git(&wt, &["mv", "a.txt", "b.txt"]);
+        commit_all(&wt, "moves");
+
+        assert_eq!(
+            g.changed_files_between(&root, &base, "orq/w/r")
+                .await
+                .expect("between"),
+            [
+                renamed("b.txt", "a.txt"),
+                renamed("dir/new é.txt", "old name.txt")
+            ]
+        );
+        assert_eq!(
+            g.numstat(&root, &base, "orq/w/r").await.expect("numstat"),
+            [
+                NumstatEntry {
+                    path: "b.txt".to_owned(),
+                    old_path: Some("a.txt".to_owned()),
+                    added: Some(0),
+                    removed: Some(0)
+                },
+                NumstatEntry {
+                    path: "dir/new é.txt".to_owned(),
+                    old_path: Some("old name.txt".to_owned()),
+                    added: Some(1),
+                    removed: Some(0)
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn name_status_parsing_reads_renames_and_copies_and_refuses_unknown_letters() {
+        let output = |bytes: &[u8]| Output {
+            status: Some(0),
+            stdout: bytes.to_vec(),
+            stderr: String::new(),
+            command: "git diff".to_owned(),
+        };
+        let parsed = parse_name_status(&output(
+            b"R087\0old.rs\0new.rs\0C75\0src.rs\0copy.rs\0M\0m.rs\0",
+        ))
+        .expect("parse");
+        assert_eq!(
+            parsed,
+            [
+                renamed("new.rs", "old.rs"),
+                file("copy.rs", ChangedFileStatus::Added),
+                file("m.rs", ChangedFileStatus::Modified),
+            ]
+        );
+        assert!(parse_name_status(&output(b"U\0x\0")).is_err());
+        assert!(parse_name_status(&output(b"Rx\0a\0b\0")).is_err());
+        assert!(parse_name_status(&output(b"R100\0only-one\0")).is_err());
+        assert!(parse_name_status(&output(b"M100\0a\0")).is_err());
     }
 
     #[tokio::test]
@@ -1397,10 +2398,7 @@ mod tests {
             .await
             .expect_err("must fail");
         let message = err.to_string();
-        assert!(
-            message.contains("diff --name-status -z --no-renames"),
-            "{message}"
-        );
+        assert!(message.contains("diff --name-status -z -M"), "{message}");
         assert!(message.contains("no-such-ref"), "{message}");
         assert!(message.contains("exit code 128"), "{message}");
     }
@@ -1803,16 +2801,19 @@ mod tests {
             [
                 NumstatEntry {
                     path: "a.txt".to_owned(),
+                    old_path: None,
                     added: Some(2),
                     removed: Some(0)
                 },
                 NumstatEntry {
                     path: "bin.dat".to_owned(),
+                    old_path: None,
                     added: None,
                     removed: None
                 },
                 NumstatEntry {
                     path: "dir/sp ace é.txt".to_owned(),
+                    old_path: None,
                     added: Some(1),
                     removed: Some(0)
                 },
@@ -1841,7 +2842,7 @@ mod tests {
         commit_all(&wt, "work");
 
         let diff = g
-            .file_diff(&root, &base, "orq/w/d", "a.txt", 10_000)
+            .file_diff(&root, &base, "orq/w/d", "a.txt", None, 10_000)
             .await
             .expect("diff");
         assert!(!diff.truncated);
@@ -1850,7 +2851,7 @@ mod tests {
 
         // Cut inside a multi-byte character: the cut moves back to a boundary.
         let diff = g
-            .file_diff(&root, &base, "orq/w/d", "é.txt", 300)
+            .file_diff(&root, &base, "orq/w/d", "é.txt", None, 300)
             .await
             .expect("diff");
         assert!(diff.truncated);
@@ -1859,10 +2860,40 @@ mod tests {
 
         // The path is literal: a glob matches nothing.
         let diff = g
-            .file_diff(&root, &base, "orq/w/d", "*.txt", 10_000)
+            .file_diff(&root, &base, "orq/w/d", "*.txt", None, 10_000)
             .await
             .expect("diff");
         assert_eq!(diff.text, "");
+    }
+
+    #[tokio::test]
+    async fn file_diff_of_a_renamed_file_shows_the_rename_and_the_edit() {
+        let (tmp, root) = repo();
+        let g = Git::default();
+        write(&root, "old.txt", &body(None));
+        commit_all(&root, "seed");
+        let base = head(&root);
+        let wt = tmp.path().join("wt");
+        g.add_worktree(&root, &wt, "orq/w/rd", &base)
+            .await
+            .expect("worktree");
+        git(&wt, &["mv", "old.txt", "new.txt"]);
+        write(&wt, "new.txt", &body(Some("tail")));
+        commit_all(&wt, "rename");
+
+        let diff = g
+            .file_diff(&root, &base, "orq/w/rd", "new.txt", Some("old.txt"), 10_000)
+            .await
+            .expect("diff");
+        assert!(diff.text.contains("rename from old.txt"), "{}", diff.text);
+        assert!(diff.text.contains("rename to new.txt"), "{}", diff.text);
+        assert!(diff.text.contains("+tail"), "{}", diff.text);
+        // Without the old path the same file reads as a plain addition.
+        let diff = g
+            .file_diff(&root, &base, "orq/w/rd", "new.txt", None, 10_000)
+            .await
+            .expect("diff");
+        assert!(diff.text.contains("new file mode"), "{}", diff.text);
     }
 
     #[tokio::test]
@@ -1873,7 +2904,7 @@ mod tests {
         worker_branch(&tmp, &root, "orq/w/a", &base, "a2.txt", "a\n").await;
 
         let outcome = g
-            .merge_branch(&orch, "orq/w/a", "Briareu: merge s1", Hooks::Skip)
+            .merge_branch(&orch, "orq/w/a", "Briareu: merge s1")
             .await
             .expect("merge");
         let MergeOutcome::Merged { tip } = outcome else {
@@ -1908,12 +2939,12 @@ mod tests {
         let g = Git::default();
         let base = head(&orch);
         worker_branch(&tmp, &root, "orq/w/a", &base, "a2.txt", "a\n").await;
-        g.merge_branch(&orch, "orq/w/a", "merge", Hooks::Skip)
+        g.merge_branch(&orch, "orq/w/a", "merge")
             .await
             .expect("merge");
         let tip = head(&orch);
         let again = g
-            .merge_branch(&orch, "orq/w/a", "merge", Hooks::Skip)
+            .merge_branch(&orch, "orq/w/a", "merge")
             .await
             .expect("merge");
         assert_eq!(again, MergeOutcome::Merged { tip: tip.clone() });
@@ -1927,13 +2958,13 @@ mod tests {
         let base = head(&orch);
         worker_branch(&tmp, &root, "orq/w/a", &base, "a.txt", "from a\n").await;
         worker_branch(&tmp, &root, "orq/w/b", &base, "a.txt", "from b\n").await;
-        g.merge_branch(&orch, "orq/w/a", "merge a", Hooks::Skip)
+        g.merge_branch(&orch, "orq/w/a", "merge a")
             .await
             .expect("first merge");
         let tip = head(&orch);
 
         let outcome = g
-            .merge_branch(&orch, "orq/w/b", "merge b", Hooks::Skip)
+            .merge_branch(&orch, "orq/w/b", "merge b")
             .await
             .expect("conflict is an outcome");
         assert_eq!(
@@ -1978,13 +3009,13 @@ mod tests {
         write(&b, "del.txt", "changed\n");
         write(&b, "both.txt", "b\n");
         commit_all(&b, "both b");
-        g.merge_branch(&orch, "orq/w/a", "merge a", Hooks::Skip)
+        g.merge_branch(&orch, "orq/w/a", "merge a")
             .await
             .expect("first");
         let tip = head(&orch);
 
         let MergeOutcome::Conflicts { mut files } = g
-            .merge_branch(&orch, "orq/w/b", "merge b", Hooks::Skip)
+            .merge_branch(&orch, "orq/w/b", "merge b")
             .await
             .expect("outcome")
         else {
@@ -2005,7 +3036,7 @@ mod tests {
         write(&orch, "new.txt", "untracked in the way\n");
 
         let err = g
-            .merge_branch(&orch, "orq/w/a", "merge", Hooks::Skip)
+            .merge_branch(&orch, "orq/w/a", "merge")
             .await
             .expect_err("must be refused");
         let GitError::Failed { stderr, .. } = &err else {
@@ -2021,7 +3052,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn merge_hooks_are_skipped_for_briareu_and_run_for_the_user_branch() {
+    async fn merge_hooks_are_skipped_for_briareu() {
         let (tmp, root) = repo();
         let home = tmp.path().join("home");
         fs::create_dir(&home).expect("home");
@@ -2030,21 +3061,13 @@ mod tests {
         worker_branch(&tmp, &root, "orq/x/a", &base, "a2.txt", "a\n").await;
         // Make `main` diverge so the merge needs a merge commit (and so the hook).
         write(&root, "m.txt", "m\n");
-        let tip = commit_all(&root, "main moves");
+        commit_all(&root, "main moves");
         install_hook(&root, "pre-merge-commit");
 
-        let err = g
-            .merge_branch(&root, "orq/x/a", "user merge", Hooks::Run)
-            .await
-            .expect_err("the hook refuses the merge");
-        assert!(matches!(err, GitError::Failed { .. }), "{err:?}");
-        assert_eq!(head(&root), tip, "a refused merge leaves HEAD alone");
-        assert_eq!(git(&root, &["status", "--porcelain=v1"]), "");
-
         let outcome = g
-            .merge_branch(&root, "orq/x/a", "briareu merge", Hooks::Skip)
+            .merge_branch(&root, "orq/x/a", "briareu merge")
             .await
-            .expect("merge");
+            .expect("the failing hook is skipped");
         assert!(
             matches!(outcome, MergeOutcome::Merged { .. }),
             "{outcome:?}"
@@ -2089,5 +3112,674 @@ mod tests {
         g.remove_worktree(&root, &other).await.expect("remove");
         // The prune dropped the record of the worktree removed by hand, so its branch can go.
         g.delete_branch(&root, "orq/w/h").await.expect("delete");
+    }
+
+    // --- Plumbing for applies ---
+
+    const ZERO_OID: &str = "0000000000000000000000000000000000000000";
+
+    fn isolated_in(tmp: &TempDir) -> Git {
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).expect("home");
+        isolated(&home)
+    }
+
+    fn change<'a>(changes: &'a [RawChange], path: &str) -> &'a RawChange {
+        changes
+            .iter()
+            .find(|c| c.path == path)
+            .unwrap_or_else(|| panic!("no change for {path}: {changes:?}"))
+    }
+
+    #[tokio::test]
+    async fn diff_commits_raw_reports_modes_and_full_ids() {
+        let (_tmp, root) = repo();
+        write(&root, "mod.txt", "one\n");
+        write(&root, "gone.txt", "one\n");
+        write(&root, "run.sh", "echo\n");
+        let base = commit_all(&root, "base");
+        write(&root, "mod.txt", "two\n");
+        write(&root, "new.txt", "new\n");
+        fs::remove_file(root.join("gone.txt")).expect("rm");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(root.join("run.sh"), fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+        }
+        let tip = commit_all(&root, "agent");
+
+        let g = Git::default();
+        let changes = g
+            .diff_commits_raw(&root, &base, &tip, false)
+            .await
+            .expect("diff");
+        let paths: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
+        #[cfg(unix)]
+        assert_eq!(paths, ["gone.txt", "mod.txt", "new.txt", "run.sh"]);
+        #[cfg(not(unix))]
+        assert_eq!(paths, ["gone.txt", "mod.txt", "new.txt"]);
+
+        let modified = change(&changes, "mod.txt");
+        assert_eq!(modified.status, RawStatus::Modified);
+        assert_eq!(
+            (modified.old_mode, modified.new_mode),
+            (0o100_644, 0o100_644)
+        );
+        assert_eq!(modified.old_oid.len(), 40, "ids are not abbreviated");
+        assert_eq!(
+            modified.old_oid,
+            git(&root, &["rev-parse", &format!("{base}:mod.txt")]).trim()
+        );
+        assert_eq!(
+            modified.new_oid,
+            git(&root, &["rev-parse", &format!("{tip}:mod.txt")]).trim()
+        );
+
+        let added = change(&changes, "new.txt");
+        assert_eq!(added.status, RawStatus::Added);
+        assert_eq!((added.old_mode, added.old_oid.as_str()), (0, ZERO_OID));
+
+        let deleted = change(&changes, "gone.txt");
+        assert_eq!(deleted.status, RawStatus::Deleted);
+        assert_eq!((deleted.new_mode, deleted.new_oid.as_str()), (0, ZERO_OID));
+
+        #[cfg(unix)]
+        {
+            let mode = change(&changes, "run.sh");
+            assert_eq!(mode.status, RawStatus::Modified);
+            assert_eq!((mode.old_mode, mode.new_mode), (0o100_644, 0o100_755));
+            assert_eq!(mode.old_oid, mode.new_oid);
+        }
+    }
+
+    #[tokio::test]
+    async fn diff_commits_raw_pairs_a_rename_only_when_asked() {
+        let (_tmp, root) = repo();
+        write(
+            &root,
+            "old name.txt",
+            "a long enough line of text\nsecond\nthird\n",
+        );
+        let base = commit_all(&root, "base");
+        git(&root, &["mv", "old name.txt", "new name.txt"]);
+        let tip = commit_all(&root, "rename");
+
+        let g = Git::default();
+        let plain = g
+            .diff_commits_raw(&root, &base, &tip, false)
+            .await
+            .expect("diff");
+        let statuses: Vec<(RawStatus, &str)> =
+            plain.iter().map(|c| (c.status, c.path.as_str())).collect();
+        assert_eq!(
+            statuses,
+            [
+                (RawStatus::Added, "new name.txt"),
+                (RawStatus::Deleted, "old name.txt")
+            ]
+        );
+
+        let renamed = g
+            .diff_commits_raw(&root, &base, &tip, true)
+            .await
+            .expect("diff");
+        assert_eq!(renamed.len(), 1);
+        assert_eq!(renamed[0].status, RawStatus::Renamed);
+        assert_eq!(renamed[0].path, "new name.txt");
+        assert_eq!(renamed[0].old_path.as_deref(), Some("old name.txt"));
+    }
+
+    #[tokio::test]
+    async fn diff_worktree_raw_sees_unstaged_staged_mode_and_index_removed_paths() {
+        let (_tmp, root) = repo();
+        write(&root, "edited.txt", "one\n");
+        write(&root, "staged.txt", "one\n");
+        write(&root, "script.sh", "echo\n");
+        write(&root, "dropped.txt", "one\n");
+        write(&root, "untouched.txt", "one\n");
+        let base = commit_all(&root, "base");
+
+        write(&root, "edited.txt", "two\n");
+        write(&root, "staged.txt", "two\n");
+        git(&root, &["add", "staged.txt"]);
+        git(&root, &["rm", "--cached", "--quiet", "dropped.txt"]);
+        write(&root, "untracked.txt", "new\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(root.join("script.sh"), fs::Permissions::from_mode(0o755))
+                .expect("chmod");
+        }
+
+        let g = Git::default();
+        let changes = g
+            .diff_worktree_raw(&root, &base, false)
+            .await
+            .expect("diff");
+        let mut paths: Vec<&str> = changes.iter().map(|c| c.path.as_str()).collect();
+        paths.sort_unstable();
+        #[cfg(unix)]
+        assert_eq!(
+            paths,
+            ["dropped.txt", "edited.txt", "script.sh", "staged.txt"]
+        );
+        #[cfg(not(unix))]
+        assert_eq!(paths, ["dropped.txt", "edited.txt", "staged.txt"]);
+
+        let edited = change(&changes, "edited.txt");
+        assert_eq!(edited.new_oid, ZERO_OID, "an unstaged edit is not hashed");
+        assert_ne!(edited.old_oid, ZERO_OID);
+        assert_ne!(change(&changes, "staged.txt").new_oid, ZERO_OID);
+        assert_eq!(change(&changes, "dropped.txt").status, RawStatus::Deleted);
+        #[cfg(unix)]
+        {
+            let script = change(&changes, "script.sh");
+            assert_eq!((script.old_mode, script.new_mode), (0o100_644, 0o100_755));
+        }
+
+        let untracked = g.untracked_files(&root).await.expect("untracked");
+        assert!(untracked.contains(&"untracked.txt".to_owned()));
+        assert!(
+            untracked.contains(&"dropped.txt".to_owned()),
+            "a path removed from the index is on disk and untracked"
+        );
+        assert!(!untracked.contains(&"untouched.txt".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn diff_worktree_raw_pairs_a_staged_rename_when_asked() {
+        let (_tmp, root) = repo();
+        write(&root, "a.txt", "one\n");
+        write(
+            &root,
+            "doc.txt",
+            "a long enough line of text\nsecond\nthird\n",
+        );
+        let base = commit_all(&root, "base");
+        git(&root, &["mv", "doc.txt", "doc2.txt"]);
+        let renamed = Git::default()
+            .diff_worktree_raw(&root, &base, true)
+            .await
+            .expect("diff");
+        assert_eq!(renamed.len(), 1);
+        assert_eq!(renamed[0].status, RawStatus::Renamed);
+        assert_eq!(renamed[0].old_path.as_deref(), Some("doc.txt"));
+        assert_eq!(renamed[0].path, "doc2.txt");
+    }
+
+    #[tokio::test]
+    async fn filtered_blob_applies_the_attributes_and_leaves_other_files_alone() {
+        let (_tmp, root) = repo();
+        write(&root, ".gitattributes", "*.txt text eol=crlf\n");
+        write(&root, "note.txt", "line one\nline two\n");
+        write(&root, "raw.bin", "line one\nline two\n");
+        commit_all(&root, "attributes");
+        let oid = |path: &str| {
+            git(&root, &["rev-parse", &format!("HEAD:{path}")])
+                .trim()
+                .to_owned()
+        };
+
+        let g = Git::default();
+        let text = g
+            .filtered_blob(&root, &oid("note.txt"), "note.txt")
+            .await
+            .expect("filtered");
+        assert_eq!(text, b"line one\r\nline two\r\n");
+        let raw = g
+            .filtered_blob(&root, &oid("raw.bin"), "raw.bin")
+            .await
+            .expect("filtered");
+        assert_eq!(raw, b"line one\nline two\n");
+        // The stored bytes stay LF.
+        let stored = g
+            .show_file(&root, "HEAD", "note.txt")
+            .await
+            .expect("stored");
+        assert_eq!(stored, b"line one\nline two\n");
+
+        let err = g
+            .filtered_blob(&root, ZERO_OID, "note.txt")
+            .await
+            .expect_err("unknown object");
+        assert!(matches!(err, GitError::Failed { .. }), "{err:?}");
+        assert!(g.show_file(&root, "HEAD", "missing.txt").await.is_err());
+    }
+
+    fn merge_inputs(dir: &Path, ours: &[u8], base: &[u8], theirs: &[u8]) -> [PathBuf; 3] {
+        let paths = [dir.join("ours"), dir.join("base"), dir.join("theirs")];
+        for (path, bytes) in paths.iter().zip([ours, base, theirs]) {
+            fs::write(path, bytes).expect("input");
+        }
+        paths
+    }
+
+    #[tokio::test]
+    async fn merge_file_clean_conflicted_labelled_and_binary() {
+        let tmp = TempDir::new().expect("tempdir");
+        let dir = tmp.path();
+        let g = Git::default();
+        let base = b"a\nb\nc\nd\ne\nf\ng\n";
+        let labels = ["your folder", "base", "Briareu abc"];
+
+        let [o, b, t] = merge_inputs(
+            dir,
+            b"A\nb\nc\nd\ne\nf\ng\n",
+            base,
+            b"a\nb\nc\nd\ne\nf\nG\n",
+        );
+        let clean = g
+            .merge_file(dir, &o, &b, &t, labels, ConflictStyle::Merge, None)
+            .await
+            .expect("merge");
+        assert_eq!(
+            clean,
+            MergeFileOutcome::Clean(b"A\nb\nc\nd\ne\nf\nG\n".to_vec())
+        );
+
+        let [o, b, t] = merge_inputs(
+            dir,
+            b"X\nb\nc\nd\ne\nf\nY\n",
+            base,
+            b"P\nb\nc\nd\ne\nf\nQ\n",
+        );
+        let MergeFileOutcome::Conflicted { conflicts, content } = g
+            .merge_file(dir, &o, &b, &t, labels, ConflictStyle::Merge, None)
+            .await
+            .expect("merge")
+        else {
+            panic!("expected conflicts");
+        };
+        assert_eq!(conflicts, 2);
+        let text = String::from_utf8(content).expect("utf-8");
+        assert!(
+            text.contains("<<<<<<< your folder\nX\n=======\nP\n>>>>>>> Briareu abc\n"),
+            "{text}"
+        );
+        assert!(!text.contains("||||||| base"));
+
+        let MergeFileOutcome::Conflicted { content, .. } = g
+            .merge_file(dir, &o, &b, &t, labels, ConflictStyle::Diff3, None)
+            .await
+            .expect("merge")
+        else {
+            panic!("expected conflicts");
+        };
+        let text = String::from_utf8(content).expect("utf-8");
+        assert!(text.contains("||||||| base\na\n=======\nP\n"), "{text}");
+
+        let [o, b, t] = merge_inputs(
+            dir,
+            b"a\nX\nc\nd\ne\nf\ng\n",
+            base,
+            b"a\nP\nc\nd\ne\nf\ng\n",
+        );
+        let zdiff3 = g
+            .merge_file(dir, &o, &b, &t, labels, ConflictStyle::Zdiff3, None)
+            .await
+            .expect("zdiff3 needs git 2.35");
+        assert!(matches!(zdiff3, MergeFileOutcome::Conflicted { .. }));
+
+        let [o, b, t] = merge_inputs(dir, b"x\0one\n", b"x\0base\n", b"x\0two\n");
+        let binary = g
+            .merge_file(dir, &o, &b, &t, labels, ConflictStyle::Merge, None)
+            .await
+            .expect("merge");
+        assert_eq!(binary, MergeFileOutcome::Binary);
+
+        let missing = g
+            .merge_file(
+                dir,
+                &dir.join("nope"),
+                &b,
+                &t,
+                labels,
+                ConflictStyle::Merge,
+                None,
+            )
+            .await;
+        assert!(missing.is_err(), "a missing input is an error");
+    }
+
+    #[tokio::test]
+    async fn merge_file_marker_size_changes_only_the_marker_lines() {
+        let tmp = TempDir::new().expect("tempdir");
+        let dir = tmp.path();
+        let g = Git::default();
+        let [o, b, t] = merge_inputs(dir, b"a\nX\nc\n", b"a\nb\nc\n", b"a\nP\nc\n");
+        async fn run(
+            g: &Git,
+            dir: &Path,
+            inputs: &[PathBuf; 3],
+            size: Option<u8>,
+            style: ConflictStyle,
+        ) -> String {
+            let labels = ["your folder", "base", "Briareu abc"];
+            let [o, b, t] = inputs;
+            let MergeFileOutcome::Conflicted { content, .. } = g
+                .merge_file(dir, o, b, t, labels, style, size)
+                .await
+                .expect("merge")
+            else {
+                panic!("expected a conflict");
+            };
+            String::from_utf8(content).expect("utf-8")
+        }
+        let inputs = [o, b, t];
+        let plain = run(&g, dir, &inputs, None, ConflictStyle::Merge).await;
+        assert_eq!(
+            plain,
+            "a\n<<<<<<< your folder\nX\n=======\nP\n>>>>>>> Briareu abc\nc\n"
+        );
+        let seven = run(&g, dir, &inputs, Some(7), ConflictStyle::Merge).await;
+        assert_eq!(seven, plain, "7 is git's own default");
+        let wide = run(&g, dir, &inputs, Some(31), ConflictStyle::Merge).await;
+        let (open, mid, close) = ("<".repeat(31), "=".repeat(31), ">".repeat(31));
+        assert_eq!(
+            wide,
+            format!("a\n{open} your folder\nX\n{mid}\nP\n{close} Briareu abc\nc\n")
+        );
+        let diff3 = run(&g, dir, &inputs, Some(31), ConflictStyle::Diff3).await;
+        assert!(
+            diff3.contains(&format!("{} base\nb\n{mid}", "|".repeat(31))),
+            "{diff3}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ignored_paths_include_missing_and_tracked_paths_in_input_order() {
+        let (tmp, root) = repo();
+        write(&root, ".gitignore", "*.log\nbuild/\n");
+        write(&root, "tracked.txt", "one\n");
+        commit_all(&root, "base");
+        write(&root, "exists.log", "x\n");
+        write(&root, "build/out.o", "x\n");
+        write(&root, "kept.log", "x\n");
+        git(&root, &["add", "--force", "kept.log"]);
+
+        let g = isolated_in(&tmp);
+        let paths: Vec<String> = [
+            "exists.log",
+            "tracked.txt",
+            "missing.log",
+            "build/out.o",
+            "kept.log",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        assert_eq!(
+            g.ignored_paths(&root, &paths).await.expect("ignored"),
+            ["exists.log", "missing.log", "build/out.o", "kept.log"]
+        );
+        assert_eq!(
+            g.ignored_paths(&root, &["tracked.txt".to_owned()])
+                .await
+                .expect("ignored"),
+            Vec::<String>::new(),
+            "exit 1 with nothing ignored is not an error"
+        );
+        assert!(g.ignored_paths(&root, &[]).await.expect("empty").is_empty());
+    }
+
+    #[tokio::test]
+    async fn ignored_paths_handles_a_large_input() {
+        let (tmp, root) = repo();
+        write(&root, ".gitignore", "*.log\n");
+        commit_all(&root, "ignore");
+        let paths: Vec<String> = (0..20_000)
+            .map(|i| format!("dir/with/long/path/file-{i}.log"))
+            .collect();
+        let ignored = isolated_in(&tmp)
+            .ignored_paths(&root, &paths)
+            .await
+            .expect("ignored");
+        assert_eq!(ignored.len(), paths.len());
+    }
+
+    #[tokio::test]
+    async fn binary_merge_paths_follow_the_merge_attribute() {
+        let (tmp, root) = repo();
+        write(
+            &root,
+            ".gitattributes",
+            "*.dat merge=binary\n*.raw -merge\n*.txt merge=text\n",
+        );
+        commit_all(&root, "attributes");
+        let paths: Vec<String> = ["a.dat", "b.raw", "c.txt", "d.md"]
+            .map(str::to_owned)
+            .to_vec();
+        assert_eq!(
+            isolated_in(&tmp)
+                .binary_merge_paths(&root, &paths)
+                .await
+                .expect("attributes"),
+            ["a.dat", "b.raw"]
+        );
+    }
+
+    #[tokio::test]
+    async fn index_entries_and_skip_worktree_paths() {
+        let (_tmp, root) = repo();
+        write(&root, "tracked.txt", "one\n");
+        write(&root, "sparse.txt", "one\n");
+        write(&root, "[glob]*.txt", "one\n");
+        commit_all(&root, "base");
+        git(&root, &["update-index", "--skip-worktree", "sparse.txt"]);
+
+        let g = Git::default();
+        let paths: Vec<String> = ["tracked.txt", "sparse.txt", "[glob]*.txt", "absent.txt"]
+            .map(str::to_owned)
+            .to_vec();
+        let entries = g.index_entries(&root, &paths).await.expect("entries");
+        let oid = git(&root, &["rev-parse", ":tracked.txt"]).trim().to_owned();
+        assert_eq!(entries.len(), 3, "an absent path has no entry");
+        let tracked = entries
+            .iter()
+            .find(|e| e.path == "tracked.txt")
+            .expect("tracked");
+        assert_eq!(
+            *tracked,
+            IndexEntry {
+                mode: 0o100_644,
+                oid,
+                stage: 0,
+                path: "tracked.txt".to_owned()
+            }
+        );
+        assert!(entries.iter().any(|e| e.path == "[glob]*.txt"), "literal");
+        assert!(g.index_entries(&root, &[]).await.expect("none").is_empty());
+
+        assert_eq!(
+            g.skip_worktree_paths(&root, &paths).await.expect("skip"),
+            ["sparse.txt"]
+        );
+    }
+
+    #[tokio::test]
+    async fn config_values_and_the_conflict_style() {
+        let (tmp, root) = repo();
+        let g = isolated_in(&tmp);
+        assert_eq!(
+            g.config_get(&root, "merge.conflictstyle")
+                .await
+                .expect("get"),
+            None
+        );
+        assert!(!g.config_bool(&root, "core.ignorecase").await.expect("bool"));
+        assert_eq!(
+            g.conflict_style(&root).await.expect("style"),
+            ConflictStyle::Merge
+        );
+
+        git(&root, &["config", "merge.conflictStyle", "diff3"]);
+        git(&root, &["config", "core.ignorecase", "yes"]);
+        assert_eq!(
+            g.config_get(&root, "merge.conflictstyle")
+                .await
+                .expect("get"),
+            Some("diff3".to_owned())
+        );
+        assert!(g.config_bool(&root, "core.ignorecase").await.expect("bool"));
+        assert_eq!(
+            g.conflict_style(&root).await.expect("style"),
+            ConflictStyle::Diff3
+        );
+
+        git(&root, &["config", "merge.conflictStyle", "zdiff3"]);
+        assert_eq!(
+            g.conflict_style(&root).await.expect("style"),
+            ConflictStyle::Zdiff3
+        );
+        assert_eq!(
+            ConflictStyle::from_config(Some("other")),
+            ConflictStyle::Merge
+        );
+    }
+
+    #[tokio::test]
+    async fn operation_in_progress_is_per_worktree_and_covers_every_marker() {
+        let (tmp, root) = repo();
+        let g = Git::default();
+        assert_eq!(g.operation_in_progress(&root).await.expect("none"), None);
+
+        // A real merge that stops before committing.
+        let base = head(&root);
+        let wt = worker_branch(&tmp, &root, "orq/x/a", &base, "a2.txt", "a\n").await;
+        write(&root, "m.txt", "m\n");
+        commit_all(&root, "main moves");
+        git(&root, &["merge", "--no-commit", "--no-ff", "orq/x/a"]);
+        assert_eq!(
+            g.operation_in_progress(&root).await.expect("merge"),
+            Some(GitOperation::Merge)
+        );
+        assert_eq!(
+            g.operation_in_progress(&wt).await.expect("worktree"),
+            None,
+            "the state is per worktree"
+        );
+        git(&root, &["merge", "--abort"]);
+        assert_eq!(g.operation_in_progress(&root).await.expect("none"), None);
+
+        let dot_git = root.join(".git");
+        for (name, directory, expected) in [
+            ("CHERRY_PICK_HEAD", false, GitOperation::CherryPick),
+            ("REVERT_HEAD", false, GitOperation::Revert),
+            ("rebase-merge", true, GitOperation::Rebase),
+            ("rebase-apply", true, GitOperation::Rebase),
+        ] {
+            let marker = dot_git.join(name);
+            if directory {
+                fs::create_dir(&marker).expect("marker dir");
+            } else {
+                fs::write(&marker, format!("{base}\n")).expect("marker");
+            }
+            assert_eq!(
+                g.operation_in_progress(&root).await.expect("marker"),
+                Some(expected),
+                "{name}"
+            );
+            if directory {
+                fs::remove_dir(&marker).expect("rm");
+            } else {
+                fs::remove_file(&marker).expect("rm");
+            }
+        }
+        assert_eq!(GitOperation::CherryPick.as_str(), "cherry_pick");
+    }
+
+    #[tokio::test]
+    async fn plumbing_reads_leave_the_repository_untouched() {
+        let (_tmp, root) = repo();
+        write(&root, "wip.txt", "uncommitted\n");
+        let base = head(&root);
+        let status = git(&root, &["status", "--porcelain=v1"]);
+        let index = fs::read(root.join(".git/index")).expect("index");
+
+        let g = Git::default();
+        g.diff_worktree_raw(&root, &base, true).await.expect("diff");
+        g.untracked_files(&root).await.expect("untracked");
+        g.index_entries(&root, &["a.txt".to_owned()])
+            .await
+            .expect("entries");
+        g.operation_in_progress(&root).await.expect("operation");
+
+        assert_eq!(git(&root, &["status", "--porcelain=v1"]), status);
+        assert_eq!(head(&root), base);
+        assert_eq!(fs::read(root.join(".git/index")).expect("index"), index);
+    }
+
+    #[tokio::test]
+    async fn the_common_and_own_git_dirs_differ_in_a_linked_worktree() {
+        let (tmp, root) = repo();
+        let g = Git::default();
+        let base = head(&root);
+        let wt = worker_branch(&tmp, &root, "orq/x/a", &base, "a2.txt", "a\n").await;
+
+        let common_from_root = g.common_git_dir(&root).await.expect("common");
+        let common_from_wt = g.common_git_dir(&wt).await.expect("common");
+        let own = g.absolute_git_dir(&wt).await.expect("own");
+
+        assert!(common_from_root.is_absolute());
+        assert_eq!(
+            fs::canonicalize(&common_from_root).expect("canon"),
+            fs::canonicalize(&common_from_wt).expect("canon")
+        );
+        assert_eq!(
+            fs::canonicalize(own.parent().expect("parent")).expect("canon"),
+            fs::canonicalize(common_from_root.join("worktrees")).expect("canon")
+        );
+        assert_eq!(
+            fs::canonicalize(g.absolute_git_dir(&root).await.expect("main")).expect("canon"),
+            fs::canonicalize(&common_from_root).expect("canon")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_repository_with_the_default_ref_storage_is_files() {
+        let (_tmp, root) = repo();
+
+        assert!(
+            Git::default()
+                .ref_storage_is_files(&root)
+                .await
+                .expect("format")
+        );
+    }
+
+    #[tokio::test]
+    async fn ref_snapshot_lists_refs_head_and_broken_refs() {
+        let (_tmp, root) = repo();
+        let tip = head(&root);
+        git(&root, &["branch", "other"]);
+        git(&root, &["tag", "v1"]);
+        let git_dir = root.join(".git");
+        fs::write(git_dir.join("refs/heads/empty"), "").expect("empty ref");
+
+        let snapshot = Git::default().ref_snapshot(&root).await.expect("snapshot");
+
+        assert_eq!(snapshot.refs.get("refs/heads/main"), Some(&tip));
+        assert_eq!(snapshot.refs.get("refs/heads/other"), Some(&tip));
+        assert_eq!(snapshot.refs.get("refs/tags/v1"), Some(&tip));
+        assert!(!snapshot.refs.contains_key("refs/heads/empty"));
+        assert!(snapshot.broken.contains("refs/heads/empty"), "{snapshot:?}");
+        assert_eq!(snapshot.head.as_deref(), Some("refs/heads/main"));
+
+        git(&root, &["checkout", "--detach"]);
+        let detached = Git::default().ref_snapshot(&root).await.expect("snapshot");
+        assert_eq!(detached.head.as_deref(), Some(tip.as_str()));
+    }
+
+    #[tokio::test]
+    async fn ref_snapshot_of_an_unborn_branch_names_the_branch() {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path().join("repo");
+        fs::create_dir(&root).expect("mkdir");
+        git(&root, &["init", "--initial-branch=main"]);
+
+        let snapshot = Git::default().ref_snapshot(&root).await.expect("snapshot");
+
+        assert!(snapshot.refs.is_empty());
+        assert_eq!(snapshot.head.as_deref(), Some("refs/heads/main"));
     }
 }

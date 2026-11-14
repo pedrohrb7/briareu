@@ -27,6 +27,13 @@
       </div>
     </header>
 
+    <div class="applybar" role="group" aria-label="Your folder">
+      <span class="count"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>s1 applied to your folder at <span class="num">13:31</span>. Nothing new to apply.</span></span>
+      <span class="grow"></span>
+      <span class="chip flag"><span class="dot warn"></span>Git remotes allowed</span>
+      <span class="acts"><button class="btn sm" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3L2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6"/></svg>Undo last apply</button><button class="btn sm ghost" type="button" aria-label="Open folder, the orchestration worktree"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg>Open folder</button><button class="btn sm ghost" type="button" aria-label="Copy path of the orchestration worktree"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg>Copy path</button></span>
+    </div>
+
     <div class="inbox" style="flex-direction: row; align-items: center; padding: 10px 12px 10px 16px;" aria-label="Needs you">
       <span class="dot accent"></span>
       <span class="grow ell t2"><span style="color: var(--text); font-weight: 500;">Export button</span> asks: should the export include archived sales?</span>
@@ -91,6 +98,7 @@
             <dt>Attempt</dt><dd class="num">1</dd>
             <dt>Started from</dt><dd><span class="mono">4c1e0b2</span><span class="t3">with s1</span></dd>
             <dt>Branch</dt><dd><span class="mono ell">briareu/1a2b3c4d/export-button</span><button class="ib" type="button" aria-label="Copy branch name" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd>
+            <dt>Worktree</dt><dd><span class="mono ell" title="~/.local/share/dev.briareu.desktop/worktrees/1a2b3c4d/export-button">&hellip;/1a2b3c4d/export-button</span><button class="ib" type="button" aria-label="Open folder" title="Open folder" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg></button><button class="ib" type="button" aria-label="Copy worktree path" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd>
           </dl>
         </div>
         <div class="tabs" role="tablist" aria-label="Worker details">

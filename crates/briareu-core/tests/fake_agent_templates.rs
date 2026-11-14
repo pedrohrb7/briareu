@@ -328,3 +328,259 @@ fn the_recordings_the_fake_is_compared_with_still_exist() {
         assert!(text.lines().count() > 3, "{name}");
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Hook lines (`bash` steps with HTTP hooks) against the recordings of task 2.
+// ---------------------------------------------------------------------------------------------
+
+/// A hook endpoint: answers `/pre-tool-use` with `pre_body` (empty means an empty 2xx) and every
+/// other route with an empty 2xx, for `connections` requests.
+fn hook_server(connections: usize, pre_body: &str) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let pre_body = pre_body.to_owned();
+    let handle = thread::spawn(move || {
+        for _ in 0..connections {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line).unwrap();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let text = if request_line.contains(" /pre-tool-use ") {
+                pre_body.as_str()
+            } else {
+                ""
+            };
+            let mut out = stream;
+            write!(
+                out,
+                "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                text.len()
+            )
+            .unwrap();
+        }
+    });
+    (base, handle)
+}
+
+/// Runs a scenario with one `bash` step under hook settings pointing at `base`, and returns
+/// the printed lines.
+fn run_hooked_bash(dir: &Path, base: &str, command: &str) -> Vec<String> {
+    let hook = |route: &str| {
+        json!([{ "matcher": "Bash", "hooks": [{
+            "type": "http",
+            "url": format!("{base}/{route}"),
+            "headers": { "Authorization": "Bearer t" },
+            "timeout": 5,
+            "onFailure": "block",
+        }] }])
+    };
+    let settings = dir.join("settings.json");
+    fs::write(
+        &settings,
+        json!({ "disableAllHooks": false, "hooks": {
+            "PreToolUse": hook("pre-tool-use"),
+            "PostToolUse": hook("post-tool-use"),
+            "PostToolUseFailure": hook("post-tool-use-failure"),
+        } })
+        .to_string(),
+    )
+    .unwrap();
+    let scenario = json!({ "steps": [
+        { "bash": { "command": command, "description": "Probe" } },
+        { "say": { "text": "Done." } },
+        { "end_turn": { "cost_usd": 0.001 } },
+        { "wait": { "contains": "never-sent" } },
+    ] });
+    let brief = format!("Goal.\n```fake-agent-scenario\n{scenario}\n```\n");
+    let message = json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{ "type": "text", "text": brief }] },
+    });
+    let mut child = Command::new(fake_agent())
+        .arg("--input-format=stream-json")
+        .arg(format!("--settings={}", settings.display()))
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the fake agent starts");
+    writeln!(child.stdin.take().unwrap(), "{message}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The recorded line at `index` of a hook fixture.
+fn fixture_line(name: &str, index: usize) -> Value {
+    let text = fs::read_to_string(claude_fixture(name)).unwrap();
+    serde_json::from_str(text.lines().nth(index).unwrap()).unwrap()
+}
+
+fn parse_lines(lines: &[String]) -> Vec<Value> {
+    lines
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn a_hook_denial_has_the_shape_of_the_recorded_denial() {
+    let dir = tempfile::tempdir().unwrap();
+    let deny = json!({ "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "briareu test reason deny",
+    } })
+    .to_string();
+    let (base, server) = hook_server(1, &deny);
+
+    let lines = parse_lines(&run_hooked_bash(dir.path(), &base, "echo hello"));
+    server.join().unwrap();
+
+    // init, tool_use, tool_result, text, result.
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    let recorded_use = fixture_line("hook_denied.jsonl", 1);
+    assert_shape_covered(&lines[1], &recorded_use, "denied tool_use");
+    let recorded_result = fixture_line("hook_denied.jsonl", 3);
+    assert_shape_covered(&lines[2], &recorded_result, "denied tool_result");
+    // The denial text and its meta are the recorded ones, apart from the ids.
+    assert_eq!(
+        lines[2]["message"]["content"][0]["content"],
+        "PreToolUse:Bash hook error: briareu test reason deny"
+    );
+    assert_eq!(
+        lines[2]["message"]["content"][0]["content"],
+        recorded_result["message"]["content"][0]["content"]
+    );
+    assert_eq!(
+        lines[2]["tool_result_meta"][0]["permission_decision"],
+        recorded_result["tool_result_meta"][0]["permission_decision"]
+    );
+    assert_eq!(
+        lines[2]["tool_result_meta"][0]["non_execution_kind"],
+        recorded_result["tool_result_meta"][0]["non_execution_kind"]
+    );
+    assert_eq!(
+        lines[2]["tool_use_result"],
+        recorded_result["tool_use_result"]
+    );
+    // The result line lists the denied call like the recorded one.
+    let recorded_end = fixture_line("hook_denied.jsonl", 5);
+    assert_shape_covered(&lines[4], &recorded_end, "denied result");
+    assert_eq!(
+        lines[4]["permission_denials"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        recorded_end["permission_denials"][0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn an_allowed_call_has_the_shape_of_the_recorded_post_tool_use_call() {
+    let dir = tempfile::tempdir().unwrap();
+    // pre and post
+    let (base, server) = hook_server(2, "");
+
+    let lines = parse_lines(&run_hooked_bash(dir.path(), &base, "echo hello-post"));
+    server.join().unwrap();
+
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert_shape_covered(
+        &lines[1],
+        &fixture_line("hook_allowed_post.jsonl", 1),
+        "tool_use",
+    );
+    let recorded = fixture_line("hook_allowed_post.jsonl", 3);
+    assert_shape_covered(&lines[2], &recorded, "tool_result");
+    assert_eq!(
+        lines[2]["tool_result_meta"][0]["permission_decision"],
+        recorded["tool_result_meta"][0]["permission_decision"]
+    );
+    assert_eq!(
+        lines[2]["tool_use_result"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        recorded["tool_use_result"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn the_real_parser_reads_a_hook_denial_and_a_hooked_success_like_the_recordings() {
+    let dir = tempfile::tempdir().unwrap();
+    let deny = json!({ "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "no push",
+    } })
+    .to_string();
+    let (base, server) = hook_server(1, &deny);
+    let denied = run_hooked_bash(dir.path(), &base, "git push");
+    server.join().unwrap();
+    let (base, server) = hook_server(2, "");
+    let allowed = run_hooked_bash(dir.path(), &base, "echo ok");
+    server.join().unwrap();
+
+    let events = |lines: &[String]| -> Vec<AgentEvent> {
+        let mut parser = ClaudeCodeAdapter::new().parser();
+        lines
+            .iter()
+            .flat_map(|line| parser.parse_line(line).expect("line parses"))
+            .filter(|event| !matches!(event, AgentEvent::Usage { .. }))
+            .collect()
+    };
+
+    let denied = events(&denied);
+    let AgentEvent::Command { call_id, command } = &denied[1] else {
+        panic!("a Bash command: {denied:?}");
+    };
+    assert_eq!(command, "git push");
+    assert!(
+        matches!(&denied[2], AgentEvent::ToolResult { call_id: id, is_error: true, output }
+            if id == call_id && output.contains("PreToolUse:Bash hook error: no push")),
+        "{denied:?}"
+    );
+    // The result line's `permission_denials` reaches the parser as a denial of that call.
+    assert!(
+        denied.iter().any(|event| matches!(event,
+            AgentEvent::PermissionDenied { call_id: Some(id), tool, .. }
+                if id == call_id && tool == "Bash")),
+        "{denied:?}"
+    );
+
+    let allowed = events(&allowed);
+    assert!(
+        matches!(&allowed[2], AgentEvent::ToolResult { is_error: false, output, .. }
+            if output == "ok"),
+        "{allowed:?}"
+    );
+}

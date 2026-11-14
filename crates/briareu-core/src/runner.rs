@@ -85,6 +85,7 @@ use crate::git::{Git, GitError};
 use crate::id::{OrchestrationId, WorkerId};
 use crate::live::{LiveState, SessionTotals};
 use crate::log::{EntryBody, OrchestratorRecord, RunnerRecord};
+use crate::orchestrator::sandbox::{self, TempSettings, WorkerTmp};
 use crate::state::{
     ExitClassification, ExitInfo, LeaderExit, StateReason, StopReason, WorkerFailureReason,
     WorkerState, classify_exit, classify_leader_exit, failure_hints,
@@ -103,6 +104,10 @@ const SIGTERM: i32 = 15;
 
 /// The message of the commit rule 17 makes.
 const LEFTOVER_COMMIT_MESSAGE: &str = "Briareu: commit the files the agent left uncommitted";
+
+/// What Claude Code prints, with exit code 1 and no session, when the sandbox is required
+/// (`failIfUnavailable`) but cannot run (a missing `bwrap` or `socat`).
+const SANDBOX_REQUIRED_TEXT: &str = "sandbox required but unavailable";
 
 /// Read buffer of the worker pipes.
 const PIPE_BUFFER_BYTES: usize = 64 * 1024;
@@ -167,6 +172,8 @@ pub(crate) struct WorkerContext {
     /// Rule 17, for the workers of a leader orchestration: commit what the worker left
     /// uncommitted once it succeeded, before the changed files are computed.
     pub(crate) leftover_commit: bool,
+    /// Where the worker's private temporary folder goes (spec 7.3). Unused by a leader run.
+    pub(crate) temp: TempSettings,
 }
 
 /// What the conductor holds of a running leader process (spec 5.4).
@@ -417,29 +424,208 @@ impl Early {
     }
 }
 
+/// What the orchestrator's guard knows about the `Bash` call whose result just arrived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Seen {
+    /// The PreToolUse hook saw the call and let it through.
+    Allowed,
+    /// The hook never saw the call: the guard was not active for it (spec 7.4).
+    Unseen,
+    /// The hook refused the call, and it ran anyway.
+    Refused,
+}
+
+/// The runner's view of the guard registry (spec 7.4): told about every `Bash` result that is not
+/// a denial, it says whether the hook had seen the call. Implemented by `orchestrator/guard.rs`.
+pub(crate) trait ToolObserver: Send + Sync {
+    fn bash_result(&self, call_id: &str) -> Seen;
+}
+
+/// What a worker run gets besides its [`WorkerContext`]: both are optional so a leader run (and a
+/// test of something else) passes [`RunExtras::default`].
+#[derive(Default, Clone)]
+pub(crate) struct RunExtras {
+    /// Checks every `Bash` result of the stream against the hook's records.
+    pub(crate) observer: Option<Arc<dyn ToolObserver>>,
+    /// Where the runner writes the repository snapshot (mode 0600) right before it spawns the
+    /// agent (Design 8.2). `None`: no snapshot, no check.
+    pub(crate) snapshot_path: Option<PathBuf>,
+}
+
+/// How a run ended, plus what the repository check needs to know about its snapshot.
+#[derive(Debug)]
+pub(crate) struct GuardedOutcome {
+    pub(crate) outcome: WorkerOutcome,
+    /// Why the snapshot could not be written although a process was spawned.
+    pub(crate) snapshot_error: Option<String>,
+    /// A process was spawned: the repository may have changed, so a missing snapshot file is a
+    /// check that could not be made.
+    pub(crate) spawned: bool,
+}
+
 /// Runs one worker to a final state and returns it (spec 4.3).
 ///
 /// `stop` is how the orchestrator cancels, interrupts or fails the worker from outside. When the
 /// store stops accepting writes the run ends without panicking: the process group is killed and
 /// the outcome is `failed(internal)`, which nobody could record.
 pub(crate) async fn run_worker(ctx: WorkerContext, stop: StopSignal) -> WorkerOutcome {
+    run_worker_with(ctx, stop, RunExtras::default())
+        .await
+        .outcome
+}
+
+/// [`run_worker`] with the observer and the repository snapshot of a guarded worker.
+pub(crate) async fn run_worker_with(
+    ctx: WorkerContext,
+    stop: StopSignal,
+    extras: RunExtras,
+) -> GuardedOutcome {
     let span = tracing::info_span!(
         "worker",
         worker_id = %ctx.worker_id,
         orchestration_id = %ctx.orchestration_id,
     );
     async move {
-        let run = Run::new(ctx, stop);
-        match run.execute().await {
+        let snapshot_error = Arc::new(Mutex::new(None::<String>));
+        let spawned = Arc::new(AtomicBool::new(false));
+        let mut run = Run::new(ctx, stop);
+        run.extras = extras;
+        run.snapshot_error = Arc::clone(&snapshot_error);
+        run.spawned = Arc::clone(&spawned);
+        let outcome = match run.execute().await {
             Ok(outcome) => outcome,
             Err(error) => {
                 tracing::error!(%error, "the worker ended without recording its last state");
                 WorkerOutcome::failed(WorkerFailureReason::Internal, error.to_string())
             }
+        };
+        let snapshot_error = snapshot_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        GuardedOutcome {
+            outcome,
+            snapshot_error,
+            spawned: spawned.load(Ordering::Acquire),
         }
     }
     .instrument(span)
     .await
+}
+
+/// A failure the runner detects in the agent's own output and ends the worker for. The first one
+/// wins; the token wakes the supervisor.
+#[derive(Debug, Default)]
+struct SelfStop {
+    token: CancellationToken,
+    failure: OnceLock<(WorkerFailureReason, String)>,
+    /// The `tool_use_id` of the call that proved the guard inactive.
+    guard_call: OnceLock<String>,
+}
+
+impl SelfStop {
+    fn trigger(&self, reason: WorkerFailureReason, message: String) {
+        let _ = self.failure.set((reason, message));
+        self.token.cancel();
+    }
+
+    fn failure(&self) -> Option<&(WorkerFailureReason, String)> {
+        self.failure.get()
+    }
+
+    /// A `Bash` call ran that the guard never saw, or that it had refused (spec 7.4).
+    fn guard_bypassed(&self, call_id: &str) {
+        let _ = self.guard_call.set(call_id.to_owned());
+        self.trigger(
+            WorkerFailureReason::GuardBypassed,
+            GUARD_BYPASSED_MESSAGE.to_owned(),
+        );
+    }
+}
+
+/// The failure text of a worker stopped by the observation layer (spec 7.4).
+const GUARD_BYPASSED_MESSAGE: &str =
+    "Briareu's git command guard was not active for this agent; nothing more runs in it";
+
+/// What the runner looks for in a worker's stream: a CLI older than the guard supports, and a
+/// sandbox that cannot work (spec 7.3, 8). One per run, owned by the stdout reader.
+struct StreamWatch {
+    stop: Arc<SelfStop>,
+    /// The oldest CLI version the run may report.
+    floor: Option<&'static str>,
+    /// The worker runs in the OS sandbox; its `TMPDIR` is named in the failure message.
+    sandbox_tmpdir: Option<String>,
+    /// The ids of the `Bash` calls seen, to tell their results from other tools'.
+    shell_calls: std::collections::HashSet<String>,
+    /// The guard's records of the hook calls; `None` for a run without a guard.
+    observer: Option<Arc<dyn ToolObserver>>,
+}
+
+impl StreamWatch {
+    fn inspect(&mut self, events: &[AgentEvent]) {
+        // A result that comes with a denial is the guard (or a rule) doing its job.
+        let denied: std::collections::HashSet<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::PermissionDenied {
+                    call_id: Some(call_id),
+                    ..
+                } => Some(call_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        for event in events {
+            match event {
+                AgentEvent::SessionStarted {
+                    cli_version: Some(version),
+                    ..
+                } => {
+                    if let Some(floor) = self.floor
+                        && crate::adapter::version_is_older(version, floor)
+                    {
+                        self.stop.trigger(
+                            WorkerFailureReason::CliTooOld,
+                            format!(
+                                "Claude Code {version} is older than {floor}, the oldest version \
+                                 Briareu's guard supports; update it and run again"
+                            ),
+                        );
+                    }
+                }
+                AgentEvent::Command { call_id, .. } => {
+                    self.shell_calls.insert(call_id.clone());
+                }
+                AgentEvent::ToolResult { call_id, .. }
+                    if self.shell_calls.contains(call_id)
+                        && !denied.contains(call_id.as_str())
+                        && let Some(observer) = &self.observer
+                        && observer.bash_result(call_id) != Seen::Allowed =>
+                {
+                    self.stop.guard_bypassed(call_id);
+                }
+                AgentEvent::ToolResult {
+                    call_id,
+                    is_error: true,
+                    output,
+                } if self.shell_calls.contains(call_id) => {
+                    if let Some(tmpdir) = &self.sandbox_tmpdir {
+                        let text = output.to_lowercase();
+                        if text.contains("failed to initialize") && text.contains("bridge sockets")
+                        {
+                            self.stop.trigger(
+                                WorkerFailureReason::SandboxUnavailable,
+                                format!(
+                                    "Claude Code's sandbox could not start in this worker \
+                                     (bridge sockets under `{tmpdir}`)"
+                                ),
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 struct Run {
@@ -460,6 +646,14 @@ struct Run {
     /// The leader's channels; `None` for a worker (a link given to a worker run is dropped).
     leader: Option<LeaderLink>,
     leftover_commit: bool,
+    temp: TempSettings,
+    /// Set by the stream readers when the runner itself must stop the worker.
+    self_stop: Arc<SelfStop>,
+    extras: RunExtras,
+    /// Why the repository snapshot could not be written, shared with [`run_worker_with`].
+    snapshot_error: Arc<Mutex<Option<String>>>,
+    /// Set once the agent process exists.
+    spawned: Arc<AtomicBool>,
 }
 
 impl Run {
@@ -493,6 +687,11 @@ impl Run {
             started: ctx.started,
             leader: ctx.leader.filter(|_| is_leader),
             leftover_commit: ctx.leftover_commit && !is_leader,
+            temp: ctx.temp,
+            self_stop: Arc::new(SelfStop::default()),
+            extras: RunExtras::default(),
+            snapshot_error: Arc::new(Mutex::new(None)),
+            spawned: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -535,13 +734,12 @@ impl Run {
         if let Some(early) = self.prepare_launch().await {
             return self.fail_early(early).await;
         }
-        let spec = match self.adapter.launch_spec(&self.request) {
-            Ok(spec) => spec,
-            Err(error) => {
-                let early = Early::new(WorkerFailureReason::SpawnFailed, error.to_string());
-                return self.fail_early(early).await;
-            }
-        };
+        // Validates the request before anything is created; the spec is built again below, once
+        // the environment and the sandbox lists are known.
+        if let Err(error) = self.adapter.launch_spec(&self.request) {
+            let early = Early::new(WorkerFailureReason::SpawnFailed, error.to_string());
+            return self.fail_early(early).await;
+        }
         // The leader works in the orchestration worktree, which the conductor created.
         if !self.is_leader()
             && let Some(early) = self.create_worktree().await
@@ -551,14 +749,39 @@ impl Run {
         if let Some(outcome) = self.stopped_before_spawn().await? {
             return Ok(outcome);
         }
-        // Removed when this function returns, however it does.
+        // Everything below is removed when this function returns, however it does: after the
+        // final transition, because the guards outlive `supervise`.
+        let _tmp = match self.prepare_tmp().await {
+            Ok(tmp) => tmp,
+            Err(early) => return self.fail_early(early).await,
+        };
+        if let Some(early) = self.prepare_sandbox().await {
+            return self.fail_early(early).await;
+        }
+        let _settings = match self.write_settings().await {
+            Ok(file) => file,
+            Err(early) => return self.fail_early(early).await,
+        };
         let _config = match self.write_mcp_config().await {
             Ok(config) => config,
             Err(early) => return self.fail_early(early).await,
         };
+        // Built again now that the environment and the sandbox lists are known.
+        let spec = match self.adapter.launch_spec(&self.request) {
+            Ok(spec) => spec,
+            Err(error) => {
+                let early = Early::new(WorkerFailureReason::SpawnFailed, error.to_string());
+                return self.fail_early(early).await;
+            }
+        };
+
+        self.write_repo_snapshot().await;
 
         let mut guard = match spawn(&spec) {
-            Ok(child) => ProcessGuard { child, armed: true },
+            Ok(child) => {
+                self.spawned.store(true, Ordering::Release);
+                ProcessGuard { child, armed: true }
+            }
             Err(error) => {
                 let reason = if error.kind() == io::ErrorKind::NotFound {
                     WorkerFailureReason::CliNotFound
@@ -576,6 +799,43 @@ impl Run {
         }
         guard.armed = false;
         result
+    }
+
+    /// Records the repository's refs and `HEAD` in the snapshot file, right before the agent is
+    /// spawned (Design 8.2). A failure does not stop the worker: it is remembered, and the check
+    /// after the run reports it as `repository_unchecked`.
+    async fn write_repo_snapshot(&self) {
+        let Some(path) = self.extras.snapshot_path.clone() else {
+            return;
+        };
+        if self.is_leader() {
+            return;
+        }
+        let taken = tokio::time::timeout(
+            self.timing.git_timeout,
+            self.git.ref_snapshot(&self.repo_root),
+        )
+        .await;
+        let failure = match taken {
+            Ok(Ok(snapshot)) => match serde_json::to_string(&snapshot) {
+                Ok(json) => write_private_file(&path, &json)
+                    .await
+                    .map_err(|error| format!("cannot write {}: {error}", path.display())),
+                Err(error) => Err(error.to_string()),
+            },
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Err(format!(
+                "git did not finish within {} s",
+                self.timing.git_timeout.as_secs()
+            )),
+        };
+        if let Err(message) = failure {
+            tracing::warn!(%message, "could not record the repository before the run");
+            *self
+                .snapshot_error
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(message);
+        }
     }
 
     /// Step 2: the stop request and the repository, checked before anything is created.
@@ -702,6 +962,107 @@ impl Run {
         Ok(WorkerOutcome::failed(early.reason, early.message))
     }
 
+    /// The worker's private temporary folder, and `TMPDIR`, `TMP` and `TEMP` pointing at it.
+    /// A leader has none.
+    async fn prepare_tmp(&mut self) -> Result<Option<WorkerTmp>, Early> {
+        if self.is_leader() {
+            return Ok(None);
+        }
+        let sandboxed = self.request.sandbox.is_some();
+        let settings = self.temp.clone();
+        let (orchestration, worker) = (self.orchestration_id, self.link.worker_id);
+        let made = tokio::task::spawn_blocking(move || {
+            sandbox::prepare_worker_tmp(&settings, &orchestration, &worker, sandboxed)
+        })
+        .await;
+        let tmp = match made {
+            Ok(Ok(tmp)) => tmp,
+            Ok(Err(error @ sandbox::TmpError::TooLong { .. })) => {
+                return Err(Early::new(
+                    WorkerFailureReason::SandboxUnavailable,
+                    error.to_string(),
+                ));
+            }
+            Ok(Err(error)) => {
+                return Err(Early::new(
+                    WorkerFailureReason::SpawnFailed,
+                    error.to_string(),
+                ));
+            }
+            Err(error) => {
+                return Err(Early::new(
+                    WorkerFailureReason::SpawnFailed,
+                    format!("the task that creates the temporary folder failed: {error}"),
+                ));
+            }
+        };
+        let value = tmp.path().display().to_string();
+        for name in ["TMPDIR", "TMP", "TEMP"] {
+            self.request.env.retain(|(key, _)| key != name);
+            self.request.env.push((name.to_owned(), value.clone()));
+        }
+        Ok(Some(tmp))
+    }
+
+    /// The sandbox's `denyWrite` list, from what exists in the shared repository now.
+    async fn prepare_sandbox(&mut self) -> Option<Early> {
+        if self.is_leader() || self.request.sandbox.is_none() {
+            return None;
+        }
+        let list = tokio::time::timeout(
+            self.timing.git_timeout,
+            sandbox::launch_deny_list(
+                &self.git,
+                &self.repo_root,
+                &self.worktree,
+                &self.orchestration_id,
+                &self.repo_lock,
+            ),
+        )
+        .await;
+        match list {
+            Ok(Ok(list)) => {
+                if let Some(sandbox) = self.request.sandbox.as_mut() {
+                    sandbox.deny_write = list;
+                }
+                None
+            }
+            Ok(Err(error)) => Some(Early::new(
+                WorkerFailureReason::SpawnFailed,
+                format!("cannot build the sandbox's write restrictions: {error}"),
+            )),
+            Err(_) => Some(Early::new(
+                WorkerFailureReason::SpawnFailed,
+                format!(
+                    "building the sandbox's write restrictions did not finish within {} s",
+                    self.timing.git_timeout.as_secs()
+                ),
+            )),
+        }
+    }
+
+    /// Writes the settings file of the guard (mode 0600), or nothing for a run without one.
+    async fn write_settings(&self) -> Result<Option<McpConfigFile>, Early> {
+        let Some(guard) = &self.request.guard else {
+            return Ok(None);
+        };
+        let Some(contents) = self.adapter.settings_file(&self.request) else {
+            return Ok(None);
+        };
+        McpConfigFile::write(&guard.settings_path, &contents)
+            .await
+            .map(Some)
+            .map_err(|error| {
+                Early::new(
+                    WorkerFailureReason::SpawnFailed,
+                    format!(
+                        "cannot write the settings file {}: {error}",
+                        guard.settings_path.display()
+                    ),
+                )
+            })
+    }
+
     /// Writes the MCP configuration file the request names (mode 0600 in a 0700 directory), or
     /// nothing when the request has no MCP attachment. The returned guard deletes the file.
     async fn write_mcp_config(&self) -> Result<Option<McpConfigFile>, Early> {
@@ -799,6 +1160,23 @@ impl Run {
             (None, ..) => Task(None),
         });
         let max = self.timing.max_line_bytes;
+        let sandboxed = self.request.sandbox.is_some() && !self.is_leader();
+        let watch = (!self.is_leader()).then(|| StreamWatch {
+            stop: Arc::clone(&self.self_stop),
+            floor: self.adapter.minimum_version(),
+            sandbox_tmpdir: sandboxed
+                .then(|| {
+                    self.request
+                        .env
+                        .iter()
+                        .find(|(name, _)| name == "TMPDIR")
+                        .map(|(_, value)| value.clone())
+                })
+                .flatten(),
+            shell_calls: std::collections::HashSet::new(),
+            observer: self.extras.observer.clone(),
+        });
+        let startup_error = Arc::new(Mutex::new(None::<String>));
         let mut pipes = Pipes {
             stdout: stdout.map(|pipe| {
                 Task::spawn(read_stdout(
@@ -807,10 +1185,18 @@ impl Run {
                     self.adapter.parser(),
                     Arc::clone(&self.live),
                     turns.clone(),
+                    watch,
                     max,
                 ))
             }),
-            stderr: stderr.map(|pipe| Task::spawn(read_stderr(pipe, self.link.clone(), max))),
+            stderr: stderr.map(|pipe| {
+                Task::spawn(read_stderr(
+                    pipe,
+                    self.link.clone(),
+                    sandboxed.then(|| Arc::clone(&startup_error)),
+                    max,
+                ))
+            }),
         };
 
         let waited = tokio::select! {
@@ -818,6 +1204,7 @@ impl Run {
             status = child.wait() => Waited::Exited(status),
             () = self.stop.stopped() => Waited::Stop,
             () = error_stop.cancelled() => Waited::ResultError,
+            () = self.self_stop.token.cancelled() => Waited::SelfStop,
         };
         let mut idle_at_stop = false;
         let (status, stop_reason) = match waited {
@@ -828,6 +1215,7 @@ impl Run {
                 }
                 (self.stop_process(child, true).await?, self.stop.reason())
             }
+            Waited::SelfStop => (self.stop_process(child, false).await?, None),
             Waited::ResultError => {
                 // Stdin first, so the agent gets the chance to leave by itself, then the
                 // phase 1 stop without a cancel record: nobody asked for a cancel.
@@ -881,6 +1269,32 @@ impl Run {
             };
             (class, live.final_patch())
         };
+
+        // What the runner saw in the stream outranks how the process ended, unless someone
+        // asked for the stop first. A sandbox that could not even start prints one stderr line
+        // and exits without a session.
+        if turns.is_none() && stop_reason.is_none() {
+            let startup = startup_error
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            let found = self.self_stop.failure().cloned().or_else(|| {
+                startup
+                    .filter(|_| exit.code != Some(0))
+                    .map(|line| (WorkerFailureReason::SandboxUnavailable, line))
+            });
+            if let Some((reason, message)) = found {
+                if reason == WorkerFailureReason::GuardBypassed {
+                    self.record_guard_bypassed().await?;
+                }
+                class = ExitClassification {
+                    state: WorkerState::Failed,
+                    reason: Some(StateReason::Failure(reason)),
+                    message: Some(message),
+                    hints: failure_hints(reason, false),
+                };
+            }
+        }
 
         // Step 9 (a leader has no changes of its own: its worktree is the orchestration's).
         if turns.is_none() {
@@ -974,6 +1388,29 @@ impl Run {
         pipes.abort();
     }
 
+    /// The `guard_bypassed` entry of a worker the observer stopped (spec 7.4).
+    async fn record_guard_bypassed(&self) -> Result<(), StoreError> {
+        let Some(tool_use_id) = self.self_stop.guard_call.get().cloned() else {
+            return Ok(());
+        };
+        self.link
+            .apply(ChangeSet {
+                orchestration_id: self.orchestration_id,
+                entries: vec![NewEntry {
+                    worker_id: self.link.worker_id,
+                    body: EntryBody::Orchestrator {
+                        record: OrchestratorRecord::GuardBypassed {
+                            tool_use_id,
+                            tool: "Bash".to_owned(),
+                        },
+                    },
+                }],
+                changes: Vec::new(),
+                ack: None,
+            })
+            .await
+    }
+
     /// Rule 17: commits what the succeeded worker left uncommitted, records it, and returns the
     /// classification that replaces `succeeded` when git refused (`failed(commit_failed)`).
     async fn commit_leftovers(&self) -> Result<Option<ExitClassification>, StoreError> {
@@ -1036,25 +1473,53 @@ impl Run {
                 self.timing.git_timeout.as_secs()
             )),
         };
+        let (result_commit, uncommitted) = self.result_state().await;
+        let mut patch = WorkerPatch {
+            result_commit: result_commit.clone(),
+            result_uncommitted: Some(uncommitted),
+            ..WorkerPatch::default()
+        };
         match result {
             Ok(files) => {
-                let patch = WorkerPatch {
-                    changed_files: Some(files.clone()),
-                    ..WorkerPatch::default()
-                };
+                patch.changed_files = Some(files.clone());
                 self.link
-                    .record(RunnerRecord::ChangedFiles { files }, patch)
+                    .record(
+                        RunnerRecord::ChangedFiles {
+                            files,
+                            result_commit,
+                            uncommitted,
+                        },
+                        patch,
+                    )
                     .await
             }
             Err(message) => {
                 self.link
                     .record(
-                        RunnerRecord::ChangedFilesError { message },
-                        WorkerPatch::default(),
+                        RunnerRecord::ChangedFilesError {
+                            message,
+                            result_commit,
+                            uncommitted,
+                        },
+                        patch,
                     )
                     .await
             }
         }
+    }
+
+    /// Where the worker's result ended: the worktree `HEAD` (after any leftover commit) and
+    /// whether the worktree holds changes beyond it. Each is bounded by `git_timeout`; one git
+    /// cannot answer is `None` or `false`, never an error, because the diff has fallbacks.
+    async fn result_state(&self) -> (Option<String>, bool) {
+        let timeout = self.timing.git_timeout;
+        let head = tokio::time::timeout(timeout, self.git.head_commit(&self.worktree));
+        let dirty = tokio::time::timeout(timeout, self.git.has_uncommitted(&self.worktree));
+        let (head, dirty) = tokio::join!(head, dirty);
+        (
+            head.ok().and_then(Result::ok).flatten(),
+            dirty.ok().and_then(Result::ok).unwrap_or(false),
+        )
     }
 
     /// Waiting for the process failed: nothing is known about how it ended.
@@ -1089,6 +1554,8 @@ enum Waited {
     Stop,
     /// A leader's `result` line reported an error.
     ResultError,
+    /// The runner found a reason in the stream to end the worker ([`SelfStop`]).
+    SelfStop,
 }
 
 /// Step 4: the process, in its own process group (Unix) or job object (Windows), killed when
@@ -1098,6 +1565,7 @@ fn spawn(spec: &LaunchSpec) -> io::Result<Box<dyn ChildWrapper>> {
         command
             .args(&spec.args)
             .current_dir(&spec.working_dir)
+            .envs(spec.env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -1303,36 +1771,47 @@ struct McpConfigFile {
 }
 
 impl McpConfigFile {
-    /// Writes `contents` at `path`, in a directory only the user can enter, readable by the user
-    /// alone. A file left by an earlier run is replaced, never reused.
+    /// Writes `contents` at `path` like [`write_private_file`]. A file left by an earlier run is
+    /// replaced, never reused.
     async fn write(path: &Path, contents: &str) -> io::Result<Self> {
-        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            let mut builder = tokio::fs::DirBuilder::new();
-            builder.recursive(true);
-            #[cfg(unix)]
-            builder.mode(0o700);
-            builder.create(dir).await?;
-            #[cfg(unix)]
-            tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).await?;
-        }
-        match tokio::fs::remove_file(path).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        // From here on the guard owns the file, so a failed write leaves nothing behind either.
-        let file = Self {
+        write_private_file(path, contents).await?;
+        Ok(Self {
             path: path.to_owned(),
-        };
-        let mut options = tokio::fs::OpenOptions::new();
-        options.write(true).create_new(true);
+        })
+    }
+}
+
+/// Writes `contents` at `path`, in a directory only the user can enter, readable by the user
+/// alone. A file left by an earlier run is replaced; a failed write leaves nothing behind.
+async fn write_private_file(path: &Path, contents: &str) -> io::Result<()> {
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        let mut builder = tokio::fs::DirBuilder::new();
+        builder.recursive(true);
         #[cfg(unix)]
-        options.mode(0o600);
+        builder.mode(0o700);
+        builder.create(dir).await?;
+        #[cfg(unix)]
+        tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).await?;
+    }
+    match tokio::fs::remove_file(path).await {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let written = async {
         let mut handle = options.open(path).await?;
         handle.write_all(contents.as_bytes()).await?;
-        handle.flush().await?;
-        Ok(file)
+        handle.flush().await
     }
+    .await;
+    if written.is_err() {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+    written
 }
 
 impl Drop for McpConfigFile {
@@ -1347,7 +1826,8 @@ impl Drop for McpConfigFile {
     }
 }
 
-/// Deletes the MCP configuration files (`*.mcp.json`) a crash left in `run_dir`, which the
+/// Deletes the MCP configuration and guard settings files (`*.mcp.json`, `*.settings.json`) a
+/// crash left in `run_dir`, which the
 /// application does at startup. A missing directory is fine. Returns how many were removed.
 pub(crate) async fn sweep_mcp_configs(run_dir: &Path) -> io::Result<usize> {
     let mut entries = match tokio::fs::read_dir(run_dir).await {
@@ -1358,7 +1838,8 @@ pub(crate) async fn sweep_mcp_configs(run_dir: &Path) -> io::Result<usize> {
     let mut removed = 0;
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name();
-        if !name.to_string_lossy().ends_with(".mcp.json") {
+        let name = name.to_string_lossy();
+        if !name.ends_with(".mcp.json") && !name.ends_with(".settings.json") {
             continue;
         }
         match tokio::fs::remove_file(entry.path()).await {
@@ -1474,6 +1955,7 @@ async fn read_stdout<R: AsyncRead + Unpin>(
     mut parser: Box<dyn StreamParser>,
     live: Arc<Mutex<LiveState>>,
     turns: Option<Arc<Turns>>,
+    mut watch: Option<StreamWatch>,
     max: usize,
 ) {
     let mut reader = BufReader::with_capacity(PIPE_BUFFER_BYTES, pipe);
@@ -1490,6 +1972,11 @@ async fn read_stdout<R: AsyncRead + Unpin>(
         let received_at = unix_millis();
         let (outcome, patch) = interpret_line(&buf, line.truncated, max, parser.as_mut(), &live);
         let ended_turn = turns.as_ref().and_then(|_| completed_result(&outcome));
+        // Looked at after the line is stored, so the line that decides is in the log too.
+        let events = match (&mut watch, &outcome) {
+            (Some(_), LineOutcome::Events(events)) => events.clone(),
+            _ => Vec::new(),
+        };
         let msg = WriteMsg::Line {
             worker_id: link.worker_id,
             received_at,
@@ -1501,6 +1988,9 @@ async fn read_stdout<R: AsyncRead + Unpin>(
         if link.send(msg).await.is_err() {
             tracing::warn!("the store is gone; no longer reading the agent's stdout");
             return;
+        }
+        if let Some(watch) = &mut watch {
+            watch.inspect(&events);
         }
         if let (Some(turns), Some(result)) = (&turns, ended_turn)
             && turns.turn_ended(&result).await.is_err()
@@ -1523,7 +2013,15 @@ fn completed_result(outcome: &LineOutcome) -> Option<RunResult> {
 }
 
 /// Reads stderr to end of file: one runner record per line, lossy UTF-8.
-async fn read_stderr<R: AsyncRead + Unpin>(pipe: R, link: StoreLink, max: usize) {
+///
+/// With `startup_error` (a sandboxed worker) the first line that says the sandbox is required but
+/// unavailable is kept: that is how Claude Code refuses to start (task 2).
+async fn read_stderr<R: AsyncRead + Unpin>(
+    pipe: R,
+    link: StoreLink,
+    startup_error: Option<Arc<Mutex<Option<String>>>>,
+    max: usize,
+) {
     let mut reader = BufReader::with_capacity(PIPE_BUFFER_BYTES, pipe);
     let mut buf = Vec::new();
     loop {
@@ -1538,6 +2036,13 @@ async fn read_stderr<R: AsyncRead + Unpin>(pipe: R, link: StoreLink, max: usize)
         let mut text = String::from_utf8_lossy(&buf).into_owned();
         if line.truncated {
             text.push_str(" [line truncated]");
+        }
+        if let Some(slot) = &startup_error
+            && text.contains(SANDBOX_REQUIRED_TEXT)
+        {
+            slot.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(|| text.trim().to_owned());
         }
         if link
             .record(RunnerRecord::Stderr { text }, WorkerPatch::default())

@@ -13,9 +13,12 @@ use tokio::sync::{broadcast, oneshot};
 
 use super::*;
 use crate::adapter::claude_code::ClaudeCodeAdapter;
-use crate::adapter::{AgentAdapter, McpAttachment};
+use crate::adapter::{AgentAdapter, GuardAttachment, McpAttachment, SandboxSpec};
 use crate::event::AgentEvent;
-use crate::log::{ChangedFile, ChangedFileStatus, EntryBody, LogEntry, WorkerHint};
+use crate::log::{
+    ChangedFile, ChangedFileStatus, EntryBody, LogEntry, OrchestratorRecord, WorkerHint,
+};
+use crate::orchestrator::sandbox::{self, TempSettings};
 use crate::state::InterruptReason;
 use crate::store::rows::{
     LeaderSetup, OrchestrationInsert, PermissionMode, RawLine, TaskRow, WorkerInsert, WorkerRow,
@@ -34,7 +37,52 @@ fn fast() -> Timing {
     }
 }
 
+/// A local HTTP server that answers every request with an empty 200, the way the guard answers a
+/// call it has no objection to. Its thread lives until the test process ends.
+fn allow_all_hook_server() -> String {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            std::thread::spawn(move || {
+                let mut received = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let Ok(read) = stream.read(&mut chunk) else {
+                        return;
+                    };
+                    if read == 0 {
+                        return;
+                    }
+                    received.extend_from_slice(&chunk[..read]);
+                    let Some(end) = received.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        continue;
+                    };
+                    let head = String::from_utf8_lossy(&received[..end]).to_lowercase();
+                    let length = head
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length:"))
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if received.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}/hooks")
+}
+
 struct Fixture {
+    /// Where the guard's hooks go (see [`allow_all_hook_server`]).
+    hook_url: String,
     data: TempDir,
     store: Store,
     repo: TempRepo,
@@ -84,6 +132,7 @@ impl Fixture {
             concurrency: 1,
             permission_mode: PermissionMode::AcceptEdits,
             allowed_commands: Vec::new(),
+            allow_git_remotes: false,
             created_at: 1,
             leader: None,
         };
@@ -124,6 +173,7 @@ impl Fixture {
             .expect("orchestration created");
 
         Self {
+            hook_url: allow_all_hook_server(),
             data,
             store,
             repo,
@@ -140,8 +190,50 @@ impl Fixture {
         self.context_with(program, request, timing)
     }
 
-    fn context_with(&self, program: &str, request: LaunchRequest, timing: Timing) -> WorkerContext {
+    /// The guard every worker launch needs. Its hook server lets every call through (the fake
+    /// agent plays the hooks around the `Bash` calls of a replayed stream too).
+    fn guard(&self) -> GuardAttachment {
+        GuardAttachment {
+            hook_url: self.hook_url.clone(),
+            bearer_token: "tok-secret".into(),
+            settings_path: self
+                .data
+                .path()
+                .join("run")
+                .join(format!("{}-1.settings.json", self.worker)),
+            allow_remotes: false,
+        }
+    }
+
+    /// Private temporary folders under the fixture's own data directory, never the home.
+    fn temp_settings(&self) -> TempSettings {
+        TempSettings {
+            root: self.data.path().join("tmp-root"),
+            owner: self.data.path().display().to_string(),
+            xdg_runtime_dir: None,
+            tmp_parent: self.data.path().join("no-tmp"),
+        }
+    }
+
+    /// The private folder this fixture's worker gets.
+    fn tmpdir(&self) -> PathBuf {
+        self.temp_settings()
+            .root
+            .join(self.orchestration.short())
+            .join(&self.worker.to_string()[..8])
+    }
+
+    fn context_with(
+        &self,
+        program: &str,
+        mut request: LaunchRequest,
+        timing: Timing,
+    ) -> WorkerContext {
+        if request.role == AgentRole::Worker && request.guard.is_none() {
+            request.guard = Some(self.guard());
+        }
         WorkerContext {
+            temp: self.temp_settings(),
             adapter: Arc::new(ClaudeCodeAdapter::with_program(program)),
             request,
             worker_id: self.worker,
@@ -874,10 +966,13 @@ async fn stderr_lines_are_recorded_in_order() {
         .await;
 
     assert_eq!(outcome.state, WorkerState::Succeeded);
-    assert_eq!(
-        fx.stderr_lines(),
-        ["warning: one", "warning: two", "caf\u{e9}"]
-    );
+    // The fake agent also echoes the answers of the hooks it played around the `Bash` call.
+    let own: Vec<String> = fx
+        .stderr_lines()
+        .into_iter()
+        .filter(|line| !line.starts_with("fake-agent-hook"))
+        .collect();
+    assert_eq!(own, ["warning: one", "warning: two", "caf\u{e9}"]);
 }
 
 // ---- stopping --------------------------------------------------------------------------------
@@ -1463,17 +1558,20 @@ async fn files_written_without_any_event_show_up_in_changed_files() {
         ChangedFile {
             path: "out.txt".into(),
             status: ChangedFileStatus::Added,
+            old_path: None,
         },
         ChangedFile {
             path: "sub dir/caf\u{e9}.txt".into(),
             status: ChangedFileStatus::Added,
+            old_path: None,
         },
     ];
     assert_eq!(fx.row().changed_files, Some(expected.clone()));
-    assert!(
-        fx.records()
-            .contains(&RunnerRecord::ChangedFiles { files: expected })
-    );
+    assert!(fx.records().contains(&RunnerRecord::ChangedFiles {
+        files: expected,
+        result_commit: Some(fx.base.clone()),
+        uncommitted: true,
+    }));
     // The stream reported no file change at all.
     assert!(
         fx.agent_events().iter().all(
@@ -1496,6 +1594,7 @@ async fn files_the_agent_committed_are_changed_files_too() {
         Some(vec![ChangedFile {
             path: "README.md".into(),
             status: ChangedFileStatus::Modified,
+            old_path: None,
         }])
     );
 }
@@ -1636,6 +1735,7 @@ impl Fixture {
             concurrency: 2,
             permission_mode: PermissionMode::AcceptEdits,
             allowed_commands: Vec::new(),
+            allow_git_remotes: false,
             created_at: 1,
             leader: Some(LeaderSetup {
                 leader_provider: "claude_code".into(),
@@ -1682,6 +1782,7 @@ impl Fixture {
         answer.await.expect("answer").expect("leader created");
 
         Self {
+            hook_url: allow_all_hook_server(),
             data,
             store,
             repo,
@@ -2434,11 +2535,13 @@ async fn leftover_files_are_committed_before_the_changed_files_are_computed() {
         Some(vec![
             ChangedFile {
                 path: "README.md".into(),
-                status: ChangedFileStatus::Modified
+                status: ChangedFileStatus::Modified,
+                old_path: None,
             },
             ChangedFile {
                 path: "out.txt".into(),
-                status: ChangedFileStatus::Added
+                status: ChangedFileStatus::Added,
+                old_path: None,
             },
         ])
     );
@@ -2466,6 +2569,58 @@ async fn leftover_files_are_committed_before_the_changed_files_are_computed() {
         EntryBody::Orchestrator { record: OrchestratorRecord::LeftoverCommitted { commit: c } } if *c == commit
     )));
     assert_eq!(fx.states().last(), Some(&WorkerState::Succeeded));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manual_worker_that_left_files_records_its_head_and_the_uncommitted_flag() {
+    let fx = Fixture::new().await;
+
+    let outcome = fx.run(files_scenario()).await;
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    let row = fx.row();
+    assert_eq!(row.result_commit.as_deref(), Some(fx.head().as_str()));
+    assert_eq!(row.result_commit.as_deref(), Some(fx.base.as_str()));
+    assert!(row.result_uncommitted);
+    assert!(fx.records().iter().any(|record| matches!(
+        record,
+        RunnerRecord::ChangedFiles { result_commit: Some(commit), uncommitted: true, .. }
+            if *commit == fx.base
+    )));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_worker_with_leftovers_records_the_leftover_commit_and_no_uncommitted() {
+    let fx = Fixture::new().await;
+
+    let outcome = fx.run_leftover(&files_scenario()).await;
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    let commit = fx.head();
+    let row = fx.row();
+    assert_eq!(row.leftover_commit.as_deref(), Some(commit.as_str()));
+    assert_eq!(row.result_commit.as_deref(), Some(commit.as_str()));
+    assert!(!row.result_uncommitted);
+    assert!(fx.records().iter().any(|record| matches!(
+        record,
+        RunnerRecord::ChangedFiles { result_commit: Some(c), uncommitted: false, .. }
+            if *c == commit
+    )));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_committed_everything_records_its_commit_and_no_uncommitted() {
+    let fx = Fixture::new().await;
+    let mut scenario = files_scenario();
+    scenario["commit"] = json!(true);
+
+    let outcome = fx.run_leftover(&scenario).await;
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    let row = fx.row();
+    assert_ne!(fx.head(), fx.base);
+    assert_eq!(row.result_commit.as_deref(), Some(fx.head().as_str()));
+    assert!(!row.result_uncommitted);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2577,7 +2732,8 @@ async fn changed_files_are_computed_against_the_workers_own_base_commit() {
         fx.row().changed_files,
         Some(vec![ChangedFile {
             path: "mine.txt".into(),
-            status: ChangedFileStatus::Added
+            status: ChangedFileStatus::Added,
+            old_path: None,
         }])
     );
     assert!(fx.worktree.join("earlier.txt").exists());
@@ -2586,4 +2742,613 @@ async fn changed_files_are_computed_against_the_workers_own_base_commit() {
             .trim(),
         "1"
     );
+}
+
+// ---- guard settings, TMPDIR, sandbox, version floor (spec 7.3, 8) ----------------------------
+
+/// A worker request for `scenario` with the fixture's guard, bypass permissions and a sandbox.
+fn sandboxed_request(fx: &Fixture, scenario: &Value) -> LaunchRequest {
+    let mut request = LaunchRequest::new(scenario.to_string(), &fx.worktree);
+    request.guard = Some(fx.guard());
+    request.permission_mode = crate::adapter::PermissionMode::BypassPermissions;
+    request.sandbox = Some(SandboxSpec::default());
+    request
+}
+
+fn end_turn() -> Value {
+    json!({ "end_turn": {} })
+}
+
+fn bash_step(command: &str) -> Value {
+    json!({ "bash": { "command": command, "skip_hooks": true } })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_without_a_guard_cannot_launch() {
+    let fx = Fixture::new().await;
+    let request = LaunchRequest::new(
+        fixture_scenario("bash_tool.jsonl").to_string(),
+        &fx.worktree,
+    );
+    let mut context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    context.request.guard = None;
+
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends");
+
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::SpawnFailed));
+    assert!(
+        outcome
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("guard")),
+        "{outcome:?}"
+    );
+    assert!(!fx.worktree.exists(), "nothing was created");
+    assert!(!fx.tmpdir().exists());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_file_is_private_while_the_worker_runs_and_gone_after() {
+    let fx = Fixture::new().await;
+    let guard = fx.guard();
+    let mut scenario = fixture_scenario("bash_tool.jsonl");
+    scenario["hang"] = json!(true);
+    let request = LaunchRequest::new(scenario.to_string(), &fx.worktree);
+    let mut rx = fx.store.subscribe();
+    let stop = StopSignal::new();
+    let context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    let handle = tokio::spawn(run_worker(context, stop.clone()));
+
+    wait_for_entry(&mut rx, is_agent_event).await;
+    assert_eq!(mode_of(&guard.settings_path), 0o600);
+    assert_eq!(mode_of(guard.settings_path.parent().expect("dir")), 0o700);
+    let settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(&guard.settings_path).expect("settings"))
+            .expect("JSON");
+    assert_eq!(settings["disableAllHooks"], false);
+    assert_eq!(
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["url"],
+        format!("{}/pre-tool-use", guard.hook_url)
+    );
+    assert!(
+        settings.get("sandbox").is_none(),
+        "acceptEdits is not sandboxed"
+    );
+    // The spawned arguments name the file.
+    let spawned = fx.records().into_iter().find_map(|record| match record {
+        RunnerRecord::Spawned { args, .. } => Some(args),
+        _ => None,
+    });
+    assert!(
+        spawned
+            .expect("a spawned record")
+            .contains(&format!("--settings={}", guard.settings_path.display()))
+    );
+    stop.stop(StopReason::Cancel);
+    let outcome = finish(handle).await;
+
+    assert_eq!(outcome.state, WorkerState::Cancelled);
+    assert!(!guard.settings_path.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_worker_gets_a_private_tmpdir_that_is_removed_after_it_ends() {
+    let fx = Fixture::new().await;
+    let tmpdir = fx.tmpdir();
+    let scenario = json!({
+        "steps": [bash_step("echo \"$TMPDIR|$TMP|$TEMP\" && touch \"$TMPDIR/scratch.log\" && ls -d \"$TMPDIR\""), end_turn()],
+    });
+
+    let outcome = fx.run(scenario).await;
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    let shown = tmpdir.display().to_string();
+    let output = fx
+        .agent_events()
+        .into_iter()
+        .find_map(|event| match event {
+            AgentEvent::ToolResult { output, .. } => Some(output),
+            _ => None,
+        })
+        .expect("a tool result");
+    assert!(
+        output.starts_with(&format!("{shown}|{shown}|{shown}\n")),
+        "{output}"
+    );
+    assert!(!tmpdir.exists(), "removed at the final state");
+    assert!(
+        tmpdir.parent().expect("orchestration folder").is_dir(),
+        "the orchestration folder stays for its siblings"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tmpdir_has_its_owner_file_and_mode_while_the_worker_runs() {
+    let fx = Fixture::new().await;
+    let tmpdir = fx.tmpdir();
+    let mut scenario = fixture_scenario("bash_tool.jsonl");
+    scenario["hang"] = json!(true);
+    let mut rx = fx.store.subscribe();
+    let stop = StopSignal::new();
+    let context = fx.fake_context(&scenario, fast());
+    let handle = tokio::spawn(run_worker(context, stop.clone()));
+
+    wait_for_entry(&mut rx, is_agent_event).await;
+    let orchestration_dir = tmpdir.parent().expect("orchestration folder");
+    assert_eq!(mode_of(&tmpdir), 0o700);
+    assert_eq!(mode_of(orchestration_dir), 0o700);
+    assert_eq!(
+        std::fs::read_to_string(orchestration_dir.join(".owner")).expect("owner"),
+        fx.data.path().display().to_string()
+    );
+    stop.stop(StopReason::Cancel);
+    assert_eq!(finish(handle).await.state, WorkerState::Cancelled);
+    assert!(!tmpdir.exists(), "removed after a cancel too");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tmpdir_is_removed_after_a_failure_too() {
+    let fx = Fixture::new().await;
+    let tmpdir = fx.tmpdir();
+
+    let outcome = fx
+        .run(json!({ "fixture": claude_fixture("bash_tool.jsonl"), "exit_code": 3 }))
+        .await;
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert!(!tmpdir.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_root_is_kept_for_a_worker_without_the_sandbox() {
+    let fx = Fixture::new().await;
+    let long = fx.data.path().join("l".repeat(120));
+    let mut context = fx.fake_context(&fixture_scenario("bash_tool.jsonl"), fast());
+    context.temp.root = long.clone();
+
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends");
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    assert!(long.is_dir(), "the long root was used");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandboxed_worker_with_no_root_that_fits_fails_with_sandbox_unavailable() {
+    let fx = Fixture::new().await;
+    let long = fx.data.path().join("l".repeat(120));
+    let request = sandboxed_request(&fx, &fixture_scenario("bash_tool.jsonl"));
+    let mut context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    context.temp.root = long.clone();
+    context.temp.xdg_runtime_dir = None;
+
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends");
+
+    assert_eq!(
+        outcome.reason,
+        failure(WorkerFailureReason::SandboxUnavailable)
+    );
+    let message = outcome.message.expect("a message");
+    assert!(
+        message.contains("too long for Claude Code's sandbox"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("limit {} bytes", sandbox::tmpdir_limit())),
+        "{message}"
+    );
+    assert!(
+        fx.records()
+            .iter()
+            .all(|r| !matches!(r, RunnerRecord::Spawned { .. }))
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandboxed_worker_with_a_long_home_uses_xdg_runtime_dir() {
+    let fx = Fixture::new().await;
+    let xdg = tempfile::Builder::new()
+        .prefix("x")
+        .tempdir_in("/tmp")
+        .expect("xdg");
+    let request = sandboxed_request(
+        &fx,
+        &json!({ "steps": [bash_step("echo \"$TMPDIR\""), end_turn()] }),
+    );
+    let mut context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    context.temp.root = fx.data.path().join("l".repeat(120));
+    context.temp.xdg_runtime_dir = Some(xdg.path().to_owned());
+
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends");
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+    let output = fx
+        .agent_events()
+        .into_iter()
+        .find_map(|event| match event {
+            AgentEvent::ToolResult { output, .. } => Some(output),
+            _ => None,
+        })
+        .expect("a tool result");
+    assert!(
+        output.starts_with(&xdg.path().join("briareu").display().to_string()),
+        "{output}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandboxed_launch_writes_the_sandbox_with_the_deny_list_of_the_repository() {
+    let fx = Fixture::new().await;
+    let guard = fx.guard();
+    let mut scenario = fixture_scenario("bash_tool.jsonl");
+    scenario["hang"] = json!(true);
+    let mut request = sandboxed_request(&fx, &scenario);
+    request.sandbox = Some(SandboxSpec {
+        allow_write: vec![PathBuf::from("/cache/npm")],
+        ..SandboxSpec::default()
+    });
+    let mut rx = fx.store.subscribe();
+    let stop = StopSignal::new();
+    let context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    let handle = tokio::spawn(run_worker(context, stop.clone()));
+
+    wait_for_entry(&mut rx, is_agent_event).await;
+    let settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(&guard.settings_path).expect("settings"))
+            .expect("JSON");
+    let deny: Vec<String> = settings["sandbox"]["filesystem"]["denyWrite"]
+        .as_array()
+        .expect("denyWrite")
+        .iter()
+        .map(|v| v.as_str().expect("path").to_owned())
+        .collect();
+    let common = fx.repo.path().join(".git");
+    let common = common.display().to_string();
+    assert!(deny.contains(&format!("{common}/HEAD")), "{deny:?}");
+    assert!(deny.contains(&format!("{common}/packed-refs")), "{deny:?}");
+    assert!(
+        !deny
+            .iter()
+            .any(|path| path.contains(&format!("briareu/{}", fx.orchestration.short()))),
+        "the worker's own namespace stays writable: {deny:?}"
+    );
+    assert_eq!(
+        settings["sandbox"]["filesystem"]["allowWrite"][0],
+        "/cache/npm"
+    );
+    assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
+    stop.stop(StopReason::Cancel);
+    finish(handle).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_older_than_the_floor_ends_the_worker_as_cli_too_old() {
+    let fx = Fixture::new().await;
+    let original = std::fs::read_to_string(claude_fixture("bash_tool.jsonl")).expect("fixture");
+    assert!(original.contains("\"claude_code_version\":\"2.1.319\""));
+    let old = fx.data.path().join("old-cli.jsonl");
+    std::fs::write(
+        &old,
+        original.replace(
+            "\"claude_code_version\":\"2.1.319\"",
+            "\"claude_code_version\":\"2.1.300\"",
+        ),
+    )
+    .expect("old fixture");
+    // The agent would go on to hang: only the runner's own stop ends it.
+    let outcome = fx.run(json!({ "fixture": old, "hang": true })).await;
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::CliTooOld));
+    let message = outcome.message.expect("a message");
+    assert!(
+        message.contains("2.1.300") && message.contains("2.1.314"),
+        "{message}"
+    );
+    assert_eq!(fx.row().state, WorkerState::Failed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_version_at_the_floor_or_above_runs() {
+    let fx = Fixture::new().await;
+
+    let outcome = fx.run(fixture_scenario("bash_tool.jsonl")).await;
+
+    assert_eq!(outcome.state, WorkerState::Succeeded);
+}
+
+const BRIDGE_FAILURE: &str = "Sandbox is required but failed to initialize: Failed to create bridge sockets after 5 attempts";
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandboxed_worker_whose_bash_result_reports_bridge_sockets_ends_at_once() {
+    let fx = Fixture::new().await;
+    let scenario = json!({
+        "steps": [bash_step(&format!("echo '{BRIDGE_FAILURE}' >&2; exit 1")), "hang"],
+    });
+    let request = sandboxed_request(&fx, &scenario);
+    let context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends although the agent would hang");
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert_eq!(
+        outcome.reason,
+        failure(WorkerFailureReason::SandboxUnavailable)
+    );
+    let message = outcome.message.expect("a message");
+    assert!(message.contains("bridge sockets under"), "{message}");
+    assert!(
+        message.contains(&fx.tmpdir().display().to_string()),
+        "{message}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_text_without_the_sandbox_or_in_a_success_does_not_stop_the_worker() {
+    // Not sandboxed: a failing command with that text is just a failed command.
+    let fx = Fixture::new().await;
+    let outcome = fx
+        .run(json!({ "steps": [bash_step(&format!("echo '{BRIDGE_FAILURE}' >&2; exit 1")), end_turn()] }))
+        .await;
+    assert_eq!(outcome.state, WorkerState::Succeeded, "{outcome:?}");
+
+    // Sandboxed but the command succeeded: the text is only output.
+    let fx = Fixture::new().await;
+    let request = sandboxed_request(
+        &fx,
+        &json!({ "steps": [bash_step(&format!("echo '{BRIDGE_FAILURE}'")), end_turn()] }),
+    );
+    let context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends");
+    assert_eq!(outcome.state, WorkerState::Succeeded, "{outcome:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandbox_that_cannot_start_ends_the_worker_as_sandbox_unavailable() {
+    let fx = Fixture::new().await;
+    let scenario = json!({
+        "stderr": ["Error: sandbox required but unavailable: bubblewrap (bwrap) not found"],
+        "exit_code": 1,
+    });
+    let request = sandboxed_request(&fx, &scenario);
+    let context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends");
+
+    assert_eq!(
+        outcome.reason,
+        failure(WorkerFailureReason::SandboxUnavailable)
+    );
+    assert!(
+        outcome
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("sandbox required but unavailable")),
+        "{outcome:?}"
+    );
+
+    // Without the sandbox the same output is an ordinary failed exit.
+    let fx = Fixture::new().await;
+    let outcome = fx.run(scenario).await;
+    assert_ne!(
+        outcome.reason,
+        failure(WorkerFailureReason::SandboxUnavailable)
+    );
+}
+
+// ---- the repository snapshot and the observation layer (apply feature, task 11) ---------------
+
+impl Fixture {
+    fn snapshot_path(&self) -> PathBuf {
+        self.data
+            .path()
+            .join("run")
+            .join(format!("{}-1.refs.json", self.worker))
+    }
+
+    async fn run_guarded(&self, scenario: Value, extras: RunExtras) -> GuardedOutcome {
+        let context = self.fake_context(&scenario, fast());
+        tokio::time::timeout(WAIT, run_worker_with(context, StopSignal::new(), extras))
+            .await
+            .expect("the run ends")
+    }
+}
+
+/// An observer that answers the same for every `Bash` result.
+struct Always(Seen);
+
+impl ToolObserver for Always {
+    fn bash_result(&self, _call_id: &str) -> Seen {
+        self.0
+    }
+}
+
+fn plain_bash() -> Value {
+    json!({ "steps": [
+        { "bash": { "command": "echo hi", "description": "say hi", "skip_hooks": true } },
+        { "end_turn": {} },
+    ]})
+}
+
+fn guarded(observer: Seen) -> RunExtras {
+    RunExtras {
+        observer: Some(Arc::new(Always(observer))),
+        snapshot_path: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_snapshot_is_written_before_the_spawn_with_mode_0600_and_left_for_the_check() {
+    let fx = Fixture::new().await;
+    fx.repo.git(&["branch", "other"]);
+    let path = fx.snapshot_path();
+    let extras = RunExtras {
+        observer: None,
+        snapshot_path: Some(path.clone()),
+    };
+
+    let run = fx.run_guarded(json!({ "exit_code": 0 }), extras).await;
+
+    assert!(run.spawned);
+    assert_eq!(run.snapshot_error, None);
+    let snapshot: crate::git::RefSnapshot =
+        serde_json::from_slice(&std::fs::read(&path).expect("the snapshot stays")).expect("json");
+    assert!(snapshot.refs.contains_key("refs/heads/other"));
+    assert!(
+        snapshot
+            .head
+            .as_deref()
+            .is_some_and(|head| head.starts_with("refs/heads/"))
+    );
+    // The worker's own branch exists already (its worktree was created first); the check
+    // ignores it as part of the orchestration's namespace.
+    assert!(
+        snapshot
+            .refs
+            .contains_key(&format!("refs/heads/{}", fx.branch))
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let dir = std::fs::metadata(path.parent().expect("dir")).expect("metadata");
+        assert_eq!(dir.permissions().mode() & 0o777, 0o700);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_that_cannot_be_written_is_reported_and_the_worker_still_runs() {
+    let fx = Fixture::new().await;
+    // The parent of the snapshot is a regular file, so the file cannot be created.
+    let blocker = fx.data.path().join("blocker");
+    std::fs::write(&blocker, "x").expect("file");
+    let extras = RunExtras {
+        observer: None,
+        snapshot_path: Some(blocker.join("x.refs.json")),
+    };
+
+    let run = fx
+        .run_guarded(
+            json!({ "fixture": claude_fixture("write_edit.jsonl") }),
+            extras,
+        )
+        .await;
+
+    assert!(run.spawned);
+    assert!(
+        run.snapshot_error
+            .is_some_and(|e| e.contains("cannot write"))
+    );
+    assert_eq!(run.outcome.state, WorkerState::Succeeded);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_never_spawned_leaves_no_snapshot() {
+    let fx = Fixture::new().await;
+    std::fs::create_dir_all(&fx.worktree).expect("the worktree path exists already");
+    let extras = RunExtras {
+        observer: None,
+        snapshot_path: Some(fx.snapshot_path()),
+    };
+
+    let run = fx.run_guarded(json!({ "exit_code": 0 }), extras).await;
+
+    assert!(!run.spawned);
+    assert_eq!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::WorktreeExists)
+    );
+    assert!(!fx.snapshot_path().exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bash_result_the_hook_never_saw_stops_the_worker_with_guard_bypassed() {
+    let fx = Fixture::new().await;
+
+    let run = fx.run_guarded(plain_bash(), guarded(Seen::Unseen)).await;
+
+    assert_eq!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::GuardBypassed)
+    );
+    assert_eq!(run.outcome.state, WorkerState::Failed);
+    assert!(
+        run.outcome
+            .message
+            .as_deref()
+            .is_some_and(|m| m.contains("git command guard was not active"))
+    );
+    let recorded: Vec<_> = fx
+        .entries()
+        .into_iter()
+        .filter_map(|entry| match entry.body {
+            EntryBody::Orchestrator {
+                record: OrchestratorRecord::GuardBypassed { tool_use_id, tool },
+            } => Some((tool_use_id, tool)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].1, "Bash");
+    assert!(!recorded[0].0.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bash_result_the_hook_had_refused_stops_the_worker_too() {
+    let fx = Fixture::new().await;
+
+    let run = fx.run_guarded(plain_bash(), guarded(Seen::Refused)).await;
+
+    assert_eq!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::GuardBypassed)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bash_result_the_hook_allowed_does_not_stop_the_worker() {
+    let fx = Fixture::new().await;
+
+    let run = fx.run_guarded(plain_bash(), guarded(Seen::Allowed)).await;
+
+    assert_eq!(run.outcome.state, WorkerState::Succeeded);
+    assert!(
+        fx.entries()
+            .iter()
+            .all(|entry| !matches!(entry.body, EntryBody::Orchestrator { .. }))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_an_observer_no_call_is_judged() {
+    let fx = Fixture::new().await;
+
+    let run = fx.run_guarded(plain_bash(), RunExtras::default()).await;
+
+    assert_eq!(run.outcome.state, WorkerState::Succeeded);
 }

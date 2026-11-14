@@ -5,16 +5,18 @@
 //! of the set's last entry as `last_event_id`, whatever the kind of row: that is what lets a
 //! client catching up from a cursor find the rows that changed.
 
-use rusqlite::{named_params, params};
+use rusqlite::{OptionalExtension, named_params, params};
 
 use super::{Ack, BatchState, WriteError, Writer, json};
-use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
+use crate::id::{
+    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+};
 use crate::log::EntryBody;
 use crate::state::{StateReason, WorkerState};
 use crate::store::rows::{
-    CheckPatch, CheckRow, InboxPatch, InboxRow, OrchestrationInsert, OrchestrationPatch,
-    PlanVersionPatch, PlanVersionRow, QuestionPatch, QuestionRow, SummaryPatch, SummaryRow,
-    TaskPatch, TaskRow, WorkerInsert, WorkerPatch,
+    ApplyPatch, ApplyRow, CheckPatch, CheckRow, InboxPatch, InboxRow, NoticePatch, NoticeRow,
+    OrchestrationInsert, OrchestrationPatch, PlanVersionPatch, PlanVersionRow, QuestionPatch,
+    QuestionRow, SummaryPatch, SummaryRow, TaskPatch, TaskRow, WorkerInsert, WorkerPatch,
 };
 use crate::store::unix_millis;
 
@@ -68,6 +70,12 @@ pub(crate) enum RowChange {
     PatchCheck(CheckId, CheckPatch),
     InsertSummary(SummaryRow),
     PatchSummary(SummaryId, SummaryPatch),
+    /// An apply in its first state, `applying`. A second apply in flight for the orchestration
+    /// is refused by the `one_apply_in_flight` index.
+    InsertApply(ApplyRow),
+    PatchApply(ApplyId, ApplyPatch),
+    InsertNotice(NoticeRow),
+    PatchNotice(NoticeId, NoticePatch),
 }
 
 /// A row a change set changed.
@@ -81,6 +89,8 @@ pub(super) enum Touched {
     Inbox(InboxId),
     Check(CheckId),
     Summary(SummaryId),
+    Apply(ApplyId),
+    Notice(NoticeId),
 }
 
 impl Writer {
@@ -212,6 +222,24 @@ impl Writer {
                 self.insert_summary(&row, batch)
             }
             RowChange::PatchSummary(id, patch) => self.patch_summary(id, &patch, batch),
+            RowChange::InsertApply(row) => {
+                Self::expect_same(orchestration_id, row.orchestration_id)?;
+                if let Some(worker_id) = row.worker_id {
+                    self.expect_in(orchestration_id, worker_id)?;
+                }
+                self.insert_apply(&row, batch)
+            }
+            RowChange::PatchApply(id, patch) => {
+                self.patch_apply(orchestration_id, id, &patch, batch)
+            }
+            RowChange::InsertNotice(row) => {
+                Self::expect_same(orchestration_id, row.orchestration_id)?;
+                self.expect_in(orchestration_id, row.worker_id)?;
+                self.insert_notice(&row, batch)
+            }
+            RowChange::PatchNotice(id, patch) => {
+                self.patch_notice(orchestration_id, id, &patch, batch)
+            }
         }
     }
 
@@ -250,6 +278,14 @@ impl Writer {
             ),
             Touched::Summary(id) => conn.execute(
                 "UPDATE review_summaries SET last_event_id = ?2 WHERE id = ?1",
+                params![id, last],
+            ),
+            Touched::Apply(id) => conn.execute(
+                "UPDATE applies SET last_event_id = ?2 WHERE id = ?1",
+                params![id, last],
+            ),
+            Touched::Notice(id) => conn.execute(
+                "UPDATE notices SET last_event_id = ?2 WHERE id = ?1",
                 params![id, last],
             ),
         }?;
@@ -611,6 +647,126 @@ impl Writer {
             return Err(unknown("review summary", id));
         }
         batch.note_summary(id);
+        Ok(())
+    }
+
+    fn insert_apply(&mut self, row: &ApplyRow, batch: &mut BatchState) -> Result<(), WriteError> {
+        self.conn.execute(
+            "INSERT INTO applies (id, orchestration_id, seq, source, worker_id, folder, \
+               folder_head, folder_branch, from_commit, to_commit, included_uncommitted, mode, \
+               state, subtasks, files, rollback, undo_report, snapshot_dir, snapshot_pruned, \
+               created_at, applied_at, undone_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
+               ?18, ?19, ?20, ?21, ?22)",
+            params![
+                row.id,
+                row.orchestration_id,
+                row.seq,
+                row.source,
+                row.worker_id,
+                row.folder,
+                row.folder_head,
+                row.folder_branch,
+                row.from_commit,
+                row.to_commit,
+                row.included_uncommitted,
+                row.mode,
+                row.state,
+                serde_json::to_string(&row.subtasks)?,
+                serde_json::to_string(&row.files)?,
+                json(row.rollback.as_ref())?,
+                json(row.undo_report.as_ref())?,
+                row.snapshot_dir,
+                row.snapshot_pruned,
+                row.created_at,
+                row.applied_at,
+                row.undone_at,
+            ],
+        )?;
+        batch.note_apply(row.id);
+        Ok(())
+    }
+
+    fn patch_apply(
+        &mut self,
+        orchestration_id: OrchestrationId,
+        id: ApplyId,
+        patch: &ApplyPatch,
+        batch: &mut BatchState,
+    ) -> Result<(), WriteError> {
+        let found: Option<OrchestrationId> = self
+            .conn
+            .query_row(
+                "SELECT orchestration_id FROM applies WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Self::expect_same(orchestration_id, found.ok_or_else(|| unknown("apply", id))?)?;
+        self.conn.execute(
+            "UPDATE applies SET state = COALESCE(?2, state), files = COALESCE(?3, files), \
+               rollback = COALESCE(?4, rollback), undo_report = COALESCE(?5, undo_report), \
+               snapshot_pruned = COALESCE(?6, snapshot_pruned), \
+               applied_at = COALESCE(?7, applied_at), undone_at = COALESCE(?8, undone_at) \
+             WHERE id = ?1",
+            params![
+                id,
+                patch.state,
+                json(patch.files.as_ref())?,
+                json(patch.rollback.as_ref())?,
+                json(patch.undo_report.as_ref())?,
+                patch.snapshot_pruned,
+                patch.applied_at,
+                patch.undone_at,
+            ],
+        )?;
+        batch.note_apply(id);
+        Ok(())
+    }
+
+    fn insert_notice(&mut self, row: &NoticeRow, batch: &mut BatchState) -> Result<(), WriteError> {
+        self.conn.execute(
+            "INSERT INTO notices (id, orchestration_id, worker_id, kind, apply_id, body, \
+               created_at, dismissed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                row.id,
+                row.orchestration_id,
+                row.worker_id,
+                row.kind,
+                row.apply_id,
+                serde_json::to_string(&row.body)?,
+                row.created_at,
+                row.dismissed_at,
+            ],
+        )?;
+        batch.note_notice(row.id);
+        Ok(())
+    }
+
+    fn patch_notice(
+        &mut self,
+        orchestration_id: OrchestrationId,
+        id: NoticeId,
+        patch: &NoticePatch,
+        batch: &mut BatchState,
+    ) -> Result<(), WriteError> {
+        let found: Option<OrchestrationId> = self
+            .conn
+            .query_row(
+                "SELECT orchestration_id FROM notices WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Self::expect_same(
+            orchestration_id,
+            found.ok_or_else(|| unknown("notice", id))?,
+        )?;
+        self.conn.execute(
+            "UPDATE notices SET dismissed_at = COALESCE(?2, dismissed_at) WHERE id = ?1",
+            params![id, patch.dismissed_at],
+        )?;
+        batch.note_notice(id);
         Ok(())
     }
 }

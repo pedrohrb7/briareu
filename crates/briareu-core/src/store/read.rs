@@ -7,11 +7,13 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 
 use super::rows::{
-    CheckRow, InboxRow, OrchestrationRow, PlanVersionRow, QuestionRow, RawLine, SummaryRow,
-    TaskRow, WorkerFailure, WorkerRow,
+    ApplyRow, CheckRow, InboxRow, NoticeKind, NoticeRow, OrchestrationRow, PlanVersionRow,
+    QuestionRow, RawLine, SummaryRow, TaskRow, WorkerFailure, WorkerRow,
 };
 use crate::event::TokenUsage;
-use crate::id::{CheckId, InboxId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId};
+use crate::id::{
+    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+};
 use crate::log::{EntryBody, LogEntry};
 use crate::state::WorkerFailureReason;
 
@@ -20,13 +22,14 @@ const WORKER_COLUMNS: &str = "id, orchestration_id, task_id, provider, model, st
     exit_signal, started_at, ended_at, cancel_requested_at, usage_input, usage_output, \
     usage_cache_read, usage_cache_write, usage_final, cost_usd, cost_final, last_step, denials, \
     changed_files, hints, created_at, last_event_id, role, attempt, base_commit, cancel_by, \
-    cancel_message, waiting_question_id, waiting_since, leftover_commit";
+    cancel_message, waiting_question_id, waiting_since, leftover_commit, \
+    result_commit, result_uncommitted";
 
 const ORCHESTRATION_COLUMNS: &str = "id, short_id, goal, repo_path, base_commit, base_ref, \
     dirty_at_start, provider, model, concurrency, permission_mode, allowed_commands, \
     created_at, finished_at, last_event_id, mode, phase, leader_provider, leader_model, \
     orchestration_branch, orchestration_worktree, orchestration_tip, current_plan_version, \
-    pending_plan_version, cleanup, merged_at, merge_commit";
+    pending_plan_version, cleanup, merged_at, merge_commit, allow_git_remotes";
 
 const TASK_COLUMNS: &str = "id, orchestration_id, ref, position, title, slug, brief, provider, \
     model, depends_on, added_in_version, changed_in_version, removed_in_version, \
@@ -47,6 +50,14 @@ const CHECK_COLUMNS: &str = "id, orchestration_id, ref, commands, state, results
 
 const SUMMARY_COLUMNS: &str = "id, orchestration_id, round, plan_version, body, changed_files, \
     branch_commit, state, feedback, created_at, decided_at, last_event_id";
+
+const APPLY_COLUMNS: &str = "id, orchestration_id, seq, source, worker_id, folder, folder_head, \
+    folder_branch, from_commit, to_commit, included_uncommitted, mode, state, subtasks, files, \
+    rollback, undo_report, snapshot_dir, snapshot_pruned, created_at, applied_at, undone_at, \
+    last_event_id";
+
+const NOTICE_COLUMNS: &str = "id, orchestration_id, worker_id, kind, apply_id, body, created_at, \
+    dismissed_at, last_event_id";
 
 const EVENT_COLUMNS: &str =
     "id, orchestration_id, worker_id, seq, ts, raw_line_seq, source, kind, payload";
@@ -114,6 +125,8 @@ fn worker_from_row(row: &Row<'_>) -> rusqlite::Result<WorkerRow> {
         waiting_question_id: row.get(35)?,
         waiting_since: row.get(36)?,
         leftover_commit: row.get(37)?,
+        result_commit: row.get(38)?,
+        result_uncommitted: row.get(39)?,
     })
 }
 
@@ -146,6 +159,7 @@ fn orchestration_from_row(row: &Row<'_>) -> rusqlite::Result<OrchestrationRow> {
         cleanup: optional_json_column(row, 24)?,
         merged_at: row.get(25)?,
         merge_commit: row.get(26)?,
+        allow_git_remotes: row.get(27)?,
     })
 }
 
@@ -254,6 +268,48 @@ fn summary_from_row(row: &Row<'_>) -> rusqlite::Result<SummaryRow> {
         created_at: row.get(9)?,
         decided_at: row.get(10)?,
         last_event_id: row.get(11)?,
+    })
+}
+
+fn apply_from_row(row: &Row<'_>) -> rusqlite::Result<ApplyRow> {
+    Ok(ApplyRow {
+        id: row.get(0)?,
+        orchestration_id: row.get(1)?,
+        seq: row.get(2)?,
+        source: row.get(3)?,
+        worker_id: row.get(4)?,
+        folder: row.get(5)?,
+        folder_head: row.get(6)?,
+        folder_branch: row.get(7)?,
+        from_commit: row.get(8)?,
+        to_commit: row.get(9)?,
+        included_uncommitted: row.get(10)?,
+        mode: row.get(11)?,
+        state: row.get(12)?,
+        subtasks: json_column(row, 13)?,
+        files: json_column(row, 14)?,
+        rollback: optional_json_column(row, 15)?,
+        undo_report: optional_json_column(row, 16)?,
+        snapshot_dir: row.get(17)?,
+        snapshot_pruned: row.get(18)?,
+        created_at: row.get(19)?,
+        applied_at: row.get(20)?,
+        undone_at: row.get(21)?,
+        last_event_id: row.get(22)?,
+    })
+}
+
+fn notice_from_row(row: &Row<'_>) -> rusqlite::Result<NoticeRow> {
+    Ok(NoticeRow {
+        id: row.get(0)?,
+        orchestration_id: row.get(1)?,
+        worker_id: row.get(2)?,
+        kind: row.get(3)?,
+        apply_id: row.get(4)?,
+        body: json_column(row, 5)?,
+        created_at: row.get(6)?,
+        dismissed_at: row.get(7)?,
+        last_event_id: row.get(8)?,
     })
 }
 
@@ -542,6 +598,154 @@ pub(crate) fn summaries_changed_after(
     .collect()
 }
 
+/// The applies of an orchestration, oldest first (`seq`).
+pub(crate) fn applies(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Vec<ApplyRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {APPLY_COLUMNS} FROM applies WHERE orchestration_id = ?1 ORDER BY seq"
+    ))?
+    .query_map([orchestration_id], apply_from_row)?
+    .collect()
+}
+
+/// One apply.
+pub(crate) fn apply(conn: &Connection, id: ApplyId) -> rusqlite::Result<Option<ApplyRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {APPLY_COLUMNS} FROM applies WHERE id = ?1"
+    ))?
+    .query_row([id], apply_from_row)
+    .optional()
+}
+
+/// The apply of an orchestration that is `applying` or `undoing`, if any.
+#[cfg(test)]
+pub(crate) fn apply_in_flight(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Option<ApplyRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {APPLY_COLUMNS} FROM applies WHERE orchestration_id = ?1 \
+         AND state IN ('applying', 'undoing')"
+    ))?
+    .query_row([orchestration_id], apply_from_row)
+    .optional()
+}
+
+/// The newest apply of an orchestration that is in `state` (highest `seq`).
+#[cfg(test)]
+pub(crate) fn latest_apply_in_state(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+    state: super::rows::ApplyState,
+) -> rusqlite::Result<Option<ApplyRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {APPLY_COLUMNS} FROM applies WHERE orchestration_id = ?1 AND state = ?2 \
+         ORDER BY seq DESC LIMIT 1"
+    ))?
+    .query_row(params![orchestration_id, state], apply_from_row)
+    .optional()
+}
+
+/// Every apply in `applying` or `undoing`, oldest first: what restart recovery finishes.
+pub(crate) fn applies_in_flight(conn: &Connection) -> rusqlite::Result<Vec<ApplyRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {APPLY_COLUMNS} FROM applies WHERE state IN ('applying', 'undoing') \
+         ORDER BY created_at, rowid"
+    ))?
+    .query_map([], apply_from_row)?
+    .collect()
+}
+
+/// The applies whose row changed after `after_id`.
+pub(crate) fn applies_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<ApplyRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {APPLY_COLUMNS} FROM applies WHERE last_event_id > ?1 \
+         ORDER BY last_event_id, rowid"
+    ))?
+    .query_map([after_id], apply_from_row)?
+    .collect()
+}
+
+/// The notices of an orchestration, oldest first.
+pub(crate) fn notices(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Vec<NoticeRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {NOTICE_COLUMNS} FROM notices WHERE orchestration_id = ?1 \
+         ORDER BY created_at, rowid"
+    ))?
+    .query_map([orchestration_id], notice_from_row)?
+    .collect()
+}
+
+/// The notices of an orchestration nobody dismissed yet, oldest first.
+pub(crate) fn open_notices(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Vec<NoticeRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {NOTICE_COLUMNS} FROM notices WHERE orchestration_id = ?1 \
+         AND dismissed_at IS NULL ORDER BY created_at, rowid"
+    ))?
+    .query_map([orchestration_id], notice_from_row)?
+    .collect()
+}
+
+/// The notices of an orchestration of one kind, dismissed or not, oldest first (the repository
+/// check's dedupe reads them).
+pub(crate) fn notices_of_kind(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+    kind: NoticeKind,
+) -> rusqlite::Result<Vec<NoticeRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {NOTICE_COLUMNS} FROM notices WHERE orchestration_id = ?1 AND kind = ?2 \
+         ORDER BY created_at, rowid"
+    ))?
+    .query_map(params![orchestration_id, kind], notice_from_row)?
+    .collect()
+}
+
+/// Every branch name the store records: workers' branches and orchestration branches, of every
+/// orchestration. Briareu itself creates, moves and deletes these, so the repository check
+/// ignores them (Design 8.2).
+pub(crate) fn recorded_branches(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare_cached(
+        "SELECT branch FROM workers UNION \
+         SELECT orchestration_branch FROM orchestrations WHERE orchestration_branch IS NOT NULL",
+    )?
+    .query_map([], |row| row.get(0))?
+    .collect()
+}
+
+/// One notice.
+pub(crate) fn notice(conn: &Connection, id: NoticeId) -> rusqlite::Result<Option<NoticeRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {NOTICE_COLUMNS} FROM notices WHERE id = ?1"
+    ))?
+    .query_row([id], notice_from_row)
+    .optional()
+}
+
+/// The notices whose row changed after `after_id`.
+pub(crate) fn notices_changed_after(
+    conn: &Connection,
+    after_id: u64,
+) -> rusqlite::Result<Vec<NoticeRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {NOTICE_COLUMNS} FROM notices WHERE last_event_id > ?1 \
+         ORDER BY last_event_id, rowid"
+    ))?
+    .query_map([after_id], notice_from_row)?
+    .collect()
+}
+
 /// A page of a worker's log: `seq > after_seq`, ascending, at most `limit` entries.
 pub(crate) fn worker_log_page(
     conn: &Connection,
@@ -745,7 +949,8 @@ pub(crate) fn orchestrations_awaiting_cleanup(
 /// The orchestrations whose summary changed after `after_id`: their own row changed, or one of
 /// their workers did (a summary aggregates its workers, so a worker change alone changes it,
 /// while the orchestration row's own `last_event_id` stays where it was), or a plan version,
-/// a question or a review summary did (the summary says what needs the user).
+/// a question, a review summary, an apply or a notice did (the summary says what needs the user
+/// and what is pending).
 pub(crate) fn orchestrations_changed_after(
     conn: &Connection,
     after_id: u64,
@@ -756,6 +961,8 @@ pub(crate) fn orchestrations_changed_after(
          OR id IN (SELECT orchestration_id FROM plan_versions WHERE last_event_id > ?1) \
          OR id IN (SELECT orchestration_id FROM questions WHERE last_event_id > ?1) \
          OR id IN (SELECT orchestration_id FROM review_summaries WHERE last_event_id > ?1) \
+         OR id IN (SELECT orchestration_id FROM applies WHERE last_event_id > ?1) \
+         OR id IN (SELECT orchestration_id FROM notices WHERE last_event_id > ?1) \
          ORDER BY created_at, rowid"
     ))?
     .query_map([after_id], orchestration_from_row)?

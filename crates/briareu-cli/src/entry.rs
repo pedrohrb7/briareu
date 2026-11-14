@@ -3,7 +3,8 @@
 use briareu_core::api::{EntryBody, LogEntryView, OrchestratorRecord, RunnerRecord};
 use briareu_core::event::{AgentEvent, FileChange, RunResult};
 
-use crate::format;
+use crate::apply_text;
+use crate::format::{self, terminal_safe};
 
 /// Continuation lines are indented under the header.
 const INDENT: &str = "        ";
@@ -236,6 +237,110 @@ fn orchestrator(record: &OrchestratorRecord) -> (&'static str, String, String) {
             let (summary, body) = inline_or_body(format!("{reason}:"), message);
             ("dispatch_halted", summary, body)
         }
+        R::ApplyPrepared {
+            seq,
+            source,
+            mode,
+            files,
+            ..
+        } => (
+            "apply_prepared",
+            format!("#{seq} from {source}, {mode}, {} file(s)", files.len()),
+            files
+                .iter()
+                .map(|f| terminal_safe(&f.path).into_owned())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        R::Applied {
+            seq,
+            folder_branch,
+            to_commit,
+            changed,
+            combined,
+            with_markers,
+            kept_yours,
+            subtask_refs,
+            ..
+        } => (
+            "applied",
+            format!(
+                "#{seq} on {}: {changed} changed, {combined} combined, {with_markers} with markers, {kept_yours} kept yours ({}) from {}",
+                folder_branch.as_deref().map_or_else(
+                    || "a detached HEAD".to_owned(),
+                    |b| terminal_safe(b).into_owned()
+                ),
+                subtask_refs
+                    .iter()
+                    .map(|r| terminal_safe(r).into_owned())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                to_commit.as_deref().unwrap_or("the worktree"),
+            ),
+            String::new(),
+        ),
+        R::ApplyRolledBack {
+            reason,
+            message,
+            left,
+            ..
+        } => {
+            let (summary, mut body) = inline_or_body(format!("{reason}:"), message);
+            for path in left {
+                if !body.is_empty() {
+                    body.push('\n');
+                }
+                body.push_str("left: ");
+                body.push_str(&terminal_safe(path));
+            }
+            ("apply_rolled_back", summary, body)
+        }
+        R::UndoStarted { apply_id } => ("undo_started", apply_id.to_string(), String::new()),
+        R::Undone { restored, left, .. } => (
+            "undone",
+            format!("{} restored, {} left", restored.len(), left.len()),
+            left.iter()
+                .map(|l| format!("{} ({})", terminal_safe(&l.path), l.reason))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        R::NoticeDismissed { notice_id } => {
+            ("notice_dismissed", notice_id.to_string(), String::new())
+        }
+        R::GitCommandRefused {
+            command, reason, ..
+        } => {
+            let (summary, body) = inline_or_body(
+                format!("$ {}:", terminal_safe(command)),
+                &terminal_safe(reason),
+            );
+            ("git_command_refused", summary, body)
+        }
+        R::GitRemoteCommand {
+            command, summary, ..
+        } => {
+            let (summary, body) = inline_or_body(
+                format!("$ {}:", terminal_safe(command)),
+                &terminal_safe(summary),
+            );
+            ("git_remote_command", summary, body)
+        }
+        R::GuardBypassed { tool, .. } => (
+            "guard_bypassed",
+            format!("{} ran unseen by the guard", terminal_safe(tool)),
+            String::new(),
+        ),
+        // The copy of Design 8.2; the log is one worker's, so the subject is "the worker".
+        R::RepositoryChanged { refs, head } => (
+            "repository_changed",
+            apply_text::repository_changed("the worker", refs, head.as_ref()),
+            String::new(),
+        ),
+        R::RepositoryUnchecked { reason } => (
+            "repository_unchecked",
+            apply_text::repository_unchecked("the worker", reason),
+            String::new(),
+        ),
     }
 }
 
@@ -391,7 +496,7 @@ fn runner(record: &RunnerRecord) -> (&'static str, String, String) {
             },
             String::new(),
         ),
-        RunnerRecord::ChangedFiles { files } => (
+        RunnerRecord::ChangedFiles { files, .. } => (
             "changed_files",
             format!("{} file(s)", files.len()),
             files
@@ -400,7 +505,7 @@ fn runner(record: &RunnerRecord) -> (&'static str, String, String) {
                 .collect::<Vec<_>>()
                 .join("\n"),
         ),
-        RunnerRecord::ChangedFilesError { message } => {
+        RunnerRecord::ChangedFilesError { message, .. } => {
             let (summary, body) = inline_or_body(String::new(), message);
             ("changed_files_error", summary, body)
         }
@@ -446,6 +551,51 @@ mod tests {
         }));
 
         assert_eq!(text, "    7  21:30:05.123  agent/message  hello");
+    }
+
+    #[test]
+    fn the_repository_records_use_the_copy_with_escaped_ref_names() {
+        use briareu_core::api::{HeadChange, RefChange, RefChangeKind};
+
+        let changed = render(&entry(EntryBody::Orchestrator {
+            record: OrchestratorRecord::RepositoryChanged {
+                refs: vec![
+                    RefChange {
+                        name: "refs/heads/main".into(),
+                        change: RefChangeKind::Moved,
+                        from: Some("4f2a91c0000000000000000000000000000000aa".into()),
+                        to: Some("9e01b7a0000000000000000000000000000000bb".into()),
+                    },
+                    RefChange {
+                        name: "refs/heads/evil\u{1b}[2J".into(),
+                        change: RefChangeKind::Created,
+                        from: None,
+                        to: Some("9e01b7a".into()),
+                    },
+                ],
+                head: Some(HeadChange {
+                    from: "refs/heads/main".into(),
+                    to: "refs/heads/other".into(),
+                }),
+            },
+        }));
+        let unchecked = render(&entry(EntryBody::Orchestrator {
+            record: OrchestratorRecord::RepositoryUnchecked {
+                reason: "git timed out".into(),
+            },
+        }));
+
+        assert_eq!(
+            changed,
+            "    7  21:30:05.123  orchestrator/repository_changed  Repository changed while the \
+             worker ran: main moved 4f2a91c -> 9e01b7a; new branch evil\\u{1b}[2J; HEAD now \
+             points at other (was main)"
+        );
+        assert_eq!(
+            unchecked,
+            "    7  21:30:05.123  orchestrator/repository_unchecked  Repository not checked after \
+             the worker: git timed out"
+        );
     }
 
     #[test]

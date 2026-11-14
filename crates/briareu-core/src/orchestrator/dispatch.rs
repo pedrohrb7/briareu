@@ -9,11 +9,16 @@ use tokio::task::{self, JoinSet};
 use tokio_util::sync::CancellationToken;
 
 use super::Inner;
+use super::guard::WorkerSpec;
+use super::leader::prompts::manual_brief;
 use super::registry::WorkerSlot;
-use crate::adapter::{self, LaunchRequest};
+use super::repo_check::{self, CheckTarget};
+use super::sandbox::sandbox_spec;
+use crate::adapter::{self, GuardAttachment, LaunchRequest};
 use crate::id::{OrchestrationId, WorkerId};
 use crate::log::RunnerRecord;
-use crate::runner::{WorkerContext, WorkerOutcome, run_worker};
+use crate::mcp::auth::Caller;
+use crate::runner::{RunExtras, WorkerContext, WorkerOutcome, run_worker_with};
 use crate::state::{StateReason, StopReason, WorkerFailureReason, WorkerState};
 use crate::store::rows::{OrchestrationRow, PermissionMode, WorkerPatch, WorkerRow};
 use crate::store::unix_millis;
@@ -198,6 +203,24 @@ async fn start_job(
         return;
     }
 
+    // Manual workers get the guard like every worker. Their token serves the hook routes only:
+    // no conductor takes tool calls in a manual orchestration, so the tool list is empty.
+    let caller = Caller::ManualWorker {
+        orchestration_id: orchestration.id,
+        worker_id,
+    };
+    let (token, guard_attachment) = match inner
+        .guard_attachment(caller, worker.attempt, orchestration.allow_git_remotes)
+        .await
+    {
+        Ok(pair) => pair,
+        Err(error) => {
+            drop(permit);
+            fail_unguarded(inner, &slot, worker_id, &error.to_string()).await;
+            return;
+        }
+    };
+
     // The decision point against a concurrent cancel: whoever wins the claim writes the
     // worker's next transition. Losing means the worker was cancelled in the meantime.
     if !slot.claim_start() {
@@ -206,10 +229,35 @@ async fn start_job(
         return;
     }
 
+    let registration = inner.guard.register(WorkerSpec {
+        orchestration_id: orchestration.id,
+        worker_id,
+        worktree: PathBuf::from(&worker.worktree_path),
+        branch: worker.branch.clone(),
+        allow_remotes: orchestration.allow_git_remotes,
+    });
+    let snapshot_path =
+        repo_check::snapshot_path(&inner.config.data_dir, worker_id, worker.attempt);
+    let extras = RunExtras {
+        observer: Some(registration.observer()),
+        snapshot_path: Some(snapshot_path.clone()),
+    };
+    let target = CheckTarget {
+        orchestration_id: orchestration.id,
+        worker_id,
+        repo_root: repo_root.clone(),
+        snapshot_path,
+        remotes_allowed: orchestration.allow_git_remotes,
+        snapshot_error: None,
+        spawned: false,
+    };
+    let check_inner = Arc::clone(inner);
+
     let (started, started_rx) = oneshot::channel();
     let context = WorkerContext {
         adapter: Arc::clone(&inner.adapter),
-        request: launch_request(orchestration, &worker, brief),
+        request: launch_request(orchestration, &worker, brief, guard_attachment),
+        temp: inner.temp_settings(),
         worker_id,
         orchestration_id: orchestration.id,
         repo_root,
@@ -231,10 +279,22 @@ async fn start_job(
     let stop = slot.stop.clone();
     let handle = running.tasks.spawn_on(
         async move {
-            // Both are released when the worker ends, whatever the way.
+            // All three are released when the worker ends, whatever the way.
+            let _token = token;
             let _permit = permit;
             let _guard = guard;
-            run_worker(context, stop).await
+            let _registration = registration;
+            let run = run_worker_with(context, stop, extras).await;
+            // After every worker, in both modes (Design 8.2): what the guard and the sandbox did
+            // not stop is reported here.
+            check_inner
+                .check_repository(CheckTarget {
+                    snapshot_error: run.snapshot_error,
+                    spawned: run.spawned,
+                    ..target
+                })
+                .await;
+            run.outcome
         },
         &inner.runtime,
     );
@@ -249,13 +309,41 @@ async fn start_job(
     }
 }
 
-/// The launch request of one worker (phase 1: no budget, no resume, no MCP configuration).
+/// A worker that cannot be given its guard does not start: it fails before any process runs.
+async fn fail_unguarded(inner: &Inner, slot: &WorkerSlot, worker_id: WorkerId, message: &str) {
+    if slot.claim_settle() {
+        let result = inner
+            .write_transition(
+                worker_id,
+                WorkerState::Failed,
+                Some(StateReason::Failure(WorkerFailureReason::SpawnFailed)),
+                Some(format!("cannot attach the command guard: {message}")),
+                WorkerPatch {
+                    ended_at: Some(unix_millis()),
+                    ..WorkerPatch::default()
+                },
+            )
+            .await;
+        if let Err(error) = result {
+            tracing::error!(%error, %worker_id, "could not fail a worker without a guard");
+        }
+    }
+    inner.registry().remove_worker(worker_id);
+}
+
+/// The launch request of one worker (phase 1: no budget, no resume, no MCP configuration). The
+/// brief gets the two lines of Briareu's footer that a manual worker needs (spec 7.3).
 fn launch_request(
     orchestration: &OrchestrationRow,
     worker: &WorkerRow,
     brief: String,
+    guard: GuardAttachment,
 ) -> LaunchRequest {
+    let allow_remotes = guard.allow_remotes;
+    let brief = manual_brief(&brief, allow_remotes);
     let mut request = LaunchRequest::new(brief, &worker.worktree_path);
+    request.sandbox = sandbox_spec(orchestration, allow_remotes);
+    request.guard = Some(guard);
     request.model.clone_from(&worker.model);
     request.permission_mode = match orchestration.permission_mode {
         PermissionMode::AcceptEdits => adapter::PermissionMode::AcceptEdits,

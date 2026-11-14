@@ -279,25 +279,18 @@ pub fn summary_lines(summary: &ReviewSummaryView, checks: &[&CheckView]) -> Vec<
         "    ",
     ));
     lines.push(format!("  Changed files: {}", summary.changed_files.len()));
-    lines.extend(
-        summary
-            .changed_files
-            .iter()
-            .map(|file| match (file.added, file.removed) {
-                (Some(added), Some(removed)) => {
-                    format!("    {} {} +{added} -{removed}", file.status, file.path)
-                }
-                _ => format!("    {} {}", file.status, file.path),
-            }),
-    );
+    lines.extend(summary.changed_files.iter().map(|file| {
+        let counts = file.added.zip(file.removed);
+        crate::render::file_line(&file.status, &file.path, file.old_path.as_deref(), counts)
+    }));
     lines
 }
 
 fn verdict_words(verdict: SummaryVerdict) -> &'static str {
     match verdict {
-        SummaryVerdict::Ready => "ready to merge",
+        SummaryVerdict::Ready => "ready to apply",
         SummaryVerdict::ReadyWithIssues => "ready, with known issues",
-        SummaryVerdict::NotReady => "not ready to merge",
+        SummaryVerdict::NotReady => "not ready to apply",
     }
 }
 

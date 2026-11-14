@@ -15,6 +15,7 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use super::auth::{Caller, RunToken};
+use super::hooks::{HookCall, HookDelivery, HookKind, HookSink};
 use super::tools::{ToolRefused, ToolRequest};
 use super::{Delivery, McpConfig, McpServer, NoConductor, ToolCall, ToolSink};
 use crate::adapter::AgentAdapter;
@@ -91,9 +92,30 @@ impl ToolSink for Stub {
     }
 }
 
+/// Stands in for the guard: refuses a `Pre` command that contains `deny` and records every call.
+#[derive(Default)]
+struct StubHooks {
+    calls: Mutex<Vec<(Caller, HookCall)>>,
+}
+
+impl StubHooks {
+    fn calls(&self) -> Vec<(Caller, HookCall)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl HookSink for StubHooks {
+    fn handle(&self, caller: Caller, call: HookCall) -> HookDelivery<'_> {
+        let refuse = call.kind == HookKind::Pre && call.command.contains("deny");
+        self.calls.lock().unwrap().push((caller, call));
+        Box::pin(async move { refuse.then(|| "not here".to_owned()) })
+    }
+}
+
 struct Fixture {
     server: McpServer,
     stub: Arc<Stub>,
+    hooks: Arc<StubHooks>,
     dir: tempfile::TempDir,
     files: AtomicU32,
 }
@@ -115,10 +137,14 @@ impl Fixture {
         // Builds the fake agent once, off the runtime threads.
         tokio::task::spawn_blocking(fake_agent).await.unwrap();
         let stub = Stub::new(mode);
-        let server = McpServer::start(stub.clone(), config).await.unwrap();
+        let hooks = Arc::new(StubHooks::default());
+        let server = McpServer::start(stub.clone(), hooks.clone(), config)
+            .await
+            .unwrap();
         Self {
             server,
             stub,
+            hooks,
             dir: tempfile::tempdir().unwrap(),
             files: AtomicU32::new(0),
         }
@@ -708,9 +734,13 @@ async fn a_refusal_from_the_conductor_is_an_error_result_with_its_message() {
         }
     }
     let fixture = Fixture::start(Mode::Park).await;
-    let server = McpServer::start(Arc::new(Refuse), config(100))
-        .await
-        .unwrap();
+    let server = McpServer::start(
+        Arc::new(Refuse),
+        Arc::new(StubHooks::default()),
+        config(100),
+    )
+    .await
+    .unwrap();
     let caller = Caller::Leader {
         orchestration_id: OrchestrationId::new(),
         worker_id: WorkerId::new(),
@@ -1060,4 +1090,216 @@ async fn the_attachment_carries_the_endpoint_and_the_token_but_hides_it_in_debug
     assert_eq!(attachment.bearer_token, token.secret());
     assert!(!format!("{attachment:?}").contains(token.secret()));
     assert!(!format!("{token:?}").contains(token.secret()));
+}
+
+// ----- Hook endpoints -----
+
+fn hook_post(host: &str, path: &str, extra: &[(&str, &str)], body: &str) -> String {
+    post(host, extra, body).replacen("POST /mcp ", &format!("POST {path} "), 1)
+}
+
+fn pre_payload(command: &str) -> String {
+    json!({
+        "session_id": "s1", "transcript_path": "/t", "cwd": "/w", "permission_mode": "acceptEdits",
+        "hook_event_name": "PreToolUse", "tool_name": "Bash",
+        "tool_input": { "command": command, "description": "d" }, "tool_use_id": "toolu_1",
+    })
+    .to_string()
+}
+
+fn post_payload(event: &str) -> String {
+    json!({
+        "session_id": "s1", "cwd": "/w", "hook_event_name": event, "tool_name": "Bash",
+        "tool_input": { "command": "git status" }, "tool_use_id": "toolu_1",
+        "tool_response": { "stdout": "", "stderr": "", "interrupted": false },
+    })
+    .to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_hook_routes_need_the_token_and_refuse_any_origin() {
+    let fixture = Fixture::start(Mode::Reply(json!({}))).await;
+    let (_, token) = fixture.worker();
+    let host = fixture.host();
+    let body = pre_payload("ls");
+
+    for path in ["/hooks/pre-tool-use", "/hooks/post-tool-use"] {
+        let none = exchange(fixture.server.addr(), &hook_post(&host, path, &[], &body)).await;
+        assert_eq!(none.status, 401, "{path}");
+        let wrong = exchange(
+            fixture.server.addr(),
+            &hook_post(
+                &host,
+                path,
+                &[("Authorization", &format!("Bearer {}", "0".repeat(64)))],
+                &body,
+            ),
+        )
+        .await;
+        assert_eq!(wrong.status, 401, "{path}");
+        let origin = exchange(
+            fixture.server.addr(),
+            &hook_post(
+                &host,
+                path,
+                &[
+                    ("Authorization", &bearer(&token)),
+                    ("Origin", "http://evil.example"),
+                ],
+                &body,
+            ),
+        )
+        .await;
+        assert_eq!(origin.status, 403, "{path}");
+    }
+    assert!(fixture.hooks.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pre_hook_answers_deny_with_the_reason_or_an_empty_200() {
+    let fixture = Fixture::start(Mode::Reply(json!({}))).await;
+    let (caller, token) = fixture.worker();
+    let auth = bearer(&token);
+
+    let denied = exchange(
+        fixture.server.addr(),
+        &hook_post(
+            &fixture.host(),
+            "/hooks/pre-tool-use",
+            &[("Authorization", &auth)],
+            &pre_payload("git push deny"),
+        ),
+    )
+    .await;
+    let allowed = exchange(
+        fixture.server.addr(),
+        &hook_post(
+            &fixture.host(),
+            "/hooks/pre-tool-use",
+            &[("Authorization", &auth)],
+            &pre_payload("git status"),
+        ),
+    )
+    .await;
+
+    assert_eq!(denied.status, 200);
+    let body: Value = serde_json::from_str(denied.body.trim()).unwrap_or_else(|_| {
+        // A chunked body carries its length lines; take the JSON object.
+        let start = denied.body.find('{').unwrap();
+        let end = denied.body.rfind('}').unwrap();
+        serde_json::from_str(&denied.body[start..=end]).unwrap()
+    });
+    assert_eq!(
+        body,
+        json!({ "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "not here",
+        }})
+    );
+    assert_eq!(allowed.status, 200);
+    assert!(allowed.body.trim().is_empty(), "{:?}", allowed.body);
+    let calls = fixture.hooks.calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].0, caller);
+    assert_eq!(calls[0].1.cwd.as_deref(), Some("/w"));
+    assert_eq!(calls[0].1.tool_use_id, "toolu_1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn post_hooks_are_observed_and_never_answered_with_a_decision() {
+    let fixture = Fixture::start(Mode::Reply(json!({}))).await;
+    let (_, token) = fixture.worker();
+    let auth = bearer(&token);
+
+    for event in ["PostToolUse", "PostToolUseFailure"] {
+        let response = exchange(
+            fixture.server.addr(),
+            &hook_post(
+                &fixture.host(),
+                "/hooks/post-tool-use",
+                &[("Authorization", &auth)],
+                &post_payload(event),
+            ),
+        )
+        .await;
+        assert_eq!(response.status, 200, "{event}");
+        assert!(response.body.trim().is_empty(), "{event}");
+    }
+
+    let kinds: Vec<HookKind> = fixture.hooks.calls().iter().map(|(_, c)| c.kind).collect();
+    assert_eq!(kinds, [HookKind::Post, HookKind::PostFailure]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_pre_payload_is_a_400_and_another_tool_is_an_empty_200() {
+    let fixture = Fixture::start(Mode::Reply(json!({}))).await;
+    let (_, token) = fixture.worker();
+    let auth = bearer(&token);
+    let (addr, host) = (fixture.server.addr(), fixture.host());
+    let send = |body: String| {
+        let request = hook_post(
+            &host,
+            "/hooks/pre-tool-use",
+            &[("Authorization", &auth)],
+            &body,
+        );
+        async move { exchange(addr, &request).await }
+    };
+
+    assert_eq!(send("not json".to_owned()).await.status, 400);
+    assert_eq!(
+        send(json!({ "tool_name": "Bash", "tool_input": {} }).to_string())
+            .await
+            .status,
+        400
+    );
+    let write = json!({ "tool_name": "Write", "tool_input": { "file_path": "a" },
+                        "tool_use_id": "t" })
+    .to_string();
+    assert_eq!(send(write).await.status, 200);
+    assert!(fixture.hooks.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_oversized_hook_payload_is_413() {
+    let mut small = config(100);
+    small.max_body_bytes = 2048;
+    let fixture = Fixture::with(Mode::Reply(json!({})), small).await;
+    let (_, token) = fixture.worker();
+
+    let response = exchange(
+        fixture.server.addr(),
+        &hook_post(
+            &fixture.host(),
+            "/hooks/pre-tool-use",
+            &[("Authorization", &bearer(&token))],
+            &pre_payload(&"x".repeat(4096)),
+        ),
+    )
+    .await;
+
+    assert_eq!(response.status, 413);
+    assert!(fixture.hooks.calls().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_that_ended_its_run_cannot_call_the_hooks() {
+    let fixture = Fixture::start(Mode::Reply(json!({}))).await;
+    let (_, token) = fixture.worker();
+    let auth = bearer(&token);
+    token.revoke();
+
+    let response = exchange(
+        fixture.server.addr(),
+        &hook_post(
+            &fixture.host(),
+            "/hooks/pre-tool-use",
+            &[("Authorization", &auth)],
+            &pre_payload("ls"),
+        ),
+    )
+    .await;
+
+    assert_eq!(response.status, 401);
 }

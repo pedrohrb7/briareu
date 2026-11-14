@@ -211,6 +211,7 @@ impl Conductor {
                 prior,
             }),
             leftover_commit: false,
+            temp: self.inner.temp_settings(),
         };
         let stop = StopSignal::new();
         let task_stop = stop.clone();

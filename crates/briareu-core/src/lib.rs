@@ -14,7 +14,10 @@ pub mod event;
 
 // Crate-private: clients reach the core only through `api`, which re-exposes the types it
 // needs as views.
+mod apply;
+mod diff;
 mod git;
+mod git_guard;
 mod id;
 mod live;
 mod log;

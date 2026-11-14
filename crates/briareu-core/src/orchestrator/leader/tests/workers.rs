@@ -855,3 +855,26 @@ async fn a_rerun_starts_a_new_attempt_from_the_current_tip_and_held_results_are_
     );
     h.finish().await;
 }
+
+#[test]
+fn read_result_finds_the_old_path_of_a_renamed_file_only() {
+    use crate::log::{ChangedFile, ChangedFileStatus};
+    use crate::orchestrator::leader::accept::old_path_of;
+
+    let files = vec![
+        ChangedFile {
+            path: "src/new.rs".to_owned(),
+            status: ChangedFileStatus::Renamed,
+            old_path: Some("src/old.rs".to_owned()),
+        },
+        ChangedFile {
+            path: "a.rs".to_owned(),
+            status: ChangedFileStatus::Modified,
+            old_path: None,
+        },
+    ];
+    assert_eq!(old_path_of(Some(&files), "src/new.rs"), Some("src/old.rs"));
+    assert_eq!(old_path_of(Some(&files), "a.rs"), None);
+    assert_eq!(old_path_of(Some(&files), "missing.rs"), None);
+    assert_eq!(old_path_of(None, "src/new.rs"), None);
+}

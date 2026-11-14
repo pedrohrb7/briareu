@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use briareu_core::api::{ApiError, ApiErrorCode, ApiErrorDetails, OpenError};
+use briareu_core::api::{ApiError, ApiErrorCode, ApiErrorDetails, ApplyBlocker, OpenError};
 
 /// The command ran, but at least one worker did not succeed.
 pub const EXIT_WORKERS_FAILED: u8 = 1;
@@ -62,6 +62,12 @@ pub enum CliError {
     /// A leader orchestration was cancelled. The stage line already said so.
     #[error("the orchestration was cancelled")]
     Cancelled,
+    /// `briareu apply --yes` found conflicts and was not asked to write conflict markers:
+    /// nothing was written.
+    #[error(
+        "nothing was written: {count} path(s) conflict with your folder; run again with --conflict-markers to write conflict markers where possible"
+    )]
+    ConflictsLeft { count: usize },
 }
 
 /// Writes one line on stderr and ignores a failure: a notice printed after the output pipe
@@ -95,7 +101,7 @@ impl CliError {
 
     pub const fn exit_code(&self) -> u8 {
         match self {
-            Self::Input(_) => EXIT_INVALID_INPUT,
+            Self::Input(_) | Self::ConflictsLeft { .. } => EXIT_INVALID_INPUT,
             Self::Api(error) => match error.code {
                 ApiErrorCode::InvalidInput
                 | ApiErrorCode::RepoNotFound
@@ -103,13 +109,18 @@ impl CliError {
                 | ApiErrorCode::RepoBare
                 | ApiErrorCode::RepoNoCommits
                 | ApiErrorCode::DirtyTreeUnconfirmed
+                | ApiErrorCode::BypassUnavailable
                 | ApiErrorCode::LeaderUnavailable
                 | ApiErrorCode::OrchestrationBranchMissing
                 | ApiErrorCode::OrchestrationBranchChanged
                 | ApiErrorCode::NotFound
+                | ApiErrorCode::ApplyBlocked
+                | ApiErrorCode::PreviewExpired
                 | ApiErrorCode::Conflict => EXIT_INVALID_INPUT,
                 ApiErrorCode::GitUnavailable
                 | ApiErrorCode::ShuttingDown
+                | ApiErrorCode::ApplyFailed
+                | ApiErrorCode::GitTimeout
                 | ApiErrorCode::Internal => EXIT_INTERNAL,
             },
             Self::DataDirInUse { .. } => EXIT_DATA_DIR_IN_USE,
@@ -139,16 +150,26 @@ impl CliError {
 }
 
 fn report_api(error: &ApiError) {
+    for (index, line) in api_lines(error).iter().enumerate() {
+        let prefix = if index == 0 { "briareu: " } else { "" };
+        notice(format_args!("{prefix}{}", terminal_safe(line)));
+    }
+}
+
+/// An `ApiError` as the lines of a report: the message, the invalid fields, and what the
+/// error's details and code add (dirty paths, what a refused apply says, the way out).
+/// Unescaped: the caller prints them through `terminal_safe`.
+pub fn api_lines(error: &ApiError) -> Vec<String> {
     match (error.code, &error.details) {
         (ApiErrorCode::InvalidInput, _) if !error.fields.is_empty() => {
-            notice(format_args!("briareu: the input is invalid:"));
-            for field in &error.fields {
-                notice(format_args!(
-                    "  {}: {}",
-                    terminal_safe(&field.field),
-                    terminal_safe(&field.message)
-                ));
-            }
+            let mut lines = vec!["the input is invalid:".to_owned()];
+            lines.extend(
+                error
+                    .fields
+                    .iter()
+                    .map(|field| format!("  {}: {}", field.field, field.message)),
+            );
+            lines
         }
         (
             ApiErrorCode::DirtyTreeUnconfirmed,
@@ -157,19 +178,91 @@ fn report_api(error: &ApiError) {
                 dirty_paths,
             }),
         ) => {
-            notice(format_args!(
-                "briareu: the working tree has {dirty_count} uncommitted path(s); workers branch from the last commit and will not see them:"
-            ));
-            for path in dirty_paths.iter().take(DIRTY_PATHS_SHOWN) {
-                notice(format_args!("  {}", terminal_safe(path)));
-            }
+            let mut lines = vec![format!(
+                "the working tree has {dirty_count} uncommitted path(s); workers branch from the last commit and will not see them:"
+            )];
+            lines.extend(
+                dirty_paths
+                    .iter()
+                    .take(DIRTY_PATHS_SHOWN)
+                    .map(|path| format!("  {path}")),
+            );
             let hidden = dirty_count.saturating_sub(dirty_paths.len().min(DIRTY_PATHS_SHOWN));
             if hidden > 0 {
-                notice(format_args!("  ... and {hidden} more"));
+                lines.push(format!("  ... and {hidden} more"));
             }
-            notice(format_args!("run again with --yes to start anyway"));
+            lines.push("run again with --yes to start anyway".to_owned());
+            lines
         }
-        _ => notice(format_args!("briareu: {}", terminal_safe(&error.message))),
+        (ApiErrorCode::BypassUnavailable, _) => vec![
+            error.message.clone(),
+            "set bypass_permissions to false in the input file (workers then use the permission mode and allowlist), or install what is missing and run again".to_owned(),
+        ],
+        (ApiErrorCode::ApplyBlocked, Some(ApiErrorDetails::ApplyBlocked { blocker })) => {
+            let mut lines = vec![format!("cannot apply: {}", blocker_text(blocker))];
+            lines.extend(blocker_advice(blocker));
+            lines.push("nothing was changed".to_owned());
+            lines
+        }
+        (ApiErrorCode::ApplyFailed, Some(ApiErrorDetails::ApplyFailed { apply })) => {
+            let mut lines = vec![
+                "the apply failed while writing and was rolled back: your folder is as it was"
+                    .to_owned(),
+            ];
+            if let Some(rollback) = &apply.rollback {
+                lines.push(format!(
+                    "  reason: {} - {}",
+                    rollback.reason, rollback.message
+                ));
+                lines.extend(
+                    rollback
+                        .left
+                        .iter()
+                        .map(|path| format!("  could not be restored, check it: {path}")),
+                );
+            }
+            lines
+        }
+        (ApiErrorCode::GitTimeout, _) => vec![
+            error.message.clone(),
+            "a git command in your repository took too long; try again, and check that the repository is not locked or on a slow disk".to_owned(),
+        ],
+        _ => vec![error.message.clone()],
+    }
+}
+
+fn blocker_text(blocker: &ApplyBlocker) -> String {
+    match blocker {
+        ApplyBlocker::RepoMissing => "the repository is no longer available".to_owned(),
+        ApplyBlocker::NotARepository => "the repository path is not a git repository".to_owned(),
+        ApplyBlocker::BareRepository => "the repository is bare and has no working tree".to_owned(),
+        ApplyBlocker::OperationInProgress { operation } => {
+            format!("a {operation} is in progress in your folder")
+        }
+        ApplyBlocker::NothingToApply => "there is nothing to apply".to_owned(),
+        ApplyBlocker::ApplyInProgress => "another apply or undo is running".to_owned(),
+        ApplyBlocker::NotApplicable { reason } => {
+            format!("this result cannot be applied: {reason}")
+        }
+        ApplyBlocker::ResultUnavailable => "the accepted work is no longer available".to_owned(),
+        ApplyBlocker::UnsafePath { path } => {
+            format!("the work has a path that cannot be applied safely: {path}")
+        }
+        ApplyBlocker::NotLastApply => "only the latest apply can be undone".to_owned(),
+        ApplyBlocker::AlreadyUndone => "the apply was already undone".to_owned(),
+    }
+}
+
+fn blocker_advice(blocker: &ApplyBlocker) -> Option<String> {
+    match blocker {
+        ApplyBlocker::OperationInProgress { .. } => {
+            Some("finish or abort it in your folder, then try again".to_owned())
+        }
+        ApplyBlocker::ApplyInProgress => Some("wait for it to end, then try again".to_owned()),
+        ApplyBlocker::RepoMissing | ApplyBlocker::NotARepository | ApplyBlocker::BareRepository => {
+            Some("the work is still recorded; restore the repository and try again".to_owned())
+        }
+        _ => None,
     }
 }
 
@@ -211,6 +304,72 @@ mod tests {
             source: io::Error::other("boom"),
         };
         assert_eq!(CliError::open("/d".into(), io).exit_code(), 4);
+    }
+
+    #[test]
+    fn apply_codes_have_their_exit_codes() {
+        assert_eq!(api(ApiErrorCode::BypassUnavailable).exit_code(), 2);
+        assert_eq!(api(ApiErrorCode::ApplyBlocked).exit_code(), 2);
+        assert_eq!(api(ApiErrorCode::PreviewExpired).exit_code(), 2);
+        assert_eq!(api(ApiErrorCode::ApplyFailed).exit_code(), 4);
+        assert_eq!(api(ApiErrorCode::GitTimeout).exit_code(), 4);
+        assert_eq!(CliError::ConflictsLeft { count: 2 }.exit_code(), 2);
+    }
+
+    fn error(code: ApiErrorCode, message: &str, details: Option<ApiErrorDetails>) -> ApiError {
+        ApiError {
+            code,
+            message: message.into(),
+            fields: Vec::new(),
+            details,
+        }
+    }
+
+    #[test]
+    fn a_refused_apply_names_the_blocker_and_the_way_out() {
+        let blocked = error(
+            ApiErrorCode::ApplyBlocked,
+            "cannot apply: a rebase is in progress in the folder",
+            Some(ApiErrorDetails::ApplyBlocked {
+                blocker: ApplyBlocker::OperationInProgress {
+                    operation: "rebase".into(),
+                },
+            }),
+        );
+
+        assert_eq!(
+            api_lines(&blocked),
+            [
+                "cannot apply: a rebase is in progress in your folder",
+                "finish or abort it in your folder, then try again",
+                "nothing was changed"
+            ]
+        );
+    }
+
+    #[test]
+    fn bypass_git_timeout_and_rollback_get_their_own_wording() {
+        let bypass = api_lines(&error(
+            ApiErrorCode::BypassUnavailable,
+            "skipping permission prompts is unavailable: Needs bubblewrap and socat",
+            None,
+        ));
+        assert_eq!(
+            bypass[0],
+            "skipping permission prompts is unavailable: Needs bubblewrap and socat"
+        );
+        assert!(
+            bypass[1].contains("set bypass_permissions to false"),
+            "{bypass:?}"
+        );
+
+        let timeout = api_lines(&error(
+            ApiErrorCode::GitTimeout,
+            "git did not answer within 30 s",
+            None,
+        ));
+        assert_eq!(timeout[0], "git did not answer within 30 s");
+        assert!(timeout[1].contains("took too long"), "{timeout:?}");
     }
 
     #[test]
