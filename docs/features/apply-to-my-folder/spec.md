@@ -1369,7 +1369,7 @@ Addendum 2026-11-14:
 - **Files:** `crates/briareu-core/src/api/**`, `crates/briareu-core/tests/api_*.rs`, `crates/briareu-core/tests/api_support/**`, `src/bindings/**`, `crates/briareu-cli/src/{leader/mod.rs,commands/apply.rs,error.rs}`
 - **Depends on:** Task 27
 - **Done when:** `get_apply_diff`, `get_change_diff`, the `apply` parameter `conflict_markers: Option<MarkersConfirmation>`, `ApplyPreview.as_of`, `ApplyConflict.resolution` and `agent_version`, `ApplyView.conflicts_confirmed_at` and `ApiErrorCode::PreviewExpired` work end to end in `tests/api_diff.rs`; wire round-trips pass; bindings regenerated; the CLI compiles with the new `apply` signature (the loop and `briareu apply` send the counts of the preview they hold; `preview_expired` maps to exit 2), with no other CLI change.
-- **Status:** pending
+- **Status:** done
 
 ### Task 29 - CLI: diffs and the explicit markers command (addendum 2026-11-14)
 

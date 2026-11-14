@@ -729,7 +729,7 @@ fn lead_json_runs_a_whole_orchestration_from_creation_to_the_approval() {
         "a preview writes nothing"
     );
     let applied = client.request(&json!({"method": "apply", "params": {
-        "orchestration_id": id, "token": token, "conflict_markers": false
+        "orchestration_id": id, "token": token, "conflict_markers": null
     }}));
     assert_eq!(applied["result"]["outcome"], "applied", "{applied}");
     let apply_id = applied["result"]["apply"]["id"].clone();

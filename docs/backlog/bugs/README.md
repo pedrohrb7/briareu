@@ -23,3 +23,4 @@ Confirmed bugs that need fixing, one file per bug.
 | [An agent loses its MCP session after five idle minutes and can no longer call Orquestra's tools](2026-11-09-mcp-session-idle-timeout.md) | high | Fixed |
 | [A leader CLI test failed once without a reproducible cause](2026-11-12-leader-cli-test-flaky-closed-stdin.md) | low | Open |
 | [Cards covered by the overlaying inspector stay in the tab order](2026-11-12-overlay-inspector-covered-cards-focusable.md) | low | Fixed |
+| [Core tests panic when the bypass sandbox tools (bubblewrap, socat) are missing](2026-11-14-core-tests-need-socat.md) | low | Open |
