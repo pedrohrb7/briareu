@@ -33,7 +33,7 @@ The primary goal remains learning multi-agent patterns and daily personal use, n
 
 ## Target users
 
-The primary user is the author: a developer learning to build agents who already uses Claude Code daily.
+The audience is developers and tech people with basic software development knowledge (premise of 2026-11-16, recorded in `docs/features/agent-configuration/plan.md`). The primary user remains the author: a developer learning to build agents who already uses Claude Code daily.
 
 | Persona | Context | Needs |
 | --- | --- | --- |

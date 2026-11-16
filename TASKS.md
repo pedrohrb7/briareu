@@ -6,7 +6,7 @@ One feature at a time, carried end to end before the next: plan, spec, prototype
 
 ## In progress
 
-- Nothing in progress. Next: the plan Agents with the user's own configuration (`docs/features/agent-configuration/plan.md`, Draft): it needs the user's approval, then the spec.
+- Nothing in progress. The plans Agent configuration, Protection settings and Leader with editing tools were approved on 2026-11-16. Next: the `CONSTRAINTS.md` update that precedes the spec (done in the 2026-11-16 documentation pass for Agent configuration; the rows of the other two land before their specs), then the spec of Agent configuration (`docs/features/agent-configuration/spec.md`).
 
 ## v1.1 - close the open work
 
@@ -24,7 +24,11 @@ v1 is what is delivered (phases 1 and 2a). v1.1 closes what was open before it, 
    - [x] Update the lint tooling past the minimatch advisory (`2026-11-07-minimatch-advisory-in-lint-tooling.md`), done 2026-11-12 with a `minimatch` override until eslint and typescript-eslint move to minimatch 11.
 3. Plans, each through spec, prototype, implementation and test before the next:
    - [x] Apply the work to my folder (`docs/features/apply-to-my-folder/plan.md` and `spec.md`, both Implemented 2026-11-16): worktrees stay outside the repository, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes, never a commit or a push; Undo last apply; agents' remote git commands blocked by default. Includes the first commit of a plain folder (addendum 2026-11-15) and the code diffs (addendum 2026-11-14). End-to-end checks passed by the user.
-   - [ ] Agents with the user's own configuration (`docs/features/agent-configuration/plan.md`, Draft, questions answered): per agent CLI and per orchestration, Isolated or My configuration, with a per-CLI default and a permission choice; changes `CONSTRAINTS.md`.
+   - [ ] Agent configuration (`docs/features/agent-configuration/plan.md`, Approved 2026-11-16, rewritten and split the same day): per orchestration, Isolated or Mine for the leader and for the workers; every protection stays at today's behavior; `CONSTRAINTS.md` rows before the spec.
+   - [ ] Protection settings (`docs/features/protection-settings/plan.md`, Approved 2026-11-16, after Agent configuration): git guard, sandbox, permission mode, the CLI's orchestration tools and permission prompts as settings whose Briareu defaults are today's behavior.
+   - [ ] Presets and Briareu configurations (idea 2026-11-16, split from agent configuration, no plan yet): saved sets of choices, and a configuration directory owned by Briareu as a third source.
+   - [ ] Ask in Briareu (idea 2026-11-16, split from agent configuration, no plan yet): permission prompts answered in the UI through `--permission-prompt-tool` and Briareu's MCP server.
+   - [ ] Leader with editing tools (`docs/features/leader-editing/plan.md`, Approved 2026-11-16, after Ask in Briareu): the leader edits and runs commands in its own worktree, on the board like a worker, its changes accepted like a worker's result and applied through Apply.
    - [ ] Context providers (`docs/features/context-providers/plan.md`, Draft): answer its open questions first. Builds on the phase 2a MCP server.
 
 ## v2

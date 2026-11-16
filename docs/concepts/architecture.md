@@ -100,7 +100,7 @@ SQLite through `rusqlite` with the bundled SQLite (decided 2026-11-07), so every
 - One worker = one subtask run = one CLI process in its own git worktree, on a branch created from the orchestration's base commit. A worker never touches the user's branch or working tree: only an apply the user confirms writes in their folder (below), and only the first commit of a plain folder writes a commit.
 - The adapter builds the launch (`LaunchSpec`: program, args, working directory, stdin). The brief goes on stdin.
 - Claude Code workers are isolated from the user's global configuration: `--setting-sources project`, `--strict-mcp-config`, `--tools Read,Edit,Write,Glob,Grep,Bash`, an explicit `--permission-mode`, and `--permission-prompts none` (anything that would prompt is denied and listed in the result). Rationale and verification: `agent-cli-contracts.md`. Since apply to my folder, workers also run under a git guard, a sandbox and a repository check ("Guard, sandbox and the repository check", below).
-- Commands beyond edits come from the orchestration's allowlist, passed as `--allowedTools` rules (phase 1). Live approval from the UI through `--permission-prompt-tool` could use the MCP server built in phase 2a; it is not planned yet.
+- Commands beyond edits come from the orchestration's allowlist, passed as `--allowedTools` rules (phase 1). Live approval from the UI through `--permission-prompt-tool` could use the MCP server built in phase 2a; it is a roadmap item, Ask in Briareu (`TASKS.md`), with no plan yet.
 - Cancellation is generic (terminate the process group, then kill it after a grace period), so adapters do not implement it. Quitting the app, Ctrl-C in the CLI and SIGTERM to either stop every worker the same way; they end `interrupted` (**built**).
 - What changed is computed from git after the worker ends (the worktree's status against the base commit), not from the agent's file events (**built**).
 
@@ -125,7 +125,7 @@ Product rules: `docs/features/phase-2a-leader/plan.md`; design: `docs/features/p
 | Leader | `submit_summary` | The final summary for the user's review: what each subtask did, the checks, known issues, a verdict (`ready`, `ready_with_issues`, `not_ready`) and a recommendation; Briareu adds the files changed on the branch with their line counts |
 | Worker | `ask_leader` | A question to the leader; the call blocks until the answer, kept alive with progress notifications |
 
-The same server can later answer worker permission prompts through `--permission-prompt-tool`, and offer context providers' tools (`context-providers.md`).
+The same server can later answer worker permission prompts through `--permission-prompt-tool` (roadmap item Ask in Briareu, `TASKS.md`), and offer context providers' tools (`context-providers.md`).
 
 ## Applying results to your folder
 
