@@ -6,7 +6,7 @@ One feature at a time, carried end to end before the next: plan, spec, prototype
 
 ## In progress
 
-- [ ] Bug fix in progress: a standalone sleep rejected by Claude Code stops the worker as `guard_bypassed` (`docs/backlog/bugs/2026-11-16-standalone-sleep-stops-worker-as-guard-bypassed.md`). Next plan: Agents with the user's own configuration (`docs/features/agent-configuration/plan.md`).
+- Nothing in progress. Next: the plan Agents with the user's own configuration (`docs/features/agent-configuration/plan.md`, Draft): it needs the user's approval, then the spec.
 
 ## v1.1 - close the open work
 
@@ -54,6 +54,7 @@ Not scheduled in a version yet; each becomes a plan when its turn comes.
 
 ## Done
 
+- [x] Standalone sleep no longer stops the worker (2026-11-16, commit 6b90d63): Claude Code 2.1.325 rejects a standalone `sleep N` Bash call before any hook runs, and the guard observer stopped the worker as `guard_bypassed`. Now only a call blocked before execution, recognized by its exact `<tool_use_error>Blocked:...` envelope, is exempt; anything else unseen or refused still stops the worker (fail closed). Verified with real Claude Code 2.1.325 before (exit 143) and after (succeeded). Bug entry `docs/backlog/bugs/2026-11-16-standalone-sleep-stops-worker-as-guard-bypassed.md`.
 - [x] Apply the work to my folder (2026-11-16): plan and spec `docs/features/apply-to-my-folder/` implemented. Accepted work reaches the user's folder only through Apply, as uncommitted changes, with Undo last apply; Briareu no longer merges into the user's branch; agents' remote git commands are refused by default and a bypass worker is confined to its worktree (the bypass bug is fixed); read-only code diffs in the apply preview, the worker panel and the final review; first commit of a plain folder on the user's explicit action. Headless checks with real Claude Code and the desktop checks passed by the user.
 - [x] Phase 2a - Leader with Claude Code (2026-11-10): all 22 steps of `docs/features/phase-2a-leader/spec.md`, plan and spec implemented. Step 22: `examples/leader-feature/`, every Verification command, the headless and desktop scenarios with real Claude Code (haiku, about $0.08), two fixes found there (a leader could not repeat an accepted subtask the user had edited; a refused merge did not list the dirty paths), one older visual bug logged. Quality snapshot `docs/quality/2026-11-10-phase-2a-leader.md`.
 - [x] CI runs only when code changes (2026-11-10): both workflows ignore Markdown files (`!**/*.md`), so docs-only changes, including the `CLAUDE.md` and README files inside code folders, run no CI.
