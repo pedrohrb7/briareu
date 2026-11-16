@@ -1,7 +1,7 @@
 # Apply the work to my folder: technical design
 
 - **Date:** 2026-11-12
-- **Status:** In progress (approved 2026-11-12)
+- **Status:** Implemented (2026-11-16)
 - **Plan:** [plan.md](plan.md)
 - **Implementation log:** [log.md](log.md)
 - **Also fixes:** [A worker in bypass mode writes files outside its worktree](../../backlog/bugs/2026-11-10-bypass-worker-writes-outside-worktree.md) (brought into this feature by the user on 2026-11-12)
@@ -1734,7 +1734,7 @@ Addendum 2026-11-15:
 - **Files:** `crates/briareu-core/tests/fixtures/claude_code/**`; approved scope (user, 2026-11-16, the `top_gitignore` defect fix): `crates/briareu-core/src/first_commit/{stage.rs,tests/preview.rs}`, `crates/briareu-core/src/api/first_commit.rs` (doc comment), `src/bindings/FirstCommitPreview.ts` (regenerated), `crates/briareu-cli/src/first_commit_text.rs`, `src/components/first-commit/FirstCommitDialog.test.tsx`
 - **Depends on:** Task 16, Task 18, Task 20, Task 21, Task 29, Task 30, Task 32, Task 40, Task 43
 - **Done when:** every Verification command passes and the user confirms the manual desktop checks; a defect this check finds is fixed through a scope request on the files it needs (logged); the collected `needs_docs` go to `docs-writer` (Design section 15). Addendum 2026-11-14: including headless checks 7 to 10 and desktop checks 11 to 16 of Verification. Addendum 2026-11-15 (this task changed: Depends on gains tasks 40 and 43): also headless checks 11 to 14 (a plain folder with flagged files, an empty folder, the `run` refusal and the first orchestration on the new commit, the failing and the file-changing hook) and desktop checks 17 to 22 of Verification, and the `needs_docs` of the first commit (Design 15, rows of 2026-11-15).
-- **Status:** pending
+- **Status:** done
 
 ### Task 23 - Prototype follow-up: code diffs and the conflict-markers step (addendum 2026-11-14)
 

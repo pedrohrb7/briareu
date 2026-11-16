@@ -646,3 +646,4 @@ Spec approved by the user on 2026-11-12. First batch in parallel: tasks 1, 2, 3 
 
 - Done: tasks 17 to 21, 31, 34 to 43; review and complementary review fixed; full gate green; headless checks 11 to 14 pass. Remaining: task 22 (headless checks 1 to 10 with real Claude Code and desktop checks 1 to 22, by the user). The spec stays In progress until the user confirms them.
 - Backlog: 5 bugs and 5 refactors created (see `docs/backlog/` Index, entries dated 2026-11-16).
+- **User (2026-11-16):** ran the remaining checks (headless 1 to 10 with real Claude Code, desktop 1 to 22): all OK. Task 22 done; spec and plan Implemented.

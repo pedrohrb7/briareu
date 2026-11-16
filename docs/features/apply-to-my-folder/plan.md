@@ -1,7 +1,7 @@
 # Apply the work to my folder
 
 - **Date:** 2026-11-09
-- **Status:** Approved (2026-11-12)
+- **Status:** Implemented (2026-11-16)
 - **Spec:** [spec.md](spec.md)
 - **Addenda:** [2026-11-14: see the code of the changes](#addendum-2026-11-14-see-the-code-of-the-changes) · [2026-11-15: start from a plain folder](#addendum-2026-11-15-start-from-a-plain-folder)
 
