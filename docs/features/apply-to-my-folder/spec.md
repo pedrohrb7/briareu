@@ -1377,7 +1377,7 @@ Addendum 2026-11-14:
 - **Files:** `crates/briareu-cli/src/**`, `crates/briareu-cli/tests/**`
 - **Depends on:** Task 28
 - **Done when:** Design 16.6's CLI table and Design 16.8 hold: the numbered and grouped preview, `diff <number or path> [whole]` keeping the preview, `apply markers` refused without conflicts, the wording of `apply yes` and `--yes` with conflicts, `--conflict-markers` without `--yes`, "conflict markers confirmed at HH:MM" in `show` and after applying, `briareu show --diff <what> [--file] [--whole] [--json]`, the line format, labels and folder paths, everything through `terminal_safe`; the CLI tests of Testing (addendum 2026-11-14) pass.
-- **Status:** pending
+- **Status:** done
 
 ### Task 30 - Tauri: open the user's folder (addendum 2026-11-14)
 

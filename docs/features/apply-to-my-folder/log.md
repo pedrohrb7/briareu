@@ -375,3 +375,23 @@ Spec approved by the user on 2026-11-12. First batch in parallel: tasks 1, 2, 3 
 - **Combined gate for tasks 27 and 28** (test-runner, scope task): fmt, clippy `-D warnings` on core, CLI and fake agent, `cargo test` on the three crates (whole CLI suite included) and `export_bindings` (bindings unchanged) pass. Two bypass tests (`orchestrator::tests::in_bypass_a_refused_push_is_denied_and_a_redirect_is_reported`, `workers_are_launched_with_the_orchestrations_settings`) panicked with `BypassUnavailable` because `socat` was not installed on the machine; the user installed it and both pass. Not caused by tasks 27 and 28; the panic instead of a clear skip goes to the backlog (user approved). The flaky `lead_json_runs_a_whole_orchestration_from_creation_to_the_approval` passed in both runs.
 - Tasks 27 and 28 done. Paused at the user's request before task 29. Next: task 29, then the frontend (17, 31, 18, 19, 20, 21), then 22, review, full gate, docs, backlog, final report.
 
+
+## Run 2026-11-15 (resume at task 29)
+
+- The workspace now lives at `/workspace/briareu`. The run state still showed task 28 as `blocked`. It was synced with this log and the spec (task 28 done).
+
+### Task 29 - CLI: diffs and the explicit markers command (done)
+
+- **Files:** `crates/briareu-cli/src/diff_text.rs` (new: one-column diff renderer, conflict three-view output, `Folders`), `crates/briareu-cli/src/{apply_text.rs,leader/input.rs,leader/mod.rs,commands/apply.rs,commands/show.rs,main.rs,error.rs,format.rs}`, `crates/briareu-cli/tests/show_diff.rs` (new), `crates/briareu-cli/tests/{apply.rs,lead.rs}`.
+- **Decisions:**
+  - Loop numbering order: files written, already in your folder, conflicts that get markers, conflicts that keep yours. `briareu apply` groups the conflicts ("Get conflict markers (N)" / "Keep your version (N)", with the agent's version) but does not number them.
+  - `diff <n> whole` on a conflict makes one `get_apply_diff` call per view (yours, agents', markers), because the API returns one view whole per call. A malformed `diff` (an empty target) is reported, and the stored preview is kept.
+  - `apply markers` without conflicts: "There are no conflicts: type `apply yes`." (the preview is kept). `preview_expired` in the loop: "That preview expired; type `apply` again."
+  - `--conflict-markers` without `--yes` prints the preview and "Nothing was written: add --yes to apply with conflict markers." only when the preview has conflicts. Without conflicts, the usual "Run again with --yes" line stays.
+  - `show --diff` resolution order: branch, subtask ref or slug (leader: the accepted attempt only; an unaccepted one gives an input error naming a worker id), task slug, worker id, then 1-based position. `--file` and `--whole` require `--diff`. `--json` prints one `ChangeDiff` JSON object per line, in list order, with no wrapper array.
+  - The confirmed-at time is printed as "HH:MM UTC" (`format::hour_minute`), like the other timestamps in the CLI.
+  - Hunk header format: `@@ 40-52 -> 40-61 @@`. A single line prints one number, and an empty side prints `-`.
+- **Assumptions (to confirm):** binary file sizes use 1024-based units labeled KB and MB. "Too large to show" with both folders prints "Open the version before in `<folder>/<path>` and the version after in `<folder>/<path>`.", and with one folder "Open it in `<folder>/<path>`." (Spec 16.8 did not fix this wording.)
+- **Docs pending:** README: `diff <n|path> [whole]` in the loop; `briareu show --diff <what> [--file] [--whole] [--json]` and the forms of `<what>`; markers are written only by `apply markers` or `--yes --conflict-markers`; `--conflict-markers` without `--yes` only previews; the confirmed-at line; `preview_expired` exits 2. architecture.md or the CLI docs: the diff line format (signs, `!` marker lines and legend, labels, folder paths).
+- **Checks (test-runner, scope task):** fmt, clippy `-D warnings` on core, CLI and fake agent, and `cargo test -p briareu-cli` (the whole CLI crate, all of `tests/lead.rs` included) pass. No flaky test failed.
+- Next: the frontend (17, 31, 18, 19, 20, 21), then 22, review, full gate, docs, backlog, final report.

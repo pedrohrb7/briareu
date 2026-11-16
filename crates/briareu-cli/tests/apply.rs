@@ -191,6 +191,24 @@ fn conflicts_exit_2_without_markers_and_are_written_with_them() {
         shown.contains("Run again with --yes --conflict-markers"),
         "{shown}"
     );
+    assert!(shown.contains("Get conflict markers (1)"), "{shown}");
+    assert!(
+        !shown.contains("[1]"),
+        "the command does not number: {shown}"
+    );
+
+    // --conflict-markers alone confirms nothing: the preview, and what is missing.
+    let flag_only =
+        output(env.briareu(&["apply", &short, "--worker", "retitle", "--conflict-markers"]));
+    assert_success(&flag_only);
+    let shown = text(&flag_only.stdout);
+    assert!(shown.contains("Conflicts: 1"), "{shown}");
+    assert!(
+        shown.contains("Nothing was written: add --yes to apply with conflict markers."),
+        "{shown}"
+    );
+    assert_eq!(git_state(&env.repo), before);
+    assert_eq!(read(&env, "README.md"), "# my own title\n");
 
     // --yes alone writes nothing and exits 2.
     let refused = output(env.briareu(&["apply", &short, "--worker", "retitle", "--yes"]));
@@ -220,6 +238,10 @@ fn conflicts_exit_2_without_markers_and_are_written_with_them() {
     let shown = text(&marked.stdout);
     assert!(shown.contains("1 with conflict markers"), "{shown}");
     assert!(shown.contains("markers    modified  README.md"), "{shown}");
+    assert!(
+        shown.contains("Conflict markers confirmed at ") && shown.contains(" UTC"),
+        "{shown}"
+    );
     let file = read(&env, "README.md");
     assert!(
         file.contains("<<<<<<<") && file.contains(">>>>>>>"),
@@ -234,6 +256,7 @@ fn conflicts_exit_2_without_markers_and_are_written_with_them() {
         show.contains("Conflict markers in your last apply: README.md"),
         "{show}"
     );
+    assert!(show.contains("conflict markers confirmed at "), "{show}");
 
     // Undo restores what the user had, not the committed text.
     assert_success(&output(env.briareu(&["undo", &short, "--yes"])));
@@ -370,5 +393,39 @@ fn a_ref_created_while_a_worker_runs_is_listed_by_show_and_the_log() {
         ),
         "{}",
         text(&log.stdout)
+    );
+}
+
+#[test]
+fn conflicts_are_grouped_by_what_markers_would_do_with_them() {
+    let env = Env::new();
+    let short = finished(
+        &env,
+        json!({}),
+        &[
+            writes("Retitle", "README.md", "# the agent's title\n"),
+            writes("Binary", "logo.dat", "agent\u{0}bytes\n"),
+        ],
+        &[],
+    );
+    env.repo.write("README.md", b"# my own title\n");
+    env.repo.write("logo.dat", b"mine\x00bytes\n");
+
+    // One preview carries a worker's result: the groups are checked on each.
+    let text_conflict = output(env.briareu(&["apply", &short, "--worker", "retitle", "--json"]));
+    assert_success(&text_conflict);
+    let preview: ApplyPreview = serde_json::from_slice(&text_conflict.stdout).expect("a preview");
+    assert_eq!(preview.conflicts.len(), 1);
+
+    let binary = output(env.briareu(&["apply", &short, "--worker", "binary"]));
+    assert_success(&binary);
+    let shown = text(&binary.stdout);
+    assert!(shown.contains("Conflicts: 1"), "{shown}");
+    assert!(shown.contains("Keep your version (1)"), "{shown}");
+    assert!(!shown.contains("Get conflict markers"), "{shown}");
+    assert!(shown.contains("the agent's version: "), "{shown}");
+    assert!(
+        shown.contains("0 file(s) get markers, 1 keep your version"),
+        "{shown}"
     );
 }

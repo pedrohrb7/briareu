@@ -11,14 +11,16 @@ mod model;
 mod render;
 
 use briareu_core::api::{
-    ApiError, ApiErrorCode, ApiRequest, ApiResponse, ApplyOutcome, ApplyPreview, Briareu,
-    EntryScope, MarkersConfirmation, OrchestrationDetail, StreamMessage, SubscribeRequest,
+    ApiError, ApiErrorCode, ApiRequest, ApiResponse, ApplyDiffView, ApplyFileDiff, ApplyFileView,
+    ApplyOutcome, ApplyPreview, Briareu, EntryScope, MarkersConfirmation, OrchestrationDetail,
+    StreamMessage, SubscribeRequest,
 };
 
 pub use model::Model;
 
 use crate::apply_text::{self, Confirm};
 use crate::commands::{print_json, print_lines};
+use crate::diff_text;
 use crate::error::{CliError, notice};
 use crate::format;
 use crate::signals::Interrupt;
@@ -312,8 +314,8 @@ impl Session<'_> {
         match input::parse(line) {
             Ok(None) => {}
             Ok(Some(command)) => {
-                // Anything but another `apply` step leaves the folder as it is.
-                if !matches!(command, Command::Apply(_)) {
+                // Anything but another `apply` step or a `diff` leaves the folder as it is.
+                if !matches!(command, Command::Apply(_) | Command::Diff { .. }) {
                     self.preview = None;
                 }
                 match self.run(command).await {
@@ -418,6 +420,7 @@ impl Session<'_> {
                 Ok(Vec::new())
             }
             Command::Apply(step) => self.apply_step(step).await,
+            Command::Diff { target, whole } => self.diff(&target, whole).await,
             Command::Undo => self.undo().await,
             Command::Merge => Ok(vec![MERGE_REPLACED.to_owned()]),
             Command::Restart => {
@@ -451,6 +454,12 @@ impl Session<'_> {
                     .to_owned(),
             ]);
         };
+        // Markers confirm conflicts: with none listed the command has nothing to confirm, and
+        // the preview stays for `apply yes`.
+        if step == ApplyStep::Markers && preview.conflicts.is_empty() {
+            self.preview = Some(preview);
+            return Err(vec!["There are no conflicts: type `apply yes`.".to_owned()]);
+        }
         // Markers are confirmed only by `apply markers`, with the counts of the stored preview.
         let confirmation =
             (step == ApplyStep::Markers).then(|| MarkersConfirmation::of(&preview.conflicts));
@@ -471,15 +480,63 @@ impl Session<'_> {
                 Ok(lines)
             }
             ApplyOutcome::Conflicts { preview } => {
-                let mut lines = vec![format!(
-                    "Nothing was written: {} path(s) conflict with your folder.",
-                    preview.conflicts.len()
-                )];
-                lines.extend(apply_text::preview_lines(&preview, Confirm::Loop));
+                let mut lines = vec![apply_text::conflicts_left_line(preview.conflicts.len())];
+                lines.extend(apply_text::preview_body(&preview, Confirm::Loop));
                 self.preview = Some(preview);
                 Ok(lines)
             }
         }
+    }
+
+    /// `diff <number or path> [whole]`: one file of the stored preview, computed from that
+    /// preview (rule 57). The preview stays, so `apply yes` or `apply markers` still confirm it.
+    async fn diff(&self, target: &str, whole: bool) -> Result<Vec<String>, Vec<String>> {
+        let core = self.core;
+        let id = self.model.id();
+        if target.is_empty() {
+            return Err(vec!["usage: diff <number or path> [whole]".to_owned()]);
+        }
+        let Some(preview) = &self.preview else {
+            return Err(vec!["there is no preview; type `apply` first".to_owned()]);
+        };
+        let paths = apply_text::numbered_paths(preview);
+        let path = match target.parse::<usize>() {
+            Ok(number) => number
+                .checked_sub(1)
+                .and_then(|index| paths.get(index))
+                .map(|path| (*path).to_owned())
+                .ok_or_else(|| {
+                    vec![format!(
+                        "there is no file [{number}] in the preview; it lists 1 to {}",
+                        paths.len()
+                    )]
+                })?,
+            Err(_) => target.to_owned(),
+        };
+        let token = preview.token.clone();
+        let detail = core.get_orchestration(id).await.map_err(api_lines)?;
+        let folders = diff_text::Folders::of(&detail);
+        let fetch = |view: Option<ApplyDiffView>| {
+            let (token, path) = (token.clone(), path.clone());
+            async move {
+                core.get_apply_diff(id, None, token, path, view)
+                    .await
+                    .map_err(diff_error)
+            }
+        };
+        let file = if whole {
+            // One view is returned whole per call: a conflict takes one call per view.
+            let first = fetch(Some(ApplyDiffView::Write)).await?;
+            match first.view {
+                ApplyFileView::Conflict { .. } => {
+                    whole_conflict(first.path.clone(), &fetch).await?
+                }
+                _ => first,
+            }
+        } else {
+            fetch(None).await?
+        };
+        Ok(diff_text::apply_file_lines(&file, &folders, whole))
     }
 
     /// `undo`: the latest apply, read fresh so one made a moment ago counts.
@@ -504,6 +561,57 @@ impl Session<'_> {
             .pending_summary()
             .map(|summary| summary.id)
             .ok_or_else(|| vec!["no result waits for your review".to_owned()])
+    }
+}
+
+/// A conflict with each of its three views read whole, one call per view.
+async fn whole_conflict<F, Fut>(path: String, fetch: &F) -> Result<ApplyFileDiff, Vec<String>>
+where
+    F: Fn(Option<ApplyDiffView>) -> Fut,
+    Fut: std::future::Future<Output = Result<ApplyFileDiff, Vec<String>>>,
+{
+    let yours = fetch(Some(ApplyDiffView::Yours)).await?;
+    let agents = fetch(Some(ApplyDiffView::Agents)).await?;
+    let markers = fetch(Some(ApplyDiffView::Markers)).await?;
+    let (
+        ApplyFileView::Conflict {
+            conflict,
+            yours: yours_whole,
+            ..
+        },
+        ApplyFileView::Conflict {
+            agents: agents_whole,
+            ..
+        },
+        ApplyFileView::Conflict {
+            markers: markers_whole,
+            ..
+        },
+    ) = (yours.view, agents.view, markers.view)
+    else {
+        return Err(vec![
+            "the core answered a conflict with another kind of view".to_owned(),
+        ]);
+    };
+    Ok(ApplyFileDiff {
+        path,
+        as_of: yours.as_of,
+        view: ApplyFileView::Conflict {
+            conflict,
+            yours: yours_whole,
+            agents: agents_whole,
+            markers: markers_whole,
+        },
+    })
+}
+
+/// An `ApiError` of a diff call as the lines of an error report; an expired preview gets its
+/// own sentence.
+fn diff_error(error: ApiError) -> Vec<String> {
+    if error.code == ApiErrorCode::PreviewExpired {
+        vec!["That preview expired; type `apply` again.".to_owned()]
+    } else {
+        api_lines(error)
     }
 }
 

@@ -6,9 +6,9 @@
 
 use briareu_core::api::{
     AppliedFile, AppliedSubtask, ApplyConflict, ApplyId, ApplyPreview, ApplyState, ApplyStatus,
-    ApplyView, ConflictKind, FileOutcome, GitReach, HeadChange, NoticeKind, NoticeView,
-    OrchestrationDetail, RefChange, RefChangeKind, SideAction, SideChange, UndoLeftReason,
-    WorkerId, WorkerRole,
+    ApplyView, ConflictKind, ConflictResolution, FileOutcome, GitReach, HeadChange, NoticeKind,
+    NoticeView, OrchestrationDetail, RefChange, RefChangeKind, SideAction, SideChange,
+    UndoLeftReason, WorkerId, WorkerRole,
 };
 
 use crate::format::{self, terminal_safe};
@@ -64,6 +64,47 @@ fn folder_line(folder: &str, branch: Option<&str>, head: Option<&str>) -> String
 
 /// What an apply would do now: folder, branch, subtasks, files, conflicts and what to type next.
 pub fn preview_lines(preview: &ApplyPreview, confirm: Confirm) -> Vec<String> {
+    let mut lines = preview_body(preview, confirm);
+    lines.extend(next_step(preview, confirm));
+    lines
+}
+
+/// The paths of a preview in the order the loop numbers them (`[1]`, `[2]`, ...): the files
+/// written, those already in the folder, the conflicts that get markers, then the ones that
+/// keep the user's version. `diff <number>` takes the path at that position.
+pub fn numbered_paths(preview: &ApplyPreview) -> Vec<&str> {
+    let (with_markers, keep_yours) = conflict_groups(preview);
+    preview
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .chain(preview.unchanged.iter().map(String::as_str))
+        .chain(with_markers.into_iter().map(|c| c.path.as_str()))
+        .chain(keep_yours.into_iter().map(|c| c.path.as_str()))
+        .collect()
+}
+
+/// The conflicts that get markers, then the ones that keep the user's version.
+fn conflict_groups(preview: &ApplyPreview) -> (Vec<&ApplyConflict>, Vec<&ApplyConflict>) {
+    preview
+        .conflicts
+        .iter()
+        .partition(|conflict| conflict.resolution == ConflictResolution::Markers)
+}
+
+/// The preview without its closing "what to type next" lines. In the loop every file and
+/// conflict carries its number.
+pub fn preview_body(preview: &ApplyPreview, confirm: Confirm) -> Vec<String> {
+    let numbered = confirm == Confirm::Loop;
+    let mut number = 0usize;
+    let mut label = |text: String| -> String {
+        if numbered {
+            number += 1;
+            format!("  [{number}] {text}")
+        } else {
+            format!("  {text}")
+        }
+    };
     let mut lines = vec![format!(
         "Apply to your folder: {}",
         safe(&folder_line(
@@ -98,35 +139,39 @@ pub fn preview_lines(preview: &ApplyPreview, confirm: Confirm) -> Vec<String> {
     );
     lines.push(format!("Files to write: {}", preview.files.len()));
     for file in &preview.files {
-        let mut line = format!(
-            "  {:<10}{}",
+        let mut text = format!(
+            "{:<10}{}",
             file.change.to_string(),
             path_with_old(&file.path, file.old_path.as_deref())
         );
         if file.combined {
-            line.push_str(" (combined with your edits)");
+            text.push_str(" (combined with your edits)");
         }
-        lines.push(line);
+        lines.push(label(text));
     }
     if !preview.unchanged.is_empty() {
         lines.push(format!(
             "Already in your folder: {}",
             preview.unchanged.len()
         ));
-        lines.extend(
-            preview
-                .unchanged
-                .iter()
-                .map(|path| format!("  {}", safe(path))),
-        );
+        lines.extend(preview.unchanged.iter().map(|path| label(safe(path))));
     }
     if !preview.conflicts.is_empty() {
+        let (with_markers, keep_yours) = conflict_groups(preview);
         lines.push(format!("Conflicts: {}", preview.conflicts.len()));
-        for conflict in &preview.conflicts {
-            lines.extend(conflict_lines(conflict));
+        for (title, group) in [
+            ("Get conflict markers", with_markers),
+            ("Keep your version", keep_yours),
+        ] {
+            if group.is_empty() {
+                continue;
+            }
+            lines.push(format!("{title} ({})", group.len()));
+            for conflict in group {
+                lines.extend(conflict_lines(conflict, &mut label));
+            }
         }
     }
-    lines.extend(next_step(preview, confirm));
     lines
 }
 
@@ -137,51 +182,80 @@ fn path_with_old(path: &str, old_path: Option<&str>) -> String {
     }
 }
 
+/// The two groups of a preview's conflicts, as the sentence the next step names them.
+fn group_counts(preview: &ApplyPreview) -> (usize, usize) {
+    let (with_markers, keep_yours) = conflict_groups(preview);
+    (with_markers.len(), keep_yours.len())
+}
+
 fn next_step(preview: &ApplyPreview, confirm: Confirm) -> Vec<String> {
     let has_conflicts = !preview.conflicts.is_empty();
+    let (with_markers, keep_yours) = group_counts(preview);
     match (confirm, has_conflicts) {
         (Confirm::None, _) => Vec::new(),
         (Confirm::Loop, false) => vec![
             "Type `apply yes` to apply these changes as uncommitted changes in your folder. \
-             Anything else leaves your folder as it is."
+             Type `diff <number or path>` to see the changes of a file. Anything else leaves \
+             your folder as it is."
                 .to_owned(),
         ],
-        (Confirm::Loop, true) => vec![
-            "Type `apply markers` to apply with conflict markers: files both of you changed get \
-             markers, the other conflicts keep your version. `apply yes` writes nothing while \
-             conflicts remain. Anything else leaves your folder as it is."
-                .to_owned(),
-        ],
+        (Confirm::Loop, true) => vec![format!(
+            "Type `apply markers` to apply with conflict markers: {with_markers} file(s) get \
+             markers, {keep_yours} keep your version. `apply yes` writes nothing while conflicts \
+             remain. Type `diff <number or path>` to see the changes of a file. Anything else \
+             leaves your folder as it is."
+        )],
         (Confirm::Command, false) => vec![
             "Nothing was written. Run again with --yes to apply these changes as uncommitted \
              changes in your folder."
                 .to_owned(),
         ],
-        (Confirm::Command, true) => vec![
+        (Confirm::Command, true) => vec![format!(
             "Nothing was written. Run again with --yes --conflict-markers to apply with conflict \
-             markers: files both of you changed get markers, the other conflicts keep your \
-             version."
-                .to_owned(),
-        ],
+             markers: {with_markers} file(s) get markers, {keep_yours} keep your version."
+        )],
     }
 }
 
-fn conflict_lines(conflict: &ApplyConflict) -> Vec<String> {
-    vec![
-        format!(
-            "  {} - {}",
+/// What `apply yes` and `--yes` answer when conflicts remain: nothing was written, and the way
+/// to write markers is its own command.
+pub fn conflicts_left_line(count: usize) -> String {
+    let (noun, verb) = if count == 1 {
+        ("file", "conflicts")
+    } else {
+        ("files", "conflict")
+    };
+    format!(
+        "Nothing was written: {count} {noun} {verb} with your folder. Type `apply markers` to \
+         write conflict markers, or leave your folder as it is."
+    )
+}
+
+fn conflict_lines(
+    conflict: &ApplyConflict,
+    label: &mut impl FnMut(String) -> String,
+) -> Vec<String> {
+    let mut lines = vec![
+        label(format!(
+            "{} - {}",
             path_with_old(&conflict.path, conflict.old_path.as_deref()),
             conflict_kind(conflict.kind)
-        ),
+        )),
         format!(
             "      you: {}; the agent: {}",
             side(&conflict.yours),
             side(&conflict.agent)
         ),
-    ]
+    ];
+    if conflict.resolution == ConflictResolution::KeepYours
+        && let Some(version) = &conflict.agent_version
+    {
+        lines.push(format!("      the agent's version: {}", safe(version)));
+    }
+    lines
 }
 
-const fn conflict_kind(kind: ConflictKind) -> &'static str {
+pub(crate) const fn conflict_kind(kind: ConflictKind) -> &'static str {
     match kind {
         ConflictKind::SameLines => "both of you changed the same lines",
         ConflictKind::BothAdded => "both of you added this file",
@@ -239,6 +313,12 @@ pub fn applied_lines(apply: &ApplyView, confirm: Confirm) -> Vec<String> {
             .map_or_else(String::new, |branch| safe(&format!(" (branch {branch})")))
     )];
     lines.extend(apply.files.iter().map(applied_file_line));
+    if let Some(at) = apply.conflicts_confirmed_at {
+        lines.push(format!(
+            "Conflict markers confirmed at {}",
+            format::hour_minute(at)
+        ));
+    }
     lines.push(
         "These are uncommitted changes in your folder; your branch and index were not touched."
             .to_owned(),
@@ -426,6 +506,12 @@ pub fn applied_section(detail: &OrchestrationDetail) -> Vec<String> {
             apply.files.len(),
             state_word(apply.state)
         )));
+        if let Some(at) = apply.conflicts_confirmed_at {
+            lines.push(format!(
+                "      conflict markers confirmed at {}",
+                format::hour_minute(at)
+            ));
+        }
         if let Some(rollback) = &apply.rollback {
             lines.push(safe(&format!(
                 "      rolled back ({}): {}",

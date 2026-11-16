@@ -979,6 +979,64 @@ fn the_loop_previews_applies_and_undoes_the_accepted_work() {
 }
 
 #[test]
+fn diff_prints_a_numbered_file_keeps_the_preview_and_markers_need_conflicts() {
+    let env = Env::new();
+    let mut lead = lead_to_completion(&env, &one_file_flow("hello.txt", "hello\n"));
+
+    // No preview yet: nothing to read the diff from.
+    lead.send("diff 1");
+    lead.send("apply");
+    lead.expect("[1] added     hello.txt");
+    lead.expect("Type `apply yes` to apply these changes");
+
+    lead.send("diff 1");
+    lead.expect("=== hello.txt (added, +1 -0)");
+    lead.expect("+ hello");
+    lead.send("diff 9");
+    lead.send("diff");
+    lead.send("diff hello.txt whole");
+    lead.expect("=== hello.txt (added, +1 -0)");
+    lead.expect("+ hello");
+
+    // Markers have nothing to confirm without conflicts; the preview is still the one to apply.
+    lead.send("apply markers");
+    assert!(
+        !env.repo.path().join("hello.txt").exists(),
+        "`apply markers` must write nothing without conflicts"
+    );
+    lead.send("apply yes");
+    lead.expect("Applied #1 to your folder (branch main): 1 written");
+    lead.send("quit");
+    assert_eq!(lead.wait_exit(), 0, "{}", lead.dump());
+    let stderr = lead.stderr();
+    for wanted in [
+        "there is no preview; type `apply` first",
+        "there is no file [9] in the preview; it lists 1 to 1",
+        "usage: diff <number or path> [whole]",
+        "There are no conflicts: type `apply yes`.",
+    ] {
+        assert!(stderr.contains(wanted), "{wanted}\n{stderr}");
+    }
+    assert!(
+        !lead.stdout().contains("Conflict markers confirmed"),
+        "a clean apply records no confirmation"
+    );
+
+    // The result of a leader orchestration: the accepted subtask, its position and the branch.
+    let short = env.only_orchestration().summary.short_id;
+    for what in ["s1", "1", "branch"] {
+        let shown = output(env.briareu(&["show", &short, "--diff", what]));
+        assert_success(&shown);
+        let shown = text(&shown.stdout);
+        assert!(
+            shown.contains("=== hello.txt (added, +1 -0)") && shown.contains("+ hello"),
+            "{what}: {shown}"
+        );
+    }
+    assert_exit(&output(env.briareu(&["show", &short, "--diff", "s9"])), 2);
+}
+
+#[test]
 fn apply_markers_writes_conflict_markers_and_apply_yes_refuses_conflicts() {
     let env = Env::new();
     let mut lead = lead_to_completion(&env, &one_file_flow("README.md", "# the agent's title\n"));
@@ -987,11 +1045,27 @@ fn apply_markers_writes_conflict_markers_and_apply_yes_refuses_conflicts() {
 
     lead.send("apply");
     lead.expect("Conflicts: 1");
-    lead.expect("README.md - both of you changed the same lines");
+    lead.expect("Get conflict markers (1)");
+    lead.expect("[1] README.md - both of you changed the same lines");
     lead.expect("you: changed it; the agent: changed it");
-    lead.expect("Type `apply markers` to apply with conflict markers");
+    lead.expect("Type `apply markers` to apply with conflict markers: 1 file(s) get markers, 0 keep your version");
+
+    // The three views of the conflict, from the stored preview, which stays.
+    lead.send("diff 1");
+    lead.expect("=== README.md (conflict: both of you changed the same lines)");
+    lead.expect("Your change (+1 -1)");
+    lead.expect("The agents' change (+1 -1)");
+    lead.expect("With conflict markers (");
+    lead.expect("Lines with ! are the conflict markers `apply markers` would add.");
+    let shown = lead.stdout();
+    assert!(shown.contains("+! "), "{shown}");
+    lead.send("diff README.md whole");
+    lead.expect("=== README.md (conflict: ");
+    lead.expect("Lines with ! are the conflict markers");
+
     lead.send("apply yes");
-    lead.expect("Nothing was written: 1 path(s) conflict with your folder.");
+    lead.expect("Nothing was written: 1 file conflicts with your folder. Type `apply markers` to write conflict markers, or leave your folder as it is.");
+    lead.expect("[1] README.md - both of you changed the same lines");
     assert_eq!(
         std::fs::read_to_string(env.repo.path().join("README.md")).unwrap_or_default(),
         "# my own title\n"
@@ -1000,6 +1074,7 @@ fn apply_markers_writes_conflict_markers_and_apply_yes_refuses_conflicts() {
     lead.send("apply markers");
     lead.expect("Applied #1 to your folder (branch main): 0 written, 0 combined with your edits, 1 with conflict markers");
     lead.expect("markers    modified  README.md");
+    lead.expect("Conflict markers confirmed at ");
     lead.expect("Files with conflict markers hold");
     let marked = std::fs::read_to_string(env.repo.path().join("README.md")).unwrap_or_default();
     assert!(

@@ -187,6 +187,11 @@ pub fn clock(ms: u64) -> String {
     )
 }
 
+/// Unix milliseconds as `21:30 UTC`.
+pub fn hour_minute(ms: u64) -> String {
+    format!("{} UTC", &clock(ms)[..5])
+}
+
 /// Days since 1970-01-01 to (year, month, day) in the proleptic Gregorian calendar.
 fn civil_from_days(days: u64) -> (u64, u64, u64) {
     let z = days + 719_468;
@@ -246,6 +251,12 @@ fn needs_escape(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hour_and_minute_are_utc() {
+        // 2026-11-14 21:05:09 UTC.
+        assert_eq!(hour_minute(1_794_690_309_000), "21:05 UTC");
+    }
 
     #[test]
     fn terminal_safe_escapes_controls_and_bidi_overrides_only() {

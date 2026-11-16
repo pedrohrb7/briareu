@@ -65,7 +65,7 @@ pub enum CliError {
     /// `briareu apply --yes` found conflicts and was not asked to write conflict markers:
     /// nothing was written.
     #[error(
-        "nothing was written: {count} path(s) conflict with your folder; run again with --conflict-markers to write conflict markers where possible"
+        "nothing was written: {count} path(s) conflict with your folder; run again with --yes --conflict-markers to write conflict markers, or leave your folder as it is"
     )]
     ConflictsLeft { count: usize },
 }

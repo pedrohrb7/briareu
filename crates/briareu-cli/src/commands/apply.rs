@@ -46,6 +46,11 @@ async fn run_apply(core: &Briareu, args: &ApplyArgs) -> Result<(), CliError> {
     if !args.yes {
         if args.json {
             print_json(&preview)?;
+        } else if args.conflict_markers && !preview.conflicts.is_empty() {
+            // The flag alone confirms nothing: it needs `--yes` beside it.
+            let mut lines = apply_text::preview_lines(&preview, Confirm::None);
+            lines.push("Nothing was written: add --yes to apply with conflict markers.".to_owned());
+            print_lines(&lines)?;
         } else {
             print_lines(&apply_text::preview_lines(&preview, Confirm::Command))?;
         }

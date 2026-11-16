@@ -37,6 +37,12 @@ pub enum Command {
     Changes(String),
     /// `apply`, `apply yes`, `apply markers`.
     Apply(ApplyStep),
+    /// `diff <number or path> [whole]`: one file of the last preview. An empty `target` is a
+    /// usage error the loop reports without forgetting the preview.
+    Diff {
+        target: String,
+        whole: bool,
+    },
     Undo,
     /// Retired: answers that Apply replaced it.
     Merge,
@@ -64,7 +70,8 @@ pub const HELP: &[&str] = &[
     "changes <feedback>        ask for changes to the final result",
     "apply                     show what applying the finished work to your folder would do",
     "apply yes                 apply it: uncommitted changes in your folder",
-    "apply markers             apply, with conflict markers where you both changed the same lines",
+    "apply markers             apply with conflict markers, after an `apply` that listed conflicts",
+    "diff <n|path> [whole]     the changes of one file of the last `apply` preview",
     "undo                      undo the latest apply",
     "restart                   start a stopped or interrupted leader again (also: resume)",
     "cancel                    cancel the whole orchestration",
@@ -119,12 +126,28 @@ pub fn parse(line: &str) -> Result<Option<Command>, String> {
             "markers" => Ok(Some(Command::Apply(ApplyStep::Markers))),
             _ => Err("usage: apply [yes|markers]".to_owned()),
         },
+        "diff" => Ok(Some(parse_diff(rest))),
         "undo" => no_args(Command::Undo),
         "merge" => no_args(Command::Merge),
         "restart" | "resume" => no_args(Command::Restart),
         "cancel" => no_args(Command::Cancel),
         "quit" | "exit" => no_args(Command::Quit),
         other => Err(format!("unknown command `{other}`; `help` lists them")),
+    }
+}
+
+/// `diff <number or path> [whole]`: a trailing `whole` word asks for the whole file; a path
+/// may hold spaces.
+fn parse_diff(rest: &str) -> Command {
+    match rest.rsplit_once(char::is_whitespace) {
+        Some((target, word)) if word.eq_ignore_ascii_case("whole") => Command::Diff {
+            target: target.trim().to_owned(),
+            whole: true,
+        },
+        _ => Command::Diff {
+            target: rest.to_owned(),
+            whole: false,
+        },
     }
 }
 
@@ -159,6 +182,22 @@ mod tests {
             Ok(Some(Command::Apply(ApplyStep::Markers)))
         );
         assert_eq!(parse("undo"), Ok(Some(Command::Undo)));
+    }
+
+    #[test]
+    fn diff_takes_a_number_or_a_path_and_an_optional_whole() {
+        let diff = |target: &str, whole: bool| {
+            Ok(Some(Command::Diff {
+                target: target.into(),
+                whole,
+            }))
+        };
+        assert_eq!(parse("diff 2"), diff("2", false));
+        assert_eq!(parse("diff 2 whole"), diff("2", true));
+        assert_eq!(parse("DIFF src/a b.rs  WHOLE"), diff("src/a b.rs", true));
+        assert_eq!(parse("diff src/a.rs"), diff("src/a.rs", false));
+        assert_eq!(parse("diff whole"), diff("whole", false));
+        assert_eq!(parse("diff"), diff("", false));
     }
 
     #[test]

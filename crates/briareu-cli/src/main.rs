@@ -6,6 +6,7 @@
 mod apply_text;
 mod commands;
 mod data_dir;
+mod diff_text;
 mod entry;
 mod error;
 mod format;
@@ -162,9 +163,23 @@ enum Command {
         data: DataDirArg,
     },
     /// Show one orchestration with its workers, totals, branches, changed files and denials.
+    /// With `--diff`, show the code changes of a result instead.
     Show {
         /// The orchestration id, or the 8-character short id `list` prints.
         id: String,
+        /// Print the code changes of one result: `branch` (the latest review summary), a
+        /// subtask ref such as `s2` (the accepted attempt), a task slug, a worker id or a
+        /// 1-based task position. Every changed file is printed unless `--file` names one.
+        #[arg(long, value_name = "WHAT")]
+        diff: Option<String>,
+        /// With `--diff`: only this file of the result's list.
+        #[arg(long, value_name = "PATH", requires = "diff")]
+        file: Option<String>,
+        /// With `--diff`: the whole file instead of the changes with their context (up to
+        /// 20,000 lines).
+        #[arg(long, requires = "diff")]
+        whole: bool,
+        /// Print the orchestration, or with `--diff` one object per file, as JSON.
         #[arg(long)]
         json: bool,
         #[command(flatten)]
@@ -288,8 +303,16 @@ async fn execute(command: Command) -> Result<(), CliError> {
         Command::List { json, data } => {
             commands::list::execute(&data_dir::resolve(data.data_dir)?, json).await
         }
-        Command::Show { id, json, data } => {
-            commands::show::execute(&data_dir::resolve(data.data_dir)?, &id, json).await
+        Command::Show {
+            id,
+            diff,
+            file,
+            whole,
+            json,
+            data,
+        } => {
+            let diff = diff.map(|what| commands::show::DiffArgs { what, file, whole });
+            commands::show::execute(&data_dir::resolve(data.data_dir)?, &id, json, diff).await
         }
         Command::Log {
             worker_id,
