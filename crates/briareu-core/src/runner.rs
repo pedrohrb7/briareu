@@ -565,7 +565,10 @@ struct StreamWatch {
 }
 
 impl StreamWatch {
-    fn inspect(&mut self, events: &[AgentEvent]) {
+    /// `blocked` holds the call ids the adapter reports as rejected by the CLI before running: no
+    /// hook fired for them, so the missing guard record is expected, not a bypass. The adapter
+    /// decides that (it is fail-closed and needs the provider's wire format).
+    fn inspect(&mut self, events: &[AgentEvent], blocked: &[String]) {
         // A result that comes with a denial is the guard (or a rule) doing its job.
         let denied: std::collections::HashSet<&str> = events
             .iter()
@@ -601,6 +604,7 @@ impl StreamWatch {
                 AgentEvent::ToolResult { call_id, .. }
                     if self.shell_calls.contains(call_id)
                         && !denied.contains(call_id.as_str())
+                        && !blocked.iter().any(|id| id == call_id)
                         && let Some(observer) = &self.observer
                         && observer.bash_result(call_id) != Seen::Allowed =>
                 {
@@ -1976,9 +1980,13 @@ async fn read_stdout<R: AsyncRead + Unpin>(
         let (outcome, patch) = interpret_line(&buf, line.truncated, max, parser.as_mut(), &live);
         let ended_turn = turns.as_ref().and_then(|_| completed_result(&outcome));
         // Looked at after the line is stored, so the line that decides is in the log too.
-        let events = match (&mut watch, &outcome) {
-            (Some(_), LineOutcome::Events(events)) => events.clone(),
-            _ => Vec::new(),
+        // Lines that were not parsed (too long, not UTF-8) never reach the parser, so only an
+        // `Events` outcome can carry its block list.
+        let (events, blocked) = match (&mut watch, &outcome) {
+            (Some(_), LineOutcome::Events(events)) => {
+                (events.clone(), parser.pre_execution_blocks().to_vec())
+            }
+            _ => (Vec::new(), Vec::new()),
         };
         let msg = WriteMsg::Line {
             worker_id: link.worker_id,
@@ -1993,7 +2001,7 @@ async fn read_stdout<R: AsyncRead + Unpin>(
             return;
         }
         if let Some(watch) = &mut watch {
-            watch.inspect(&events);
+            watch.inspect(&events, &blocked);
         }
         if let (Some(turns), Some(result)) = (&turns, ended_turn)
             && turns.turn_ended(&result).await.is_err()

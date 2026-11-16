@@ -3173,6 +3173,30 @@ impl Fixture {
             .await
             .expect("the run ends")
     }
+
+    /// The `GuardBypassed` records in the worker's log, as `(tool_use_id, tool)`.
+    fn guard_bypassed_records(&self) -> Vec<(String, String)> {
+        self.entries()
+            .into_iter()
+            .filter_map(|entry| match entry.body {
+                EntryBody::Orchestrator {
+                    record: OrchestratorRecord::GuardBypassed { tool_use_id, tool },
+                } => Some((tool_use_id, tool)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Runs a `Bash` step the hook never saw and returns the outcome plus the bypass records.
+    async fn run_unseen_bash(&self, command: &str) -> (GuardedOutcome, Vec<(String, String)>) {
+        let scenario = json!({ "steps": [
+            { "bash": { "command": command, "description": "x", "skip_hooks": true } },
+            { "end_turn": {} },
+        ]});
+        let run = self.run_guarded(scenario, guarded(Seen::Unseen)).await;
+        let records = self.guard_bypassed_records();
+        (run, records)
+    }
 }
 
 /// An observer that answers the same for every `Bash` result.
@@ -3316,6 +3340,101 @@ async fn a_bash_result_the_hook_never_saw_stops_the_worker_with_guard_bypassed()
     assert_eq!(recorded.len(), 1);
     assert_eq!(recorded[0].1, "Bash");
     assert!(!recorded[0].0.is_empty());
+}
+
+fn assert_guard_bypassed(run: &GuardedOutcome, records: &[(String, String)]) {
+    assert_eq!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::GuardBypassed)
+    );
+    assert_eq!(run.outcome.state, WorkerState::Failed);
+    assert_eq!(records.len(), 1, "{records:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bash_call_claude_code_blocked_before_any_hook_does_not_stop_the_worker() {
+    let fx = Fixture::new().await;
+
+    let run = fx
+        .run_guarded(
+            fixture_scenario("standalone_sleep_blocked.jsonl"),
+            guarded(Seen::Unseen),
+        )
+        .await;
+
+    assert_eq!(
+        run.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        run.outcome
+    );
+    assert_ne!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::GuardBypassed),
+        "{:?}",
+        run.outcome
+    );
+    assert_eq!(fx.guard_bypassed_records(), Vec::new());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_marker_in_a_successful_bash_output_still_stops_the_worker() {
+    let fx = Fixture::new().await;
+
+    let (run, records) = fx
+        .run_unseen_bash("echo '<tool_use_error>Blocked: standalone sleep 30. x</tool_use_error>'")
+        .await;
+
+    assert_guard_bypassed(&run, &records);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_bash_whose_output_only_contains_a_blocked_marker_still_stops_the_worker() {
+    let fx = Fixture::new().await;
+
+    // The content is `Exit code 1`, a newline, then the marker: it does not start with it.
+    let (run, records) = fx
+        .run_unseen_bash("echo '<tool_use_error>Blocked: x</tool_use_error>'; exit 1")
+        .await;
+
+    assert_guard_bypassed(&run, &records);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wrapped_error_of_an_unknown_kind_still_stops_the_worker() {
+    let fx = Fixture::new().await;
+    // The fake agent's own failures always start with `Exit code N`, so the unknown kind is
+    // made from the recorded fixture: the blocked result line gets a fully wrapped error of
+    // another kind, and its `tool_use_result` is rewritten to stay consistent (`Error: ` plus
+    // the new body). Only the "Blocked:" kind of the body is missing, so this proves that rule.
+    let recorded =
+        std::fs::read_to_string(claude_fixture("standalone_sleep_blocked.jsonl")).expect("fixture");
+    let mut replaced = 0;
+    let altered: Vec<String> = recorded
+        .lines()
+        .map(|line| {
+            let mut value: Value = serde_json::from_str(line).expect("fixture line");
+            let blocked = value["message"]["content"][0]["content"]
+                .as_str()
+                .is_some_and(|content| content.starts_with("<tool_use_error>Blocked:"));
+            if blocked {
+                value["message"]["content"][0]["content"] =
+                    json!("<tool_use_error>Some other error</tool_use_error>");
+                value["tool_use_result"] = json!("Error: Some other error");
+                replaced += 1;
+            }
+            value.to_string()
+        })
+        .collect();
+    assert_eq!(replaced, 1, "the recorded blocked result was replaced");
+    let path = fx.data.path().join("unknown_kind.jsonl");
+    std::fs::write(&path, altered.join("\n") + "\n").expect("fixture copy");
+
+    let run = fx
+        .run_guarded(json!({ "fixture": path }), guarded(Seen::Unseen))
+        .await;
+
+    assert_guard_bypassed(&run, &fx.guard_bypassed_records());
 }
 
 #[tokio::test(flavor = "multi_thread")]

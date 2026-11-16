@@ -425,6 +425,15 @@ pub trait StreamParser: Send {
     /// are ignored. An error means the line is not what the adapter expects, which usually
     /// signals a CLI format change, and is recorded with the raw line by the runner.
     fn parse_line(&mut self, line: &str) -> Result<Vec<AgentEvent>, ParseError>;
+
+    /// The call ids whose result, on the line [`parse_line`](Self::parse_line) just parsed, the
+    /// CLI itself rejected before running the command (so no hook fired for it).
+    ///
+    /// Reset by every `parse_line`. Providers that cannot tell keep the default, an empty list,
+    /// which is the fail-closed answer.
+    fn pre_execution_blocks(&self) -> &[String] {
+        &[]
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

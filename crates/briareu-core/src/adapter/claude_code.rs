@@ -325,6 +325,8 @@ fn permission_mode_arg(mode: PermissionMode) -> &'static str {
 pub struct ClaudeCodeParser {
     cwd: Option<String>,
     calls: HashMap<String, CallInfo>,
+    /// Call ids the last parsed line reported as rejected before running.
+    pre_execution_blocks: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -349,7 +351,12 @@ fn call_summary(tool: &str, input: &Value) -> String {
 }
 
 impl StreamParser for ClaudeCodeParser {
+    fn pre_execution_blocks(&self) -> &[String] {
+        &self.pre_execution_blocks
+    }
+
     fn parse_line(&mut self, line: &str) -> Result<Vec<AgentEvent>, ParseError> {
+        self.pre_execution_blocks.clear();
         if line.trim().is_empty() {
             return Ok(Vec::new());
         }
@@ -481,6 +488,17 @@ impl ClaudeCodeParser {
             .filter_map(|meta| meta.id.as_deref())
             .collect();
 
+        // Same attribution rule as above: the line-level value is only trusted for a single result.
+        if let [(call_id, is_error, content)] = results.as_slice()
+            && is_pre_execution_block(
+                *is_error,
+                &flatten_text(content),
+                line.tool_use_result.as_ref(),
+            )
+        {
+            self.pre_execution_blocks.push(call_id.clone());
+        }
+
         let mut events = Vec::new();
         for (call_id, is_error, content) in results {
             let denial = rejected
@@ -562,6 +580,37 @@ fn flatten_text(content: &Value) -> String {
         Value::Null => String::new(),
         other => other.to_string(),
     }
+}
+
+/// Whether a `tool_result` is Claude Code's own pre-execution rejection of a call (for example a
+/// standalone `sleep N`): the command never ran, so its `PreToolUse` hook never fired.
+///
+/// Fail-closed: true only for `Blocked:` rejections, and only when all of these hold, which a
+/// worker cannot forge through what a command prints:
+/// - `is_error` is set;
+/// - the content is exactly one `<tool_use_error>` envelope whose body starts with `Blocked:`;
+/// - the line's top-level `tool_use_result` is the JSON string `"Error: "` followed by that body.
+///
+/// An executed command carries `Error: Exit code N...` or an object `{stdout, stderr, ...}` there,
+/// and any other rejection kind (such as `InputValidationError`) is not exempt.
+fn is_pre_execution_block(is_error: bool, output: &str, tool_use_result: Option<&Value>) -> bool {
+    const OPEN: &str = "<tool_use_error>";
+    const CLOSE: &str = "</tool_use_error>";
+    if !is_error {
+        return false;
+    }
+    let Some(body) = output
+        .trim()
+        .strip_prefix(OPEN)
+        .and_then(|rest| rest.strip_suffix(CLOSE))
+    else {
+        return false;
+    };
+    body.starts_with("Blocked:")
+        && tool_use_result
+            .and_then(Value::as_str)
+            .and_then(|text| text.strip_prefix("Error: "))
+            == Some(body)
 }
 
 /// The `error` codes Claude Code puts on its synthetic error messages, as seen in recorded
@@ -1043,6 +1092,110 @@ mod tests {
             r#"{"type":"result","is_error":false,"usage":null,"errors":null}"#,
         );
         assert!(matches!(events.as_slice(), [AgentEvent::Completed(result)] if !result.is_error));
+    }
+
+    const BLOCKED_BODY: &str = "Blocked: standalone sleep 30. Use run_in_background.";
+
+    /// Parses a Bash call and its result line, and returns the call ids flagged as blocked.
+    fn blocked_calls(is_error: bool, content: &str, tool_use_result: &str) -> Vec<String> {
+        let mut parser = ClaudeCodeParser::default();
+        parse(
+            &mut parser,
+            r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"sleep 30"}}]}}"#,
+        );
+        let line = serde_json::json!({
+            "type": "user",
+            "message": {"content": [{
+                "type": "tool_result", "tool_use_id": "t1",
+                "is_error": is_error, "content": content,
+            }]},
+            "tool_use_result": serde_json::from_str::<Value>(tool_use_result).expect("json"),
+        });
+        parse(&mut parser, &line.to_string());
+        parser.pre_execution_blocks().to_vec()
+    }
+
+    fn envelope(body: &str) -> String {
+        format!("<tool_use_error>{body}</tool_use_error>")
+    }
+
+    #[test]
+    fn a_blocked_envelope_with_the_matching_tool_use_result_is_flagged() {
+        let result = serde_json::to_string(&format!("Error: {BLOCKED_BODY}")).expect("json");
+
+        assert_eq!(
+            blocked_calls(true, &envelope(BLOCKED_BODY), &result),
+            ["t1"]
+        );
+        assert_eq!(
+            blocked_calls(true, &format!("  {}\n", envelope(BLOCKED_BODY)), &result),
+            ["t1"]
+        );
+    }
+
+    #[test]
+    fn a_blocked_envelope_without_a_matching_tool_use_result_is_not_flagged() {
+        let content = envelope(BLOCKED_BODY);
+        // A forged envelope on an executed command: the line-level value is an exit report,
+        // an object, or a different message.
+        for result in [
+            r#""Error: Exit code 1\nsomething""#,
+            r#"{"stdout":"","stderr":"","interrupted":false}"#,
+            r#""Blocked: standalone sleep 30. Use run_in_background.""#,
+            r#""Error: Blocked: another message""#,
+            "null",
+        ] {
+            assert!(blocked_calls(true, &content, result).is_empty(), "{result}");
+        }
+    }
+
+    #[test]
+    fn only_a_blocked_error_envelope_is_flagged() {
+        let matching = |body: &str| serde_json::to_string(&format!("Error: {body}")).expect("json");
+        let validation = "InputValidationError: bad input";
+
+        assert!(blocked_calls(true, &envelope(validation), &matching(validation)).is_empty());
+        // not an error result
+        assert!(blocked_calls(false, &envelope(BLOCKED_BODY), &matching(BLOCKED_BODY)).is_empty());
+        // text around the envelope
+        assert!(
+            blocked_calls(
+                true,
+                &format!("Exit code 1\n{}", envelope(BLOCKED_BODY)),
+                &matching(&format!("Exit code 1\n{}", envelope(BLOCKED_BODY)))
+            )
+            .is_empty()
+        );
+        // unterminated envelope
+        assert!(
+            blocked_calls(
+                true,
+                &format!("<tool_use_error>{BLOCKED_BODY}"),
+                &matching(BLOCKED_BODY)
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_block_list_is_reset_by_every_line_and_ignores_multi_result_lines() {
+        let mut parser = ClaudeCodeParser::default();
+        let result = serde_json::to_string(&format!("Error: {BLOCKED_BODY}")).expect("json");
+        let content = envelope(BLOCKED_BODY);
+        let line = format!(
+            r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":{content:?}}}]}},"tool_use_result":{result}}}"#
+        );
+        parse(&mut parser, &line);
+        assert_eq!(parser.pre_execution_blocks(), ["t1"]);
+
+        parse(&mut parser, r#"{"type":"system","subtype":"other"}"#);
+        assert!(parser.pre_execution_blocks().is_empty());
+
+        let two = format!(
+            r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":{content:?}}},{{"type":"tool_result","tool_use_id":"t2","content":"ok"}}]}},"tool_use_result":{result}}}"#
+        );
+        parse(&mut parser, &two);
+        assert!(parser.pre_execution_blocks().is_empty());
     }
 
     #[test]

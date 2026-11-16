@@ -26,6 +26,6 @@ Confirmed bugs that need fixing, one file per bug.
 | [Core tests panic when the bypass sandbox tools (bubblewrap, socat) are missing](2026-11-14-core-tests-need-socat.md) | low | Open |
 | [A leader CLI test timed out once in a full run](2026-11-16-lead-json-orchestration-test-flaky-timeout.md) | low | Open |
 | [The MCP server shutdown test found the port still open once](2026-11-16-mcp-shutdown-test-flaky-port-open.md) | low | Open |
-| [A standalone sleep rejected by Claude Code stops the worker as guard_bypassed](2026-11-16-standalone-sleep-stops-worker-as-guard-bypassed.md) | high | Open |
+| [A standalone sleep rejected by Claude Code stops the worker as guard_bypassed](2026-11-16-standalone-sleep-stops-worker-as-guard-bypassed.md) | high | Fixed (2026-11-16) |
 | [The orchestration temp folder is left behind after a worker fails with cli_too_old](2026-11-16-orchestration-temp-owner-left-after-cli-too-old.md) | low | Open |
 | [The running mockup declares the id dvh1 twice](2026-11-16-running-mockup-duplicate-id-dvh1.md) | low | Open |
