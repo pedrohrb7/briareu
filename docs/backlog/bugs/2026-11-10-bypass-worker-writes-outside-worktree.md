@@ -1,8 +1,8 @@
 # A worker in bypass mode writes files outside its worktree
 
-- **Status:** Open
+- **Status:** Fixed (2026-11-16)
 - **Planning note:** brought into v1.1 on 2026-11-12. It will be fixed together with the Apply to my folder spec ([plan](../../features/apply-to-my-folder/plan.md)), because it breaks that plan's rule 1 (nothing Briareu creates appears in the user's folder except what the user applies).
-- **Spec:** [Apply to my folder spec](../../features/apply-to-my-folder/spec.md) (Draft, 2026-11-12). The fix is designed there: skip-prompts runs only inside Claude Code's sandbox, writes are confined to the worktree, with a private `TMPDIR` and the standard package caches; the worker footer gets matching guidance.
+- **Spec:** [Apply to my folder spec](../../features/apply-to-my-folder/spec.md) ("Also fixes" line; Design 7.3, 8 and the 2026-11-13 addendum). Fixed by the Apply to my folder feature, implemented in commits 7538e84 and earlier on `develop`, and verified by the user in the real app (headless check 1/1a and desktop checks, 2026-11-16). The fix: skip-prompts runs only inside Claude Code's sandbox, writes are confined to the worktree, with a private `TMPDIR` and the standard package caches; the worker footer gets matching guidance.
 - **Reported:** 2026-11-10
 - **Severity:** medium
 - **Environment:** local, desktop app, leader mode, `permission_mode = bypass_permissions`, `allowed_commands = []`; worker on Claude Code 2.1.321 with `claude-haiku-5-5`; orchestration `8249fe0c`, subtask `s1`
@@ -33,12 +33,14 @@ The files are harmless here, but nothing confines the writes: the same mode woul
 
 ## Root cause
 
-With `bypass_permissions`, the adapter passes `--permission-mode=bypassPermissions` (`crates/briareu-core/src/adapter/claude_code.rs`, launch arguments). That mode skips every permission check, and the worktree is only the working directory, not a boundary, so Bash can write anywhere. Nothing in the launch confines the file system, and the worker footer does not tell the worker to keep temporary files inside the worktree.
+With `bypass_permissions`, the adapter passed `--permission-mode=bypassPermissions` (`crates/briareu-core/src/adapter/claude_code.rs`, launch arguments). That mode skips every permission check, and the worktree is only the working directory, not a boundary, so Bash could write anywhere. Nothing in the launch confined the file system, and the worker footer did not tell the worker to keep temporary files inside the worktree.
 
 ## Fix
 
-Not fixed yet. Directions to evaluate in a spec:
+Fixed on 2026-11-16 by the [Apply to my folder feature](../../features/apply-to-my-folder/spec.md) (Design 7.3, 8 and the 2026-11-13 addendum):
 
-- Confine the worker process so writes outside its worktree fail (the CLI's own sandbox if it can restrict writes to the worktree, or an OS-level sandbox), and keep bypass only inside that boundary as CONSTRAINTS.md requires.
-- Give each worker a private temporary directory (for example `TMPDIR` pointing to a git-ignored folder of its worktree or a per-worker folder Briareu cleans up), so tools that use the temporary directory do not collide.
-- Tell the worker in the footer to keep scratch files inside the worktree's temporary folder (see [Worker footer working rules](../refactor/2026-11-10-worker-footer-working-rules.md)).
+- A bypass worker runs only inside Claude Code's sandbox. Writes are confined to its worktree, its private `TMPDIR` (`<temp root>/<orch8>/<worker8>/`, created per worker and removed at the end) and the standard package cache list. Writes elsewhere fail as ordinary file-system errors (`Read-only file system` or `Operation not permitted`) instead of succeeding.
+- The `sandbox.filesystem.denyWrite` list narrows the shared `.git`: the user's `HEAD`, `packed-refs`, tags, existing branches and other worktrees' admin folders are read-only. New refs and `objects/` stay writable (the worker's own commits need them), and a repository check runs after each worker ends.
+- The worker footer carries matching guidance on scratch files.
+
+Verified by the user in the real app on 2026-11-16 (headless check 1/1a and the desktop checks of task 22).

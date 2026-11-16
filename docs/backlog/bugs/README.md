@@ -18,7 +18,7 @@ Confirmed bugs that need fixing, one file per bug.
 | [Succeeded, failed and interrupted dots have the same shape](2026-11-09-dot-shapes-not-distinct.md) | medium | Fixed |
 | [The remove control of a command chip covers the end of the command](2026-11-10-command-chip-remove-covers-text.md) | low | Fixed |
 | [The leader calls its tools without the MCP prefix because the brief names them that way](2026-11-10-leader-prompt-unprefixed-tool-names.md) | low | Open (after v1) |
-| [A worker in bypass mode writes files outside its worktree](2026-11-10-bypass-worker-writes-outside-worktree.md) | medium | Open |
+| [A worker in bypass mode writes files outside its worktree](2026-11-10-bypass-worker-writes-outside-worktree.md) | medium | Fixed |
 | [Cancelled and queued dots have the same shape](2026-11-12-cancelled-queued-dots-same-shape.md) | medium | Fixed |
 | [An agent loses its MCP session after five idle minutes and can no longer call Orquestra's tools](2026-11-09-mcp-session-idle-timeout.md) | high | Fixed |
 | [A leader CLI test failed once without a reproducible cause](2026-11-12-leader-cli-test-flaky-closed-stdin.md) | low | Open |

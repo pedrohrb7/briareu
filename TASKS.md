@@ -6,7 +6,7 @@ One feature at a time, carried end to end before the next: plan, spec, prototype
 
 ## In progress
 
-- [ ] Nothing in progress. Next: the next open bug of v1.1. The first batch (cancel dialog title, dot shapes, command chip remove control) was fixed and checked by the user in the real app on 2026-11-12.
+- [ ] Bug fix in progress: a standalone sleep rejected by Claude Code stops the worker as `guard_bypassed` (`docs/backlog/bugs/2026-11-16-standalone-sleep-stops-worker-as-guard-bypassed.md`). Next plan: Agents with the user's own configuration (`docs/features/agent-configuration/plan.md`).
 
 ## v1.1 - close the open work
 
@@ -19,11 +19,11 @@ v1 is what is delivered (phases 1 and 2a). v1.1 closes what was open before it, 
    - [x] Succeeded, failed and interrupted dots have the same shape (`2026-11-09-dot-shapes-not-distinct.md`), fixed 2026-11-12.
    - [x] The remove control of a command chip covers the end of the command (`2026-11-10-command-chip-remove-covers-text.md`), fixed 2026-11-12.
    - [x] Cancelled and queued dots have the same shape (`2026-11-12-cancelled-queued-dots-same-shape.md`), found in the review of the dot fix, fixed 2026-11-12.
-   - [ ] A worker in bypass mode writes files outside its worktree (`2026-11-10-bypass-worker-writes-outside-worktree.md`): moved into v1.1 on 2026-11-12, it breaks `CONSTRAINTS.md`; fixed with the Apply to my folder spec.
+   - [x] A worker in bypass mode writes files outside its worktree (`2026-11-10-bypass-worker-writes-outside-worktree.md`): moved into v1.1 on 2026-11-12, it breaks `CONSTRAINTS.md`; fixed 2026-11-16 with the Apply to my folder feature.
 2. Refactors (`docs/backlog/refactor/`):
    - [x] Update the lint tooling past the minimatch advisory (`2026-11-07-minimatch-advisory-in-lint-tooling.md`), done 2026-11-12 with a `minimatch` override until eslint and typescript-eslint move to minimatch 11.
 3. Plans, each through spec, prototype, implementation and test before the next:
-   - [ ] Apply the work to my folder (`docs/features/apply-to-my-folder/plan.md`, Approved 2026-11-12; spec `docs/features/apply-to-my-folder/spec.md` written 2026-11-12, Draft, 22 tasks starting with the prototype; includes the bypass bug above; must land before the agent configuration plan, whose "My rules too" has to keep the git remote block): worktrees stay outside the repository, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes, never a commit or a push; Undo last apply; agents' remote git commands blocked by default.
+   - [x] Apply the work to my folder (`docs/features/apply-to-my-folder/plan.md` and `spec.md`, both Implemented 2026-11-16): worktrees stay outside the repository, an **Apply to my folder** button brings accepted work into the user's folder as uncommitted changes, never a commit or a push; Undo last apply; agents' remote git commands blocked by default. Includes the first commit of a plain folder (addendum 2026-11-15) and the code diffs (addendum 2026-11-14). End-to-end checks passed by the user.
    - [ ] Agents with the user's own configuration (`docs/features/agent-configuration/plan.md`, Draft, questions answered): per agent CLI and per orchestration, Isolated or My configuration, with a per-CLI default and a permission choice; changes `CONSTRAINTS.md`.
    - [ ] Context providers (`docs/features/context-providers/plan.md`, Draft): answer its open questions first. Builds on the phase 2a MCP server.
 
@@ -54,6 +54,7 @@ Not scheduled in a version yet; each becomes a plan when its turn comes.
 
 ## Done
 
+- [x] Apply the work to my folder (2026-11-16): plan and spec `docs/features/apply-to-my-folder/` implemented. Accepted work reaches the user's folder only through Apply, as uncommitted changes, with Undo last apply; Briareu no longer merges into the user's branch; agents' remote git commands are refused by default and a bypass worker is confined to its worktree (the bypass bug is fixed); read-only code diffs in the apply preview, the worker panel and the final review; first commit of a plain folder on the user's explicit action. Headless checks with real Claude Code and the desktop checks passed by the user.
 - [x] Phase 2a - Leader with Claude Code (2026-11-10): all 22 steps of `docs/features/phase-2a-leader/spec.md`, plan and spec implemented. Step 22: `examples/leader-feature/`, every Verification command, the headless and desktop scenarios with real Claude Code (haiku, about $0.08), two fixes found there (a leader could not repeat an accepted subtask the user had edited; a refused merge did not list the dirty paths), one older visual bug logged. Quality snapshot `docs/quality/2026-11-10-phase-2a-leader.md`.
 - [x] CI runs only when code changes (2026-11-10): both workflows ignore Markdown files (`!**/*.md`), so docs-only changes, including the `CLAUDE.md` and README files inside code folders, run no CI.
 - [x] Docs checked against the code (2026-11-10): the Portuguese PRD draft removed; `README.md`, `PRD.md` and `docs/concepts/architecture.md` brought up to phase 2a steps 1-19 (leader, MCP server, `briareu lead` and `resume`, 22 API methods, six Tauri commands).
