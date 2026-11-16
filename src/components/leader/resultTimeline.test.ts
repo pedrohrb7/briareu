@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { check, leaderMessage, planVersion, question, reviewSummary } from "../../test/fixtures";
+import { applyView, check, leaderMessage, planVersion, question, reviewSummary } from "../../test/fixtures";
 import { resultTimeline, type TimelineInput } from "./resultTimeline";
 
-const none: TimelineInput = { plans: [], questions: [], leaderMessages: [], checks: [], summaries: [], merge: null, baseRef: "main" };
+const none: TimelineInput = { plans: [], questions: [], leaderMessages: [], checks: [], summaries: [], applies: [] };
 
 const texts = (input: Partial<TimelineInput>): string[] => resultTimeline({ ...none, ...input }).map((line) => line.text);
 
@@ -48,7 +48,7 @@ describe("what happened", () => {
     ).toEqual(["You answered s3", "You answered the leader"]);
   });
 
-  it("tells messages, checks, summaries, the decisions and the merge, oldest first", () => {
+  it("tells messages, checks, summaries, the decisions and the applies, oldest first", () => {
     expect(
       texts({
         leaderMessages: [leaderMessage("o1", 1, { created_at: 15 })],
@@ -72,7 +72,17 @@ describe("what happened", () => {
           reviewSummary("o1", "r1", 1, { created_at: 30, state: "changes_requested", decided_at: 31 }),
           reviewSummary("o1", "r2", 2, { created_at: 40, state: "approved", decided_at: 41 }),
         ],
-        merge: { commit: "abc", at: 50 },
+        applies: [
+          applyView("a1", "o1", {
+            applied_at: 50,
+            undone_at: 60,
+            state: "undone",
+            subtasks: [
+              { task_id: "t2", ref: "s2", title: "CSV formatter", accept_commit: "a" },
+              { task_id: "t3", ref: "s3", title: "Button", accept_commit: "b" },
+            ],
+          }),
+        ],
       }),
     ).toEqual([
       "You messaged the leader",
@@ -82,7 +92,8 @@ describe("what happened", () => {
       "You asked for changes",
       "Leader sent the summary, round 2",
       "You approved the result",
-      "You merged into main",
+      "You applied s2 and s3 to your folder",
+      "You undid the apply of s2 and s3",
     ]);
   });
 });

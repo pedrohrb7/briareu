@@ -44,6 +44,8 @@ export interface FormState {
   model: string;
   allowedCommands: readonly string[];
   bypassPermissions: boolean;
+  /** Agents may use git remotes in this orchestration (rule 2c); off by default. */
+  allowGitRemotes: boolean;
   /** Field errors the core returned for the last submit, by field path. Cleared as fields change. */
   serverErrors: ReadonlyMap<string, string>;
   /** A repository refusal the core returned for the last submit. */
@@ -70,6 +72,7 @@ export type FormAction =
   | { type: "command_added"; value: string }
   | { type: "command_removed"; index: number }
   | { type: "bypass"; value: boolean }
+  | { type: "git_remotes"; value: boolean }
   | { type: "server_rejected"; fields: readonly FieldError[]; repoRefusal: ApiError | null };
 
 function newTask(key: number): DraftTask {
@@ -93,6 +96,7 @@ export function initialForm(limits: Limits): FormState {
     model: "",
     allowedCommands: [],
     bypassPermissions: false,
+    allowGitRemotes: false,
     serverErrors: new Map(),
     repoRefusal: null,
   };
@@ -196,6 +200,8 @@ export function formReducer(state: FormState, action: FormAction): FormState {
       };
     case "bypass":
       return { ...state, bypassPermissions: action.value };
+    case "git_remotes":
+      return { ...state, allowGitRemotes: action.value };
     case "server_rejected":
       return {
         ...state,
@@ -217,6 +223,7 @@ export function toNewOrchestration(state: FormState, confirmDirty: boolean): New
     model: model === "" ? null : model,
     allowed_commands: state.allowedCommands.map((command) => command.trim()),
     bypass_permissions: state.bypassPermissions,
+    allow_git_remotes: state.allowGitRemotes,
     confirm_dirty: confirmDirty,
   };
 }
@@ -258,6 +265,7 @@ export function toNewLeaderOrchestration(
     concurrency: concurrency === "" ? null : Number(concurrency),
     allowed_commands: state.allowedCommands.map((command) => command.trim()),
     bypass_permissions: state.bypassPermissions,
+    allow_git_remotes: state.allowGitRemotes,
     confirm_dirty: confirmDirty,
   };
 }

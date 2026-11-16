@@ -24,11 +24,11 @@
   gap: var(--space-1h);
   color: var(--color-danger);
   font-size: var(--text-xs);
-  line-height: var(--leading-xs);
+  line-height: var(--leading-note);
 }
 
 .error svg {
   flex: none;
   width: var(--size-icon-sm);
-  height: var(--leading-xs);
+  height: var(--leading-note);
 }

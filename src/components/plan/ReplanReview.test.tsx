@@ -73,7 +73,7 @@ const subtasks = () => [
 ];
 
 const waiting = () =>
-  reviewSummary({ needs_user: { plan_version: 4, questions: [], review: null, leader_action: null }, stage: "awaiting_approval" });
+  reviewSummary({ needs_user: { plan_version: 4, questions: [], review: null, leader_action: null, notices: 0 }, stage: "awaiting_approval" });
 
 function serve(plan = proposal()) {
   return serveReview({ summary: waiting(), plans: [approvedPlan(), rejectedWithFeedback(), plan], subtasks: subtasks() });

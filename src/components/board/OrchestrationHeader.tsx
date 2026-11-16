@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
 
+import type { ApplyId } from "../../bindings/ApplyId";
 import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
-import { formatCostShort, formatNumber, formatTokensShort, shortSha } from "../../lib/format";
+import { formatClockShort, formatCostShort, formatNumber, formatTokensShort, shortSha } from "../../lib/format";
 import { Chip } from "../../ui/Chip";
 import { cx } from "../../ui/cx";
 import { ActivityIcon } from "../../ui/icons";
 import { Notice } from "../../ui/Notice";
 import { StatusText } from "../../ui/StateText";
+import { firstCommitLine } from "../activity/messages";
+import { ApplyBar } from "../apply/ApplyBar";
 import { costTitle } from "./costTitle";
 import { orchestrationStatus } from "../orchestrations/status";
 import styles from "./OrchestrationHeader.module.css";
@@ -14,6 +17,7 @@ import {
   ACTIVITY_OPEN,
   BYPASS_NOTICE_TEXT,
   BYPASS_NOTICE_TITLE,
+  FIRST_COMMIT_NOTE,
   HEADER_LABELS,
   MANUAL_META,
   MODE_LABELS,
@@ -35,6 +39,13 @@ interface OrchestrationHeaderProps {
   actions?: ReactNode;
   /** The words of the stage when the page knows better than the stage does (a replan waiting). */
   statusWords?: string;
+  /** The folder line under the title: Apply to my folder, Undo last apply, Open folder. */
+  apply?: {
+    onApply: () => void;
+    onUndo: (applyId: ApplyId) => void;
+    undoing: boolean;
+    onOpenFolder: () => void;
+  };
 }
 
 /** "main@4f2a91c", or the bare hash when the base was a detached HEAD. */
@@ -48,13 +59,17 @@ function baseText(summary: OrchestrationSummary): string {
  * and the two callouts the prototype leaves out but the product needs: bypass permissions (rule 9)
  * and a repository that is gone.
  */
-export function OrchestrationHeader({ summary, goalId, planVersion = null, activity, actions, statusWords }: OrchestrationHeaderProps) {
+export function OrchestrationHeader({ summary, goalId, planVersion = null, activity, actions, statusWords, apply }: OrchestrationHeaderProps) {
   const status = orchestrationStatus(summary);
   const manual = summary.mode === "manual";
   const totals = summary.totals;
   // Nothing spent yet: no totals at all, instead of "- spent  0 tokens".
   const spent = (totals.cost_usd !== null && totals.cost_usd > 0) || formatTokensShort(totals.usage) !== "0";
   const title = costTitle(totals);
+  // Only when the base is that very commit: a later base commit is no longer "your first commit".
+  const first = summary.first_commit !== null && summary.first_commit.commit === summary.base_commit ? summary.first_commit : null;
+  const firstLine =
+    first === null ? null : firstCommitLine(shortSha(first.commit), first.branch, formatClockShort(first.made_at), first.files);
   return (
     <>
       <header className={styles.top}>
@@ -73,6 +88,15 @@ export function OrchestrationHeader({ summary, goalId, planVersion = null, activ
               <span className="visually-hidden">{HEADER_LABELS.baseCommit} </span>
               {baseText(summary)}
             </span>
+            {firstLine === null ? null : manual ? (
+              // No Activity view in a manual orchestration: the label carries the whole line.
+              <span className={styles.baseNote} title={firstLine}>
+                <span aria-hidden="true">{FIRST_COMMIT_NOTE}</span>
+                <span className="visually-hidden">{firstLine}</span>
+              </span>
+            ) : (
+              <span className={styles.baseNoteQuiet}>{FIRST_COMMIT_NOTE}</span>
+            )}
             {manual ? (
               MANUAL_META.map((text) => (
                 <span key={text} className={styles.group}>
@@ -137,6 +161,7 @@ export function OrchestrationHeader({ summary, goalId, planVersion = null, activ
           {actions}
         </div>
       </header>
+      {apply === undefined ? null : <ApplyBar summary={summary} {...apply} />}
       {summary.permission_mode === "bypass_permissions" || summary.repo_missing ? (
         <div className={styles.callouts}>
           {summary.permission_mode === "bypass_permissions" ? (

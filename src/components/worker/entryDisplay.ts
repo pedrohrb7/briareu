@@ -9,7 +9,8 @@ import type { OrchestratorRecord } from "../../bindings/OrchestratorRecord";
 import type { RunnerRecord } from "../../bindings/RunnerRecord";
 import type { WorkerFailureReason } from "../../bindings/WorkerFailureReason";
 import { formatDuration, formatNumber, formatPlural, formatTokens, formatUsd } from "../../lib/format";
-import { CANCEL_TEXT, FAILURE_TEXT, INTERRUPTED_TEXT, nowState } from "./messages";
+import { headChangeLine, refChangeLine } from "../apply/messages";
+import * as m from "./messages";
 
 export type RowTone = "default" | "muted" | "stderr" | "warning" | "error" | "denied" | "info";
 
@@ -170,14 +171,14 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
         record.reason === null
           ? null
           : record.reason === "app_closed"
-            ? INTERRUPTED_TEXT
-            : record.reason in CANCEL_TEXT
-              ? CANCEL_TEXT[record.reason as CancelledBy]
-              : FAILURE_TEXT[record.reason as WorkerFailureReason];
+            ? m.INTERRUPTED_TEXT
+            : record.reason in m.CANCEL_TEXT
+              ? m.CANCEL_TEXT[record.reason as CancelledBy]
+              : m.FAILURE_TEXT[record.reason as WorkerFailureReason];
       // "Now failed. The process exited with an error." with the core's detail (an exit code, or the
       // agent's own error, which can be several sentences) on its own line below.
       return display("State", "muted", {
-        headline: [nowState(record.state), reason].filter((part) => part !== null).join(" "),
+        headline: [m.nowState(record.state), reason].filter((part) => part !== null).join(" "),
         body: record.message,
       });
     }
@@ -210,7 +211,7 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
     case "changed_files":
       return display("Changed files", "muted", {
         headline: formatPlural(record.files.length, { one: "{count} file changed", other: "{count} files changed" }),
-        body: record.files.length === 0 ? null : record.files.map((file) => `${file.status} ${file.path}`).join("\n"),
+        body: record.files.length === 0 ? null : record.files.map((file) => (file.old_path === undefined ? `${file.status} ${file.path}` : `${file.status} ${file.old_path} -> ${file.path}`)).join("\n"),
         bodyMono: true,
       });
     case "changed_files_error":
@@ -234,9 +235,36 @@ function runner(record: RunnerRecord, rawLineSeq: number | null): EntryDisplay {
   }
 }
 
-/** The orchestrator's own records have no designed rows yet (phase 2a, step 18): the kind, in words. */
+/** The orchestrator's own records: the ones about the user's folder and git commands have rows; the rest read as their kind. */
 function orchestrator(record: OrchestratorRecord): EntryDisplay {
-  return display("Orchestrator", "muted", { headline: record.kind.replaceAll("_", " ") });
+  switch (record.kind) {
+    case "apply_prepared":
+      return display("Apply", "muted", { headline: m.applyPrepared(record.files.length) });
+    case "applied":
+      return display("Apply", "info", { headline: m.applied(record.changed, record.with_markers) });
+    case "apply_rolled_back":
+      return display("Apply", "warning", { headline: m.applyRolledBack(record.message) });
+    case "undo_started":
+      return display("Undo", "muted", { headline: m.UNDO_STARTED });
+    case "undone":
+      return display("Undo", "info", { headline: m.undone(record.restored.length, record.left.length) });
+    case "notice_dismissed":
+      return display("Notice", "muted", { headline: m.NOTICE_DISMISSED });
+    case "git_command_refused":
+      return display("Git", "denied", { headline: m.GIT_REFUSED, body: `${record.command}\n${record.reason}`, bodyMono: true });
+    case "git_remote_command":
+      return display("Git", "info", { headline: m.GIT_REMOTE, body: record.command, bodyMono: true });
+    case "guard_bypassed":
+      return display("Git", "error", { headline: m.GUARD_BYPASSED });
+    case "repository_changed": {
+      const lines = [...record.refs.map(refChangeLine), ...(record.head === null ? [] : [headChangeLine(record.head)])];
+      return display("Repository", "warning", { headline: m.repositoryChanged(lines.length), body: lines.join("\n"), bodyMono: true });
+    }
+    case "repository_unchecked":
+      return display("Repository", "warning", { headline: m.REPOSITORY_UNCHECKED, body: record.reason });
+    default:
+      return display("Orchestrator", "muted", { headline: record.kind.replaceAll("_", " ") });
+  }
 }
 
 export function displayEntry(entry: LogEntryView): EntryDisplay {

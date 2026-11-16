@@ -11,18 +11,21 @@ import {
   CLEANUP_NOTHING,
   cleanupDone,
   cleanupDoneOne,
+  nothingCommittedOn,
 } from "./messages";
 import styles from "./CompletedView.module.css";
 
 interface CleanupResultProps {
   /** When the user approved the result. */
   approvedAt: number | null;
+  /** The branch the orchestration started on; the result says nothing was committed there. */
+  baseRef: string | null;
   /** `null` while the clean-up runs. */
   cleanup: CleanupReport | null;
 }
 
 /** "You approved the result 2 minutes ago. The 6 worker worktrees and branches were removed; ..." */
-export function CleanupResult({ approvedAt, cleanup }: CleanupResultProps) {
+export function CleanupResult({ approvedAt, baseRef, cleanup }: CleanupResultProps) {
   const now = useNow();
   const approved = approvedAt === null ? null : approvedAgo(formatRelative(approvedAt, now));
   if (cleanup === null) {
@@ -37,7 +40,8 @@ export function CleanupResult({ approvedAt, cleanup }: CleanupResultProps) {
   }
   // The orchestration branch stays, so every deleted branch is a worker's.
   const workers = cleanup.deleted_branches.length;
-  const done = workers === 0 ? CLEANUP_NOTHING : workers === 1 ? cleanupDoneOne : cleanupDone(formatNumber(workers));
+  const cleaned = workers === 0 ? CLEANUP_NOTHING : workers === 1 ? cleanupDoneOne : cleanupDone(formatNumber(workers));
+  const done = baseRef === null ? cleaned : `${cleaned} ${nothingCommittedOn(baseRef)}`;
   return (
     <>
       <p className={styles.prose}>{approved === null ? done : `${approved} ${done}`}</p>

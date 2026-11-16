@@ -9,6 +9,7 @@ import { formatClockShort, formatSpan } from "../../lib/format";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
 import { Dot } from "../../ui/Dot";
+import { LinkButton } from "../../ui/LinkButton";
 import { Switch } from "../../ui/Switch";
 import { buildActivity, matchesFilter, type ActivityFilter, type ActivityItem } from "./activityModel";
 import styles from "./ActivityView.module.css";
@@ -32,7 +33,13 @@ function Waiting({ since }: { since: number }) {
   return <>{t.waiting(formatSpan(now - since))}</>;
 }
 
-function Row({ entry, tools }: { entry: ActivityItem; tools: boolean }) {
+interface UndoProps {
+  onUndo?: (applyId: string) => void;
+  /** The apply being undone now. */
+  undoing?: string | null;
+}
+
+function Row({ entry, tools, onUndo, undoing = null }: { entry: ActivityItem; tools: boolean } & UndoProps) {
   const card = entry.highlight === true;
   const lines = tools ? entry.tools : [];
   return (
@@ -44,6 +51,19 @@ function Row({ entry, tools }: { entry: ActivityItem; tools: boolean }) {
       <div className={cx(styles.body, card && styles.card)}>
         <div className={styles.head}>
           <span className={cx(styles.who, entry.whoAccent === true && styles.accent)}>{entry.who}</span>
+          {entry.segments === undefined ? null : (
+            <span className={styles.words}>
+              {entry.segments.map((segment) =>
+                segment.mono === true ? (
+                  <span key={segment.text} className={cx("mono", styles.mono)}>
+                    {segment.text}
+                  </span>
+                ) : (
+                  segment.text
+                ),
+              )}
+            </span>
+          )}
           {entry.text === null ? null : <span className={styles.words}>{entry.text}</span>}
           {entry.mono === null ? null : <span className={cx("mono", styles.mono)}>{entry.mono}</span>}
           {card && entry.waitingSince !== undefined ? (
@@ -51,6 +71,18 @@ function Row({ entry, tools }: { entry: ActivityItem; tools: boolean }) {
               <Waiting since={entry.waitingSince} />
             </span>
           ) : null}
+          {entry.action === undefined || onUndo === undefined ? null : (
+            <LinkButton
+              className={styles.link}
+              disabled={undoing !== null}
+              aria-busy={undoing === entry.action.applyId ? true : undefined}
+              onClick={() => {
+                onUndo(entry.action?.applyId ?? "");
+              }}
+            >
+              {entry.action.label}
+            </LinkButton>
+          )}
           {entry.trailing === null ? null : <span className={cx(styles.trailing, "tabular")}>{entry.trailing}</span>}
         </div>
         {entry.body === null ? null : <p className={entry.quote === true ? styles.quote : styles.text}>{entry.body}</p>}
@@ -84,10 +116,13 @@ interface ActivityViewProps {
   loading: boolean;
   error: string | null;
   onRetry: () => void;
+  /** Undoes an apply (the Undo link of the latest one). */
+  onUndo?: (applyId: string) => void;
+  undoing?: string | null;
 }
 
 /** The leader's turns and the orchestration's decisions, newest first, as activity.html draws them. */
-export function ActivityView({ summary, detail, workers, leaderEntries, loading, error, onRetry }: ActivityViewProps) {
+export function ActivityView({ summary, detail, workers, leaderEntries, loading, error, onRetry, onUndo, undoing }: ActivityViewProps) {
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const [tools, setTools] = useState(true);
   const [limit, setLimit] = useState(PAGE);
@@ -136,7 +171,7 @@ export function ActivityView({ summary, detail, workers, leaderEntries, loading,
           </p>
         ) : null}
         {visible.map((entry) => (
-          <Row key={entry.key} entry={entry} tools={tools} />
+          <Row key={entry.key} entry={entry} tools={tools} {...(onUndo === undefined ? {} : { onUndo })} {...(undoing === undefined ? {} : { undoing })} />
         ))}
         {shown.length > limit ? (
           <div className={styles.more}>

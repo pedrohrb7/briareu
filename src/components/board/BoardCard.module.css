@@ -24,6 +24,34 @@ button.card:hover {
   background: var(--color-surface-raised);
 }
 
+/* A card with Apply this result: the card's own button and the action side by side (manual.html .has-act). */
+.hasAction {
+  cursor: default;
+}
+
+.hasAction:hover {
+  background: var(--color-surface-raised);
+}
+
+.hit {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .selected,
 .selected:hover {
   border-color: var(--color-accent);
@@ -83,6 +111,20 @@ button.card:hover {
 
 .extra {
   color: var(--color-text-tertiary);
+}
+
+/* The Applied mark: a check and the word, a little stronger than the quiet words after a state. */
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-secondary);
+}
+
+.check {
+  flex: none;
+  width: var(--size-icon-sm);
+  height: var(--size-icon-sm);
 }
 
 .running {

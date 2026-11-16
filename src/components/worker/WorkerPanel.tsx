@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { WorkerView } from "../../bindings/WorkerView";
 import { useAppStore, useAppStoreApi } from "../../hooks/useAppStore";
 import { isCancellable, isTicking, neverStarted } from "../../lib/board";
-import { formatCardTokens, formatElapsed, formatNumber, formatSpan, formatWorkerCost, shortSha } from "../../lib/format";
+import { formatCardTokens, formatClockShort, formatElapsed, formatNumber, formatSpan, formatWorkerCost, shortSha } from "../../lib/format";
 import { useNow } from "../../hooks/useNow";
 import { forwardOf } from "../../lib/needsYou";
 import { ApiCallError, toApiCallError } from "../../lib/transport";
@@ -13,15 +13,19 @@ import { LinkButton } from "../../ui/LinkButton";
 import { CopyButton } from "../../ui/CopyButton";
 import { Dialog } from "../../ui/Dialog";
 import { Dot } from "../../ui/Dot";
-import { CloseIcon, StopIcon } from "../../ui/icons";
+import { CloseIcon, FolderIcon, StopIcon } from "../../ui/icons";
 import { StatusText } from "../../ui/StateText";
 import { Tabs, type TabItem } from "../../ui/Tabs";
 import { useToast } from "../../ui/toastContext";
+import { ApplyActionsContext } from "../apply/applyActionsContext";
+import { APPLY_THIS_RESULT } from "../board/messages";
+import { useOpenFolder } from "../diff/useOpenFolder";
 import { focusNeedsItem } from "../leader/needsFocus";
 import { ChangedFiles } from "./ChangedFiles";
 import { EventStream } from "./EventStream";
 import {
   ANSWER_ABOVE,
+  appliedLine,
   ATTEMPT_LABEL,
   RUNS_LABEL,
   BRANCH_LABEL,
@@ -49,6 +53,8 @@ import {
   PANEL_CLOSE,
   PANEL_NOT_FOUND,
   MODEL_LABEL,
+  notInFolder,
+  OPEN_FOLDER,
   providerLabel,
   PROVIDER_LABEL,
   TAB_EVENTS,
@@ -173,6 +179,10 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
   // The leader's inspector (spec 10, "Leader panel"): its events and raw output, no files and no Cancel.
   const leader = worker.role === "leader";
   const startedFrom = leader ? null : (worker.base_commit ?? summary?.base_commit ?? null);
+  // A manual orchestration has no leader to merge results: each finished worker's result is applied on its own (rule 18).
+  const applicable = summary?.mode === "manual" && !leader && worker.state === "succeeded";
+  const appliedAt = detail?.applies.find((apply) => apply.id === worker.applied_by)?.applied_at ?? null;
+  const openFolder = useOpenFolder(worker.orchestration_id);
 
   const tabs: TabItem<TabId>[] = [
     { id: "events", label: TAB_EVENTS },
@@ -209,6 +219,8 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
               <WaitedLine since={worker.waiting.since} words={line.text} />
             ) : isTicking(worker.state) && worker.started_at !== null ? (
               <ElapsedLine worker={worker} words={line.text} />
+            ) : applicable && worker.applied_by !== null ? (
+              withTime(line.text, appliedLine(appliedAt === null ? null : formatClockShort(appliedAt)))
             ) : ran && worker.started_at !== null && worker.ended_at !== null ? (
               withTime(line.text, formatElapsed(worker.started_at, worker.ended_at, 0))
             ) : (
@@ -244,6 +256,9 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
               {hintText(hint)}
             </p>
           ))}
+          {applicable && worker.applied_by === null ? (
+            <ApplyResult files={worker.changed_files === null ? null : worker.changed_files.length} workerId={worker.id} />
+          ) : null}
           {worker.bypass_permissions ? (
             <StatusText tone="warning" dot="warning">
               {BYPASS_LABEL}
@@ -293,7 +308,26 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
               {leader ? null : (
                 <>
                   <Location label={BRANCH_LABEL} value={worker.branch} copyLabel={COPY_BRANCH} />
-                  <Location label={WORKTREE_LABEL} value={worker.worktree_path} copyLabel={COPY_WORKTREE} />
+                  <Location
+                    label={WORKTREE_LABEL}
+                    value={worker.worktree_path}
+                    copyLabel={COPY_WORKTREE}
+                    open={
+                      worker.worktree_exists ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className={styles.small}
+                          aria-label={OPEN_FOLDER}
+                          title={OPEN_FOLDER}
+                          icon={<FolderIcon />}
+                          onClick={() => {
+                            openFolder({ kind: "worker", worker_id: worker.id });
+                          }}
+                        />
+                      ) : null
+                    }
+                  />
                 </>
               )}
             </>
@@ -310,7 +344,39 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
   );
 }
 
-function Location({ label, value, copyLabel }: { label: string; value: string; copyLabel: string }) {
+/**
+ * What a finished manual worker's result is to the user's folder, and the way to bring it there.
+ * It needs the page's apply actions; a panel drawn without them offers only the words.
+ */
+function ApplyResult({ files, workerId }: { files: number | null; workerId: string }) {
+  const actions = useContext(ApplyActionsContext);
+  return (
+    <>
+      <p className={styles.quiet}>{notInFolder(files)}</p>
+      {actions === null ? null : (
+        <Button
+          variant="primary"
+          className={styles.apply}
+          onClick={() => {
+            actions.openApply(workerId);
+          }}
+        >
+          {APPLY_THIS_RESULT}
+        </Button>
+      )}
+    </>
+  );
+}
+
+interface LocationProps {
+  label: string;
+  value: string;
+  copyLabel: string;
+  /** Open folder, between the path and its copy button, while the folder exists. */
+  open?: ReactNode;
+}
+
+function Location({ label, value, copyLabel, open = null }: LocationProps) {
   return (
     <>
       <dt>{label}</dt>
@@ -318,6 +384,7 @@ function Location({ label, value, copyLabel }: { label: string; value: string; c
         <span className={styles.path} title={value}>
           {value}
         </span>
+        {open}
         <CopyButton value={value} label={copyLabel} variant="inline" />
       </dd>
     </>

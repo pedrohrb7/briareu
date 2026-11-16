@@ -52,6 +52,8 @@ pub(crate) struct RecoveryReport {
     pub(crate) rolled_back_applies: Vec<ApplyId>,
     /// Undos that were `undoing` and are now `undone`.
     pub(crate) finished_undos: Vec<ApplyId>,
+    /// First commits a crash cut short that turned out complete; their notes are written.
+    pub(crate) completed_first_commits: Vec<String>,
 }
 
 /// What [`inspect`] found, and did.
@@ -130,6 +132,7 @@ pub(super) async fn recover(inner: &Inner) -> Result<RecoveryReport, Orchestrato
     }
     check_interrupted_repositories(inner, &report.interrupted).await;
     recover_applies(inner, &mut report).await?;
+    recover_first_commits(inner, &mut report).await;
     Ok(report)
 }
 
@@ -178,6 +181,27 @@ async fn check_interrupted_repositories(inner: &Inner, interrupted: &[WorkerId])
         Ok(0) => {}
         Ok(removed) => tracing::info!(removed, "removed leftover repository snapshot files"),
         Err(error) => tracing::warn!(%error, "could not remove leftover repository snapshot files"),
+    }
+}
+
+/// Spec 17.5: finishes the first commits a crash interrupted, then writes the note of each one
+/// that completed (a note already stored for the commit is kept). A failure is logged: the
+/// commit exists either way. Runs before any command is accepted.
+async fn recover_first_commits(inner: &Inner, report: &mut RecoveryReport) {
+    let recovery = inner.first_commit_engine().recover().await;
+    if recovery.left_alone > 0 {
+        tracing::warn!(
+            attempts = recovery.left_alone,
+            "first commit attempts left the folder as it was"
+        );
+    }
+    for done in recovery.completed {
+        match inner.note_first_commit(&done.folder, &done.made).await {
+            Ok(()) => report.completed_first_commits.push(done.made.commit),
+            Err(error) => {
+                tracing::warn!(%error, "could not write the note of a recovered first commit");
+            }
+        }
     }
 }
 

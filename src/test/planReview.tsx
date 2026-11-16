@@ -23,7 +23,7 @@ export function reviewSummary(overrides: Partial<OrchestrationSummary> = {}): Or
     stage: "awaiting_approval",
     orchestration_branch: "briareu/add-csv-export-1a2b3c4d",
     leader: { worker_id: "lw", provider: "claude_code", model: "opus", state: "idle", usage: zeroUsage, usage_final: false, cost_usd: null, cost_final: false },
-    needs_user: { plan_version: 1, questions: [], review: null, leader_action: null },
+    needs_user: { plan_version: 1, questions: [], review: null, leader_action: null, notices: 0 },
     ...overrides,
   });
 }
@@ -73,6 +73,8 @@ export function detailOf({ summary: head = reviewSummary(), plans, subtasks = []
     checks: [],
     summaries: [],
     leader_messages: [],
+    applies: [],
+    notices: [],
   };
 }
 
@@ -97,7 +99,7 @@ export function afterApproval(plans: PlanVersionView[], subtasks: SubtaskView[] 
     summary: reviewSummary({
       stage: "running",
       last_event_id: 90,
-      needs_user: { plan_version: null, questions: [], review: null, leader_action: null },
+      needs_user: { plan_version: null, questions: [], review: null, leader_action: null, notices: 0 },
     }),
     plans: plans.map((plan) => ({ ...plan, status: "approved", last_event_id: 90 })),
     subtasks,

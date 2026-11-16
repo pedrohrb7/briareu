@@ -1,0 +1,29 @@
+# The running mockup declares the id dvh1 twice
+
+- **Status:** Open
+- **Reported:** 2026-11-16
+- **Severity:** low
+- **Environment:** `docs/concepts/ui-mockups`
+
+## Steps to reproduce
+
+Source: agent run: apply-to-my-folder, task 34, frontend-react.
+
+1. Open `docs/concepts/ui-mockups/screens/running.html`.
+2. Search for `id="dvh1"`.
+
+## Expected behavior
+
+Each id appears once.
+
+## Actual behavior
+
+The id `dvh1` is declared twice (invalid HTML; references may point at the wrong element).
+
+## Root cause
+
+Not diagnosed yet.
+
+## Fix
+
+Not diagnosed yet.

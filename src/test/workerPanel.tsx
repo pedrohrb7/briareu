@@ -3,7 +3,9 @@
 
 import type { ReactElement } from "react";
 
+import type { ApplyView } from "../bindings/ApplyView";
 import type { LogEntryView } from "../bindings/LogEntryView";
+import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
 import type { QuestionView } from "../bindings/QuestionView";
 import type { RawLineView } from "../bindings/RawLineView";
 import type { WorkerView } from "../bindings/WorkerView";
@@ -18,17 +20,25 @@ interface Options {
   rawPages?: RawLineView[][];
   /** The questions of the orchestration (a waiting worker's, and the one the leader forwards). */
   questions?: QuestionView[];
+  /** Changes to the orchestration's summary (its mode is manual by default). */
+  summary?: Partial<OrchestrationSummary>;
+  /** The applies of the orchestration, for a worker whose result is in the folder. */
+  applies?: ApplyView[];
 }
 
-export function serveWorker(worker: WorkerView, { entries = [], lines = [], rawPages, questions = [] }: Options = {}): FakeTransport {
+export function serveWorker(
+  worker: WorkerView,
+  { entries = [], lines = [], rawPages, questions = [], summary: summaryOverrides = {}, applies = [] }: Options = {},
+): FakeTransport {
   const pages = rawPages ?? [lines];
   return readyTransport()
     .on("get_orchestration", {
       cursor: 5,
-      summary: summary(worker.orchestration_id),
+      summary: summary(worker.orchestration_id, summaryOverrides),
       tasks: [],
       ...emptyLeaderDetail,
       questions,
+      applies,
       workers: [worker],
     })
     .on("get_worker_log", { entries, last_seq: entries.at(-1)?.seq ?? 0, more: false })

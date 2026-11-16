@@ -35,6 +35,7 @@
   --text-2xl: 22px;
   --leading-2xl: 30px;
   --leading-reading: 21px;
+  --leading-note: 18px;
 
   /* Type scale, monospace */
   --text-mono-sm: 11px;
@@ -116,6 +117,15 @@
   --size-kv-label: 96px;
   --size-theme-preview: 76px;
 
+  /* The code viewer and the apply dialog */
+  --size-diff-files: 280px;
+  --size-diff-number: 48px;
+  --size-diff-sign: 20px;
+  --size-dialog-list: 168px;
+  --size-dialog-tree: 224px;
+  --size-dialog-first-commit-reading: 196px;
+  --size-dialog-first-commit-committing: 232px;
+
   /* Controls and icons */
   --size-control-sm: 26px;
   --size-control: 30px;
@@ -135,6 +145,9 @@
   --measure-empty: 440px;
   --measure-dialog: 400px;
   --measure-dialog-wide: 880px;
+  --measure-dialog-apply: 520px;
+  --measure-dialog-diff: 1120px;
+  --measure-dialog-first-commit: 680px;
   --measure-toast: 360px;
   --measure-form: 760px;
   --measure-form-compact: 640px;
@@ -146,7 +159,7 @@
   /* Fixed columns of the new-orchestration forms */
   --size-col-leader: 200px;
   --size-col-parallel: 110px;
-  --size-col-parallel-wide: 120px;
+  --size-col-parallel-manual: 90px;
   --size-col-index: 20px;
   --size-col-title: 220px;
   --size-col-actions: 90px;
@@ -223,10 +236,12 @@
   --color-danger: #a3203a;
   --color-idle: #807467;
 
-  /* Tints for the halo of a running dot and for added and changed lines */
+  /* Tints for the halo of a running dot and for added, changed, removed and conflict-marker lines */
   --color-running-halo: rgb(31 92 153 / 0.16);
   --color-added-subtle: rgb(63 107 46 / 0.1);
   --color-changed-subtle: rgb(176 128 32 / 0.1);
+  --color-removed-subtle: rgb(163 32 58 / 0.1);
+  --color-marker-subtle: rgb(91 45 112 / 0.11);
 
   /* Overlay and elevation */
   --color-scrim: rgb(22 18 15 / 0.45);
@@ -272,10 +287,12 @@
   --color-danger: #f27a8c;
   --color-idle: #958a7c;
 
-  /* Tints for the halo of a running dot and for added and changed lines */
+  /* Tints for the halo of a running dot and for added, changed, removed and conflict-marker lines */
   --color-running-halo: rgb(123 174 227 / 0.18);
   --color-added-subtle: rgb(142 187 112 / 0.12);
   --color-changed-subtle: rgb(226 176 74 / 0.1);
+  --color-removed-subtle: rgb(242 122 140 / 0.12);
+  --color-marker-subtle: rgb(220 192 234 / 0.14);
 
   /* Overlay and elevation */
   --color-scrim: rgb(10 8 6 / 0.7);
@@ -321,10 +338,12 @@
   --color-danger: #b91c1c;
   --color-idle: #6b7080;
 
-  /* Tints for the halo of a running dot and for added and changed lines */
+  /* Tints for the halo of a running dot and for added, changed, removed and conflict-marker lines */
   --color-running-halo: rgb(79 70 229 / 0.16);
   --color-added-subtle: rgb(21 128 61 / 0.08);
   --color-changed-subtle: rgb(161 98 7 / 0.08);
+  --color-removed-subtle: rgb(185 28 28 / 0.08);
+  --color-marker-subtle: rgb(11 97 184 / 0.1);
 
   /* Overlay and elevation */
   --color-scrim: rgb(22 23 26 / 0.45);
@@ -370,10 +389,12 @@
   --color-danger: #f87171;
   --color-idle: #8a919e;
 
-  /* Tints for the halo of a running dot and for added and changed lines */
+  /* Tints for the halo of a running dot and for added, changed, removed and conflict-marker lines */
   --color-running-halo: rgb(160 155 255 / 0.18);
   --color-added-subtle: rgb(74 222 128 / 0.1);
   --color-changed-subtle: rgb(251 191 36 / 0.1);
+  --color-removed-subtle: rgb(248 113 113 / 0.1);
+  --color-marker-subtle: rgb(96 165 250 / 0.12);
 
   /* Overlay and elevation */
   --color-scrim: rgb(8 9 10 / 0.7);

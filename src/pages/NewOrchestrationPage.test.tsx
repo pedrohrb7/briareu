@@ -2,13 +2,18 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
+import type { ApiError } from "../bindings/ApiError";
 import type { AppInfo } from "../bindings/AppInfo";
+import type { FirstCommitOffer } from "../bindings/FirstCommitOffer";
+import type { FirstCommitOutcome } from "../bindings/FirstCommitOutcome";
+import type { SandboxSupport } from "../bindings/SandboxSupport";
 import type { RepoPreflight } from "../bindings/RepoPreflight";
 import { App } from "../App";
 import { createAppStore } from "../lib/appStore";
 import { ApiCallError } from "../lib/transport";
 import type { FakeTransport } from "../test/fakeTransport";
-import { appInfo } from "../test/fixtures";
+import { apiError, FOLDER, firstCommitPreview } from "../test/firstCommitFixtures";
+import { appInfo, firstCommitBrief } from "../test/fixtures";
 import { cleanRepository, detail, readyTransport, renderWithStore } from "../test/render";
 import { NewOrchestrationPage } from "./NewOrchestrationPage";
 
@@ -238,9 +243,9 @@ describe("NewOrchestrationPage: the leader", () => {
     transport.directory = "/work/app";
     const { user } = await setup({ transport });
     await user.type(screen.getByLabelText("Repository"), "/empty");
-    const message = await screen.findByText("This repository has no commits yet. Make a first commit, then try again.");
+    const message = await screen.findByText("This repository has no commits yet.");
     expect(screen.getByLabelText("Repository")).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByLabelText("Repository")).toHaveAccessibleDescription(message.textContent);
+    expect(screen.getByLabelText("Repository")).toHaveAccessibleDescription(expect.stringContaining(message.textContent));
 
     await user.clear(screen.getByLabelText("Repository"));
     await user.click(screen.getByRole("button", { name: "Browse" }));
@@ -305,6 +310,7 @@ describe("NewOrchestrationPage: the leader", () => {
         concurrency: 4,
         allowed_commands: ["npm test"],
         bypass_permissions: true,
+        allow_git_remotes: false,
         confirm_dirty: false,
       },
     });
@@ -630,6 +636,7 @@ describe("NewOrchestrationPage: manual", () => {
         model: "sonnet",
         allowed_commands: ["npm test"],
         bypass_permissions: true,
+        allow_git_remotes: false,
         confirm_dirty: false,
       },
     });
@@ -735,5 +742,331 @@ describe("NewOrchestrationPage: manual", () => {
     await waitFor(() => {
       expect(store.getState().view.kind).toBe("orchestration");
     });
+  });
+});
+
+// --- Permission settings (rules 2c and 2d, decisions 1 and 2) ---
+
+const SKIP = "Let workers skip permission prompts";
+const REMOTES = "Let agents use git remotes";
+
+describe("NewOrchestrationPage: the repository note", () => {
+  it("says under the field, in both forms, that the work reaches the folder only when applied", async () => {
+    const { user } = await setup();
+    const note = "Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.";
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(screen.getByLabelText("Repository")).toHaveAccessibleDescription(note);
+    await user.click(screen.getByRole("button", { name: /^Me/ }));
+    // The manual form draws the note once, across both columns of the row, and the input is still described by it.
+    expect(screen.getAllByText(note)).toHaveLength(1);
+    expect(screen.getByText(note).tagName).toBe("P");
+    expect(screen.getByLabelText("Repository")).toHaveAccessibleDescription(note);
+  });
+});
+
+describe("NewOrchestrationPage: git remotes", () => {
+  it("is off by default and says it covers remote commands only", async () => {
+    await setup();
+    const remotes = screen.getByRole("switch", { name: REMOTES });
+    expect(remotes).not.toBeChecked();
+    expect(remotes).toHaveAccessibleDescription(
+      "Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.",
+    );
+  });
+
+  it("is sent in the leader request when turned on", async () => {
+    const transport = readyTransport().on("create_leader_orchestration", detail("o9"));
+    const { user } = await setup({ transport });
+    await fillLeader(user);
+    await user.click(screen.getByRole("switch", { name: REMOTES }));
+    expect(screen.getByRole("switch", { name: REMOTES })).toBeChecked();
+    await user.click(start());
+    await waitFor(() => {
+      expect(transport.callsTo("create_leader_orchestration")).toHaveLength(1);
+    });
+    expect(transport.callsTo("create_leader_orchestration")[0]).toMatchObject({
+      params: { allow_git_remotes: true, bypass_permissions: false },
+    });
+  });
+
+  it("is sent in the manual request when turned on", async () => {
+    const transport = readyTransport().on("create_orchestration", detail("o9"));
+    const { user } = await setupManual({ transport });
+    await fillValid(user);
+    await user.click(screen.getByRole("switch", { name: REMOTES }));
+    await user.click(start());
+    await waitFor(() => {
+      expect(transport.callsTo("create_orchestration")).toHaveLength(1);
+    });
+    expect(transport.callsTo("create_orchestration")[0]).toMatchObject({ params: { allow_git_remotes: true } });
+  });
+
+  it("sends false when the switch was never touched", async () => {
+    const transport = readyTransport().on("create_leader_orchestration", detail("o9"));
+    const { user } = await setup({ transport });
+    await fillLeader(user);
+    await user.click(start());
+    await waitFor(() => {
+      expect(transport.callsTo("create_leader_orchestration")).toHaveLength(1);
+    });
+    expect(transport.callsTo("create_leader_orchestration")[0]).toMatchObject({ params: { allow_git_remotes: false } });
+  });
+});
+
+describe("NewOrchestrationPage: skip permission prompts", () => {
+  const WHAT = "Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree.";
+  const LIMIT =
+    "Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.";
+
+  it("says what it allows, what stays blocked, and that blocking has limits (leader form: never the leader)", async () => {
+    await setup();
+    const skip = screen.getByRole("switch", { name: SKIP });
+    expect(skip).toBeEnabled();
+    expect(skip).toHaveAccessibleDescription(`${WHAT} Never the leader. ${LIMIT}`);
+  });
+
+  it("says the same in the manual form, without the leader", async () => {
+    await setupManual();
+    expect(screen.getByRole("switch", { name: SKIP })).toHaveAccessibleDescription(`${WHAT} ${LIMIT}`);
+  });
+
+  it.each<[string, SandboxSupport, string]>([
+    [
+      "Linux without both programs",
+      { kind: "missing", packages: ["bwrap", "socat"] },
+      "Needs bubblewrap and socat Linux only. Install both, then open this form again.",
+    ],
+    [
+      "Linux without socat",
+      { kind: "missing", packages: ["socat"] },
+      "Needs bubblewrap and socat Linux only. Install socat, then open this form again.",
+    ],
+    [
+      "Linux without bubblewrap",
+      { kind: "missing", packages: ["bwrap"] },
+      "Needs bubblewrap and socat Linux only. Install bubblewrap, then open this form again.",
+    ],
+    ["native Windows", { kind: "unsupported_platform" }, "Not available on Windows"],
+  ])("is disabled and says why on %s", async (_name, sandbox, description) => {
+    const info = appInfo();
+    const { user } = await setup({ info: { ...info, tools: { ...info.tools, sandbox } } });
+    const skip = screen.getByRole("switch", { name: SKIP });
+    expect(skip).toBeDisabled();
+    expect(skip).not.toBeChecked();
+    expect(skip).toHaveAccessibleDescription(description);
+    expect(screen.queryByText(WHAT, { exact: false })).not.toBeInTheDocument();
+    await user.click(skip);
+    expect(skip).not.toBeChecked();
+    // The remotes switch is a separate setting and stays usable.
+    expect(screen.getByRole("switch", { name: REMOTES })).toBeEnabled();
+  });
+
+  it("is disabled the same way in the manual form, and the request does not ask for it", async () => {
+    const info = appInfo();
+    const transport = readyTransport().on("create_orchestration", detail("o9"));
+    const { user } = await setupManual({
+      transport,
+      info: { ...info, tools: { ...info.tools, sandbox: { kind: "unsupported_platform" } } },
+    });
+    expect(screen.getByRole("switch", { name: SKIP })).toBeDisabled();
+    await fillValid(user);
+    await user.click(start());
+    await waitFor(() => {
+      expect(transport.callsTo("create_orchestration")).toHaveLength(1);
+    });
+    expect(transport.callsTo("create_orchestration")[0]).toMatchObject({ params: { bypass_permissions: false } });
+  });
+});
+
+// --- Start from a plain folder (rules 58, 59 and 75) ---
+
+const offered = (init: boolean): FirstCommitOffer => ({ kind: "offered", folder: FOLDER, init });
+const refusal = (code: "repo_not_git" | "repo_no_commits", offer: FirstCommitOffer | null): ApiError => ({
+  code,
+  message: code,
+  fields: [],
+  details: offer === null ? null : { kind: "first_commit_offer", offer },
+});
+const committedOutcome: FirstCommitOutcome = { outcome: "committed", first_commit: firstCommitBrief() };
+
+/**
+ * The form on a transport whose check refuses `FOLDER` with `answer()` (it can change after the
+ * commit) and finds a clean repository anywhere else; the path is typed.
+ */
+async function setupFolder(
+  answer: () => ApiError | null,
+  { manual = false, transport = readyTransport() }: { manual?: boolean; transport?: FakeTransport } = {},
+) {
+  transport.on("app_info", appInfo()).on("preflight_repository", (request) => {
+    const refused = request.params.path === FOLDER ? answer() : null;
+    if (refused !== null) {
+      throw new ApiCallError(refused);
+    }
+    return { ...cleanRepository, repo_root: request.params.path };
+  });
+  const rendered = renderWithStore(<NewOrchestrationPage preflightDelayMs={0} />, transport);
+  await screen.findAllByRole("option");
+  if (manual) {
+    await rendered.user.click(screen.getByRole("button", { name: /^Me/ }));
+  }
+  await rendered.user.type(screen.getByLabelText("Repository"), FOLDER);
+  return { ...rendered, transport };
+}
+
+const makeButton = () => screen.queryByRole("button", { name: "Make the first commit..." });
+
+describe.each([
+  ["leader", false],
+  ["manual", true],
+] as const)("NewOrchestrationPage: a folder that is not a repository yet (%s form)", (_name, manual) => {
+  it("says so with the action beside it, and Start stays unavailable", async () => {
+    await setupFolder(() => refusal("repo_not_git", offered(true)), { manual });
+    expect(await screen.findByText("This folder is not a git repository yet.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Make the first commit..." })).toBeInTheDocument();
+    const field = screen.getByLabelText("Repository");
+    expect(field).not.toHaveAttribute("aria-invalid");
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("This folder is not a git repository yet."));
+    expect(screen.getByText("Make the first commit to start")).toBeInTheDocument();
+    expect(start()).toBeDisabled();
+    expect(start()).toHaveAccessibleDescription(expect.stringContaining("Make the first commit of this folder."));
+    expect(screen.queryByText("Make a first commit, then try again.", { exact: false })).not.toBeInTheDocument();
+  });
+
+  it("says a repository without commits has none yet, with the same action", async () => {
+    await setupFolder(() => refusal("repo_no_commits", offered(false)), { manual });
+    expect(await screen.findByText("This repository has no commits yet.")).toBeInTheDocument();
+    expect(makeButton()).toBeInTheDocument();
+    expect(start()).toBeDisabled();
+  });
+
+  it("names the folder to choose inside a repository without commits, with no action", async () => {
+    await setupFolder(() => refusal("repo_no_commits", { kind: "inside_repository", root: "/home/user/old-site" }), { manual });
+    const sentence = await screen.findByText(/This folder is inside the git repository at/);
+    expect(sentence).toHaveTextContent(
+      "This folder is inside the git repository at /home/user/old-site, which has no commits yet. Choose that folder to make its first commit.",
+    );
+    expect(within(sentence).getByText("/home/user/old-site")).toHaveClass("mono");
+    expect(makeButton()).not.toBeInTheDocument();
+    expect(screen.queryByText("Make the first commit to start")).not.toBeInTheDocument();
+    expect(start()).toBeDisabled();
+  });
+
+  it.each(["home", "filesystem_root", "drive_root"] as const)("does not offer it for the %s", async (reason) => {
+    await setupFolder(() => refusal("repo_not_git", { kind: "protected_folder", reason }), { manual });
+    expect(
+      await screen.findByText("Briareu does not make a repository of this folder. Choose your project's folder."),
+    ).toBeInTheDocument();
+    expect(makeButton()).not.toBeInTheDocument();
+    expect(start()).toBeDisabled();
+  });
+
+  it("keeps today's refusal, as an error, when there is no offer", async () => {
+    await setupFolder(() => refusal("repo_not_git", null), { manual });
+    expect(await screen.findByText("This folder is not a git repository.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Repository")).toHaveAttribute("aria-invalid", "true");
+    expect(makeButton()).not.toBeInTheDocument();
+  });
+
+  it("opens the dialog on the folder and gives focus back to the action when it is cancelled", async () => {
+    const transport = readyTransport()
+      .on("preview_first_commit", firstCommitPreview())
+      .on("cancel_first_commit_preview", { cancelled: true });
+    const { user } = await setupFolder(() => refusal("repo_not_git", offered(true)), { manual, transport });
+    await user.click(await screen.findByRole("button", { name: "Make the first commit..." }));
+    const dialog = await screen.findByRole("dialog", { name: "Make the first commit" });
+    expect(transport.callsTo("preview_first_commit")).toEqual([{ method: "preview_first_commit", params: { folder: FOLDER } }]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Make the first commit..." })).toHaveFocus();
+    expect(start()).toBeDisabled();
+    expect(screen.queryByText(/First commit made/)).not.toBeInTheDocument();
+  });
+
+  it("closes the dialog after the commit, toasts, checks the folder again and gives focus to the field", async () => {
+    let committed = false;
+    const transport = readyTransport()
+      .on("preview_first_commit", firstCommitPreview())
+      .on("make_first_commit", () => {
+        committed = true;
+        return committedOutcome;
+      });
+    const { user } = await setupFolder(() => (committed ? null : refusal("repo_not_git", offered(true))), { manual, transport });
+    await user.click(await screen.findByRole("button", { name: "Make the first commit..." }));
+    await user.click(await screen.findByRole("button", { name: "Commit 128 files" }));
+
+    expect(await screen.findByText("First commit made on main: 1a2b3c4, 128 files")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(transport.callsTo("preflight_repository").length).toBeGreaterThanOrEqual(2);
+    });
+    expect(makeButton()).not.toBeInTheDocument();
+    expect(screen.queryByText("This folder is not a git repository yet.")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Repository")).toHaveFocus();
+    if (!manual) {
+      // The leader form shows the branch and the clean tree, and no dirty-tree warning follows.
+      expect(await screen.findByText("main, clean working tree")).toBeInTheDocument();
+    }
+    expect(screen.queryByText("Make the first commit to start")).not.toBeInTheDocument();
+  });
+
+  it("starts once the folder has its commit", async () => {
+    let committed = false;
+    const transport = readyTransport()
+      .on("preview_first_commit", firstCommitPreview())
+      .on("make_first_commit", () => {
+        committed = true;
+        return committedOutcome;
+      });
+    const { user } = await setupFolder(() => (committed ? null : refusal("repo_not_git", offered(true))), { manual, transport });
+    if (manual) {
+      await user.type(screen.getByLabelText(NAME), "Paginate the API");
+      await user.type(screen.getByLabelText("Title of subtask 1"), "Add paging");
+      await user.type(screen.getByLabelText("Brief of subtask 1"), "Do it");
+    } else {
+      await user.type(screen.getByLabelText(GOAL), "Paginate the API");
+    }
+    await user.click(await screen.findByRole("button", { name: "Make the first commit..." }));
+    expect(start()).toBeDisabled();
+    await user.click(await screen.findByRole("button", { name: "Commit 128 files" }));
+    await waitFor(() => {
+      expect(start()).toBeEnabled();
+    });
+  });
+
+  it("toasts that the folder already has a commit and checks again", async () => {
+    let hasCommit = false;
+    const transport = readyTransport().on("preview_first_commit", () => {
+      hasCommit = true;
+      throw apiError("first_commit_blocked", { kind: "first_commit_blocked", blocker: { kind: "has_commits" } });
+    });
+    const { user } = await setupFolder(() => (hasCommit ? null : refusal("repo_not_git", offered(true))), { manual, transport });
+    await user.click(await screen.findByRole("button", { name: "Make the first commit..." }));
+
+    expect(await screen.findByText("This folder already has a commit")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(makeButton()).not.toBeInTheDocument();
+    });
+    expect(transport.callsTo("preflight_repository").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByLabelText("Repository")).toHaveFocus();
+  });
+});
+
+describe("NewOrchestrationPage: a refusal from the core at submit", () => {
+  it("keeps showing the core's sentence next to the repository", async () => {
+    const transport = readyTransport().on("create_leader_orchestration", () => {
+      throw new ApiCallError(refusal("repo_no_commits", null));
+    });
+    const { user } = await setup({ transport });
+    await fillLeader(user);
+    await user.click(start());
+    expect(await screen.findByText("repo_no_commits")).toBeInTheDocument();
   });
 });

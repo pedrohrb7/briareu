@@ -21,6 +21,49 @@ describe("displayEntry, orchestrator records", () => {
   });
 });
 
+describe("displayEntry, orchestrator records about the folder and git", () => {
+  const orchestrator = (record: Extract<ReturnType<typeof entryWith>["body"], { source: "orchestrator" }>["record"]) =>
+    displayEntry(entryWith(1, { source: "orchestrator", record }));
+
+  it("says what an apply and an undo did", () => {
+    expect(orchestrator({ kind: "applied", apply_id: "a1", seq: 1, folder_branch: "main", to_commit: null, changed: 3, combined: 1, with_markers: 1, kept_yours: 0, subtask_refs: ["s1"] })).toMatchObject({
+      label: "Apply",
+      headline: "Applied to your folder: 3 files changed, 1 with conflict markers",
+    });
+    expect(orchestrator({ kind: "apply_rolled_back", apply_id: "a1", reason: "io_error", message: "disk full", left: [] }).headline).toBe("Apply rolled back: disk full");
+    expect(orchestrator({ kind: "undone", apply_id: "a1", restored: ["a"], left: [{ path: "b", reason: "staged" }] }).headline).toBe("Undone: 1 file restored, 1 left as they are");
+    expect(orchestrator({ kind: "undo_started", apply_id: "a1" }).headline).toBe("Undo started");
+    expect(orchestrator({ kind: "notice_dismissed", notice_id: "n1" }).headline).toBe("Notice dismissed");
+  });
+
+  it("shows a refused and an allowed git command with the command in monospace", () => {
+    const reach = { kind: "remote", op: "push" } as const;
+    expect(orchestrator({ kind: "git_command_refused", tool_use_id: "t", command: "git push", reach, reason: "Remotes are off." })).toMatchObject({
+      tone: "denied",
+      headline: "Git command refused",
+      body: "git push\nRemotes are off.",
+      bodyMono: true,
+    });
+    expect(orchestrator({ kind: "git_remote_command", tool_use_id: "t", command: "git push", reach, summary: "pushed" })).toMatchObject({
+      tone: "info",
+      headline: "Git command allowed",
+      body: "git push",
+    });
+    expect(orchestrator({ kind: "guard_bypassed", tool_use_id: "t", tool: "Bash" })).toMatchObject({ tone: "error" });
+  });
+
+  it("lists what changed in the repository, and why it could not be checked", () => {
+    expect(
+      orchestrator({
+        kind: "repository_changed",
+        refs: [{ name: "refs/heads/main", change: "moved", from: "4f2a91c0", to: "9e01b7a0" }],
+        head: { from: "refs/heads/main", to: "refs/heads/other" },
+      }),
+    ).toMatchObject({ headline: "Repository changed: 2 changes", body: "main moved 4f2a91c -> 9e01b7a\nHEAD now points at other (was main)" });
+    expect(orchestrator({ kind: "repository_unchecked", reason: "git timed out" })).toMatchObject({ headline: "Repository not checked", body: "git timed out" });
+  });
+});
+
 describe("displayEntry, agent events", () => {
   it("reads every kind", () => {
     expect(agent({ kind: "session_started", session_id: "s", model: "claude-haiku", tools: ["Bash"], cli_version: "2.1" })).toMatchObject({
@@ -150,13 +193,14 @@ describe("displayEntry, runner records", () => {
   });
 
   it("lists the changed files with their status, and reports a git error", () => {
-    expect(runner({ kind: "changed_files", files: [{ path: "a.ts", status: "added" }, { path: "b.ts", status: "modified" }] })).toMatchObject({
+    expect(runner({ kind: "changed_files", files: [{ path: "a.ts", status: "added" }, { path: "b.ts", status: "modified" }], result_commit: null, uncommitted: false })).toMatchObject({
       headline: "2 files changed",
       body: "added a.ts\nmodified b.ts",
     });
-    expect(runner({ kind: "changed_files", files: [] })).toMatchObject({ headline: "0 files changed", body: null });
-    expect(runner({ kind: "changed_files", files: [{ path: "a", status: "added" }] }).headline).toBe("1 file changed");
-    expect(runner({ kind: "changed_files_error", message: "no worktree" })).toMatchObject({ tone: "warning", body: "no worktree" });
+    expect(runner({ kind: "changed_files", files: [{ path: "new.ts", status: "renamed", old_path: "old.ts" }], result_commit: null, uncommitted: false }).body).toBe("renamed old.ts -> new.ts");
+    expect(runner({ kind: "changed_files", files: [], result_commit: null, uncommitted: false })).toMatchObject({ headline: "0 files changed", body: null });
+    expect(runner({ kind: "changed_files", files: [{ path: "a", status: "added" }], result_commit: null, uncommitted: false }).headline).toBe("1 file changed");
+    expect(runner({ kind: "changed_files_error", message: "no worktree", result_commit: null, uncommitted: false })).toMatchObject({ tone: "warning", body: "no worktree" });
   });
 });
 

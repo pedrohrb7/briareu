@@ -1,10 +1,16 @@
 // Builders for the generated API types, shared by the tests of the store and of the screens.
 
 import type { AppInfo } from "../bindings/AppInfo";
+import type { ApplyConflict } from "../bindings/ApplyConflict";
+import type { ApplyPreview } from "../bindings/ApplyPreview";
+import type { ApplyStatus } from "../bindings/ApplyStatus";
+import type { ApplyView } from "../bindings/ApplyView";
 import type { CheckView } from "../bindings/CheckView";
+import type { FirstCommitBrief } from "../bindings/FirstCommitBrief";
 import type { LeaderMessageView } from "../bindings/LeaderMessageView";
 import type { LogBatch } from "../bindings/LogBatch";
 import type { LogEntryView } from "../bindings/LogEntryView";
+import type { NoticeView } from "../bindings/NoticeView";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
 import type { OrchestratorRecord } from "../bindings/OrchestratorRecord";
 import type { JsonValue } from "../bindings/serde_json/JsonValue";
@@ -36,6 +42,17 @@ export const emptyLeaderDetail = {
   checks: [],
   summaries: [],
   leader_messages: [],
+  applies: [],
+  notices: [],
+};
+
+/** What an orchestration that was never applied reports. */
+export const noApply: ApplyStatus = {
+  pending_subtasks: 0,
+  pending_results: 0,
+  in_flight: false,
+  last: null,
+  undoable_apply_id: null,
 };
 
 export function summary(id: string, overrides: Partial<OrchestrationSummary> = {}): OrchestrationSummary {
@@ -61,12 +78,21 @@ export function summary(id: string, overrides: Partial<OrchestrationSummary> = {
     mode: "manual",
     stage: null,
     leader: null,
-    needs_user: { plan_version: null, questions: [], review: null, leader_action: null },
+    needs_user: { plan_version: null, questions: [], review: null, leader_action: null, notices: 0 },
     orchestration_branch: null,
     merge: null,
+    first_commit: null,
     cleanup: null,
+    orchestration_worktree: null,
+    allow_git_remotes: false,
+    apply: noApply,
     ...overrides,
   };
+}
+
+/** The first commit Briareu made on the folder; `made_at` is 2024-05-01 14:03 UTC. */
+export function firstCommitBrief(overrides: Partial<FirstCommitBrief> = {}): FirstCommitBrief {
+  return { commit: "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b", branch: "main", files: 128, made_at: 1_714_572_180_000, ...overrides };
 }
 
 export function worker(id: string, orchestrationId: string, overrides: Partial<WorkerView> = {}): WorkerView {
@@ -103,6 +129,8 @@ export function worker(id: string, orchestrationId: string, overrides: Partial<W
     cancellation: null,
     waiting: null,
     leftover_commit: null,
+    applied_by: null,
+    worktree_exists: true,
     ...overrides,
   };
 }
@@ -132,6 +160,8 @@ export function batch(overrides: Partial<LogBatch> = {}): LogBatch {
     checks: [],
     summaries: [],
     leader_messages: [],
+    applies: [],
+    notices: [],
     ...overrides,
   };
 }
@@ -332,7 +362,12 @@ export function appInfo(overrides: Partial<AppInfo> = {}): AppInfo {
     version: "0.0.0",
     host: { os: "linux", hostname: "test", data_dir: "/data", worktrees_dir: "/data/worktrees" },
     limits: DEFAULT_LIMITS,
-    tools: { git_version: "git version 2.50.0", claude_found: true },
+    tools: {
+      git_version: "git version 2.50.0",
+      claude_found: true,
+      claude_version: "2.1.0",
+      sandbox: { kind: "available" },
+    },
     leaders: [
       { provider: "claude_code", label: "Claude Code", installed: true, supports_tools: true },
       { provider: "codex", label: "Codex", installed: false, supports_tools: false },
@@ -399,4 +434,91 @@ export function leaderTurn(
     },
   });
   return entries;
+}
+
+// --- Apply to my folder -------------------------------------------------------------------------
+
+/** One apply of the orchestration `orchestrationId`, `applied` with one subtask and one written file. */
+export function applyView(id: string, orchestrationId: string, overrides: Partial<ApplyView> = {}): ApplyView {
+  return {
+    id,
+    orchestration_id: orchestrationId,
+    seq: 1,
+    source: "orchestration",
+    worker_id: null,
+    state: "applied",
+    mode: "clean",
+    folder: "/repo",
+    folder_branch: "main",
+    folder_head: "0123456789abcdef",
+    from_commit: "0123456789abcdef",
+    to_commit: "fedcba9876543210",
+    included_uncommitted: false,
+    subtasks: [{ task_id: "task-1", ref: "t1", title: "Add the form", accept_commit: "fedcba9876543210" }],
+    files: [{ path: "src/form.ts", old_path: null, change: "added", outcome: "written", agent_version: null }],
+    rollback: null,
+    undo: null,
+    created_at: 2_000,
+    applied_at: 2_001,
+    undone_at: null,
+    conflicts_confirmed_at: null,
+    undoable: true,
+    last_event_id: 10,
+    ...overrides,
+  };
+}
+
+/** A notice of conflict markers (the default), or of the kind given in `overrides`. */
+export function notice(id: string, orchestrationId: string, overrides: Partial<NoticeView> = {}): NoticeView {
+  return {
+    id,
+    orchestration_id: orchestrationId,
+    kind: "conflict_markers",
+    worker_id: "leader",
+    apply_id: null,
+    files: ["src/form.ts"],
+    command: null,
+    reach: null,
+    refs: [],
+    head: null,
+    message: null,
+    created_at: 3_000,
+    dismissed_at: null,
+    last_event_id: 11,
+    ...overrides,
+  };
+}
+
+/** A path where both sides changed the same lines. */
+export function applyConflict(path: string, overrides: Partial<ApplyConflict> = {}): ApplyConflict {
+  return {
+    path,
+    old_path: null,
+    kind: "same_lines",
+    yours: { action: "modified", to: null },
+    agent: { action: "modified", to: null },
+    resolution: "markers",
+    agent_version: null,
+    ...overrides,
+  };
+}
+
+/** What an apply of one subtask with one written file would do, without conflicts. */
+export function applyPreview(overrides: Partial<ApplyPreview> = {}): ApplyPreview {
+  return {
+    token: "token-1",
+    source: "orchestration",
+    folder: "/repo",
+    folder_branch: "main",
+    folder_head: "0123456789abcdef",
+    start_branch: "main",
+    branch_differs: false,
+    included_uncommitted: false,
+    subtasks: [{ task_id: "task-1", ref: "t1", title: "Add the form", accept_commit: "fedcba9876543210" }],
+    files: [{ path: "src/form.ts", old_path: null, change: "added", combined: false }],
+    unchanged: [],
+    conflicts: [],
+    as_of: 5_000,
+    ...overrides,
+  };
 }

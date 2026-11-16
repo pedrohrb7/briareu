@@ -1,0 +1,143 @@
+.scroller {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--color-background);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-sm);
+  line-height: var(--leading-mono-sm);
+}
+
+.scroller:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: calc(var(--focus-ring-width) * -1);
+}
+
+.rows {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: block;
+}
+
+.line {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--size-diff-number) var(--size-diff-number) var(--size-diff-sign) minmax(0, 1fr);
+  height: 100%;
+}
+
+.context .number {
+  background: var(--color-sidebar);
+}
+
+.added {
+  background: var(--color-added-subtle);
+}
+
+.removed {
+  background: var(--color-removed-subtle);
+}
+
+.marker {
+  background: var(--color-marker-subtle);
+}
+
+.number {
+  padding-right: var(--space-2);
+  color: var(--color-text-tertiary);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.sign {
+  text-align: center;
+  font-weight: var(--weight-semibold);
+  user-select: none;
+}
+
+.added .sign,
+.marker .sign {
+  color: var(--color-success);
+}
+
+.removed .sign {
+  color: var(--color-danger);
+}
+
+.text {
+  min-width: 0;
+  color: var(--color-text-primary);
+  white-space: pre;
+}
+
+.spoken {
+  user-select: none;
+}
+
+.code {
+  font: inherit;
+  tab-size: 4;
+  white-space: pre;
+}
+
+.tag {
+  margin-left: var(--space-3);
+  padding: 0 var(--space-1h);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  user-select: none;
+}
+
+.markerTag {
+  color: var(--color-info);
+}
+
+/* The current change: an outline of the focus ring around its rows, drawn by the rows themselves. */
+.current::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 0 solid var(--color-focus-ring);
+  border-right-width: var(--focus-ring-width);
+  border-left-width: var(--focus-ring-width);
+  pointer-events: none;
+}
+
+.currentFirst::after {
+  border-top-width: var(--focus-ring-width);
+}
+
+.currentLast::after {
+  border-bottom-width: var(--focus-ring-width);
+}
+
+.fold,
+.note {
+  display: block;
+  height: 100%;
+  padding-left: calc(var(--size-diff-number) * 2 + var(--size-diff-sign));
+  background: var(--color-sidebar);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  user-select: none;
+}
+
+.note {
+  background: transparent;
+  font-style: italic;
+}

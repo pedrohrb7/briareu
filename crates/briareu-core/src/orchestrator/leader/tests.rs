@@ -1550,3 +1550,89 @@ async fn a_leader_orchestration_stores_the_remotes_opt_in_and_refuses_bypass_wit
     assert!(stored);
     h.finish().await;
 }
+
+// ---- the first commit in a leader orchestration (spec 17.2, 17.6) ---------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_orchestration_claims_the_first_commit_note_and_the_next_does_not() {
+    use crate::orchestrator::FirstCommitOffer;
+    use crate::orchestrator::first_commit::FirstCommitResult;
+    use crate::orchestrator::tests::first_commit_ops::{World, request};
+
+    let world = World::new();
+    let h = Harness::new().await;
+    h.orch()
+        .use_first_commit_config(world.config(h.data.path()));
+    let folder = world.folder("plain").canonicalize().expect("canonical");
+    std::fs::write(folder.join("README.md"), "# plain\n").expect("file");
+    let input = |scenario: Value| NewLeaderOrchestration {
+        goal: format!("Build the thing.\n```fake-agent-scenario\n{scenario}\n```"),
+        repo_path: folder.display().to_string(),
+        leader_provider: None,
+        leader_model: None,
+        model: None,
+        concurrency: Some(2),
+        allowed_commands: Vec::new(),
+        bypass_permissions: false,
+        allow_git_remotes: false,
+        confirm_dirty: false,
+    };
+
+    // Before the first commit the creation is refused with the offer.
+    match h
+        .orch()
+        .create_leader_orchestration(input(leader(vec![end_turn()])))
+        .await
+    {
+        Err(OrchestratorError::RepoNotGit { offer, .. }) => assert_eq!(
+            offer,
+            Some(FirstCommitOffer::Offered {
+                folder: folder.clone(),
+                init: true
+            })
+        ),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+    assert_eq!(read::max_event_id(&h.conn).expect("cursor"), 0);
+
+    let previewed = h
+        .orch()
+        .preview_first_commit(&folder)
+        .await
+        .expect("preview");
+    let FirstCommitResult::Committed(made) = h
+        .orch()
+        .make_first_commit(request(&folder, &previewed.preview.token))
+        .await
+        .expect("commit")
+    else {
+        panic!("expected a commit");
+    };
+
+    let first = h
+        .orch()
+        .create_leader_orchestration(input(leader(vec![end_turn()])))
+        .await
+        .expect("created")
+        .orchestration
+        .id;
+    let note = read::first_commit_of(&h.conn, first)
+        .expect("query")
+        .expect("the note is claimed");
+    assert_eq!(note.commit_id, made.commit);
+    assert_eq!(note.orchestration_id, Some(first));
+
+    let second = h
+        .orch()
+        .create_leader_orchestration(input(leader(vec![end_turn()])))
+        .await
+        .expect("created")
+        .orchestration
+        .id;
+    assert!(
+        read::first_commit_of(&h.conn, second)
+            .expect("query")
+            .is_none()
+    );
+    h.finish().await;
+}

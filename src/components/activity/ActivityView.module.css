@@ -214,3 +214,9 @@
   border-radius: var(--radius-xl);
   background: var(--color-surface);
 }
+
+/* The Undo link of the latest apply, at the size of the words around it. */
+.link {
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}

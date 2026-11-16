@@ -13,6 +13,7 @@
 mod diff;
 mod dispatch;
 mod error;
+mod first_commit;
 mod subscription;
 mod types;
 mod views;
@@ -30,6 +31,13 @@ pub use self::diff::{
 };
 pub use self::dispatch::{ApiRequest, ApiResponse};
 pub use self::error::{ApiError, ApiErrorCode, ApiErrorDetails};
+pub use self::first_commit::{
+    CancelFirstCommitPreviewParams, CancelledPreview, EntryKind, FirstCommitAction,
+    FirstCommitBlocker, FirstCommitBrief, FirstCommitEntries, FirstCommitEntry, FirstCommitFailure,
+    FirstCommitOffer, FirstCommitOutcome, FirstCommitPreview, FirstCommitStage, FlagKind,
+    FlaggedEntry, GetFirstCommitEntriesParams, IdentityDefaults, MakeFirstCommitParams,
+    PreviewFirstCommitParams, ProtectedFolder,
+};
 pub use self::subscription::Subscription;
 pub use self::types::*;
 pub use crate::diff::{
@@ -47,6 +55,7 @@ pub use crate::log::{
     UndoLeftReason, UndoReport, WorkerHint,
 };
 use crate::orchestrator::apply::ApplyResult;
+use crate::orchestrator::first_commit::MakeFirstCommit;
 pub use crate::orchestrator::{
     CleanupError, CleanupReport, ConcurrencyLimits, DiffChange, DiffSubtask, FieldError, Limits,
     NewOrchestration, NewTask, PlanDiff, PlanField, PlanInput, PlanSubtaskInput, SummaryBody,
@@ -62,6 +71,7 @@ pub use crate::state::{
 pub use crate::store::OpenError;
 use crate::store::StoreConfig;
 use crate::store::read;
+use crate::store::rows::FirstCommitRow;
 pub use crate::store::rows::{
     ApplyMode, ApplySource, ApplyState, CheckState, NoticeKind, OrchestrationMode, Party,
     PermissionMode as OrchestrationPermissionMode, PlanStatus, QuestionState, SummaryState,
@@ -268,6 +278,7 @@ impl Briareu {
             .create(input)
             .await
             .map_err(error::from_orchestrator)?;
+        let first_commit = self.first_commit_of(created.orchestration.id).await?;
         // The rows were read right after the creation was acknowledged and before the first
         // worker could start, so every worker is `queued`. The cursor is the newest entry
         // among them (reading the end of the log could include later ones).
@@ -283,6 +294,7 @@ impl Briareu {
                     &created.orchestration,
                     &created.tasks,
                     &created.workers,
+                    first_commit,
                 )
             })
             .await
@@ -477,6 +489,7 @@ impl Briareu {
             })
             .await
             .map_err(error::from_orchestrator)?;
+        let first_commit = self.first_commit_of(created.orchestration.id).await?;
         // Read right after the creation was acknowledged, before the leader could start.
         let cursor = created
             .orchestration
@@ -484,7 +497,13 @@ impl Briareu {
             .max(created.leader.last_event_id);
         self.runtime
             .spawn_blocking(move || {
-                views::detail_from_rows(cursor, &created.orchestration, &[], &[created.leader])
+                views::detail_from_rows(
+                    cursor,
+                    &created.orchestration,
+                    &[],
+                    &[created.leader],
+                    first_commit,
+                )
             })
             .await
             .map_err(ApiError::internal)
@@ -819,6 +838,100 @@ impl Briareu {
             .map_err(error::from_orchestrator)
     }
 
+    /// The first commit an orchestration shows, as the creation claimed it (rule 76).
+    async fn first_commit_of(
+        &self,
+        id: OrchestrationId,
+    ) -> Result<Option<FirstCommitRow>, ApiError> {
+        self.orchestrator
+            .read(move |conn| read::first_commit_of(conn, id))
+            .await
+            .map_err(error::from_orchestrator)
+    }
+
+    // ---- first commit (spec 17.8) -------------------------------------------------------------
+
+    /// What the first commit of `folder` would hold: the files, what is flagged, the identity git
+    /// would use and the `token` that confirms it. Writes nothing in the folder or its `.git`. A
+    /// new preview of a folder cancels the one running.
+    ///
+    /// Errors: `repo_not_found`, `first_commit_blocked` (the repository has commits, the folder
+    /// is inside another repository, is protected or is bare), `first_commit_failed` (stage
+    /// `read`), `cancelled`, `git_unavailable`, `git_timeout`.
+    pub async fn preview_first_commit(&self, folder: &str) -> Result<FirstCommitPreview, ApiError> {
+        let folder = check_folder(folder)?;
+        self.orchestrator
+            .preview_first_commit(Path::new(&folder))
+            .await
+            .map(FirstCommitPreview::from)
+            .map_err(error::from_first_commit)
+    }
+
+    /// The entries of one folder of the preview with `token` (`dir` `""` is the top), or with
+    /// `recursive` every file under it, folders left out. Answered from the preview, without
+    /// asking git again.
+    ///
+    /// Errors: `preview_expired` (no preview of the folder has this token), `not_found` (the
+    /// preview has no folder `dir`).
+    pub async fn get_first_commit_entries(
+        &self,
+        folder: &str,
+        token: &str,
+        dir: &str,
+        recursive: bool,
+    ) -> Result<FirstCommitEntries, ApiError> {
+        let folder = check_folder(folder)?;
+        let entries = self
+            .orchestrator
+            .first_commit_entries(Path::new(&folder), token, dir, recursive)
+            .await
+            .map_err(error::from_first_commit)?;
+        Ok(FirstCommitEntries {
+            dir: dir.to_owned(),
+            entries: entries.into_iter().map(Into::into).collect(),
+        })
+    }
+
+    /// Cancels the preview of `folder` running now. The cancelled call answers `cancelled`.
+    pub async fn cancel_first_commit_preview(
+        &self,
+        folder: &str,
+    ) -> Result<CancelledPreview, ApiError> {
+        let folder = check_folder(folder)?;
+        let cancelled = self
+            .orchestrator
+            .cancel_first_commit_preview(Path::new(&folder))
+            .await;
+        Ok(CancelledPreview { cancelled })
+    }
+
+    /// Makes the first commit the user confirmed (the only commit Briareu makes on a user's
+    /// branch), after `git init` when the folder is not a repository. `token` is the one the
+    /// preview gave: when the folder changed since, nothing is done and the outcome is `changed`
+    /// with the new preview. The name and the email are used for this commit only and are never
+    /// stored.
+    ///
+    /// Errors: `invalid_input` (fields `name`, `email`, `files_checked`), `repo_not_found`,
+    /// `first_commit_blocked`, `first_commit_failed` (no commit was made), `git_unavailable`,
+    /// `git_timeout`.
+    pub async fn make_first_commit(
+        &self,
+        params: MakeFirstCommitParams,
+    ) -> Result<FirstCommitOutcome, ApiError> {
+        let folder = check_folder(&params.folder)?;
+        self.orchestrator
+            .make_first_commit(MakeFirstCommit {
+                folder: PathBuf::from(folder),
+                token: params.token,
+                name: params.name,
+                email: params.email,
+                files_checked: params.files_checked,
+            })
+            .await
+            .map(FirstCommitOutcome::from)
+            .map_err(error::from_first_commit)
+    }
+
     /// The view of an apply, read after the orchestrator acknowledged its change.
     async fn apply_view(&self, id: ApplyId) -> Result<ApplyView, ApiError> {
         self.orchestrator
@@ -883,6 +996,15 @@ impl Briareu {
             self.closing.clone(),
         ))
     }
+}
+
+/// The folder of a first commit call: trimmed and not empty.
+fn check_folder(folder: &str) -> Result<String, ApiError> {
+    let folder = folder.trim();
+    if folder.is_empty() {
+        return Err(ApiError::invalid_field("folder", "must not be empty"));
+    }
+    Ok(folder.to_owned())
 }
 
 /// A text the user typed: trimmed, not empty and at most `max` characters.

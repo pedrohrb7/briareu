@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
-import { summary, zeroTotals } from "../../test/fixtures";
+import { firstCommitBrief, summary, zeroTotals } from "../../test/fixtures";
 import { OrchestrationHeader } from "./OrchestrationHeader";
 
 function header(overrides: Partial<OrchestrationSummary> = {}, props: { planVersion?: number | null; activity?: { current: boolean; onOpen: () => void } } = {}) {
@@ -35,7 +35,7 @@ describe("OrchestrationHeader", () => {
     header();
     expect(screen.getByText("manual")).toBeInTheDocument();
     expect(screen.getByText("every worker starts from the base commit")).toBeInTheDocument();
-    expect(screen.getByText("nothing is merged")).toBeInTheDocument();
+    expect(screen.getByText("results reach your folder when you apply them")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Leader activity" })).toBeNull();
   });
 
@@ -122,5 +122,35 @@ describe("OrchestrationHeader", () => {
   it("keeps a very long goal on one line, with the whole text in the tooltip", () => {
     header({ goal: "g".repeat(3000) });
     expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("title", "g".repeat(3000));
+  });
+
+  describe("the first commit Briareu made", () => {
+    const base = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
+    const line = /^First commit 1a2b3c4 made at your request on main at \d\d:\d\d: 128 files$/;
+
+    it("adds the label beside the base commit of a leader orchestration, as plain text", () => {
+      header({ ...leader, base_commit: base, first_commit: firstCommitBrief() });
+      const label = screen.getByText("(your first commit, made with Briareu)");
+      expect(label).not.toHaveAttribute("title");
+      expect(label).not.toHaveAttribute("aria-hidden");
+      expect(screen.queryByText(line)).toBeNull();
+    });
+
+    it("gives a manual orchestration's label the whole line as tooltip and hidden text", () => {
+      header({ base_commit: base, first_commit: firstCommitBrief() });
+      const hidden = screen.getByText(line);
+      expect(hidden).toHaveClass("visually-hidden");
+      const note = hidden.parentElement;
+      expect(note).toHaveAttribute("title", hidden.textContent);
+      expect(screen.getByText("(your first commit, made with Briareu)")).toHaveAttribute("aria-hidden", "true");
+    });
+
+    it("says nothing when the base commit is not that commit, or without first_commit", () => {
+      const { unmount } = header({ ...leader, base_commit: "ffffffffffff", first_commit: firstCommitBrief() });
+      expect(screen.queryByText(/your first commit/)).toBeNull();
+      unmount();
+      header({ ...leader, base_commit: base });
+      expect(screen.queryByText(/your first commit/)).toBeNull();
+    });
   });
 });

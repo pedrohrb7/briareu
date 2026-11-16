@@ -69,4 +69,93 @@ describe("Toast", () => {
     });
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
+
+  describe("with an action", () => {
+    const withAction = (onAction: () => void): ToastInput => ({
+      tone: "success",
+      message: "Applied 3 subtasks",
+      action: { label: "Undo", onAction },
+    });
+
+    it("runs the action on click and closes the toast", async () => {
+      const onAction = vi.fn();
+      const user = userEvent.setup();
+      setup(withAction(onAction));
+      await user.click(screen.getByRole("button", { name: "Push" }));
+
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(onAction).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("runs the action from the keyboard, after Tab reaches it", async () => {
+      const onAction = vi.fn();
+      const user = userEvent.setup();
+      setup(withAction(onAction));
+      await user.click(screen.getByRole("button", { name: "Push" }));
+
+      await user.tab();
+      expect(screen.getByRole("button", { name: "Undo" })).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(onAction).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("stays 10 seconds, not 6", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      setup(withAction(vi.fn()));
+      await user.click(screen.getByRole("button", { name: "Push" }));
+
+      act(() => {
+        vi.advanceTimersByTime(9000);
+      });
+      expect(screen.getByRole("status")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1500);
+      });
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("stays while a button of the toast has focus, and goes 10 seconds after it left", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      setup(withAction(vi.fn()));
+      await user.click(screen.getByRole("button", { name: "Push" }));
+
+      await user.tab();
+      await user.tab();
+      expect(screen.getByRole("button", { name: "Dismiss notification" })).toHaveFocus();
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(screen.getByRole("status")).toBeInTheDocument();
+
+      await user.tab(); // out of the toast
+      act(() => {
+        vi.advanceTimersByTime(9000);
+      });
+      expect(screen.getByRole("status")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1500);
+      });
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("keeps a toast paused by the pointer when focus leaves it", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+      setup(withAction(vi.fn()));
+      await user.click(screen.getByRole("button", { name: "Push" }));
+
+      await user.hover(screen.getByRole("status"));
+      await user.tab();
+      await user.tab();
+      await user.tab(); // focus left; the pointer is still over the toast
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(screen.getByRole("status")).toBeInTheDocument();
+    });
+  });
 });

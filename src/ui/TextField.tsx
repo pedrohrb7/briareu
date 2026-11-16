@@ -20,6 +20,7 @@ export function TextField({
   labelHidden,
   hint,
   note,
+  describedBy,
   error,
   font = "sans",
   tone = "filled",
@@ -28,7 +29,7 @@ export function TextField({
   ...input
 }: TextFieldProps) {
   return (
-    <Field label={label} {...(labelHidden === undefined ? {} : { labelHidden })} hint={hint} note={note} error={error}>
+    <Field label={label} {...(labelHidden === undefined ? {} : { labelHidden })} hint={hint} note={note} describedBy={describedBy} error={error}>
       {(control) => {
         const field = (
           <input

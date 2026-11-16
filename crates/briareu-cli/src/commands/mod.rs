@@ -1,6 +1,7 @@
 //! One module per command. Each command talks to the core only through `briareu_core::api`.
 
 pub mod apply;
+pub mod first_commit;
 pub mod lead;
 pub mod list;
 pub mod log;

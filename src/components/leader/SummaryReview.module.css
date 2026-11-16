@@ -106,6 +106,18 @@
   color: var(--color-text-tertiary);
 }
 
+/* A subtask that has a result to read adds View changes in a fourth column, as .did.has-view does. */
+.did:has(.viewChanges) {
+  grid-template-columns: var(--size-col-did-ref) var(--size-col-did-title) minmax(0, 1fr) auto;
+}
+
+.viewChanges {
+  align-self: start;
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  white-space: nowrap;
+}
+
 .didTitle {
   min-width: 0;
   font-weight: var(--weight-medium);
@@ -150,14 +162,48 @@
   font-size: var(--text-xs);
 }
 
-/* One changed file, as .fl draws it: the status letter, the path, the line counts. */
+/* One changed file, as .fl.btn-row draws it: a button row with the status letter, the path, the line counts. */
 .file {
   display: flex;
   align-items: center;
   gap: var(--space-2h);
-  height: var(--size-row-sm);
+  width: calc(100% + var(--space-3));
+  min-height: var(--size-row-sm);
+  margin-inline: calc(var(--space-1h) * -1);
+  padding: 0 var(--space-1h);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  --path-size: var(--text-xs);
+  --path-leading: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.file:hover {
+  background: var(--color-surface);
+}
+
+.file:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: calc(var(--focus-ring-width) * -1);
+}
+
+/* A renamed file shows the old path above the new one (Design 16.11). */
+.renamedRow {
+  align-items: flex-start;
+  min-height: var(--size-row);
+  padding-block: var(--space-1h);
+}
+
+.paths {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .letter {
@@ -179,17 +225,19 @@
   color: var(--color-danger);
 }
 
-.path {
+.renamed {
+  color: var(--color-info);
+}
+
+/* The shared Path (diff/DiffFileList) takes the row's free width. */
+.pathFill {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .counts {
   flex: none;
   color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
 
 .footer {
@@ -201,11 +249,18 @@
 }
 
 .status {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: var(--space-0);
   min-width: 0;
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   line-height: var(--leading-sm);
+}
+
+.statusMain {
+  color: var(--color-text-secondary);
 }
 
 /* The check output dialog, as the full entry dialog draws a log entry's text. */

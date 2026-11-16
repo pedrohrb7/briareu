@@ -41,11 +41,36 @@ describe("workerCard (manual orchestration)", () => {
     expect(two.note.text).toBe("denied 2 commands");
   });
 
-  it("says a finished worker is not merged, and the other end states in one word", () => {
-    expect(workerCard(worker("w", "o1", { state: "succeeded" }), 2, NO_QUESTIONS).note).toMatchObject({ text: "finished", extra: "not merged" });
+  it("says a finished worker is finished, with nothing about merging, and the other end states in one word", () => {
+    expect(workerCard(worker("w", "o1", { state: "succeeded" }), 2, NO_QUESTIONS).note).toMatchObject({ text: "finished", extra: null });
     expect(workerCard(worker("w", "o1", { state: "failed" }), 2, NO_QUESTIONS).note.text).toBe("failed");
     expect(workerCard(worker("w", "o1", { state: "cancelled" }), 2, NO_QUESTIONS).note.text).toBe("cancelled");
     expect(workerCard(worker("w", "o1", { state: "interrupted" }), 2, NO_QUESTIONS).note.text).toBe("interrupted");
+  });
+
+  it("offers Apply this result on a finished worker that is not in the folder, and says so in its name (rules 18 and 19)", () => {
+    const model = workerCard(worker("w", "o1", { state: "succeeded", title: "YAML fixtures", position: 1, applied_by: null }), 2, NO_QUESTIONS);
+    expect(model.apply).toBe("available");
+    expect(model.label).toBe("m2 YAML fixtures, finished, not in your folder");
+  });
+
+  it("marks a finished worker that is in the folder Applied, and offers no apply", () => {
+    const model = workerCard(worker("w", "o1", { state: "succeeded", title: "Config loader", position: 0, applied_by: "a1" }), 2, NO_QUESTIONS);
+    expect(model.apply).toBe("applied");
+    expect(model.note).toMatchObject({ text: "finished", extra: "Applied", extraCheck: true });
+    expect(model.label).toBe("m1 Config loader, finished, applied to your folder");
+  });
+
+  it("follows an undo: the same worker with no apply is offered again", () => {
+    const base = { state: "succeeded", position: 0 } as const;
+    expect(workerCard(worker("w", "o1", { ...base, applied_by: "a1" }), 2, NO_QUESTIONS).apply).toBe("applied");
+    expect(workerCard(worker("w", "o1", { ...base, applied_by: null }), 2, NO_QUESTIONS).apply).toBe("available");
+  });
+
+  it("offers nothing on a worker that did not succeed", () => {
+    for (const state of ["queued", "running", "failed", "cancelled", "interrupted", "waiting"] as const) {
+      expect(workerCard(worker("w", "o1", { state }), 2, NO_QUESTIONS).apply ?? null).toBeNull();
+    }
   });
 
   it("carries the bypass warning of the worker (rule 9)", () => {

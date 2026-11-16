@@ -7,12 +7,13 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 
 use super::rows::{
-    ApplyRow, CheckRow, InboxRow, NoticeKind, NoticeRow, OrchestrationRow, PlanVersionRow,
-    QuestionRow, RawLine, SummaryRow, TaskRow, WorkerFailure, WorkerRow,
+    ApplyRow, CheckRow, FirstCommitRow, InboxRow, NoticeKind, NoticeRow, OrchestrationRow,
+    PlanVersionRow, QuestionRow, RawLine, SummaryRow, TaskRow, WorkerFailure, WorkerRow,
 };
 use crate::event::TokenUsage;
 use crate::id::{
-    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+    ApplyId, CheckId, FirstCommitId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId,
+    TaskId, WorkerId,
 };
 use crate::log::{EntryBody, LogEntry};
 use crate::state::WorkerFailureReason;
@@ -980,4 +981,62 @@ pub(crate) fn workers_changed_after(
     ))?
     .query_map([after_id], worker_from_row)?
     .collect()
+}
+
+const FIRST_COMMIT_COLUMNS: &str =
+    "id, folder, commit_id, branch, files, made_at, orchestration_id, claimed_at";
+
+fn first_commit_from_row(row: &Row<'_>) -> rusqlite::Result<FirstCommitRow> {
+    Ok(FirstCommitRow {
+        id: row.get(0)?,
+        folder: row.get(1)?,
+        commit_id: row.get(2)?,
+        branch: row.get(3)?,
+        files: row.get(4)?,
+        made_at: row.get(5)?,
+        orchestration_id: row.get(6)?,
+        claimed_at: row.get(7)?,
+    })
+}
+
+/// The notes of first commits made in `folder` that no orchestration claimed yet, newest
+/// first.
+pub(crate) fn first_commit_candidates(
+    conn: &Connection,
+    folder: &str,
+) -> rusqlite::Result<Vec<FirstCommitRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {FIRST_COMMIT_COLUMNS} FROM first_commits \
+         WHERE folder = ?1 AND orchestration_id IS NULL ORDER BY made_at DESC, rowid DESC"
+    ))?
+    .query_map([folder], first_commit_from_row)?
+    .collect()
+}
+
+/// The note the orchestration claimed, if any.
+pub(crate) fn first_commit_of(
+    conn: &Connection,
+    orchestration_id: OrchestrationId,
+) -> rusqlite::Result<Option<FirstCommitRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {FIRST_COMMIT_COLUMNS} FROM first_commits WHERE orchestration_id = ?1"
+    ))?
+    .query_row([orchestration_id], first_commit_from_row)
+    .optional()
+}
+
+/// One note by id.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "read back by the store tests only")
+)]
+pub(crate) fn first_commit(
+    conn: &Connection,
+    id: FirstCommitId,
+) -> rusqlite::Result<Option<FirstCommitRow>> {
+    conn.prepare_cached(&format!(
+        "SELECT {FIRST_COMMIT_COLUMNS} FROM first_commits WHERE id = ?1"
+    ))?
+    .query_row([id], first_commit_from_row)
+    .optional()
 }

@@ -7,6 +7,7 @@ use std::path::Path;
 use rusqlite::Connection;
 use serde_json::Value;
 
+use super::first_commit::FirstCommitBrief;
 use super::types::{
     AcceptedView, ApplyBrief, ApplyStatus, ApplyView, Cancellation, CheckCommandView, CheckView,
     ConflictView, ExitView, LeaderAction, LeaderBrief, LeaderMessageView, LogEntryView,
@@ -25,9 +26,9 @@ use crate::orchestrator::{plan_diff, repo_present_blocking};
 use crate::state::{CancelledBy, WorkerRole, WorkerState};
 use crate::store::read;
 use crate::store::rows::{
-    ApplyMode, ApplyRow, ApplyState, CheckRow, InboxRow, NoticeRow, OrchestrationMode,
-    OrchestrationPhase, OrchestrationRow, Party, PlanVersionRow, QuestionRow, QuestionState,
-    RawLine, SummaryRow, SummaryState, TaskRow, WorkerRow,
+    ApplyMode, ApplyRow, ApplyState, CheckRow, FirstCommitRow, InboxRow, NoticeRow,
+    OrchestrationMode, OrchestrationPhase, OrchestrationRow, Party, PlanVersionRow, QuestionRow,
+    QuestionState, RawLine, SummaryRow, SummaryState, TaskRow, WorkerRow,
 };
 
 /// Longest string field a page or stream carries (spec 5.2).
@@ -287,6 +288,8 @@ pub(crate) struct Rows {
     pub(crate) applies: Vec<ApplyRow>,
     /// Oldest first. A summary load holds only the open ones.
     pub(crate) notices: Vec<NoticeRow>,
+    /// The first commit this orchestration shows (claimed at its creation).
+    first_commit: Option<FirstCommitRow>,
     /// `(check id, command index)` to the `seq` of the leader's log entry with the full output.
     check_seqs: HashMap<(String, u32), u64>,
 }
@@ -313,6 +316,7 @@ impl Rows {
             summaries: Vec::new(),
             applies: Vec::new(),
             notices: Vec::new(),
+            first_commit: None,
             check_seqs: HashMap::new(),
         }
     }
@@ -328,6 +332,7 @@ impl Rows {
         // The tasks decide which work is pending, which every summary says.
         let tasks = read::tasks(conn, id)?;
         let applies = read::applies(conn, id)?;
+        let first_commit = read::first_commit_of(conn, id)?;
         let notices = if full {
             read::notices(conn, id)?
         } else {
@@ -337,6 +342,7 @@ impl Rows {
             return Ok(Self {
                 applies,
                 notices,
+                first_commit,
                 ..Self::manual(row.clone(), tasks, workers)
             });
         }
@@ -365,6 +371,7 @@ impl Rows {
             summaries: read::summaries(conn, id)?,
             applies,
             notices,
+            first_commit,
             check_seqs,
         })
     }
@@ -482,6 +489,7 @@ impl Rows {
                 .clone()
                 .zip(row.merged_at)
                 .map(|(commit, at)| MergeRecord { commit, at }),
+            first_commit: self.first_commit.as_ref().map(FirstCommitBrief::from),
             cleanup: row.cleanup.as_ref().and_then(|value| {
                 serde_json::from_value::<CleanupReport>(value.clone())
                     .map_err(
@@ -1216,9 +1224,13 @@ pub(crate) fn detail_from_rows(
     row: &OrchestrationRow,
     tasks: &[TaskRow],
     workers: &[WorkerRow],
+    first_commit: Option<FirstCommitRow>,
 ) -> OrchestrationDetail {
-    Rows::manual(row.clone(), tasks.to_vec(), workers.to_vec())
-        .detail(repo_present_blocking(Path::new(&row.repo_path)), cursor)
+    Rows {
+        first_commit,
+        ..Rows::manual(row.clone(), tasks.to_vec(), workers.to_vec())
+    }
+    .detail(repo_present_blocking(Path::new(&row.repo_path)), cursor)
 }
 
 /// A plan version in full (briefs never cut); `None` when the orchestration or the version does

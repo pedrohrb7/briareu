@@ -1,0 +1,157 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2h);
+  min-height: 0;
+}
+
+.root > * + * {
+  margin-top: 0;
+}
+
+.diff {
+  flex: 1;
+}
+
+.where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1h);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.where :global(.mono) {
+  color: var(--color-text-primary);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
+}
+
+.brings {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.asOf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.note {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-secondary);
+}
+
+.reason {
+  overflow-wrap: anywhere;
+}
+
+/* Conflicts and the confirmation: the list, then the views of the selected file. */
+.split {
+  display: grid;
+  flex: 1;
+  grid-template-columns: var(--size-diff-files) minmax(0, 1fr);
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.split > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+.listColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.listColumn > :first-child {
+  flex: 1;
+}
+
+.views {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.tabs {
+  gap: var(--space-2);
+}
+
+.caption {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-note);
+}
+
+.viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.viewer > section {
+  flex: 1;
+}
+
+.rule {
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-note);
+}
+
+.warning {
+  padding: var(--space-2h) var(--space-3);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+}
+
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-background);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+/* A file that keeps your version has no code to show. */
+.keeps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-xl);
+  background: var(--color-background);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.keepsTitle {
+  color: var(--color-text-primary);
+  font-weight: var(--weight-medium);
+}

@@ -3,7 +3,7 @@ import { act } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppStore } from "../lib/appStore";
-import { batch, planVersion, summary } from "../test/fixtures";
+import { batch, notice, planVersion, summary } from "../test/fixtures";
 import { FakeTransport } from "../test/fakeTransport";
 import { detail, renderWithStore } from "../test/render";
 import { useNeedsNotifications } from "./useNeedsNotifications";
@@ -13,7 +13,7 @@ function Probe() {
   return null;
 }
 
-const idle: NeedsUser = { plan_version: null, questions: [], review: null, leader_action: null };
+const idle: NeedsUser = { plan_version: null, questions: [], review: null, leader_action: null, notices: 0 };
 const leader = { mode: "leader", stage: "running", goal: "Add a CSV export to the sales report" } as const;
 
 function open() {
@@ -39,13 +39,14 @@ async function ready(transport: FakeTransport) {
  * Pushes a new reading of o1 and waits until the store applied it (the store applies a batch on
  * the next frame). The hook reacts inside that update, so the notifications are in by then.
  */
-async function push(store: AppStore, transport: FakeTransport, needs: Partial<typeof idle>, id = 2, others: ReturnType<typeof summary>[] = [], plans: ReturnType<typeof planVersion>[] = []) {
+async function push(store: AppStore, transport: FakeTransport, needs: Partial<typeof idle>, id = 2, others: ReturnType<typeof summary>[] = [], plans: ReturnType<typeof planVersion>[] = [], notices: ReturnType<typeof notice>[] = []) {
   act(() => {
     transport.lastSubscription.push({
       type: "batch",
       ...batch({
         cursor: id * 10,
         plans,
+        notices,
         orchestrations: [summary("o1", { ...leader, needs_user: { ...idle, ...needs }, last_event_id: id }), ...others],
       }),
     });
@@ -77,7 +78,7 @@ describe("useNeedsNotifications", () => {
     await ready(transport);
     await push(store, transport, { questions: ["q1"] }, 2);
     await push(store, transport, { questions: ["q1"], review: "r1" }, 3);
-    await push(store, transport, { questions: ["q1"], review: "r1", leader_action: "restart" }, 4);
+    await push(store, transport, { questions: ["q1"], review: "r1", leader_action: "restart", notices: 0 }, 4);
     expect(transport.notifications.map((entry) => entry.title).sort()).toEqual([
       "Question to answer",
       "Result to approve",
@@ -103,6 +104,44 @@ describe("useNeedsNotifications", () => {
     const rejected = planVersion("o1", 1, [], { status: "rejected" });
     await push(store, transport, { plan_version: 2 }, 2, [], [rejected, planVersion("o1", 2, [], { based_on: null })]);
     expect(transport.notifications[0]?.title).toBe("Plan to approve");
+  });
+
+  it("titles a notice by its kind once its row is held, and a notice whose row is not held by the generic title", async () => {
+    const { store, transport } = open();
+    store.start();
+    await ready(transport);
+    await focusO1(store, transport);
+    await push(store, transport, { notices: 1 }, 2, [], [], [notice("n1", "o1", { kind: "repository_changed" })]);
+    await push(store, transport, { notices: 2 }, 3, [], [], [notice("n1", "o1", { kind: "repository_changed" }), notice("n2", "o1", { kind: "conflict_markers" })]);
+    expect(transport.notifications.map((entry) => entry.title)).toEqual(["Your repository changed", "Conflict markers to resolve"]);
+  });
+
+  it("notifies a new notice that arrives in the same update as a dismissal", async () => {
+    const { store, transport } = open();
+    store.start();
+    await ready(transport);
+    await focusO1(store, transport);
+    await push(store, transport, { notices: 2 }, 2, [], [], [notice("n1", "o1", { kind: "repository_changed" }), notice("n2", "o1", { kind: "repository_changed" })]);
+    transport.notifications.length = 0;
+    // n1 is dismissed and n3 arrives: the count stays at 2, so only the ids tell.
+    await push(
+      store,
+      transport,
+      { notices: 2 },
+      3,
+      [],
+      [],
+      [notice("n1", "o1", { kind: "repository_changed", dismissed_at: 5_000, last_event_id: 12 }), notice("n3", "o1", { kind: "conflict_markers" })],
+    );
+    expect(transport.notifications.map((entry) => entry.title)).toEqual(["Conflict markers to resolve"]);
+  });
+
+  it("falls back to the generic title for a notice whose row has not arrived", async () => {
+    const { store, transport } = open();
+    store.start();
+    await ready(transport);
+    await push(store, transport, { notices: 1 });
+    expect(transport.notifications.map((entry) => entry.title)).toEqual(["Needs your attention"]);
   });
 
   it("does not notify while the window is focused", async () => {

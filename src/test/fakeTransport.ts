@@ -8,6 +8,7 @@ import type { SubscribeRequest } from "../bindings/SubscribeRequest";
 import {
   ApiCallError,
   type Method,
+  type OpenFolderResult,
   type RequestOf,
   type ResultOf,
   type SubscriptionEnd,
@@ -37,6 +38,11 @@ export class FakeTransport implements Transport {
   readonly notifications: { title: string; body: string }[] = [];
   /** The native window themes asked for, in order (`null`: follow the system). */
   readonly windowThemes: ("light" | "dark" | null)[] = [];
+
+  /** The folders the UI asked to open, in order: a worktree (a worker's, or `null` for the orchestration's) or the user's folder. */
+  readonly opened: ({ kind: "worktree"; orchestrationId: string; workerId: string | null } | { kind: "repository"; orchestrationId: string })[] = [];
+  /** What opening a folder answers; a test sets a refusal to see it. */
+  openFolderResult: OpenFolderResult = { ok: true };
 
   private readonly handlers = new Map<Method, unknown>();
   private held: (() => void)[] | null = null;
@@ -133,6 +139,18 @@ export class FakeTransport implements Transport {
   pickDirectory(): Promise<string | null> {
     this.log.push("pick");
     return Promise.resolve(this.directory);
+  }
+
+  openWorktree(orchestrationId: string, workerId?: string): Promise<OpenFolderResult> {
+    this.log.push("open_worktree");
+    this.opened.push({ kind: "worktree", orchestrationId, workerId: workerId ?? null });
+    return Promise.resolve(this.openFolderResult);
+  }
+
+  openRepositoryFolder(orchestrationId: string): Promise<OpenFolderResult> {
+    this.log.push("open_repository_folder");
+    this.opened.push({ kind: "repository", orchestrationId });
+    return Promise.resolve(this.openFolderResult);
   }
 
   notifyUser(title: string, body: string): Promise<void> {

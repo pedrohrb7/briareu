@@ -127,7 +127,7 @@ Status notes reuse the shapes by tone, so the same color always has the same sha
 | `--color-added-subtle`   | `rgb(63 107 46 / 0.1)`                                            | `rgb(142 187 112 / 0.12)`                                 | `rgb(21 128 61 / 0.08)`                                           | `rgb(74 222 128 / 0.1)`                                   | Background of an added line or row     |
 | `--color-changed-subtle` | `rgb(176 128 32 / 0.1)`                                           | `rgb(226 176 74 / 0.1)`                                   | `rgb(161 98 7 / 0.08)`                                            | `rgb(251 191 36 / 0.1)`                                   | Background of a changed line or row    |
 | `--color-removed-subtle` | `rgb(163 32 58 / 0.1)`                                            | `rgb(242 122 140 / 0.12)`                                 | `rgb(185 28 28 / 0.08)`                                           | `rgb(248 113 113 / 0.1)`                                  | Background of a removed line           |
-| `--color-marker-subtle`  | `rgb(91 45 112 / 0.12)`                                           | `rgb(220 192 234 / 0.14)`                                 | `rgb(11 97 184 / 0.1)`                                            | `rgb(96 165 250 / 0.12)`                                  | Background of a conflict-marker line   |
+| `--color-marker-subtle`  | `rgb(91 45 112 / 0.11)`                                           | `rgb(220 192 234 / 0.14)`                                 | `rgb(11 97 184 / 0.1)`                                            | `rgb(96 165 250 / 0.12)`                                  | Background of a conflict-marker line   |
 | `--color-scrim`          | `rgb(22 18 15 / 0.45)`                                            | `rgb(10 8 6 / 0.7)`                                       | `rgb(22 23 26 / 0.45)`                                            | `rgb(8 9 10 / 0.7)`                                       | Backdrop behind a dialog               |
 | `--shadow-md`            | `0 4px 12px rgb(22 18 15 / 0.12), 0 1px 3px rgb(22 18 15 / 0.08)` | `0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4)` | `0 4px 12px rgb(22 23 26 / 0.12), 0 1px 3px rgb(22 23 26 / 0.08)` | `0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4)` | Overlaying inspector, toasts, popovers |
 | `--shadow-lg`            | `0 12px 32px rgb(22 18 15 / 0.18)`                                | `0 16px 40px rgb(0 0 0 / 0.6)`                            | `0 12px 32px rgb(22 23 26 / 0.18)`                                | `0 16px 40px rgb(0 0 0 / 0.6)`                            | Dialogs                                |
@@ -158,6 +158,7 @@ The body is 13px on a 20px line. Section labels are 11px uppercase with `0.06em`
 | `--leading-2xs`     | `16px` | Line height of the 11px step                                                                             |
 | `--text-xs`         | `12px` | Chips, state words, hints, totals, button small                                                          |
 | `--leading-xs`      | `16px` | Line height of the 12px step                                                                             |
+| `--leading-note`    | `18px` | Line height of 12px notes, captions, summaries and field errors (dialog notes, flagged reasons, diff note lines) |
 | `--text-sm`         | `13px` | Default body, buttons, fields, list rows                                                                 |
 | `--leading-sm`      | `20px` | Line height of the body step                                                                             |
 | `--text-md`         | `14px` | Quoted question, emphasized sentence                                                                     |
@@ -274,6 +275,9 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoint
 | `--size-diff-number`    | `48px` | Each line-number column of the code viewer                         |
 | `--size-diff-sign`      | `20px` | The sign column of the code viewer                                 |
 | `--size-dialog-list`    | `168px` | Height of the file list in the applying state of the apply dialog |
+| `--size-dialog-tree`    | `224px` | Height of the entry tree in the first commit dialog (8 rows of 28px) |
+| `--size-dialog-first-commit-reading` | `196px` | Height of the first commit dialog while it reads the folder |
+| `--size-dialog-first-commit-committing` | `232px` | Height of the first commit dialog while it commits |
 
 | Token                    | Value   | Usage                                                                   |
 | ------------------------ | ------- | ----------------------------------------------------------------------- |
@@ -282,6 +286,7 @@ The app is a desktop window (Tauri `minWidth` 960px, default 1280px). Breakpoint
 | `--measure-dialog-wide`  | `880px` | Wide dialog (the full text of a log entry); never wider than the window |
 | `--measure-dialog-apply` | `520px` | The apply dialog while it applies                                       |
 | `--measure-dialog-diff`  | `1120px` | The apply dialog and the changes dialog with the code viewer; both shrink to the window minus `--space-6` on each side |
+| `--measure-dialog-first-commit` | `680px` | The first commit dialog (640px of content inside the `--space-5` padding); shrinks to the window minus `--space-6` on each side |
 | `--measure-toast`        | `360px` | Toast width                                                             |
 | `--measure-form`         | `760px` | Width of the form column (the manual form)                              |
 | `--measure-form-compact` | `640px` | Width of the form column of the leader form                             |
@@ -296,7 +301,7 @@ Fixed columns of the new-orchestration forms:
 | -------------------------- | ------- | ---------------------------------------- |
 | `--size-col-leader`        | `200px` | Leader select                            |
 | `--size-col-parallel`      | `110px` | Parallel field of the leader form        |
-| `--size-col-parallel-wide` | `120px` | Parallel field of the manual form        |
+| `--size-col-parallel-manual` | `90px` | Parallel field of the manual form        |
 | `--size-col-index`         | `20px`  | Number of a subtask row                  |
 | `--size-col-title`         | `220px` | Title of a subtask row                   |
 | `--size-col-actions`       | `90px`  | Move and remove buttons of a subtask row |
@@ -395,7 +400,7 @@ Motion explains a change (something entered, something selected); it never decor
 
 ## Components
 
-Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Segmented`, `Dialog`, `Notice`, `CopyButton`, `TextField`, `TextArea`, `Select`, `Switch`, `LinkButton`, `Toast`, `Skeleton`, `Spinner`) live in `src/ui/` with a CSS module each. They take explicit variants (`variant="primary"`), not boolean flags, and compose through `children`. Anything that knows about workers, orchestrations or events lives in `components/<feature>/`.
+Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Segmented`, `Dialog`, `Notice`, `CopyButton`, `Field`, `TextField`, `TextArea`, `Select`, `Switch`, `Checkbox`, `LinkButton`, `Toast`, `Skeleton`, `Spinner`; icons in `ui/icons`, `FolderIcon` included) live in `src/ui/` with a CSS module each. They take explicit variants (`variant="primary"`), not boolean flags, and compose through `children`. Anything that knows about workers, orchestrations or events lives in `components/<feature>/`.
 
 ### Buttons
 
@@ -414,8 +419,10 @@ Primitives (`ui/Button`, `Chip`, `StateText`, `Dot`, `Tabs`, `Segmented`, `Dialo
 
 - Label above (`--text-xs`, `--weight-medium`, secondary), linked with `for`/`id`. A placeholder is an example, never the label.
 - Field (the prototype's `.input.filled`): `--size-control-lg` high, `--color-surface` fill, a transparent `--border-width` border, `--radius-lg`, `--space-3` side padding. Paths, models and commands use `--font-mono` at `--text-mono-lg`.
-- Focus: the ring only. Invalid: border `--color-danger`, `aria-invalid`, the message below in `--color-danger` with an icon, linked with `aria-describedby`. Hints are `--text-xs` tertiary and used sparingly.
-- A boolean is a switch: a checkbox (`role="switch"`) drawn as a `--size-switch-width` track, labelled, with the hint linked as its description.
+- Focus: the ring only. Invalid: border `--color-danger`, `aria-invalid`, the message below in `--color-danger` with an icon, on `--leading-note`, linked with `aria-describedby`. Hints are `--text-xs` tertiary and used sparingly. A note drawn elsewhere on the page that describes a field (the rule 22 note across both columns of the manual form) is linked through `ui/Field`'s `describedBy`; the description order is hint, those notes, then the error.
+- A boolean is a switch: a checkbox (`role="switch"`) drawn as a `--size-switch-width` track, labelled, with the hint linked as its description. A switch that cannot be used shows disabled with its reason under it as a warning dot and words (the skip-prompts switch without bubblewrap or socat).
+- A confirmation tick ("I checked these files") is `ui/Checkbox`: a native checkbox with `accent-color: var(--color-accent)` and its label beside it, never a switch.
+- Repository field state line: a sentence with a warning dot under the field (`role="status"`, part of the field's description, not `aria-invalid`) for a folder Briareu can start from after an action, with the action as a small secondary button on the same line ("Make the first commit..."); a folder that cannot be used at all is the field's error.
 
 ### Chips and tags
 
@@ -449,24 +456,34 @@ The prototype's settings rows (`settings.html`): a page title, then sections, ea
 
 A worker card is a `<button>` with an accessible name of title and state, `--color-surface`, `--radius-xl`, padding `--space-3` `--space-3h`, a transparent border that turns accent when selected (`aria-pressed`). Content: dot and title; one quiet line of model, elapsed time and cost; state words with the last step or a note. A queued card is dimmed. A card's position and content change in place without animation.
 
+- **Card with an action** (Apply this result on a succeeded, not applied manual worker): a wrapper holds the card button and a small secondary action button under it, side by side in the tab order (buttons never nest); hover and the selected border cover the whole card. The card's accessible name ends with "not in your folder" or "applied to your folder"; the action's name names the card.
+- **Applied mark:** a check icon plus "Applied" in the note line, following applies and undos.
+
+### Header folder line
+
+The second line of the orchestration header (`ApplyBar`): the folder and branch the work applies to, the pending count with Apply to my folder (secondary), Undo last apply, Open folder and Copy path, and the "Git remotes allowed" flag. In a manual orchestration it shows only Undo last apply, the remotes flag, and Show files while the latest undo left files (opening the undo result). It wraps without horizontal scroll at narrow widths. The base commit carries "(your first commit, made with Briareu)" when it is the first commit Briareu made: plain secondary text in a leader orchestration (the Activity has the line); in a manual one a dotted underline with the whole line as `title` and as visually hidden text, the visible words `aria-hidden`.
+
 ### Inspector
 
-The right side of the orchestration view. Header: dot, title, icon buttons (cancel, close). Then the callouts for what happened (failure, hints, denials), a definition list (model, provider, worktree, branch with copy buttons) and the Events, Raw and Files tabs over a log. It is a labelled region; focus moves to its title when it opens and returns to the card on close.
+The right side of the orchestration view. Header: dot, title, icon buttons (cancel, close). Then the callouts for what happened (failure, hints, denials), a definition list (model, provider, worktree with Open folder and Copy icon buttons while the worktree exists, branch with copy buttons) and the Events, Raw and Files tabs over a log. It is a labelled region; focus moves to its title when it opens and returns to the card on close.
 
 ### Dialogs
 
 - A modal dialog with focus trap, Escape and inert background. `--color-surface-overlay`, `--radius-2xl`, `--shadow-lg`, `--measure-dialog` wide, padding `--space-5`, over `--color-scrim`.
 - Title (`--text-lg`), one question or sentence in secondary text, a mono box for paths, actions right-aligned: the safe choice first as a ghost button, the risky one named by what it does. Initial focus goes to the safest action in a destructive dialog.
 - `size="wide"` (`--measure-dialog-wide`) shows the full text of a log entry in a mono block on `--color-background`.
-- The apply dialog and the changes dialog use `--measure-dialog-diff`: a file list (`--size-diff-files`) beside the code viewer. The applying state narrows to `--measure-dialog-apply`. Applying with conflict markers is never one action: the conflicts state offers Cancel and Review conflict markers, and a separate confirmation step names what it writes ("Write conflict markers to N files") as a danger button, with initial focus on Back; Enter alone never confirms.
+- Sizes live in `ui/Dialog`'s `size` prop: `wide`, `apply` (`--measure-dialog-apply`), `diff` (`--measure-dialog-diff`, full height: the window height minus `--space-6` on each side, the body a growing column), `first-commit` (`--measure-dialog-first-commit`) and its fixed heights `first-commit-reading` (`--size-dialog-first-commit-reading`) and `first-commit-committing` (`--size-dialog-first-commit-committing`). Components never size a dialog with their own rules.
+- The apply dialog and the changes dialog use `--measure-dialog-diff`: a file list (`--size-diff-files`) beside the code viewer. The applying state narrows to `--measure-dialog-apply`. Applying with conflict markers is never one action: the conflicts state offers Cancel and Review conflict markers, and a separate confirmation step names what it writes ("Write conflict markers to N files") as a danger button, with initial focus on Back; Enter alone never confirms. The preview shows "As of HH:MM" with Refresh and keeps Apply and Cancel enabled while a diff loads or fails; the conflicts state opens on the "With conflict markers" view of the first conflicting file, with Cancel focused; loading, applying and error use `size="apply"`; a `changed` outcome voids the confirmation and returns to the conflicts with a banner; an expired preview offers Refresh. After applying, a toast with Undo; after an undo that left files, a toast with Show files opening the undo result (the files left and why).
+- The first commit dialog uses `--measure-dialog-first-commit`, at most the window height minus `--space-6` on each side; its body scrolls between a fixed title and footer. Name and Email sit side by side; the entry tree is `--size-dialog-tree` tall, folders first, sizes aligned (`role="tree"`, one tab stop with `aria-activedescendant`, rows at `--size-row-sm`, children read lazily). "Check these first" (the flagged group) sits above the tree, expanded, each item with its reason on `--leading-note` and a dot on its tree row. Reading and committing use the fixed heights. Initial focus goes to Cancel, or to the first empty identity field. Enter alone never confirms; a flagged list needs its tick on every preview. Approved with the prototype on 2026-11-16 (`docs/concepts/ui-mockups/screens/first-commit.html`).
+- A scrolling dialog body keeps 4px of padding on every side (8px on the scrollbar side), cancelled by an equal negative margin, so the focus ring (2px plus 2px offset) of its edge controls is never clipped. A focusable element that clips its own children (the entry tree) draws its ring inset (`outline-offset: -2px`).
 
 ### Code viewer
 
-Read-only, one column, `--text-mono-sm` on `--leading-mono-sm`. Columns: old and new line numbers (`--size-diff-number` each, `--color-text-tertiary`, not selectable), the sign (`--size-diff-sign`, `+` in `--color-success`, `-` in `--color-danger`), then the line. Added lines on `--color-added-subtle`, removed lines on `--color-removed-subtle`, conflict-marker lines on `--color-marker-subtle` with a "conflict marker" tag in `--color-info`. Unchanged runs fold into a row ("21 unchanged lines") on `--color-sidebar`; the current change has a `--color-focus-ring` outline, with Previous and Next change. File lists use the Changed files row; a renamed row shows the old path, then the new one, with the letter R in `--color-info` and the words "Renamed from old to new" for assistive technology. Too large, binary and unavailable files show one sentence and, where it helps, Open folder. Approved with the prototype on 2026-11-14 (`docs/concepts/ui-mockups/screens/apply.html`, `states.html`).
+Read-only, one column, `--text-mono-sm` on `--leading-mono-sm`. Columns: old and new line numbers (`--size-diff-number` each, `--color-text-tertiary`, not selectable), the sign (`--size-diff-sign`, `+` in `--color-success`, `-` in `--color-danger`), then the line. Added lines on `--color-added-subtle`, removed lines on `--color-removed-subtle`, conflict-marker lines on `--color-marker-subtle` with a "conflict marker" tag in `--color-info`. Unchanged runs fold into a row ("21 unchanged lines") on `--color-sidebar`; the current change has a `--color-focus-ring` outline, with Previous and Next change. File lists use the Changed files row; a renamed row shows the old path, then the new one, with the letter R in `--color-info` and the words "Renamed from old to new" for assistive technology. Too large, binary and unavailable files show one sentence and, where it helps, Open folder. Keyboard: the file list is one tab stop (arrows move); Enter or a click opens the file and moves focus to its diff; Escape in the diff returns to the list; a second Escape does what the dialog's step does (close or Back). Paths, folders and git text are drawn through `visibleText`, so control and bidirectional characters show as `<U+202E>`. Approved with the prototype on 2026-11-14 (`docs/concepts/ui-mockups/screens/apply.html`, `states.html`).
 
 ### Toasts
 
-Bottom-right stack, `--z-toast`, `--measure-toast`, `--color-surface-overlay`, `--shadow-md`, `--radius-xl`, a status dot, the message and an optional mono detail. `role="status"`, `role="alert"` for errors. Auto-dismiss after 6 seconds, paused on hover and focus; errors stay until dismissed.
+Bottom-right stack, `--z-toast`, `--measure-toast`, `--color-surface-overlay`, `--shadow-md`, `--radius-xl`, a status dot, the message and an optional mono detail. `role="status"`, `role="alert"` for errors. Auto-dismiss after 6 seconds, paused on hover and focus; errors stay until dismissed. A toast may carry one action (Undo, Show files): a small button before the dismiss button; it runs the action and closes the toast. A toast with an action stays 10 seconds; hover and focus pause it separately, and moving focus between its own buttons keeps it paused. A toast action is never the only way to reach what it does.
 
 ### Empty, loading and error states
 
@@ -590,6 +607,17 @@ Measured by `scripts/check-tokens.js` (WCAG 2.x relative luminance) in the four 
 | `--color-text-primary`   | `--color-accent-subtle`   | selected text                 | 4.5:1 | 13.81         | 11.20        | 14.93       | 13.55      |
 | `--color-text-on-accent` | `--color-accent`          | primary button                | 4.5:1 | 5.90          | 5.71         | 6.29        | 6.34       |
 | `--color-text-on-accent` | `--color-accent-hover`    | primary button hover          | 4.5:1 | 7.53          | 7.21         | 7.90        | 7.93       |
+| `--color-text-primary` | `--color-added-subtle@--color-background` | code on a diff line | 4.5:1 | 14.25 | 13.11 | 15.04 | 13.23 |
+| `--color-text-tertiary` | `--color-added-subtle@--color-background` | line numbers on a diff line | 4.5:1 | 4.85 | 5.09 | 5.28 | 5.03 |
+| `--color-text-primary` | `--color-removed-subtle@--color-background` | code on a diff line | 4.5:1 | 13.80 | 13.37 | 14.62 | 13.87 |
+| `--color-text-tertiary` | `--color-removed-subtle@--color-background` | line numbers on a diff line | 4.5:1 | 4.69 | 5.19 | 5.13 | 5.28 |
+| `--color-text-primary` | `--color-marker-subtle@--color-background` | code on a diff line | 4.5:1 | 13.57 | 11.85 | 14.48 | 13.27 |
+| `--color-text-tertiary` | `--color-marker-subtle@--color-background` | line numbers on a diff line | 4.5:1 | 4.61 | 4.60 | 5.08 | 5.05 |
+| `--color-success` | `--color-added-subtle@--color-background` | + sign | 4.5:1 | 4.79 | 7.03 | 5.98 | 9.39 |
+| `--color-success` | `--color-marker-subtle@--color-background` | + sign of a marker line | 4.5:1 | 4.56 | 6.35 | 5.76 | 9.42 |
+| `--color-danger` | `--color-removed-subtle@--color-background` | - sign | 4.5:1 | 5.51 | 5.99 | 5.28 | 6.20 |
+
+A `tint@base` background is the translucent tint composited over the opaque base, as the browser draws it. Only the pairs the code viewer renders are checked: its rows always sit on `--color-background`; signs are checked as text (4.5:1).
 
 ### Separation of state colors
 

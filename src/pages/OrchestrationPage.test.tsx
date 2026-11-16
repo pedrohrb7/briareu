@@ -7,7 +7,11 @@ import {
   entry,
   entryWith,
   leaderMessage,
+  applyPreview,
+  applyView,
   leaderWorker,
+  noApply,
+  notice,
   planSubtask,
   planVersion,
   question,
@@ -19,6 +23,7 @@ import {
 import { FakeTransport } from "../test/fakeTransport";
 import { mockLayout, mockRects } from "../test/layout";
 import { readyTransport, renderWithStore } from "../test/render";
+import type { OrchestrationDetail } from "../bindings/OrchestrationDetail";
 import type { NeedsUser } from "../bindings/NeedsUser";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
 import { OrchestrationPage } from "./OrchestrationPage";
@@ -75,7 +80,7 @@ describe("OrchestrationPage", () => {
     });
 
     const succeeded = await screen.findByRole("region", { name: /^Finished/ });
-    expect(await within(succeeded).findByRole("button", { name: "m1 Add paging, finished" })).toBeInTheDocument();
+    expect(await within(succeeded).findByRole("button", { name: "m1 Add paging, finished, not in your folder" })).toBeInTheDocument();
     // The lane that emptied is gone, not shown empty.
     expect(screen.queryByRole("region", { name: /^Running/ })).toBeNull();
   });
@@ -290,8 +295,8 @@ describe("OrchestrationPage worker panel", () => {
 
 // --- Leader mode ------------------------------------------------------------------------------
 
-const waiting: NeedsUser = { plan_version: null, questions: ["q1"], review: null, leader_action: null };
-const nothing: NeedsUser = { plan_version: null, questions: [], review: null, leader_action: null };
+const waiting: NeedsUser = { plan_version: null, questions: ["q1"], review: null, leader_action: null, notices: 0 };
+const nothing: NeedsUser = { plan_version: null, questions: [], review: null, leader_action: null, notices: 0 };
 const leaderSummary = summary("o1", {
   goal: "Add a CSV export",
   mode: "leader",
@@ -327,6 +332,8 @@ const leaderDetail = {
   checks: [],
   summaries: [],
   leader_messages: [],
+  applies: [],
+  notices: [],
 };
 
 function servedLeader(): FakeTransport {
@@ -416,10 +423,10 @@ describe("OrchestrationPage, leader mode", () => {
     const done: OrchestrationSummary = { ...leaderSummary, stage: "completed", state: "finished", needs_user: nothing, cleanup: null };
     const transport = servedLeader()
       .on("get_orchestration", { ...leaderDetail, summary: done })
-      .on("list_orchestrations", { cursor: 1, items: [done] })
-      .on("get_merge_status", { target_branch: "main", orchestration_branch: "briareu/add-csv-1a2b3c4d", available: true, blocker: null, merged_at: null, merge_commit: null });
+      .on("list_orchestrations", { cursor: 1, items: [done] });
     const { user } = open(transport);
     expect(await screen.findByRole("heading", { name: "What happened" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Merge into/ })).toBeNull();
     expect(screen.queryByRole("form", { name: "Message the leader" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open the graph and every event" }));
@@ -515,5 +522,75 @@ describe("OrchestrationPage, manual mode", () => {
     expect(screen.getByText("4 at a time · 1 queued · 1 running · 1 finished")).toBeInTheDocument();
     // The core refuses to cancel a manual orchestration, so there is no menu for it.
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  });
+});
+
+describe("OrchestrationPage, apply to my folder", () => {
+  const applied = applyView("a1", "o1", { undoable: true });
+  const withApply: OrchestrationSummary = {
+    ...leaderSummary,
+    needs_user: nothing,
+    orchestration_worktree: "/data/o1",
+    apply: { ...noApply, pending_subtasks: 2, undoable_apply_id: "a1", last: { id: "a1", seq: 1, state: "applied", subtasks: 1, files: 1, with_markers: 0, applied_at: 2_001, undone_at: null } },
+  };
+  const served2 = (extra: Partial<OrchestrationDetail> = {}) =>
+    servedLeader()
+      .on("list_orchestrations", { cursor: 1, items: [withApply] })
+      .on("get_orchestration", { ...leaderDetail, summary: withApply, applies: [applied], ...extra });
+
+  it("shows the folder line in the header: what is not applied, Apply to my folder, Undo last apply, Open folder", async () => {
+    const { user, transport } = open(served2());
+    const bar = await screen.findByRole("group", { name: "Your folder" });
+    expect(bar).toHaveTextContent("2 accepted subtasks not applied");
+    expect(within(bar).getByRole("button", { name: "Undo last apply" })).toBeInTheDocument();
+    await user.click(within(bar).getByRole("button", { name: "Open folder, the orchestration worktree" }));
+    expect(transport.opened).toEqual([{ kind: "worktree", orchestrationId: "o1", workerId: null }]);
+  });
+
+  it("opens the apply dialog from Apply to my folder", async () => {
+    const transport = served2().on("preview_apply", applyPreview());
+    const { user } = open(transport);
+    await user.click(await screen.findByRole("button", { name: "Apply to my folder" }));
+    expect(await screen.findByRole("dialog", { name: "Apply to my folder" })).toBeInTheDocument();
+    expect(transport.callsTo("preview_apply")[0]).toMatchObject({ params: { orchestration_id: "o1" } });
+  });
+
+  it("undoes the last apply from the header and says so", async () => {
+    const transport = served2().on("undo_apply", { ...applied, state: "undone", undone_at: 9_000, undoable: false, undo: { restored: ["src/form.ts"], left: [] } });
+    const { user } = open(transport);
+    await user.click(await screen.findByRole("button", { name: "Undo last apply" }));
+    expect(await screen.findByText("Undid the apply of 1 subtask: 1 file restored.")).toBeInTheDocument();
+    expect(transport.callsTo("undo_apply")[0]).toMatchObject({ params: { orchestration_id: "o1", apply_id: "a1" } });
+  });
+
+  it("puts a notice of conflict markers in Needs you with Dismiss and Undo last apply", async () => {
+    const withNotice: OrchestrationSummary = { ...withApply, needs_user: { ...nothing, notices: 1 } };
+    const transport = served2({ notices: [notice("n1", "o1", { files: ["src/a.ts"], apply_id: "a1" })], summary: withNotice }).on("list_orchestrations", { cursor: 1, items: [withNotice] });
+    open(transport);
+    const needs = await screen.findByRole("region", { name: "Needs you" });
+    expect(await within(needs).findByText(/Conflict markers in 1 file from the apply at/)).toBeInTheDocument();
+    expect(within(needs).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+    expect(within(needs).getByRole("button", { name: "Undo last apply" })).toBeInTheDocument();
+  });
+
+  it("shows the Undo link of the latest apply in the activity", async () => {
+    const { user } = open(served2());
+    await user.click(await screen.findByRole("button", { name: "Leader activity" }));
+    const timeline = await screen.findByRole("region", { name: "Activity, newest first" });
+    expect(within(timeline).getByText("Applied 1 subtask to repo (main)")).toBeInTheDocument();
+    expect(within(timeline).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
+  it("shows the notices of a manual orchestration too", async () => {
+    const manual = summary("o1", { goal: "Rename the keys", needs_user: { ...nothing, notices: 1 } });
+    const transport = readyTransport()
+      .on("list_orchestrations", { cursor: 1, items: [manual] })
+      .on("get_orchestration", { cursor: 5, summary: manual, tasks: [], workers, ...emptyLeaderDetail, notices: [notice("n1", "o1", { files: ["src/config/load.ts"] })] })
+      .on("get_worker_log", { entries: [], last_seq: 0, more: false })
+      .on("get_raw_lines", { lines: [], more: false });
+    open(transport);
+    const needs = await screen.findByRole("region", { name: "Needs you" });
+    expect(await within(needs).findByText(/Conflict markers in 1 file/)).toBeInTheDocument();
+    expect(within(needs).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
   });
 });

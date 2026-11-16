@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useReducer, useRef, useState, type SyntheticEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useId, useReducer, useRef, useState, type SyntheticEvent, type KeyboardEvent } from "react";
 
 import type { ApiError } from "../bindings/ApiError";
 import type { RepoPreflight } from "../bindings/RepoPreflight";
+import { FirstCommitDialog } from "../components/first-commit/FirstCommitDialog";
 import { AllowlistEditor } from "../components/new-orchestration/AllowlistEditor";
 import { DirtyTreeDialog } from "../components/new-orchestration/DirtyTreeDialog";
+import { PermissionSettings } from "../components/new-orchestration/PermissionSettings";
 import { RepositoryField } from "../components/new-orchestration/RepositoryField";
 import { LeaderField } from "../components/new-orchestration/LeaderField";
 import { LeaderNote } from "../components/new-orchestration/LeaderNote";
@@ -11,7 +13,15 @@ import { ModeChoice } from "../components/new-orchestration/ModeChoice";
 import { SubtaskEditor } from "../components/new-orchestration/SubtaskEditor";
 import { useAppStore, useAppStoreApi } from "../hooks/useAppStore";
 import { useRepositoryPreflight } from "../hooks/useRepositoryPreflight";
-import { describeError } from "../components/new-orchestration/messages";
+import {
+  describeError,
+  FIRST_COMMIT_ALREADY_THERE,
+  firstCommitMade,
+  NEEDS_FIRST_COMMIT,
+  NEEDS_REPOSITORY,
+  REPOSITORY_NOTE,
+  START_NEEDS_FIRST_COMMIT,
+} from "../components/new-orchestration/messages";
 import {
   defaultLeader,
   formReducer,
@@ -20,16 +30,18 @@ import {
   toNewLeaderOrchestration,
   toNewOrchestration,
 } from "../lib/newOrchestrationForm";
+import type { FirstCommitBrief } from "../bindings/FirstCommitBrief";
 import type { View } from "../lib/appState";
-import { formatNumber } from "../lib/format";
+import { offerOf } from "../lib/firstCommit";
+import { formatNumber, shortSha } from "../lib/format";
 import { toApiCallError } from "../lib/transport";
 import type { LeaderOption } from "../bindings/LeaderOption";
+import type { SandboxSupport } from "../bindings/SandboxSupport";
 import { DEFAULT_LIMITS, errorsByField, validateNewLeaderOrchestration, validateNewOrchestration } from "../lib/validation";
 import { Button } from "../ui/Button";
 import { TextArea } from "../ui/TextArea";
 import { TextField } from "../ui/TextField";
 import { cx } from "../ui/cx";
-import { Switch } from "../ui/Switch";
 import { useToast } from "../ui/toastContext";
 import styles from "./NewOrchestrationPage.module.css";
 
@@ -42,6 +54,8 @@ interface DirtyConfirmation {
 }
 
 const NO_LEADERS: readonly LeaderOption[] = [];
+/** Until the host's answer arrives the option is not shown as unavailable. */
+const AVAILABLE: SandboxSupport = { kind: "available" };
 
 const dirtyOf = (repository: RepoPreflight): DirtyConfirmation => ({
   count: repository.dirty_count,
@@ -84,7 +98,14 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
       dispatch({ type: "mode", value: modeOf(view) });
     }
   }, [view]);
-  const preflight = useRepositoryPreflight(form.repoPath, preflightDelayMs);
+  // The first commit (rules 58 to 75): the folder the dialog works on, the counter that makes the
+  // field check the folder again, and the one that gives focus back to the field.
+  const [firstCommitFolder, setFirstCommitFolder] = useState<string | null>(null);
+  const [recheck, setRecheck] = useState(0);
+  const [focusRepository, setFocusRepository] = useState(0);
+  const preflight = useRepositoryPreflight(form.repoPath, preflightDelayMs, recheck);
+  const offered = preflight.status === "refused" && offerOf(preflight.error)?.kind === "offered";
+  const sandbox = useAppStore((state) => state.appInfo?.tools.sandbox) ?? AVAILABLE;
   const [submitting, setSubmitting] = useState(false);
   const submittingNow = useRef(false);
   const [dirty, setDirty] = useState<DirtyConfirmation | null>(null);
@@ -139,7 +160,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
     needs.push(leaderMode ? "Add a goal." : "Add a name.");
   }
   if (preflight.status !== "ok" || problems.has("repo_path")) {
-    needs.push("Choose a repository that git accepts.");
+    needs.push(offered ? NEEDS_FIRST_COMMIT : NEEDS_REPOSITORY);
   }
   if (leaderMode && !leaderCanLead) {
     needs.push("Choose a leader that is installed.");
@@ -257,6 +278,14 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
     }
   }
 
+  /** The dialog is done: close it, check the folder again and put focus back where the opener was. */
+  function firstCommitDone(message: string, tone: "success" | "info"): void {
+    setFirstCommitFolder(null);
+    setRecheck((count) => count + 1);
+    setFocusRepository((count) => count + 1);
+    toast.push({ tone, message });
+  }
+
   const checkCommand = (candidate: string): string | undefined => {
     const index = form.allowedCommands.length;
     const candidates = [...form.allowedCommands, candidate];
@@ -283,6 +312,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
     />
   );
 
+  const repositoryNoteId = useId();
   const repository = (
     <RepositoryField
       variant={form.mode}
@@ -296,6 +326,9 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
       onBrowse={browse}
       preflight={preflight}
       error={repoClientError ?? repoRefusal}
+      onMakeFirstCommit={setFirstCommitFolder}
+      focusRequest={focusRepository}
+      {...(form.mode === "manual" ? { describedBy: repositoryNoteId } : {})}
     />
   );
 
@@ -310,6 +343,21 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
       onRemove={(index) => {
         dispatch({ type: "command_removed", index });
       }}
+    />
+  );
+
+  const permissions = (
+    <PermissionSettings
+      variant={form.mode}
+      skipPrompts={form.bypassPermissions}
+      onSkipPrompts={(value) => {
+        dispatch({ type: "bypass", value });
+      }}
+      gitRemotes={form.allowGitRemotes}
+      onGitRemotes={(value) => {
+        dispatch({ type: "git_remotes", value });
+      }}
+      sandbox={sandbox}
     />
   );
 
@@ -341,7 +389,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
             <p className={styles.subtitle}>
               {leaderMode
                 ? "Describe what you want done. Nothing runs until you approve a plan."
-                : "You write the subtasks. Every worker starts from the base commit and nothing is merged."}
+                : "You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it."}
             </p>
           </div>
 
@@ -382,14 +430,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
                   <LeaderNote option={chosenLeader} />
                 </div>
                 {commands}
-                <Switch
-                  label="Let workers skip permission prompts"
-                  hint="Inside their worktrees only, never the leader."
-                  checked={form.bypassPermissions}
-                  onChange={(value) => {
-                    dispatch({ type: "bypass", value });
-                  }}
-                />
+                {permissions}
               </>
             ) : (
               <>
@@ -407,6 +448,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
                     }}
                   />
                   {repository}
+                  <p id={repositoryNoteId} className={styles.repositoryNote}>{REPOSITORY_NOTE}</p>
                 </div>
                 {modeChoice}
                 <SubtaskEditor tasks={form.tasks} dispatch={dispatch} errorFor={errorFor} />
@@ -424,21 +466,9 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
                     }}
                   />
                   {parallel}
-                </div>
-                <div className={styles.permissions}>
                   {commands}
-                  <div className={styles.permissionsSwitch}>
-                    <Switch
-                      align="top"
-                      label="Let workers skip permission prompts"
-                      hint="Inside their worktrees only."
-                      checked={form.bypassPermissions}
-                      onChange={(value) => {
-                        dispatch({ type: "bypass", value });
-                      }}
-                    />
-                  </div>
                 </div>
+                {permissions}
               </>
             )}
           </fieldset>
@@ -450,9 +480,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
           <p className="visually-hidden" id="start-needs">
             {canStart ? "Ready to start." : needs.join(" ")}
           </p>
-          {leaderMode ? (
-            <span className={styles.footnote}>The leader reads the repository first</span>
-          ) : (
+          {leaderMode ? null : (
             <Button
               variant="ghost"
               onClick={() => {
@@ -462,6 +490,11 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
               Cancel
             </Button>
           )}
+          {offered ? (
+            <span className={styles.footnote}>{START_NEEDS_FIRST_COMMIT}</span>
+          ) : leaderMode ? (
+            <span className={styles.footnote}>The leader reads the repository first</span>
+          ) : null}
           <Button
             type="submit"
             form="new-orchestration"
@@ -476,6 +509,20 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
           </Button>
         </div>
       </footer>
+
+      <FirstCommitDialog
+        open={firstCommitFolder !== null}
+        folder={firstCommitFolder ?? ""}
+        onClose={() => {
+          setFirstCommitFolder(null);
+        }}
+        onCommitted={(commit: FirstCommitBrief) => {
+          firstCommitDone(firstCommitMade(commit.branch, shortSha(commit.commit), commit.files), "success");
+        }}
+        onAlreadyHasCommit={() => {
+          firstCommitDone(FIRST_COMMIT_ALREADY_THERE, "info");
+        }}
+      />
 
       <DirtyTreeDialog
         open={dirty !== null}

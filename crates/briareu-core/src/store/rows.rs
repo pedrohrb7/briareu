@@ -14,7 +14,8 @@
 
 use crate::event::{PermissionDenial, TokenUsage};
 use crate::id::{
-    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+    ApplyId, CheckId, FirstCommitId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId,
+    TaskId, WorkerId,
 };
 use crate::log::{
     AppliedFile, AppliedSubtask, BranchFile, ChangedFile, LastStep, NoticeBody, RollbackReport,
@@ -691,4 +692,21 @@ pub(crate) struct NoticeRow {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct NoticePatch {
     pub(crate) dismissed_at: Option<u64>,
+}
+
+/// A row of `first_commits`: a first commit Briareu made at the user's request. Also the input
+/// for inserting one. Never holds the identity the commit was made with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FirstCommitRow {
+    pub(crate) id: FirstCommitId,
+    /// The canonical top folder.
+    pub(crate) folder: String,
+    pub(crate) commit_id: String,
+    pub(crate) branch: String,
+    pub(crate) files: u32,
+    pub(crate) made_at: u64,
+    /// The first orchestration that shows the note; `None` until claimed. Ignored on insert.
+    pub(crate) orchestration_id: Option<OrchestrationId>,
+    /// Ignored on insert.
+    pub(crate) claimed_at: Option<u64>,
 }

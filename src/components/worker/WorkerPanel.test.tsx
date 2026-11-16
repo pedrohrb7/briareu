@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkerView } from "../../bindings/WorkerView";
 import type { NeedsYouItem } from "../../lib/needsYou";
-import { batch, entry, question, rawLine, worker } from "../../test/fixtures";
+import { applyView, batch, entry, question, rawLine, worker } from "../../test/fixtures";
+import { changeDiff, textDiff } from "../../test/diffFixtures";
+import { formatClockShort } from "../../lib/format";
+import { ApplyActionsContext, type ApplyActions } from "../apply/applyActionsContext";
 import { NeedsYou } from "../leader/NeedsYou";
 import { mockLayout } from "../../test/layout";
 import { renderForWorker, serveWorker } from "../../test/workerPanel";
@@ -327,5 +330,109 @@ describe("WorkerPanel tabs", () => {
     await waitFor(() => {
       expect(screen.queryByText("Available when the worker ends.")).toBeNull();
     });
+  });
+});
+
+describe("WorkerPanel Open folder (rule 23)", () => {
+  it("sits between the worktree path and its copy button while the worktree exists, and opens that worker's folder", async () => {
+    const { user, transport } = await panel({ worktree_exists: true });
+    const row = screen.getByText("/data/worktrees/w1").closest("dd");
+    expect(row).not.toBeNull();
+    const buttons = within(row as HTMLElement).getAllByRole("button");
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual(["Open folder", "Copy worktree path"]);
+    await user.click(buttons[0] as HTMLElement);
+    expect(transport.opened).toEqual([{ kind: "worktree", orchestrationId: "o1", workerId: "w1" }]);
+  });
+
+  it("is not offered once the worktree is gone, and the path and its copy button stay", async () => {
+    await panel({ state: "succeeded", worktree_exists: false });
+    expect(screen.queryByRole("button", { name: "Open folder" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy worktree path" })).toBeInTheDocument();
+  });
+
+  it("says why the folder could not be opened", async () => {
+    const { user, transport } = await panel({ worktree_exists: true });
+    transport.openFolderResult = { ok: false, code: "missing", message: "gone" };
+    await user.click(screen.getByRole("button", { name: "Open folder" }));
+    expect(await screen.findByText("That folder no longer exists.")).toBeInTheDocument();
+  });
+});
+
+describe("WorkerPanel Apply this result (rules 18 and 19)", () => {
+  async function manual(overrides: Partial<WorkerView> = {}, options: Parameters<typeof serveWorker>[1] = {}) {
+    const actions: ApplyActions = { openApply: vi.fn(), undo: vi.fn(), undoing: null };
+    const w = worker("w1", "o1", { title: "YAML fixtures", state: "succeeded", started_at: 1_000, ended_at: 66_000, ...overrides });
+    const transport = serveWorker(w, { entries: [entry(1, "w1", 1)], ...options });
+    const ui = renderForWorker(
+      <ApplyActionsContext.Provider value={actions}>
+        <WorkerPanel workerId="w1" onClose={vi.fn()} />
+      </ApplyActionsContext.Provider>,
+      w,
+      transport,
+    );
+    await screen.findByRole("heading", { name: "YAML fixtures" });
+    return { ...ui, actions };
+  }
+
+  it("says the result is not in the folder, with the number of files, and offers the button that opens the dialog for this worker", async () => {
+    const { actions, user } = await manual({
+      changed_files: [
+        { path: "a.yml", status: "modified" },
+        { path: "b.yml", status: "modified" },
+        { path: "c.yml", status: "added" },
+        { path: "d.yml", status: "added" },
+      ],
+    });
+    expect(
+      screen.getByText("Not in your folder yet. Applying adds 4 files as uncommitted changes, combined with what you have there."),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Apply this result" }));
+    expect(actions.openApply).toHaveBeenCalledWith("w1");
+  });
+
+  it("says one file in the singular, and does not count when the list was not recorded", async () => {
+    const one = await manual({ changed_files: [{ path: "a.yml", status: "modified" }] });
+    expect(screen.getByText(/Applying adds 1 file as uncommitted changes/)).toBeInTheDocument();
+    one.unmount();
+    await manual({ changed_files: null });
+    expect(screen.getByText(/Applying adds this result as uncommitted changes/)).toBeInTheDocument();
+  });
+
+  it("says in the state line when the result was applied, in place of the time, and offers no button", async () => {
+    await manual({ applied_by: "a1" }, { applies: [applyView("a1", "o1", { applied_at: 1_700_000_000_000 })] });
+    expect(screen.getByText(`succeeded \u00b7 applied at ${formatClockShort(1_700_000_000_000)}`)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apply this result" })).toBeNull();
+    expect(screen.queryByText(/Not in your folder yet/)).toBeNull();
+  });
+
+  it("still says it was applied when the apply row is not loaded", async () => {
+    await manual({ applied_by: "a1" });
+    expect(screen.getByText("succeeded \u00b7 applied")).toBeInTheDocument();
+  });
+
+  it("is not offered on a worker that has not succeeded", async () => {
+    for (const state of ["running", "failed", "cancelled"] as const) {
+      const { unmount } = await manual({ state });
+      expect(screen.queryByRole("button", { name: "Apply this result" })).toBeNull();
+      expect(screen.queryByText(/Not in your folder yet/)).toBeNull();
+      unmount();
+    }
+  });
+
+  it("is not offered in a leader orchestration, whose accepted work is applied from the header", async () => {
+    await manual({}, { summary: { mode: "leader" } });
+    expect(screen.queryByRole("button", { name: "Apply this result" })).toBeNull();
+    expect(screen.queryByText(/Not in your folder yet/)).toBeNull();
+  });
+
+  it("shows the diff of a file in Changed files before the result is applied, with Back to files", async () => {
+    const { user, transport } = await manual({ changed_files: [{ path: "fixtures/staging.yml", status: "modified" }] });
+    transport.on("get_change_diff", (request) => changeDiff(textDiff(request.params.path)));
+    await user.click(screen.getByRole("tab", { name: "Files 1" }));
+    await user.click(await screen.findByRole("option", { name: /fixtures\/staging\.yml/ }));
+    expect(await screen.findByRole("heading", { name: /^fixtures\/staging\.yml/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Apply this result" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to files" }));
+    expect(screen.getByRole("listbox", { name: "Changed files" })).toBeInTheDocument();
   });
 });

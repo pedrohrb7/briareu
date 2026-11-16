@@ -3872,3 +3872,687 @@ async fn a_worker_diff_falls_back_to_the_branch_tip_when_the_recorded_commit_is_
     assert!(has(&data.diff, CodeLineKind::Added, "a"));
     h.orch.shutdown().await;
 }
+
+// ---- first commit: the offer, the operations, the claim (spec 17.2, 17.6, 17.7) -------------
+
+pub(in crate::orchestrator) mod first_commit_ops {
+    use std::ffi::OsStr;
+
+    use super::*;
+    use crate::first_commit as engine;
+    use crate::orchestrator::first_commit::{
+        FirstCommitError, FirstCommitOffer, FirstCommitResult, MakeFirstCommit,
+    };
+
+    /// A temporary world for the first commit: a global git config, a home folder and the
+    /// folders to commit in, all apart from the machine's configuration.
+    pub(in crate::orchestrator) struct World {
+        _root: TempDir,
+        home: PathBuf,
+        work: PathBuf,
+        gitconfig: PathBuf,
+    }
+
+    impl World {
+        pub(in crate::orchestrator) fn new() -> Self {
+            let root = tempfile::tempdir().expect("temporary directory");
+            let base = root.path().canonicalize().expect("canonical root");
+            let world = Self {
+                home: base.join("home"),
+                work: base.join("work"),
+                gitconfig: base.join("gitconfig"),
+                _root: root,
+            };
+            std::fs::create_dir_all(&world.home).expect("home");
+            std::fs::create_dir_all(&world.work).expect("work");
+            std::fs::write(&world.gitconfig, "[init]\n\tdefaultBranch = main\n").expect("config");
+            world
+        }
+
+        pub(in crate::orchestrator) fn folder(&self, name: &str) -> PathBuf {
+            let path = self.work.join(name);
+            std::fs::create_dir_all(&path).expect("folder");
+            path
+        }
+
+        pub(in crate::orchestrator) fn config(&self, data: &Path) -> engine::Config {
+            let git = crate::git::Git::default().with_env(&[
+                ("GIT_CONFIG_NOSYSTEM", OsStr::new("1")),
+                ("GIT_CONFIG_GLOBAL", self.gitconfig.as_os_str()),
+                ("HOME", self.home.as_os_str()),
+                ("XDG_CONFIG_HOME", self.home.join(".config").as_os_str()),
+            ]);
+            let mut config = engine::Config::new(
+                git,
+                data.to_path_buf(),
+                Duration::from_secs(60),
+                Duration::from_secs(120),
+            );
+            config.env = Arc::new(|_| None);
+            config.home = Some(self.home.clone());
+            config
+        }
+
+        /// Runs git in `dir`, isolated.
+        pub(in crate::orchestrator) fn git(&self, dir: &Path, args: &[&str]) -> String {
+            let global = self.gitconfig.to_string_lossy().into_owned();
+            let home = self.home.to_string_lossy().into_owned();
+            let envs = [
+                ("GIT_CONFIG_GLOBAL", global.as_str()),
+                ("HOME", home.as_str()),
+            ];
+            let out = crate::support::repo::git_env(dir, args, &envs, None);
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).expect("utf-8")
+        }
+
+        /// A commit by the user in `dir`.
+        pub(in crate::orchestrator) fn commit(&self, dir: &Path, extra: &[&str]) {
+            let mut args = vec![
+                "-c",
+                "user.name=Ana",
+                "-c",
+                "user.email=ana@example.com",
+                "commit",
+                "-q",
+            ];
+            args.extend_from_slice(extra);
+            self.git(dir, &args);
+        }
+    }
+
+    async fn harness(world: &World) -> Harness {
+        let h = Harness::new().await;
+        h.orch.use_first_commit_config(world.config(h.data.path()));
+        h
+    }
+
+    pub(in crate::orchestrator) fn request(folder: &Path, token: &str) -> MakeFirstCommit {
+        MakeFirstCommit {
+            folder: folder.to_path_buf(),
+            token: token.to_owned(),
+            name: "Ana".to_owned(),
+            email: "ana@example.com".to_owned(),
+            files_checked: false,
+        }
+    }
+
+    /// Previews and commits the folder; returns the commit id.
+    async fn first_commit(h: &Harness, folder: &Path) -> String {
+        let previewed = h.orch.preview_first_commit(folder).await.expect("preview");
+        match h
+            .orch
+            .make_first_commit(request(folder, &previewed.preview.token))
+            .await
+            .expect("commit")
+        {
+            FirstCommitResult::Committed(made) => made.commit,
+            other => panic!("expected a commit, got {other:?}"),
+        }
+    }
+
+    fn orchestration_in(h: &Harness, folder: &Path) -> NewOrchestration {
+        let mut input = h.input(hanging_tasks(1), 1);
+        input.repo_path = folder.display().to_string();
+        input
+    }
+
+    fn note_of(h: &Harness, id: OrchestrationId) -> Option<crate::store::rows::FirstCommitRow> {
+        read::first_commit_of(&h.conn, id).expect("query")
+    }
+
+    fn attempts(data: &Path) -> usize {
+        std::fs::read_dir(data.join("first-commit")).map_or(0, Iterator::count)
+    }
+
+    // ---- the offer (17.2) -------------------------------------------------------------------
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_two_refusals_carry_the_offer_of_each_row() {
+        let world = World::new();
+        let h = harness(&world).await;
+
+        let plain = world.folder("plain").canonicalize().expect("canonical");
+        match h.orch.preflight_repository(&plain).await {
+            Err(OrchestratorError::RepoNotGit { offer, .. }) => assert_eq!(
+                offer,
+                Some(FirstCommitOffer::Offered {
+                    folder: plain.clone(),
+                    init: true
+                })
+            ),
+            other => panic!("{other:?}"),
+        }
+
+        let unborn = world.folder("unborn");
+        world.git(&unborn, &["init", "-q"]);
+        let unborn = unborn.canonicalize().expect("canonical");
+        match h.orch.preflight_repository(&unborn).await {
+            Err(OrchestratorError::RepoNoCommits { offer, .. }) => assert_eq!(
+                offer,
+                Some(FirstCommitOffer::Offered {
+                    folder: unborn.clone(),
+                    init: false
+                })
+            ),
+            other => panic!("{other:?}"),
+        }
+
+        let inside = unborn.join("sub");
+        std::fs::create_dir(&inside).expect("sub");
+        match h.orch.preflight_repository(&inside).await {
+            Err(OrchestratorError::RepoNoCommits { offer, .. }) => assert_eq!(
+                offer,
+                Some(FirstCommitOffer::InsideRepository {
+                    root: unborn.clone()
+                })
+            ),
+            other => panic!("{other:?}"),
+        }
+
+        // The user's home folder: protected.
+        let mut config = world.config(h.data.path());
+        config.home = Some(plain.clone());
+        h.orch.use_first_commit_config(config);
+        match h.orch.preflight_repository(&plain).await {
+            Err(OrchestratorError::RepoNotGit { offer, .. }) => assert_eq!(
+                offer,
+                Some(FirstCommitOffer::ProtectedFolder {
+                    reason: engine::Protected::Home
+                })
+            ),
+            other => panic!("{other:?}"),
+        }
+
+        // A bare repository and a missing folder keep their errors.
+        let bare = world.folder("bare");
+        world.git(&bare, &["init", "-q", "--bare"]);
+        assert!(matches!(
+            h.orch.preflight_repository(&bare).await,
+            Err(OrchestratorError::RepoBare { .. })
+        ));
+        assert!(matches!(
+            h.orch
+                .preflight_repository(&world.work.join("missing"))
+                .await,
+            Err(OrchestratorError::RepoNotFound { .. })
+        ));
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn creation_refuses_with_the_offer_and_writes_nothing() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let plain = world.folder("plain").canonicalize().expect("canonical");
+        match h.orch.create(orchestration_in(&h, &plain)).await {
+            Err(OrchestratorError::RepoNotGit { offer, .. }) => {
+                assert!(matches!(
+                    offer,
+                    Some(FirstCommitOffer::Offered { init: true, .. })
+                ));
+            }
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+        assert_eq!(read::max_event_id(&h.conn).expect("cursor"), 0);
+        h.orch.shutdown().await;
+    }
+
+    // ---- the operations (17.7) --------------------------------------------------------------
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn entries_come_from_the_cache_by_folder_and_recursively() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project");
+        std::fs::create_dir_all(folder.join("src/deep")).expect("dirs");
+        std::fs::write(folder.join("README.md"), "hi\n").expect("file");
+        std::fs::write(folder.join("src/main.rs"), "fn main() {}\n").expect("file");
+        std::fs::write(folder.join("src/deep/x.txt"), "x\n").expect("file");
+
+        let previewed = h.orch.preview_first_commit(&folder).await.expect("preview");
+        let token = previewed.preview.token.clone();
+        assert_eq!(previewed.preview.files, 3);
+        let top = h
+            .orch
+            .first_commit_entries(&folder, &token, "", false)
+            .await
+            .expect("top");
+        let names: Vec<_> = top.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["src", "README.md"]);
+        let src = h
+            .orch
+            .first_commit_entries(&folder, &token, "src", false)
+            .await
+            .expect("src");
+        assert_eq!(src.len(), 2);
+        let all = h
+            .orch
+            .first_commit_entries(&folder, &token, "src", true)
+            .await
+            .expect("recursive");
+        assert_eq!(all.len(), 2, "files only: main.rs and deep/x.txt");
+        assert!(matches!(
+            h.orch
+                .first_commit_entries(&folder, &token, "nope", false)
+                .await,
+            Err(FirstCommitError::DirNotFound(_))
+        ));
+        assert!(matches!(
+            h.orch
+                .first_commit_entries(&folder, "another token", "", false)
+                .await,
+            Err(FirstCommitError::PreviewExpired)
+        ));
+        // Nothing was written in the folder, and no attempt folder is left.
+        assert!(!folder.join(".git").exists());
+        assert_eq!(attempts(h.data.path()), 0);
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_preview_replaces_the_cached_one_and_a_commit_removes_it() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        let first = h.orch.preview_first_commit(&folder).await.expect("preview");
+        std::fs::write(folder.join("b.txt"), "b\n").expect("file");
+        let second = h.orch.preview_first_commit(&folder).await.expect("preview");
+        assert_ne!(first.preview.token, second.preview.token);
+        assert!(matches!(
+            h.orch
+                .first_commit_entries(&folder, &first.preview.token, "", false)
+                .await,
+            Err(FirstCommitError::PreviewExpired)
+        ));
+        let made = h
+            .orch
+            .make_first_commit(request(&folder, &second.preview.token))
+            .await
+            .expect("commit");
+        assert!(matches!(made, FirstCommitResult::Committed(_)));
+        assert!(matches!(
+            h.orch
+                .first_commit_entries(&folder, &second.preview.token, "", false)
+                .await,
+            Err(FirstCommitError::PreviewExpired)
+        ));
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_changed_folder_answers_changed_and_caches_the_new_preview() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        let previewed = h.orch.preview_first_commit(&folder).await.expect("preview");
+        std::fs::write(folder.join("late.txt"), "late\n").expect("file");
+        let result = h
+            .orch
+            .make_first_commit(request(&folder, &previewed.preview.token))
+            .await
+            .expect("answer");
+        let FirstCommitResult::Changed(changed) = result else {
+            panic!("expected changed");
+        };
+        assert_eq!(changed.preview.files, 2);
+        assert!(!folder.join(".git").exists(), "not even git init");
+        let top = h
+            .orch
+            .first_commit_entries(&folder, &changed.preview.token, "", false)
+            .await
+            .expect("entries of the new preview");
+        assert_eq!(top.len(), 2);
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_commit_writes_one_note_without_the_identity() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project").canonicalize().expect("canonical");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        let commit = first_commit(&h, &folder).await;
+        let key = folder.to_string_lossy().into_owned();
+        let notes = read::first_commit_candidates(&h.conn, &key).expect("notes");
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].commit_id, commit);
+        assert_eq!(notes[0].branch, "main");
+        assert_eq!(notes[0].files, 1);
+        let db = std::fs::read(h.orch.db_path().expect("path")).expect("database");
+        assert!(
+            !String::from_utf8_lossy(&db).contains("ana@example.com"),
+            "the identity is never stored"
+        );
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_preview_answers_cancelled_and_leaves_no_attempt() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        // Hold the folder's lock so the preview waits, then cancel it there.
+        let canonical = folder.canonicalize().expect("canonical");
+        let lock = h.orch.inner.registry().pinned_repo_lock(&canonical);
+        let guard = lock.lock().await;
+        let (result, cancelled) = tokio::join!(h.orch.preview_first_commit(&folder), async {
+            for _ in 0..500 {
+                if h.orch.cancel_first_commit_preview(&folder).await {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            false
+        });
+        drop(guard);
+        assert!(cancelled, "a preview was in flight");
+        assert!(matches!(
+            result,
+            Err(FirstCommitError::Engine(engine::Error::Cancelled))
+        ));
+        assert!(!h.orch.cancel_first_commit_preview(&folder).await);
+        assert!(!folder.join(".git").exists());
+        assert_eq!(attempts(h.data.path()), 0);
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_preview_waits_for_the_folders_lock() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        let canonical = folder.canonicalize().expect("canonical");
+        let lock = h.orch.inner.registry().pinned_repo_lock(&canonical);
+        let guard = lock.lock().await;
+        {
+            let mut preview = std::pin::pin!(h.orch.preview_first_commit(&folder));
+            let waited = tokio::time::timeout(Duration::from_millis(300), &mut preview).await;
+            assert!(waited.is_err(), "the preview waits for the folder's lock");
+            drop(guard);
+            preview
+                .await
+                .expect("the preview runs once the lock is free");
+        }
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_commit_made_by_the_user_meanwhile_answers_already_has_commit() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project").canonicalize().expect("canonical");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        let previewed = h.orch.preview_first_commit(&folder).await.expect("preview");
+        world.git(&folder, &["init", "-q"]);
+        world.git(&folder, &["add", "a.txt"]);
+        world.commit(&folder, &["-m", "mine"]);
+        let head = world.git(&folder, &["rev-parse", "HEAD"]).trim().to_owned();
+        match h
+            .orch
+            .make_first_commit(request(&folder, &previewed.preview.token))
+            .await
+            .expect("answer")
+        {
+            FirstCommitResult::AlreadyHasCommit {
+                head_ref,
+                head_commit,
+            } => {
+                assert_eq!(head_ref.as_deref(), Some("main"));
+                assert_eq!(head_commit, head);
+            }
+            other => panic!("{other:?}"),
+        }
+        let key = folder.to_string_lossy().into_owned();
+        assert!(
+            read::first_commit_candidates(&h.conn, &key)
+                .expect("notes")
+                .is_empty()
+        );
+        h.orch.shutdown().await;
+    }
+
+    // ---- the claim (17.6) -------------------------------------------------------------------
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_first_orchestration_claims_the_note_and_no_other_does() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project").canonicalize().expect("canonical");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        let commit = first_commit(&h, &folder).await;
+
+        let first = h
+            .orch
+            .create(orchestration_in(&h, &folder))
+            .await
+            .expect("created");
+        let note = note_of(&h, first.orchestration.id).expect("the note is claimed");
+        assert_eq!(note.commit_id, commit);
+        assert!(note.claimed_at.is_some());
+        assert_eq!(note.orchestration_id, Some(first.orchestration.id));
+
+        let second = h
+            .orch
+            .create(orchestration_in(&h, &folder))
+            .await
+            .expect("created");
+        assert!(note_of(&h, second.orchestration.id).is_none());
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_note_whose_commit_is_an_ancestor_of_the_base_is_claimed() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project").canonicalize().expect("canonical");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        let commit = first_commit(&h, &folder).await;
+        std::fs::write(folder.join("b.txt"), "b\n").expect("file");
+        world.git(&folder, &["add", "b.txt"]);
+        world.commit(&folder, &["-m", "second"]);
+        let created = h
+            .orch
+            .create(orchestration_in(&h, &folder))
+            .await
+            .expect("created");
+        assert_ne!(created.orchestration.base_commit, commit);
+        let note = note_of(&h, created.orchestration.id).expect("claimed through history");
+        assert_eq!(note.commit_id, commit);
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_amended_first_commit_is_not_shown() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project").canonicalize().expect("canonical");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        first_commit(&h, &folder).await;
+        world.commit(&folder, &["--amend", "-m", "Amended"]);
+        let created = h
+            .orch
+            .create(orchestration_in(&h, &folder))
+            .await
+            .expect("created");
+        assert!(note_of(&h, created.orchestration.id).is_none());
+        let key = folder.to_string_lossy().into_owned();
+        assert_eq!(
+            read::first_commit_candidates(&h.conn, &key)
+                .expect("notes")
+                .len(),
+            1,
+            "the note stays unclaimed"
+        );
+        h.orch.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_newer_note_that_is_not_in_the_history_is_skipped() {
+        let world = World::new();
+        let h = harness(&world).await;
+        let folder = world.folder("project").canonicalize().expect("canonical");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        let commit = first_commit(&h, &folder).await;
+        let (ack, answer) = oneshot::channel();
+        h.orch
+            .inner
+            .send(WriteMsg::InsertFirstCommit {
+                row: crate::store::rows::FirstCommitRow {
+                    id: crate::id::FirstCommitId::new(),
+                    folder: folder.to_string_lossy().into_owned(),
+                    commit_id: "1".repeat(40),
+                    branch: "main".to_owned(),
+                    files: 1,
+                    made_at: u64::MAX / 2,
+                    orchestration_id: None,
+                    claimed_at: None,
+                },
+                ack,
+            })
+            .await
+            .expect("send");
+        answer.await.expect("ack").expect("written");
+        let created = h
+            .orch
+            .create(orchestration_in(&h, &folder))
+            .await
+            .expect("created");
+        let note = note_of(&h, created.orchestration.id).expect("claimed");
+        assert_eq!(note.commit_id, commit);
+        h.orch.shutdown().await;
+    }
+
+    // ---- recovery (17.5) --------------------------------------------------------------------
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn recovery_completes_a_crashed_commit_and_writes_its_note() {
+        let world = World::new();
+        let data = tempfile::tempdir().expect("data dir");
+        let folder = world.folder("project").canonicalize().expect("canonical");
+        std::fs::write(folder.join("a.txt"), "a\n").expect("file");
+        // A commit that "crashes" right after git committed: its attempt folder is left.
+        let crashing = engine::FirstCommitEngine::new(world.config(data.path()))
+            .with_fault(engine::Fault::Commit);
+        let cancel = CancellationToken::new();
+        let preview = crashing.preview(&folder, &cancel).await.expect("preview");
+        let _ = crashing
+            .commit(&engine::CommitRequest {
+                folder: folder.clone(),
+                token: preview.token.clone(),
+                name: "Ana".to_owned(),
+                email: "ana@example.com".to_owned(),
+                files_checked: false,
+            })
+            .await;
+        let commit = world.git(&folder, &["rev-parse", "HEAD"]).trim().to_owned();
+        assert_eq!(
+            attempts(data.path()),
+            1,
+            "the crash left its attempt folder"
+        );
+
+        let orch = Orchestrator::open(config(data.path()), Handle::current())
+            .await
+            .expect("opens");
+        assert_eq!(
+            orch.recovery().completed_first_commits,
+            std::slice::from_ref(&commit)
+        );
+        let conn = orch.reader().expect("reader");
+        let key = folder.to_string_lossy().into_owned();
+        let notes = read::first_commit_candidates(&conn, &key).expect("notes");
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].commit_id, commit);
+        assert_eq!(attempts(data.path()), 0);
+        orch.shutdown().await;
+    }
+}
+
+// ---- the first commit preview cache (17.7) --------------------------------------------------
+
+mod first_commit_cache {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use crate::first_commit::Entries;
+    use crate::orchestrator::first_commit::{PREVIEW_FOLDERS, PREVIEW_IDLE, State};
+
+    fn entries() -> Arc<Entries> {
+        Arc::new(Entries::new(Vec::new()))
+    }
+
+    #[test]
+    fn an_entry_needs_its_token_and_expires_after_thirty_minutes_unused() {
+        let mut state = State::default();
+        let folder = PathBuf::from("/work/a");
+        let start = Instant::now();
+        state.insert(start, folder.clone(), "t1".into(), entries());
+        assert!(state.get(start, &folder, "other").is_none());
+        let used = start + PREVIEW_IDLE - Duration::from_secs(1);
+        assert!(state.get(used, &folder, "t1").is_some(), "a use keeps it");
+        let late = used + PREVIEW_IDLE - Duration::from_secs(1);
+        assert!(state.get(late, &folder, "t1").is_some());
+        let expired = late + PREVIEW_IDLE + Duration::from_secs(1);
+        assert!(state.get(expired, &folder, "t1").is_none());
+        assert_eq!(state.cached_folders(), 0);
+    }
+
+    #[test]
+    fn a_new_preview_replaces_the_folders_and_the_least_recently_used_folder_goes_first() {
+        let mut state = State::default();
+        let start = Instant::now();
+        let folder = |n: usize| PathBuf::from(format!("/work/{n}"));
+        state.insert(start, folder(0), "old".into(), entries());
+        state.insert(start, folder(0), "new".into(), entries());
+        assert!(state.get(start, &folder(0), "old").is_none());
+        assert!(state.get(start, &folder(0), "new").is_some());
+        for n in 1..=PREVIEW_FOLDERS {
+            state.insert(
+                start + Duration::from_secs(n as u64),
+                folder(n),
+                format!("t{n}"),
+                entries(),
+            );
+        }
+        assert_eq!(state.cached_folders(), PREVIEW_FOLDERS);
+        let now = start + Duration::from_secs(60);
+        assert!(
+            state.get(now, &folder(0), "new").is_none(),
+            "the oldest left"
+        );
+        assert!(
+            state
+                .get(
+                    now,
+                    &folder(PREVIEW_FOLDERS),
+                    &format!("t{PREVIEW_FOLDERS}")
+                )
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_new_preview_cancels_the_running_one_and_only_the_running_one_finishes() {
+        let mut state = State::default();
+        let folder = Path::new("/work/a");
+        let (first, first_token) = state.begin(folder);
+        let (second, second_token) = state.begin(folder);
+        assert!(first_token.is_cancelled());
+        assert!(!second_token.is_cancelled());
+        state.finish(folder, first);
+        assert!(state.cancel(folder), "the second is still in flight");
+        assert!(second_token.is_cancelled());
+        state.finish(folder, second);
+        assert!(!state.cancel(folder));
+    }
+}

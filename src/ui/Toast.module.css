@@ -51,6 +51,10 @@
   overflow-wrap: anywhere;
 }
 
+.action {
+  flex: none;
+}
+
 .dismiss {
   display: flex;
   flex: none;

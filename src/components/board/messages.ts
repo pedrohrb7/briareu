@@ -37,7 +37,16 @@ export const CARD_QUEUED = "queued";
 export const CARD_STARTING = "starting";
 export const CARD_RUNNING = "running";
 export const CARD_FINISHED = "finished";
-export const CARD_NOT_MERGED = "not merged";
+/** The quiet mark of a finished manual worker whose result is in the user's folder (manual.html). */
+export const CARD_APPLIED = "Applied";
+/** The card's accessible name says where a finished manual worker's result is. */
+export const CARD_NOT_IN_FOLDER = "not in your folder";
+export const CARD_IN_FOLDER = "applied to your folder";
+/** The button of a finished manual worker's card and panel (rule 18). */
+export const APPLY_THIS_RESULT = "Apply this result";
+/** The accessible name of a card's Apply button: the visible words come first, then which result. */
+export const applyResultOf = (ref: string, title: string): string =>
+  `${APPLY_THIS_RESULT}, ${ref === "" ? title : `${ref} ${title}`}`;
 export const CARD_SUCCEEDED = "succeeded";
 export const CARD_ACCEPTED = "accepted";
 export const CARD_CONFLICT = "conflict";
@@ -72,7 +81,7 @@ export const HEADER_LABELS = {
 export const MODE_LABELS = { manual: "manual", leader: "leader" } as const;
 
 /** The quiet line of a manual orchestration, after the base commit. */
-export const MANUAL_META = ["every worker starts from the base commit", "nothing is merged"] as const;
+export const MANUAL_META = ["every worker starts from the base commit", "results reach your folder when you apply them"] as const;
 
 export const planVersionText = (version: string): string => `plan v${version}`;
 
@@ -118,3 +127,6 @@ export const PAGE_NOT_FOUND = "Orchestration not found";
 export const PAGE_NOT_FOUND_HELP = "It may have been removed from this data folder.";
 export const BOARD_ERROR = "Could not load the workers.";
 export const BOARD_RETRY = "Retry";
+
+/** Beside the base commit when it is the first commit Briareu made at the user's request (plan rule 76). */
+export const FIRST_COMMIT_NOTE = "(your first commit, made with Briareu)";

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { Button } from "./Button";
 import { Dot, type NoteTone } from "./Dot";
 import { CloseIcon } from "./icons";
 import { ToastContext, type ToastInput, type Toasts } from "./toastContext";
 import styles from "./Toast.module.css";
 
 const AUTO_DISMISS_MS = 6000;
+/** A toast with an action is a decision: it stays longer. */
+const AUTO_DISMISS_WITH_ACTION_MS = 10_000;
 
 interface ToastEntry extends ToastInput {
   id: number;
@@ -49,9 +52,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 function ToastItem({ toast, toasts }: { toast: ToastEntry; toasts: Toasts }) {
-  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = hovered || focused;
   const persistent = toast.tone === "error";
-  const { id } = toast;
+  const { id, action } = toast;
+  const duration = action === undefined ? AUTO_DISMISS_MS : AUTO_DISMISS_WITH_ACTION_MS;
 
   useEffect(() => {
     if (persistent || paused) {
@@ -59,27 +65,30 @@ function ToastItem({ toast, toasts }: { toast: ToastEntry; toasts: Toasts }) {
     }
     const timer = setTimeout(() => {
       toasts.dismiss(id);
-    }, AUTO_DISMISS_MS);
+    }, duration);
     return () => {
       clearTimeout(timer);
     };
-  }, [persistent, paused, toasts, id]);
+  }, [persistent, paused, duration, toasts, id]);
 
   return (
     <div
       className={styles.toast}
       role={toast.tone === "error" ? "alert" : "status"}
       onMouseEnter={() => {
-        setPaused(true);
+        setHovered(true);
       }}
       onMouseLeave={() => {
-        setPaused(false);
+        setHovered(false);
       }}
       onFocus={() => {
-        setPaused(true);
+        setFocused(true);
       }}
-      onBlur={() => {
-        setPaused(false);
+      onBlur={(event) => {
+        // Moving between the buttons of the toast keeps it paused.
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          setFocused(false);
+        }
       }}
     >
       <span className={styles.icon}>
@@ -89,6 +98,18 @@ function ToastItem({ toast, toasts }: { toast: ToastEntry; toasts: Toasts }) {
         <p className={styles.message}>{toast.message}</p>
         {toast.detail === undefined ? null : <p className={styles.detail}>{toast.detail}</p>}
       </div>
+      {action === undefined ? null : (
+        <Button
+          size="sm"
+          className={styles.action}
+          onClick={() => {
+            action.onAction();
+            toasts.dismiss(id);
+          }}
+        >
+          {action.label}
+        </Button>
+      )}
       <button
         type="button"
         className={styles.dismiss}

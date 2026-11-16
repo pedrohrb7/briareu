@@ -4,9 +4,12 @@ import { emptyDetail, type DetailEntry } from "../../lib/appState";
 import {
   check,
   entryWith,
+  firstCommitBrief,
   leaderMessage,
   leaderTurn,
   leaderWorker,
+  applyView,
+  notice,
   planSubtask,
   planVersion,
   question,
@@ -15,7 +18,7 @@ import {
   summary,
   worker,
 } from "../../test/fixtures";
-import { SEPARATOR } from "../../lib/format";
+import { formatClockShort, SEPARATOR } from "../../lib/format";
 import { buildActivity, matchesFilter, type ActivityItem } from "./activityModel";
 
 const base = summary("o1", { mode: "leader", stage: "running", goal: "Add a CSV export", created_at: 1_000 });
@@ -332,5 +335,161 @@ describe("matchesFilter", () => {
     expect(kinds("checks")).toEqual(["check"]);
     expect(kinds("leader")).toEqual(["acceptance", "leader"]);
     expect(kinds("workers")).toEqual(["acceptance", "worker"]);
+  });
+});
+
+describe("buildActivity: applies, notices and git commands", () => {
+  const applied = applyView("a1", "o1", {
+    folder: "/home/user/sales",
+    applied_at: 3_000,
+    to_commit: "4c1e0b2aaaa",
+    subtasks: [{ task_id: "t1", ref: "s1", title: "Export endpoint", accept_commit: "4c1e0b2aaaa" }],
+    files: [
+      { path: "a.ts", old_path: null, change: "added", outcome: "written", agent_version: null },
+      { path: "b.ts", old_path: null, change: "modified", outcome: "combined", agent_version: null },
+    ],
+  });
+
+  it("says what an apply brought, with Undo on the one that can be undone", () => {
+    const row = build({ applies: [applied] }).find((entry) => entry.key === "apply-a1");
+    expect(row).toMatchObject({
+      kind: "apply",
+      dot: "success",
+      who: "Applied 1 subtask to sales (main)",
+      text: "2 files changed",
+      body: "s1 Export endpoint, up to 4c1e0b2. Nothing was committed.",
+      action: { label: "Undo", applyId: "a1" },
+    });
+  });
+
+  it("counts the files with conflict markers and says when they were confirmed", () => {
+    const markers = applyView("a1", "o1", {
+      ...applied,
+      conflicts_confirmed_at: 1_700_000_000_000,
+      files: [{ path: "a.ts", old_path: null, change: "modified", outcome: "conflict_markers", agent_version: null }],
+    });
+    const row = build({ applies: [markers] }).find((entry) => entry.key === "apply-a1");
+    expect(row?.text).toBe("1 file changed, 1 with conflict markers");
+    expect(row?.body).toMatch(/You confirmed the conflict markers at \d\d:\d\d\./);
+  });
+
+  it("marks an undone apply as undone and adds the line of the undo with the files left and why", () => {
+    const undone = applyView("a1", "o1", {
+      ...applied,
+      state: "undone",
+      undoable: false,
+      undone_at: 4_000,
+      undo: { restored: ["a.ts"], left: [{ path: "src/server/routes.ts", reason: "changed_after" }] },
+    });
+    const items = build({ applies: [undone] });
+    const first = items.find((entry) => entry.key === "apply-a1");
+    expect(first).toMatchObject({ dot: "idle", state: { tone: "quiet" } });
+    expect(first?.state?.text).toMatch(/^undone \d\d:\d\d$/);
+    expect(first?.action).toBeUndefined();
+    const undo = items.find((entry) => entry.key === "undo-a1");
+    expect(undo).toMatchObject({
+      who: "Undid the apply of 1 subtask",
+      text: "1 file restored",
+      body: "1 file left as it is: src/server/routes.ts, you changed it after the apply.",
+    });
+    expect(items.indexOf(undo as ActivityItem)).toBeLessThan(items.indexOf(first as ActivityItem));
+  });
+
+  it("tells a rolled back apply, and one that is running", () => {
+    const rolled = applyView("a2", "o1", { state: "rolled_back", applied_at: null, rollback: { reason: "io_error", message: "disk full", left: [] } });
+    const running = applyView("a3", "o1", { state: "applying", applied_at: null });
+    const items = build({ applies: [rolled, running] });
+    expect(items.find((entry) => entry.key === "apply-a2")).toMatchObject({ dot: "danger", who: "The apply of 1 subtask was rolled back", body: "disk full Your folder was put back as it was." });
+    expect(items.find((entry) => entry.key === "apply-a3")).toMatchObject({ dot: "running", who: "Applying 1 subtask to your folder" });
+  });
+
+  it("names a manual result by its worker", () => {
+    const manual = applyView("a1", "o1", { ...applied, worker_id: "w1", subtasks: [{ task_id: "t1", ref: null, title: "YAML fixtures", accept_commit: null }], to_commit: null });
+    const row = build({ applies: [manual] }, [], [worker("w1", "o1", { title: "Update the YAML fixtures" })]).find((entry) => entry.key === "apply-a1");
+    expect(row?.body).toBe("Update the YAML fixtures. Nothing was committed.");
+  });
+
+  it("lists the git remote commands that ran, with a pointer to Needs you while the notice is open", () => {
+    const items = build(
+      { notices: [notice("n1", "o1", { kind: "git_remote_command", worker_id: "w1", command: "git push origin x", created_at: 3_500, files: [] })], subtasks: [subtask("s1")] },
+      [],
+      [worker("w1", "o1", { task_id: "task-s1", title: "ignored" })],
+    );
+    const row = items.find((entry) => entry.key === "notice-n1");
+    expect(row).toMatchObject({ kind: "git", mono: "git push origin x", text: "ran a git command that reached beyond its folder" });
+    expect(row?.body).toBe("Allowed because git remotes are on for this orchestration. Also in Needs you.");
+    expect(row?.who).toMatch(/^s1 /);
+  });
+
+  it("says the repository changed or was not checked, with the worker's ref", () => {
+    const items = build(
+      {
+        notices: [
+          notice("n2", "o1", {
+            kind: "repository_changed",
+            worker_id: "w1",
+            created_at: 3_600,
+            files: [],
+            refs: [{ name: "refs/heads/main", change: "moved", from: "4f2a91c0", to: "9e01b7a0" }],
+            head: { from: "refs/heads/main", to: "refs/heads/other" },
+          }),
+          notice("n3", "o1", { kind: "repository_unchecked", worker_id: "w1", created_at: 3_700, files: [], message: "git timed out" }),
+        ],
+        subtasks: [subtask("s2")],
+      },
+      [],
+      [worker("w1", "o1", { task_id: "task-s2" })],
+    );
+    expect(items.find((entry) => entry.key === "notice-n2")).toMatchObject({
+      who: "Repository changed while s2 was running: 2 refs",
+      body: "main moved 4f2a91c -> 9e01b7a; HEAD now points at other (was main)",
+    });
+    expect(items.find((entry) => entry.key === "notice-n3")?.who).toBe("Repository not checked after s2: git timed out");
+  });
+
+  it("has no line for a notice of conflict markers: the apply line says it", () => {
+    expect(build({ notices: [notice("n4", "o1")] }).some((entry) => entry.key === "notice-n4")).toBe(false);
+  });
+
+  it("shows a git command the orchestrator refused to the leader", () => {
+    const items = build({}, [record(1, { kind: "git_command_refused", tool_use_id: "t", command: "git -C /other push", reach: { kind: "other_repository", path: "/other" }, reason: "It points at another folder." })]);
+    expect(items.find((entry) => entry.kind === "git")).toMatchObject({ who: "Leader", text: "was refused a git command", mono: "git -C /other push", body: "It points at another folder." });
+  });
+
+  it("keeps the apply lines under All and the Leader filter", () => {
+    const row = build({ applies: [applied] }).find((entry) => entry.kind === "apply") as ActivityItem;
+    expect(matchesFilter(row, "all")).toBe(true);
+    expect(matchesFilter(row, "leader")).toBe(true);
+    expect(matchesFilter(row, "checks")).toBe(false);
+  });
+});
+
+describe("buildActivity: the first commit Briareu made", () => {
+  const withFirst = (overrides = {}) => ({ ...base, first_commit: firstCommitBrief(overrides) });
+
+  it("is the oldest entry, below the start, and reads as the line of rule 76", () => {
+    const first = buildActivity({ summary: withFirst(), detail: emptyDetail("ready"), workers: [], leaderEntries: [] });
+    const last = first[first.length - 1];
+    expect(last?.who).toBe("First commit");
+    expect(last?.kind).toBe("start");
+    expect(last?.ts).toBeLessThanOrEqual(base.created_at);
+    expect(first.map((entry) => entry.key).slice(-2)).toEqual(["start", "first-commit"]);
+    const line = last?.segments?.map((segment) => segment.text).join("");
+    expect(line).toBe(`1a2b3c4 made at your request on main at ${formatClockShort(1_714_572_180_000)}: 128 files`);
+    expect(last?.segments?.filter((segment) => segment.mono === true).map((segment) => segment.text)).toEqual(["1a2b3c4", "main"]);
+  });
+
+  it("stays below the start even when both happened at the same moment", () => {
+    const items = buildActivity({ summary: withFirst({ made_at: base.created_at }), detail: emptyDetail("ready"), workers: [], leaderEntries: [] });
+    expect(items.map((entry) => entry.key)).toEqual(["start", "first-commit"]);
+  });
+
+  it("says file for one file", () => {
+    const items = buildActivity({ summary: withFirst({ files: 1 }), detail: emptyDetail("ready"), workers: [], leaderEntries: [] });
+    expect(items[items.length - 1]?.segments?.at(-1)?.text).toMatch(/: 1 file$/);
+  });
+
+  it("adds nothing without first_commit", () => {
+    expect(build().map((entry) => entry.key)).toEqual(["start"]);
   });
 });

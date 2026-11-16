@@ -113,6 +113,13 @@ id_type!(
     NoticeId
 );
 
+id_type!(
+    @define
+    []
+    /// One note of a first commit Briareu made at the user's request.
+    FirstCommitId
+);
+
 impl OrchestrationId {
     /// The first 8 hex characters of the id, used in branch names and worktree paths.
     pub(crate) fn short(&self) -> String {

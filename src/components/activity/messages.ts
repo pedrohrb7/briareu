@@ -84,3 +84,44 @@ export const readAt = (time: string): string => `read ${time}`;
 export const deliveredAt = (time: string): string => `delivered ${time}`;
 export const WAITING_STOPPED = "waiting, the leader is stopped";
 export const WAITING_LEADER = "waiting for the leader";
+
+// Apply to my folder, notices and git commands (spec Design 10 and 8.2)
+export const UNDO = "Undo";
+export const nothingCommitted = "Nothing was committed.";
+/** "s1 Export endpoint, up to 4c1e0b2. Nothing was committed." */
+export const appliedBody = (subtasks: readonly string[], upTo: string | null): string => {
+  const names = formatList(subtasks);
+  const where = upTo === null ? "" : `, up to ${upTo}`;
+  return `${names}${where}. ${nothingCommitted}`;
+};
+export const markersConfirmedAt = (time: string): string => `You confirmed the conflict markers at ${time}.`;
+export const undoneAt = (time: string): string => `undone ${time}`;
+export const applyRolledBack = (subtasks: number): string =>
+  formatPlural(subtasks, { one: "The apply of {count} subtask was rolled back", other: "The apply of {count} subtasks was rolled back" });
+export const applyingNow = (subtasks: number): string =>
+  formatPlural(subtasks, { one: "Applying {count} subtask to your folder", other: "Applying {count} subtasks to your folder" });
+export const ROLLED_BACK_BODY = "Your folder was put back as it was.";
+/** "1 file left as it is" and why, one clause per file. */
+export const leftBody = (count: number, files: readonly { path: string; reason: string }[]): string =>
+  `${formatPlural(count, { one: "{count} file left as it is: ", other: "{count} files left as they are: " })}${files
+    .map((file) => `${file.path}, ${file.reason}`)
+    .join("; ")}.`;
+export const GIT_REMOTE_RAN = "ran a git command that reached beyond its folder";
+export const ALSO_IN_NEEDS_YOU = "Also in Needs you.";
+export const GIT_REFUSED = "was refused a git command";
+
+// The first commit Briareu made at the user's request (plan rule 76)
+export const FIRST_COMMIT_WHO = "First commit";
+const FIRST_COMMIT_MADE = " made at your request on ";
+const firstCommitTail = (time: string, files: number): string =>
+  ` at ${time}: ${formatPlural(files, { one: "{count} file", other: "{count} files" })}`;
+/** "First commit 1a2b3c4 made at your request on main at 14:03: 128 files", in the pieces the Activity draws. */
+export const firstCommitSegments = (hash: string, branch: string, time: string, files: number): readonly { text: string; mono?: true }[] => [
+  { text: hash, mono: true },
+  { text: FIRST_COMMIT_MADE },
+  { text: branch, mono: true },
+  { text: firstCommitTail(time, files) },
+];
+/** The whole line as plain text: the tooltip and the screen-reader words of a manual header's label. */
+export const firstCommitLine = (hash: string, branch: string, time: string, files: number): string =>
+  `${FIRST_COMMIT_WHO} ${hash}${FIRST_COMMIT_MADE}${branch}${firstCommitTail(time, files)}`;

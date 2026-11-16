@@ -11,12 +11,14 @@ import type { DotKind } from "../../ui/Dot";
 import type { StatusTone } from "../../ui/StateText";
 import {
   CARD_ACCEPTED,
+  CARD_APPLIED,
   CARD_CANCELLED,
   CARD_CONFLICT,
   CARD_FAILED,
   CARD_FINISHED,
+  CARD_IN_FOLDER,
   CARD_INTERRUPTED,
-  CARD_NOT_MERGED,
+  CARD_NOT_IN_FOLDER,
   CARD_QUEUED,
   CARD_RUNNING,
   CARD_STARTING,
@@ -37,8 +39,10 @@ export interface CardNote {
    * the agent said (regular face, secondary color). All of them take one line.
    */
   style: "words" | "step" | "prose";
-  /** Quiet words after the note ("not merged"). */
+  /** Quiet words after the note ("Applied"). */
   extra: string | null;
+  /** `extra` leads with a check mark (the Applied mark of a manual worker). */
+  extraCheck?: boolean;
   /** `extra` is a commit or a path, in the monospace face (a graph node's "accepted 4c1e0b2"). */
   extraMono?: boolean;
 }
@@ -59,6 +63,11 @@ export interface CardModel {
   bypass: boolean;
   /** Title, ref and the words of the note, for assistive technology. */
   label: string;
+  /**
+   * A finished manual worker's result: `available` offers Apply this result, `applied` is in the
+   * user's folder (the Applied mark); `null` for every other card.
+   */
+  apply?: "available" | "applied" | null;
 }
 
 const note = (tone: StatusTone, text: string, extra: string | null = null): CardNote => ({
@@ -105,6 +114,7 @@ function runningNote(worker: WorkerView): CardNote {
 export function workerCard(worker: WorkerView, concurrency: number, questions: readonly QuestionView[]): CardModel {
   let words: CardNote;
   let dot: DotKind = worker.state;
+  let apply: CardModel["apply"] = null;
   switch (worker.state) {
     case "queued":
       words = note("quiet", queuedAt(formatNumber(concurrency)));
@@ -121,7 +131,8 @@ export function workerCard(worker: WorkerView, concurrency: number, questions: r
       words = waitingNote(worker, questions);
       break;
     case "succeeded":
-      words = note("success", CARD_FINISHED, CARD_NOT_MERGED);
+      apply = worker.applied_by === null ? "available" : "applied";
+      words = apply === "applied" ? { ...note("success", CARD_FINISHED, CARD_APPLIED), extraCheck: true } : note("success", CARD_FINISHED);
       break;
     case "failed":
       words = note("danger", CARD_FAILED);
@@ -146,7 +157,11 @@ export function workerCard(worker: WorkerView, concurrency: number, questions: r
     model: worker.model,
     note: words,
     bypass: worker.bypass_permissions,
-    label: [ref, worker.title].filter((part) => part !== "").join(" ") + `, ${words.text}`,
+    label:
+      [ref, worker.title].filter((part) => part !== "").join(" ") +
+      `, ${words.text}` +
+      (apply === null ? "" : `, ${apply === "applied" ? CARD_IN_FOLDER : CARD_NOT_IN_FOLDER}`),
+    apply,
   };
 }
 
@@ -227,5 +242,6 @@ export function subtaskCardModel(card: SubtaskCard, questions: readonly Question
     note: words,
     bypass: bypass || (worker?.bypass_permissions ?? false),
     label: `${subtask.ref} ${subtask.title}, ${words.text}`,
+    apply: null,
   };
 }

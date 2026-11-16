@@ -26,6 +26,53 @@
   width: var(--measure-dialog-wide);
 }
 
+.apply {
+  width: min(var(--measure-dialog-apply), 100%);
+}
+
+/* The code viewer fills the window, leaving --space-6 on each side. */
+.diff {
+  width: min(var(--measure-dialog-diff), calc(100vw - 2 * var(--space-6)));
+  height: calc(100vh - 2 * var(--space-6));
+}
+
+.diff .body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+/*
+ * The first commit dialog: at most the window minus --space-6 on each side, the body scrolling
+ * between the fixed title and footer. Scrolling clips sideways too, which cut the 4px focus ring
+ * of the first column, so the body keeps room for the ring on every side (and for the scrollbar
+ * on the right) and cancels it with an equal negative margin: the layout is unchanged.
+ */
+.firstCommit {
+  width: min(var(--measure-dialog-first-commit), calc(100vw - 2 * var(--space-6)));
+  max-height: calc(100vh - 2 * var(--space-6));
+}
+
+.firstCommit .body {
+  display: flex;
+  flex-direction: column;
+  margin: calc(var(--space-1) * -1) calc(var(--space-2) * -1) calc(var(--space-1) * -1) calc(var(--space-1) * -1);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
+}
+
+.reading {
+  height: var(--size-dialog-first-commit-reading);
+}
+
+.committing {
+  height: var(--size-dialog-first-commit-committing);
+}
+
+.reading .body,
+.committing .body {
+  flex: 1;
+}
+
 .dialog:focus {
   outline: none;
 }

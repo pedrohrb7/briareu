@@ -204,7 +204,10 @@ impl Orchestrator {
             return Err(error);
         }
 
-        let written = write_creation(self, id, orchestration, leader, leader_id).await;
+        let claim = inner
+            .first_commit_to_claim(&repo_root, &preflight.head_commit)
+            .await;
+        let written = write_creation(self, id, orchestration, leader, leader_id, claim).await;
         if let Err(error) = written {
             inner.registry().prune_repo_lock(&repo_root);
             let _guard = repo_lock.lock().await;
@@ -230,6 +233,7 @@ async fn write_creation(
     orchestration: OrchestrationInsert,
     leader: WorkerInsert,
     leader_id: WorkerId,
+    claim: Option<crate::id::FirstCommitId>,
 ) -> Res<()> {
     let (ack, answer) = tokio::sync::oneshot::channel();
     orchestrator
@@ -243,10 +247,11 @@ async fn write_creation(
                         phase: "planning".to_owned(),
                     },
                 )],
-                changes: vec![
-                    RowChange::InsertOrchestration(orchestration),
-                    RowChange::InsertWorker(leader),
-                ],
+                changes: [RowChange::InsertOrchestration(orchestration)]
+                    .into_iter()
+                    .chain(claim.map(RowChange::ClaimFirstCommit))
+                    .chain([RowChange::InsertWorker(leader)])
+                    .collect(),
                 ack: Some(ack),
             },
         ))

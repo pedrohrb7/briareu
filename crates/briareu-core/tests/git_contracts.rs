@@ -6,7 +6,7 @@ mod support;
 
 use std::path::Path;
 
-use support::repo::{TempRepo, git_output, temp_repo};
+use support::repo::{TempRepo, git_env, git_output, temp_repo, tree_snapshot, unborn_repo};
 
 const NUL: char = '\0';
 
@@ -486,4 +486,533 @@ fn rev_parse_git_path_locates_operation_files_in_a_worktree_and_in_the_main_fold
     std::fs::write(main_git.join("MERGE_HEAD"), "0000\n").expect("MERGE_HEAD");
     assert!(git_path(repo.path(), "MERGE_HEAD").exists());
     assert!(!git_path(&wt, "MERGE_HEAD").exists());
+}
+
+// ---------------------------------------------------------------------------------------
+// Facts of the first commit (Design 17, addendum 2026-11-15, task 35).
+// ---------------------------------------------------------------------------------------
+
+/// Runs git in `dir` with the isolated environment and returns stdout; panics on failure.
+fn g(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> String {
+    let out = git_env(dir, args, envs, None);
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        stderr(&out)
+    );
+    stdout(&out)
+}
+
+/// A folder with a regular file and a nested repository (one commit) in `sub/`.
+fn folder_with_nested_repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("folder");
+    std::fs::write(dir.path().join("a.txt"), "a\n").expect("file");
+    let sub = dir.path().join("sub");
+    std::fs::create_dir(&sub).expect("sub");
+    g(&sub, &["init", "--quiet", "--initial-branch=main"], &[]);
+    std::fs::write(sub.join("b.txt"), "b\n").expect("file");
+    g(&sub, &["add", "b.txt"], &[]);
+    g(
+        &sub,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@localhost",
+            "commit",
+            "--quiet",
+            "-m",
+            "nested",
+        ],
+        &[],
+    );
+    dir
+}
+
+/// A throwaway repository for a plain folder and the `--git-dir` / `--work-tree` arguments.
+fn scratch_args(scratch: &Path, work: &Path) -> [String; 2] {
+    [
+        format!("--git-dir={}", scratch.join(".git").display()),
+        format!("--work-tree={}", work.display()),
+    ]
+}
+
+fn commit_envs(index: &str) -> [(&str, &str); 5] {
+    [
+        ("GIT_INDEX_FILE", index),
+        ("GIT_AUTHOR_NAME", "Ada Author"),
+        ("GIT_AUTHOR_EMAIL", "ada@example.test"),
+        ("GIT_COMMITTER_NAME", "Carl Committer"),
+        ("GIT_COMMITTER_EMAIL", "carl@example.test"),
+    ]
+}
+
+// Fact 16.
+#[test]
+fn ls_files_others_lists_a_nested_repository_as_a_directory_and_add_all_makes_it_a_gitlink() {
+    git_version();
+    let folder = folder_with_nested_repo();
+    let f = folder.path();
+    let scratch = tempfile::tempdir().expect("scratch");
+    g(scratch.path(), &["init", "--quiet", "."], &[]);
+    let [git_dir, work] = scratch_args(scratch.path(), f);
+
+    let others = g(
+        f,
+        &[
+            &git_dir,
+            &work,
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+        ],
+        &[],
+    );
+    assert_eq!(
+        others.lines().collect::<Vec<_>>(),
+        vec!["a.txt", "sub/"],
+        "a nested repository is listed as `dir/`"
+    );
+
+    let added = git_env(f, &[&git_dir, &work, "add", "--all"], &[], None);
+    assert!(added.status.success(), "{}", stderr(&added));
+    assert!(
+        stderr(&added).contains("embedded git repository"),
+        "the warning is expected: {}",
+        stderr(&added)
+    );
+    let staged = g(f, &[&git_dir, &work, "ls-files", "-s"], &[]);
+    assert!(
+        staged
+            .lines()
+            .any(|l| l.starts_with("160000 ") && l.ends_with("\tsub")),
+        "the nested repository is a gitlink: {staged}"
+    );
+    assert!(
+        staged
+            .lines()
+            .any(|l| l.starts_with("100644 ") && l.ends_with("\ta.txt"))
+    );
+}
+
+// Fact 17 (a plain folder: a throwaway repository with --git-dir and --work-tree).
+#[test]
+fn add_all_with_a_scratch_git_dir_writes_nothing_in_the_plain_folder() {
+    git_version();
+    let folder = folder_with_nested_repo();
+    let f = folder.path();
+    std::fs::write(f.join("c.txt"), "c\n").expect("file");
+    let scratch = tempfile::tempdir().expect("scratch");
+    g(scratch.path(), &["init", "--quiet", "."], &[]);
+    let [git_dir, work] = scratch_args(scratch.path(), f);
+
+    let before = tree_snapshot(f);
+    g(f, &[&git_dir, &work, "add", "--all"], &[]);
+    let staged = g(f, &[&git_dir, &work, "ls-files", "-s"], &[]);
+    let after = tree_snapshot(f);
+    assert_eq!(before, after, "nothing in the folder changed (size, mtime)");
+    assert!(
+        !f.join(".git").exists(),
+        "no .git was created in the folder"
+    );
+    assert!(staged.contains("a.txt") && staged.contains("c.txt"));
+    assert!(scratch.path().join(".git/index").exists());
+}
+
+// Fact 17 (a repository with no commits: private index and object directory).
+#[test]
+fn add_all_with_a_private_index_and_object_dir_writes_nothing_in_an_unborn_folder() {
+    git_version();
+    let repo = unborn_repo();
+    let f = repo.path();
+    std::fs::write(f.join("a.txt"), "a\n").expect("file");
+    std::fs::create_dir(f.join("d")).expect("dir");
+    std::fs::write(f.join("d/b.txt"), "b\n").expect("file");
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index = attempt.path().join("index");
+    let objects = attempt.path().join("objects");
+    std::fs::create_dir(&objects).expect("objects");
+    let alternates = f.join(".git/objects");
+    let envs = [
+        ("GIT_INDEX_FILE", index.to_str().expect("path")),
+        ("GIT_OBJECT_DIRECTORY", objects.to_str().expect("path")),
+        (
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            alternates.to_str().expect("path"),
+        ),
+    ];
+
+    let before = tree_snapshot(f);
+    g(f, &["add", "--all"], &envs);
+    let staged = g(f, &["ls-files", "-s", "-z"], &envs);
+    let after = tree_snapshot(f);
+    assert_eq!(before, after, "nothing in the folder or its .git changed");
+    assert!(!f.join(".git/index").exists(), "F's own index not created");
+    assert_eq!(fields(&staged).len(), 2);
+    assert!(index.exists(), "the private index holds the entries");
+    let in_private = std::fs::read_dir(&objects).expect("objects").count();
+    assert!(
+        in_private > 0,
+        "new objects landed in the private directory"
+    );
+}
+
+// Fact 18.
+#[test]
+fn a_scratch_repository_head_follows_init_default_branch() {
+    git_version();
+    let cfg_dir = tempfile::tempdir().expect("cfg");
+    let cfg = cfg_dir.path().join("gitconfig");
+    std::fs::write(&cfg, "[init]\n\tdefaultBranch = trunk\n").expect("config");
+    let cfg = cfg.to_str().expect("path");
+    let scratch = tempfile::tempdir().expect("scratch");
+    g(
+        scratch.path(),
+        &["init", "--quiet", "."],
+        &[("GIT_CONFIG_GLOBAL", cfg)],
+    );
+    let branch = g(scratch.path(), &["symbolic-ref", "--short", "HEAD"], &[]);
+    assert_eq!(branch.trim(), "trunk");
+}
+
+// Fact 19.
+#[test]
+fn core_excludes_file_and_info_exclude_apply_in_both_setups() {
+    git_version();
+    let cfg_dir = tempfile::tempdir().expect("cfg");
+    let global_ignore = cfg_dir.path().join("global-ignore");
+    std::fs::write(&global_ignore, "*.globalignored\n").expect("ignore");
+    let cfg = cfg_dir.path().join("gitconfig");
+    std::fs::write(
+        &cfg,
+        format!("[core]\n\texcludesFile = {}\n", global_ignore.display()),
+    )
+    .expect("config");
+    let cfg = cfg.to_str().expect("path");
+    let envs = [("GIT_CONFIG_GLOBAL", cfg)];
+
+    let files = |f: &Path| {
+        std::fs::write(f.join("keep.txt"), "k\n").expect("file");
+        std::fs::write(f.join("x.globalignored"), "x\n").expect("file");
+        std::fs::write(f.join("y.infoignored"), "y\n").expect("file");
+    };
+
+    // A plain folder with a scratch repository.
+    let plain = tempfile::tempdir().expect("plain");
+    files(plain.path());
+    let scratch = tempfile::tempdir().expect("scratch");
+    g(scratch.path(), &["init", "--quiet", "."], &envs);
+    std::fs::write(scratch.path().join(".git/info/exclude"), "*.infoignored\n").expect("exclude");
+    let [git_dir, work] = scratch_args(scratch.path(), plain.path());
+    g(plain.path(), &[&git_dir, &work, "add", "--all"], &envs);
+    let staged = g(plain.path(), &[&git_dir, &work, "ls-files"], &envs);
+    assert_eq!(staged.lines().collect::<Vec<_>>(), vec!["keep.txt"]);
+
+    // A repository with no commits and a private index.
+    let repo = unborn_repo();
+    files(repo.path());
+    std::fs::write(repo.path().join(".git/info/exclude"), "*.infoignored\n").expect("exclude");
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index = attempt.path().join("index");
+    let envs2 = [
+        ("GIT_CONFIG_GLOBAL", cfg),
+        ("GIT_INDEX_FILE", index.to_str().expect("path")),
+    ];
+    g(repo.path(), &["add", "--all"], &envs2);
+    let staged = g(repo.path(), &["ls-files"], &envs2);
+    assert_eq!(staged.lines().collect::<Vec<_>>(), vec!["keep.txt"]);
+}
+
+// Fact 20.
+#[test]
+fn ls_files_stage_piped_into_update_index_index_info_reproduces_the_staged_entries() {
+    git_version();
+    let repo = unborn_repo();
+    let f = repo.path();
+    std::fs::write(f.join("a.txt"), "a\n").expect("file");
+    std::fs::write(f.join("run.sh"), "#!/bin/sh\n").expect("file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(f.join("run.sh"), std::fs::Permissions::from_mode(0o755))
+            .expect("chmod");
+    }
+    g(f, &["add", "a.txt", "run.sh"], &[]);
+    let original = git_output(f, &["ls-files", "-s", "-z"], None);
+    assert!(original.status.success());
+
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index = attempt.path().join("index");
+    let envs = [("GIT_INDEX_FILE", index.to_str().expect("path"))];
+    let fed = git_env(
+        f,
+        &["update-index", "-z", "--index-info"],
+        &envs,
+        Some(&original.stdout),
+    );
+    assert!(fed.status.success(), "{}", stderr(&fed));
+    let copy = git_env(f, &["ls-files", "-s", "-z"], &envs, None);
+    assert_eq!(stdout(&copy), stdout(&original));
+}
+
+// Fact 21.
+#[test]
+fn update_index_force_remove_drops_a_gitlink() {
+    git_version();
+    let folder = folder_with_nested_repo();
+    let f = folder.path();
+    let scratch = tempfile::tempdir().expect("scratch");
+    g(scratch.path(), &["init", "--quiet", "."], &[]);
+    let [git_dir, work] = scratch_args(scratch.path(), f);
+    g(f, &[&git_dir, &work, "add", "--all"], &[]);
+    let before = g(f, &[&git_dir, &work, "ls-files", "-s", "-z"], &[]);
+    assert!(before.contains("160000"));
+
+    let out = git_env(
+        f,
+        &[
+            &git_dir,
+            &work,
+            "update-index",
+            "-z",
+            "--force-remove",
+            "--stdin",
+        ],
+        &[],
+        Some(b"sub\0"),
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let after = g(f, &[&git_dir, &work, "ls-files", "-s", "-z"], &[]);
+    assert!(!after.contains("160000"));
+    assert!(after.contains("a.txt"), "the other entries stay");
+    assert!(f.join("sub/.git").exists(), "the nested repository stays");
+}
+
+// Fact 22.
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_is_staged_as_a_link_and_its_target_is_never_read() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    git_version();
+    let repo = unborn_repo();
+    let f = repo.path();
+    let target = f.join("secret.txt");
+    std::fs::write(&target, "do not read\n").expect("secret");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    symlink("secret.txt", f.join("link")).expect("symlink");
+    let outside = tempfile::tempdir().expect("outside");
+    symlink(outside.path(), f.join("dir-link")).expect("symlink to a folder");
+
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index = attempt.path().join("index");
+    let envs = [("GIT_INDEX_FILE", index.to_str().expect("path"))];
+    // Only the links are staged: the unreadable target is not needed.
+    g(f, &["add", "--", "link", "dir-link"], &envs);
+    let staged = g(f, &["ls-files", "-s"], &envs);
+    let link_line = staged
+        .lines()
+        .find(|l| l.ends_with("\tlink"))
+        .expect("link");
+    assert!(link_line.starts_with("120000 "), "{link_line}");
+    assert!(
+        staged
+            .lines()
+            .any(|l| l.starts_with("120000 ") && l.ends_with("\tdir-link")),
+        "a link to a folder is a link too: {staged}"
+    );
+    let oid = link_line.split_whitespace().nth(1).expect("oid");
+    assert_eq!(g(f, &["cat-file", "blob", oid], &envs), "secret.txt");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).expect("restore");
+}
+
+// Facts 23 and 25.
+#[test]
+fn commit_with_a_private_index_leaves_the_index_absent_and_takes_the_identity_from_the_environment()
+{
+    git_version();
+    let repo = unborn_repo();
+    let f = repo.path();
+    std::fs::write(f.join("a.txt"), "a\n").expect("file");
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index = attempt.path().join("index");
+    let envs = commit_envs(index.to_str().expect("path"));
+    g(f, &["add", "--all"], &envs);
+    assert!(!f.join(".git/index").exists());
+
+    g(f, &["commit", "-q", "-m", "Initial commit"], &envs);
+    assert!(!f.join(".git/index").exists(), ".git/index stays absent");
+    let line = g(f, &["log", "-1", "--format=%an <%ae>|%cn <%ce>|%P"], &[]);
+    assert_eq!(
+        line.trim(),
+        "Ada Author <ada@example.test>|Carl Committer <carl@example.test>|",
+        "author and committer come from the environment, no parent"
+    );
+    let config = std::fs::read_to_string(f.join(".git/config")).expect("config");
+    assert!(!config.contains("Ada") && !config.contains("[user]"));
+}
+
+// Fact 23 (an existing index stays unchanged).
+#[test]
+fn commit_with_a_private_index_leaves_an_existing_repository_index_unchanged() {
+    git_version();
+    let repo = unborn_repo();
+    let f = repo.path();
+    std::fs::write(f.join("staged.txt"), "s\n").expect("file");
+    std::fs::write(f.join("other.txt"), "o\n").expect("file");
+    g(f, &["add", "staged.txt"], &[]);
+    let before = std::fs::read(f.join(".git/index")).expect("index");
+
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index = attempt.path().join("index");
+    let envs = commit_envs(index.to_str().expect("path"));
+    g(f, &["add", "other.txt"], &envs);
+    g(f, &["commit", "-q", "-m", "Initial commit"], &envs);
+    let after = std::fs::read(f.join(".git/index")).expect("index");
+    assert_eq!(before, after, ".git/index is byte-identical");
+}
+
+// Fact 24.
+#[cfg(unix)]
+#[test]
+fn hooks_see_git_index_file_and_a_pre_commit_git_add_changes_the_commit_tree() {
+    use std::os::unix::fs::PermissionsExt;
+    git_version();
+    let repo = unborn_repo();
+    let f = repo.path();
+    std::fs::write(f.join("a.txt"), "a\n").expect("file");
+    std::fs::write(f.join("late.txt"), "late\n").expect("file");
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index_path = attempt.path().join("index");
+    let index = index_path.to_str().expect("path");
+    let seen = attempt.path().join("seen");
+    let hook = f.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().expect("dir")).expect("hooks");
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\necho \"$GIT_INDEX_FILE\" > '{}'\ngit add late.txt\n",
+            seen.display()
+        ),
+    )
+    .expect("hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let envs = commit_envs(index);
+    g(f, &["add", "a.txt"], &envs);
+    let tree_before = g(f, &["write-tree"], &envs).trim().to_owned();
+    g(f, &["commit", "-q", "-m", "Initial commit"], &envs);
+
+    let hook_saw = std::fs::read_to_string(&seen).expect("hook ran");
+    assert_eq!(hook_saw.trim(), index, "the hook sees GIT_INDEX_FILE");
+    let tree_after = g(f, &["rev-parse", "HEAD^{tree}"], &[]).trim().to_owned();
+    assert_ne!(
+        tree_before, tree_after,
+        "the hook's git add changed the tree"
+    );
+    let files = g(f, &["ls-tree", "-r", "--name-only", "HEAD"], &[]);
+    assert_eq!(files.lines().collect::<Vec<_>>(), vec!["a.txt", "late.txt"]);
+    assert!(
+        !f.join(".git/index").exists(),
+        "the folder's index stays absent"
+    );
+}
+
+// Fact 26.
+#[test]
+fn commit_allow_empty_works_on_an_unborn_branch() {
+    git_version();
+    let repo = unborn_repo();
+    let f = repo.path();
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index = attempt.path().join("index");
+    let envs = commit_envs(index.to_str().expect("path"));
+    let plain = git_env(f, &["commit", "-q", "-m", "x"], &envs, None);
+    assert!(
+        !plain.status.success(),
+        "no entries and no --allow-empty fails"
+    );
+    g(
+        f,
+        &["commit", "-q", "--allow-empty", "-m", "Initial commit"],
+        &envs,
+    );
+    let tree = g(f, &["rev-parse", "HEAD^{tree}"], &[]);
+    assert_eq!(tree.trim(), "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+    assert_eq!(g(f, &["rev-list", "--count", "HEAD"], &[]).trim(), "1");
+}
+
+// Fact 27.
+#[test]
+fn update_ref_delete_with_the_old_value_returns_to_no_commits_and_another_value_is_refused() {
+    git_version();
+    let repo = unborn_repo();
+    let f = repo.path();
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index = attempt.path().join("index");
+    let envs = commit_envs(index.to_str().expect("path"));
+    g(
+        f,
+        &["commit", "-q", "--allow-empty", "-m", "Initial commit"],
+        &envs,
+    );
+    let commit = g(f, &["rev-parse", "HEAD"], &[]).trim().to_owned();
+    let wrong = "1".repeat(40);
+
+    let refused = git_env(
+        f,
+        &["update-ref", "-d", "refs/heads/main", &wrong],
+        &[],
+        None,
+    );
+    assert!(
+        !refused.status.success(),
+        "another old value changes nothing"
+    );
+    assert_eq!(g(f, &["rev-parse", "HEAD"], &[]).trim(), commit);
+
+    g(f, &["update-ref", "-d", "refs/heads/main", &commit], &[]);
+    let head = git_env(f, &["rev-parse", "--verify", "-q", "HEAD"], &[], None);
+    assert!(!head.status.success(), "HEAD is unborn again");
+    assert_eq!(
+        g(f, &["symbolic-ref", "--short", "HEAD"], &[]).trim(),
+        "main"
+    );
+    assert!(g(f, &["for-each-ref"], &[]).is_empty(), "no refs are left");
+}
+
+// Fact 28.
+#[test]
+fn read_tree_plus_refresh_gives_a_clean_status_after_a_private_index_commit() {
+    git_version();
+    let repo = unborn_repo();
+    let f = repo.path();
+    std::fs::write(f.join("a.txt"), "a\n").expect("file");
+    std::fs::create_dir(f.join("d")).expect("dir");
+    std::fs::write(f.join("d/b.txt"), "b\n").expect("file");
+    let attempt = tempfile::tempdir().expect("attempt");
+    let index = attempt.path().join("index");
+    let envs = commit_envs(index.to_str().expect("path"));
+    g(f, &["add", "--all"], &envs);
+    g(f, &["commit", "-q", "-m", "Initial commit"], &envs);
+    let commit = g(f, &["rev-parse", "HEAD"], &[]).trim().to_owned();
+
+    assert!(!g(f, &["status", "--porcelain"], &[]).is_empty());
+    g(f, &["read-tree", &commit], &[]);
+    g(f, &["update-index", "-q", "--refresh"], &[]);
+    assert_eq!(g(f, &["status", "--porcelain"], &[]), "", "status is clean");
+}
+
+// Fact 29.
+#[test]
+fn show_toplevel_from_a_subfolder_of_an_unborn_repository_names_the_parent() {
+    git_version();
+    let repo = unborn_repo();
+    let sub = repo.path().join("one/two");
+    std::fs::create_dir_all(&sub).expect("subfolder");
+    let top = g(&sub, &["rev-parse", "--show-toplevel"], &[]);
+    let expected = std::fs::canonicalize(repo.path()).expect("canonical");
+    assert_eq!(
+        std::fs::canonicalize(top.trim()).expect("canonical top"),
+        expected
+    );
 }

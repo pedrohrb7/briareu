@@ -33,7 +33,7 @@ describe("HomePage, first run", () => {
   it("lists what was found on this computer, from the tool check, and says what is missing", async () => {
     const transport = new FakeTransport()
       .on("list_orchestrations", { cursor: 0, items: [] })
-      .on("app_info", appInfo({ tools: { git_version: "git version 2.47.0", claude_found: false } }));
+      .on("app_info", appInfo({ tools: { git_version: "git version 2.47.0", claude_found: false, claude_version: null, sandbox: { kind: "available" } } }));
     renderWithStore(<HomePage />, transport);
 
     const found = await screen.findByRole("heading", { level: 2, name: "Found on this computer" });
@@ -72,7 +72,7 @@ describe("HomePage", () => {
   });
 
   it("puts what needs the user first, and says how many orchestrations wait", async () => {
-    const waiting = { plan_version: null, questions: ["q1"], review: null, leader_action: null };
+    const waiting = { plan_version: null, questions: ["q1"], review: null, leader_action: null, notices: 0 };
     const transport = new FakeTransport().on("list_orchestrations", {
       cursor: 2,
       items: [
@@ -107,12 +107,12 @@ describe("HomePage", () => {
   });
 
   it("brings an interrupted leader back from Home, without opening the orchestration", async () => {
-    const resume = { plan_version: null, questions: [], review: null, leader_action: "resume" as const };
+    const resume = { plan_version: null, questions: [], review: null, leader_action: "resume" as const, notices: 0 };
     const alpha = summary("a", { goal: "Alpha goal", created_at: 2, mode: "leader", stage: "interrupted", needs_user: resume });
     const transport = new FakeTransport()
       .on("list_orchestrations", { cursor: 2, items: [alpha] })
       .on("get_orchestration", { ...detail("a", "Alpha goal"), summary: alpha })
-      .on("restart_leader", { ...detail("a", "Alpha goal"), summary: { ...alpha, stage: "running", needs_user: { ...resume, leader_action: null } } });
+      .on("restart_leader", { ...detail("a", "Alpha goal"), summary: { ...alpha, stage: "running", needs_user: { ...resume, leader_action: null, notices: 0 } } });
     const { user, store } = renderWithStore(<HomePage />, transport);
     const needs = (await screen.findByRole("heading", { level: 2, name: /^Needs you/ })).parentElement as HTMLElement;
     expect(needs).toHaveTextContent("Interrupted when the app closed");
@@ -122,7 +122,7 @@ describe("HomePage", () => {
   });
 
   it("agrees the count of orchestrations that need you, and formats it", async () => {
-    const waiting = { plan_version: 1, questions: [], review: null, leader_action: null };
+    const waiting = { plan_version: 1, questions: [], review: null, leader_action: null, notices: 0 };
     const transport = new FakeTransport().on("list_orchestrations", {
       cursor: 2,
       items: [

@@ -39,6 +39,30 @@ pub fn number(value: u64) -> String {
     out
 }
 
+/// Sizes as the labels of binary and large files read them, in parity with the frontend's
+/// `formatFileSize`: "1 byte", "512 bytes", "2.1 KB", "4.2 MB", "1.5 GB" (units of 1024, one
+/// decimal, ties rounded up). A value that would round up to 1024.0 of a unit moves to the next
+/// unit; GB is the last unit.
+pub fn size(bytes: u64) -> String {
+    if bytes < 1024 {
+        return if bytes == 1 {
+            "1 byte".to_owned()
+        } else {
+            format!("{bytes} bytes")
+        };
+    }
+    let mut divisor: u128 = 1024;
+    for unit in ["KB", "MB", "GB"] {
+        // Tenths of the unit, rounded half up, in integers so no float error can differ.
+        let tenths = (u128::from(bytes) * 10 + divisor / 2) / divisor;
+        if unit == "GB" || tenths < 10_240 {
+            return format!("{}.{} {unit}", tenths / 10, tenths % 10);
+        }
+        divisor *= 1024;
+    }
+    unreachable!("the GB iteration always returns")
+}
+
 /// `in 1,234 / out 56`.
 pub fn tokens(usage: &TokenUsage) -> String {
     format!("in {} / out {}", number(usage.input), number(usage.output))
@@ -358,6 +382,34 @@ mod tests {
         assert_eq!(timestamp(0), "1970-01-01 00:00:00 UTC");
         // 2024-02-29 (leap day)
         assert_eq!(timestamp(1_709_164_800_000), "2024-02-29 00:00:00 UTC");
+    }
+
+    #[test]
+    fn sizes_use_binary_units() {
+        assert_eq!(size(10), "10 bytes");
+        assert_eq!(size(2150), "2.1 KB");
+        assert_eq!(size(4_400_000), "4.2 MB");
+    }
+
+    #[test]
+    fn sizes_cover_the_unit_boundaries() {
+        assert_eq!(size(0), "0 bytes");
+        assert_eq!(size(1), "1 byte");
+        assert_eq!(size(2), "2 bytes");
+        assert_eq!(size(1023), "1023 bytes");
+        assert_eq!(size(1024), "1.0 KB");
+        assert_eq!(size(1280), "1.3 KB");
+        assert_eq!(size(1_048_524), "1023.9 KB");
+        assert_eq!(size(1_048_525), "1.0 MB");
+        assert_eq!(size(1_048_575), "1.0 MB");
+        assert_eq!(size(1_048_576), "1.0 MB");
+        assert_eq!(size(1_073_689_395), "1023.9 MB");
+        assert_eq!(size(1_073_689_396), "1.0 GB");
+        assert_eq!(size(1_073_741_823), "1.0 GB");
+        assert_eq!(size(1_073_741_824), "1.0 GB");
+        assert_eq!(size(1_610_612_736), "1.5 GB");
+        assert_eq!(size(1024 * 1024 * 1024 * 2048), "2048.0 GB");
+        assert_eq!(size(u64::MAX), "17179869184.0 GB");
     }
 
     #[test]

@@ -3,10 +3,27 @@
 
 import type { AnswerQuestionParams } from "../bindings/AnswerQuestionParams";
 import type { ApprovePlanParams } from "../bindings/ApprovePlanParams";
+import type { ApplyOutcome } from "../bindings/ApplyOutcome";
+import type { ApplyParams } from "../bindings/ApplyParams";
+import type { ApplyPreview } from "../bindings/ApplyPreview";
+import type { ApplyFileDiff } from "../bindings/ApplyFileDiff";
+import type { ApplyView } from "../bindings/ApplyView";
 import type { ApproveResultParams } from "../bindings/ApproveResultParams";
+import type { CancelledPreview } from "../bindings/CancelledPreview";
+import type { ChangeDiff } from "../bindings/ChangeDiff";
+import type { FirstCommitEntries } from "../bindings/FirstCommitEntries";
+import type { FirstCommitOutcome } from "../bindings/FirstCommitOutcome";
+import type { FirstCommitPreview } from "../bindings/FirstCommitPreview";
+import type { GetFirstCommitEntriesParams } from "../bindings/GetFirstCommitEntriesParams";
+import type { MakeFirstCommitParams } from "../bindings/MakeFirstCommitParams";
+import type { DismissNoticeParams } from "../bindings/DismissNoticeParams";
+import type { GetApplyDiffParams } from "../bindings/GetApplyDiffParams";
+import type { GetChangeDiffParams } from "../bindings/GetChangeDiffParams";
+import type { NoticeView } from "../bindings/NoticeView";
+import type { PreviewApplyParams } from "../bindings/PreviewApplyParams";
+import type { UndoApplyParams } from "../bindings/UndoApplyParams";
 import type { EntryScope } from "../bindings/EntryScope";
 import type { LeaderMessageView } from "../bindings/LeaderMessageView";
-import type { MergeOutcome } from "../bindings/MergeOutcome";
 import type { NewLeaderOrchestration } from "../bindings/NewLeaderOrchestration";
 import type { NewOrchestration } from "../bindings/NewOrchestration";
 import type { OrchestrationDetail } from "../bindings/OrchestrationDetail";
@@ -37,7 +54,6 @@ import {
   mergeLeaderRow,
   patchLog,
   patchComposer,
-  patchMerge,
   patchRaw,
   upsertSummaries,
   upsertWorkers,
@@ -46,7 +62,7 @@ import {
 } from "./appState";
 import { layoutGraph, type GraphLayout, type LayoutNode } from "./graphLayout";
 import { needsKeys, type NeedsYouItem } from "./needsYou";
-import { toApiCallError, type Method, type RequestOf, type ResultOf, type Transport } from "./transport";
+import { toApiCallError, type Method, type OpenFolderResult, type RequestOf, type ResultOf, type Transport } from "./transport";
 
 export { applyBatch } from "./appState";
 
@@ -94,6 +110,10 @@ export interface AppStore {
    */
   refreshAppInfo(): Promise<void>;
   pickDirectory(): Promise<string | null>;
+  /** Opens a worker's worktree (or the orchestration's own) in the file manager. Never rejects. */
+  openWorktree(orchestrationId: OrchestrationId, workerId?: WorkerId): Promise<OpenFolderResult>;
+  /** Opens the user's own repository folder of an orchestration in the file manager. Never rejects. */
+  openRepositoryFolder(orchestrationId: OrchestrationId): Promise<OpenFolderResult>;
   /** Asks the host to draw the user's attention (a notification, never a focus change). Best effort. */
   notifyUser(title: string, body: string): Promise<void>;
 
@@ -115,16 +135,45 @@ export interface AppStore {
   sendMessageDraft(id: OrchestrationId, text: string): Promise<void>;
   approveResult(params: ApproveResultParams): Promise<OrchestrationDetail>;
   requestChanges(params: RequestChangesParams): Promise<OrchestrationDetail>;
-  /** A blocker is a normal result (`blocker`, `conflicts`), not an error. */
-  mergeIntoBase(id: OrchestrationId): Promise<MergeOutcome>;
+
+  // Apply to my folder (spec 4 and 16). Each rejects with an `ApiCallError` (`apply_blocked`,
+  // `apply_failed`, `preview_expired`, `git_timeout`...). The dialog holds what these return: only
+  // the rows an apply, an undo or a dismissal wrote go into the state, so the header, the activity
+  // and Needs you show them before the stream does.
+  /** What an apply would do now, with the token that confirms it. Not kept in the state. */
+  previewApply(params: PreviewApplyParams): Promise<ApplyPreview>;
+  /**
+   * Applies the preview of `params.token`. `conflict_markers` is the user's confirmation of the
+   * counts they reviewed (never a boolean). `changed` and `conflicts` are normal results carrying
+   * a new preview, not errors; an `applied` outcome's row joins the orchestration's applies.
+   */
+  apply(params: ApplyParams): Promise<ApplyOutcome>;
+  /** Reverts an apply; its row joins the orchestration's applies. */
+  undoApply(params: UndoApplyParams): Promise<ApplyView>;
+  /** Dismisses a notice of Needs you; its row joins the orchestration's notices. */
+  dismissNotice(params: DismissNoticeParams): Promise<NoticeView>;
+  /** The diff of one path of a preview on screen. Returned to the caller, never kept in the state. */
+  getApplyDiff(params: GetApplyDiffParams): Promise<ApplyFileDiff>;
+  /** The diff of one file of a worker's result or of the orchestration branch. Never kept in the state. */
+  getChangeDiff(params: GetChangeDiffParams): Promise<ChangeDiff>;
+
+  // The first commit of a folder with none (spec 17). Each rejects with an `ApiCallError`
+  // (`first_commit_blocked`, `first_commit_failed`, `cancelled`, `preview_expired`, `invalid_input`...).
+  // Everything is returned to the caller and nothing is kept in the state: the dialog holds the
+  // preview, and the new orchestration carries `first_commit` once the stream delivers it.
+  /** What the first commit of `folder` would hold, with the token that confirms it. */
+  previewFirstCommit(folder: string): Promise<FirstCommitPreview>;
+  /** One level (or every file) under `params.dir` of the preview of `params.token`. */
+  getFirstCommitEntries(params: GetFirstCommitEntriesParams): Promise<FirstCommitEntries>;
+  /** Cancels the running preview of `folder`; its own call then rejects with `cancelled`. */
+  cancelFirstCommitPreview(folder: string): Promise<CancelledPreview>;
+  /**
+   * Makes the commit the user confirmed. `changed` and `already_has_commit` are normal results,
+   * not errors; `changed` carries the new preview.
+   */
+  makeFirstCommit(params: MakeFirstCommitParams): Promise<FirstCommitOutcome>;
   restartLeader(id: OrchestrationId): Promise<OrchestrationDetail>;
   cancelOrchestration(id: OrchestrationId): Promise<OrchestrationDetail>;
-  /**
-   * Asks whether the orchestration branch can be merged (the summary area calls it when it
-   * opens). The answer or the error lands in `state.mergeStatus`; from then on the store asks
-   * again after each change of the orchestration.
-   */
-  loadMergeStatus(id: OrchestrationId): void;
 }
 
 export interface StoreOptions {
@@ -173,8 +222,6 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
   const logAgain = new Set<WorkerId>();
   const loadingRaw = new Set<WorkerId>();
   const rawAgain = new Set<WorkerId>();
-  const loadingMerge = new Set<OrchestrationId>();
-  const mergeAgain = new Set<OrchestrationId>();
 
   function set(next: AppState): void {
     if (next === state) {
@@ -222,17 +269,6 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
       }
     });
     refreshRawLines(before);
-    refreshMergeStatus(before);
-  }
-
-  /** After each change of an orchestration whose summary area asked for it, ask again. */
-  function refreshMergeStatus(before: AppState): void {
-    for (const id of state.mergeStatus.keys()) {
-      const was = before.orchestrations.get(id)?.last_event_id;
-      if (was !== undefined && state.orchestrations.get(id)?.last_event_id !== was) {
-        void loadMergeStatus(id);
-      }
-    }
   }
 
   /** Raw lines are not streamed: when the open worker grew or changed, ask for what is new. */
@@ -436,42 +472,6 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     }
   }
 
-  // --- Merge status --------------------------------------------------------------------------
-
-  /** One request at a time per orchestration; a call during a request asks once more afterwards. */
-  async function loadMergeStatus(id: OrchestrationId): Promise<void> {
-    if (loadingMerge.has(id)) {
-      mergeAgain.add(id);
-      return;
-    }
-    loadingMerge.add(id);
-    const run = epoch;
-    set(patchMerge(state, id, { loading: true }));
-    try {
-      do {
-        mergeAgain.delete(id);
-        try {
-          const status = await transport.call({ method: "get_merge_status", params: { orchestration_id: id } });
-          if (run !== epoch || !state.mergeStatus.has(id)) {
-            return;
-          }
-          set(patchMerge(state, id, { status, error: null }));
-        } catch (raw) {
-          if (run !== epoch || !state.mergeStatus.has(id)) {
-            return;
-          }
-          set(patchMerge(state, id, { error: toApiCallError(raw).error }));
-        }
-      } while (mergeAgain.has(id));
-    } finally {
-      loadingMerge.delete(id);
-      mergeAgain.delete(id);
-      if (state.mergeStatus.has(id)) {
-        set(patchMerge(state, id, { loading: false }));
-      }
-    }
-  }
-
   /** A call whose failure is always an `ApiCallError`. */
   async function request<M extends Method>(req: RequestOf<M>): Promise<ResultOf<M>> {
     try {
@@ -481,12 +481,9 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     }
   }
 
-  /** Merges a detail result and refreshes the merge status when the summary area is open. */
+  /** Merges a detail result into the state. */
   function takeDetail(detail: OrchestrationDetail): OrchestrationDetail {
     set(applyDetail(state, detail));
-    if (state.mergeStatus.has(detail.summary.id)) {
-      void loadMergeStatus(detail.summary.id);
-    }
     return detail;
   }
 
@@ -532,7 +529,6 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
       logs: changedFocus ? new Map() : state.logs,
       // Raw lines are heavy and asked for on demand: only the open worker keeps them.
       rawLines: changedFocus || changedWorker ? new Map() : state.rawLines,
-      mergeStatus: changedFocus ? new Map() : state.mergeStatus,
     });
     if (view.kind === "orchestration") {
       if (changedFocus) {
@@ -568,8 +564,6 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     logAgain.clear();
     loadingRaw.clear();
     rawAgain.clear();
-    loadingMerge.clear();
-    mergeAgain.clear();
     const previous = unsubscribe;
     unsubscribe = null;
     void previous?.();
@@ -648,6 +642,8 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
       set({ ...state, appInfo });
     },
     pickDirectory: () => transport.pickDirectory(),
+    openWorktree: (orchestrationId, workerId) => transport.openWorktree(orchestrationId, workerId),
+    openRepositoryFolder: (orchestrationId) => transport.openRepositoryFolder(orchestrationId),
     notifyUser: async (title, body) => {
       try {
         await transport.notifyUser(title, body);
@@ -706,24 +702,49 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     async requestChanges(params) {
       return takeDetail(await request({ method: "request_changes", params }));
     },
-    async mergeIntoBase(id) {
-      const outcome = await request({ method: "merge_into_base", params: { orchestration_id: id } });
-      if (state.mergeStatus.has(id)) {
-        void loadMergeStatus(id);
+    previewApply(params) {
+      return request({ method: "preview_apply", params });
+    },
+    async apply(params) {
+      const outcome = await request({ method: "apply", params });
+      if (outcome.outcome === "applied") {
+        set(mergeLeaderRow(state, outcome.apply.orchestration_id, { applies: [outcome.apply] }));
       }
       return outcome;
+    },
+    async undoApply(params) {
+      const undone = await request({ method: "undo_apply", params });
+      set(mergeLeaderRow(state, undone.orchestration_id, { applies: [undone] }));
+      return undone;
+    },
+    async dismissNotice(params) {
+      const notice = await request({ method: "dismiss_notice", params });
+      set(mergeLeaderRow(state, notice.orchestration_id, { notices: [notice] }));
+      return notice;
+    },
+    getApplyDiff(params) {
+      return request({ method: "get_apply_diff", params });
+    },
+    getChangeDiff(params) {
+      return request({ method: "get_change_diff", params });
+    },
+    previewFirstCommit(folder) {
+      return request({ method: "preview_first_commit", params: { folder } });
+    },
+    getFirstCommitEntries(params) {
+      return request({ method: "get_first_commit_entries", params });
+    },
+    cancelFirstCommitPreview(folder) {
+      return request({ method: "cancel_first_commit_preview", params: { folder } });
+    },
+    makeFirstCommit(params) {
+      return request({ method: "make_first_commit", params });
     },
     async restartLeader(id) {
       return takeDetail(await request({ method: "restart_leader", params: { orchestration_id: id } }));
     },
     async cancelOrchestration(id) {
       return takeDetail(await request({ method: "cancel_orchestration", params: { orchestration_id: id } }));
-    },
-    loadMergeStatus(id) {
-      if (!state.mergeStatus.has(id)) {
-        set(patchMerge(state, id, {}));
-      }
-      void loadMergeStatus(id);
     },
   };
 }
@@ -775,8 +796,8 @@ export function selectPendingPlan(state: AppState, id: OrchestrationId): PlanVer
 
 /**
  * What waits for the user, in the order of the design review: leader stopped or interrupted,
- * plan or replan, questions oldest first, the final summary. Taken from `needs_user`, with the
- * rows the store holds (`null` while one is not here yet).
+ * plan or replan, questions oldest first, the final summary, then the notices oldest first. Taken
+ * from `needs_user`, with the rows the store holds (`null` while one is not here yet).
  */
 export function selectNeedsYou(state: AppState, id: OrchestrationId): NeedsYouItem[] {
   const needs = state.orchestrations.get(id)?.needs_user;
@@ -784,7 +805,7 @@ export function selectNeedsYou(state: AppState, id: OrchestrationId): NeedsYouIt
     return [];
   }
   const entry = state.details.get(id);
-  return needsKeys(needs, entry?.plans).map((item): NeedsYouItem => {
+  return needsKeys(needs, entry?.plans, entry?.notices).map((item): NeedsYouItem => {
     switch (item.kind) {
       case "leader":
         return item;
@@ -802,6 +823,8 @@ export function selectNeedsYou(state: AppState, id: OrchestrationId): NeedsYouIt
       }
       case "summary":
         return { ...item, summary: entry?.summaries.find((candidate) => candidate.id === item.summaryId) ?? null };
+      case "notice":
+        return { kind: "notice", noticeId: item.noticeId, key: item.key, notice: entry?.notices.find((candidate) => candidate.id === item.noticeId) ?? null };
     }
   });
 }
@@ -822,6 +845,8 @@ export function needsYouEqual(a: readonly NeedsYouItem[], b: readonly NeedsYouIt
           return other.kind === "question" && item.question === other.question && item.origin === other.origin;
         case "summary":
           return other.kind === "summary" && item.summary === other.summary;
+        case "notice":
+          return other.kind === "notice" && item.notice === other.notice;
         case "leader":
           return true;
       }

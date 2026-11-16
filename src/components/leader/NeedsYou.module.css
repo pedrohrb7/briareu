@@ -138,3 +138,20 @@
 .danger:hover:not(:disabled) {
   color: var(--color-danger);
 }
+
+/* The files or changes a notice lists, one per line in monospace. */
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.line {
+  color: var(--color-text-primary);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
+  overflow-wrap: anywhere;
+}

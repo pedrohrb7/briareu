@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkerView } from "../../bindings/WorkerView";
 import { worker } from "../../test/fixtures";
 import { renderWithStore } from "../../test/render";
+import { ApplyActionsContext, type ApplyActions } from "../apply/applyActionsContext";
 import { BoardCard } from "./BoardCard";
 import { workerCard } from "./cardModel";
 
@@ -31,7 +32,7 @@ describe("BoardCard", () => {
     expect(inside.getByText(/1m 05s/)).toBeInTheDocument();
     expect(inside.getByText("$0.38")).toBeInTheDocument();
     expect(inside.getByText("finished")).toBeInTheDocument();
-    expect(inside.getByText("not merged")).toBeInTheDocument();
+    expect(button).not.toHaveTextContent("not merged");
     // Provider, tokens and the rest are in the inspector.
     expect(button).not.toHaveTextContent(/Claude Code|tokens|in 1|out 56|est\./);
   });
@@ -100,6 +101,64 @@ describe("BoardCard", () => {
     const model = { ...workerCard(view, 2, []), workerId: null };
     const { container } = renderWithStore(<BoardCard card={model} selected={false} onToggle={vi.fn()} />);
     expect(within(container).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("BoardCard Apply this result (rules 18 and 19)", () => {
+  const finished = { state: "succeeded", ended_at: 1_065_000, title: "YAML fixtures", position: 1 } as const;
+
+  function withActions(overrides: Partial<WorkerView>, selected = false) {
+    const actions: ApplyActions = { openApply: vi.fn(), undo: vi.fn(), undoing: null };
+    const onToggle = vi.fn();
+    const view = worker("w2", "o1", { started_at: 1_000_000, ...overrides });
+    const result = renderWithStore(
+      <ApplyActionsContext.Provider value={actions}>
+        <BoardCard card={workerCard(view, 2, [])} selected={selected} onToggle={onToggle} />
+      </ApplyActionsContext.Provider>,
+    );
+    return { ...result, actions, onToggle };
+  }
+
+  it("shows the button on a finished worker that is not in the folder, beside the card's own button, and opens the dialog for that worker", async () => {
+    const { actions, onToggle, user } = withActions(finished, true);
+    const apply = screen.getByRole("button", { name: "Apply this result, m2 YAML fixtures" });
+    expect(apply).toHaveTextContent("Apply this result");
+    const card = screen.getByRole("button", { name: "m2 YAML fixtures, finished, not in your folder" });
+    expect(card).toHaveAttribute("aria-pressed", "true");
+    expect(card).not.toContainElement(apply);
+
+    await user.click(apply);
+    expect(actions.openApply).toHaveBeenCalledWith("w2");
+    expect(onToggle).not.toHaveBeenCalled();
+    await user.click(card);
+    expect(onToggle).toHaveBeenCalledWith("w2");
+  });
+
+  it("shows the Applied mark and no button once the result is in the folder, and the button again after an undo", () => {
+    const applied = withActions({ ...finished, applied_by: "a1" });
+    expect(screen.queryByRole("button", { name: /^Apply this result/ })).toBeNull();
+    const card = screen.getByRole("button", { name: "m2 YAML fixtures, finished, applied to your folder" });
+    expect(card).toHaveTextContent("finishedApplied");
+    expect(card.querySelector("svg")).not.toBeNull();
+    applied.unmount();
+
+    withActions({ ...finished, applied_by: null });
+    expect(screen.getByRole("button", { name: /^Apply this result/ })).toBeInTheDocument();
+    expect(screen.queryByText("Applied")).toBeNull();
+  });
+
+  it("shows no button on a worker that is running, failed or cancelled", () => {
+    for (const state of ["running", "failed", "cancelled", "interrupted"] as const) {
+      const { unmount } = withActions({ ...finished, state });
+      expect(screen.queryByRole("button", { name: /^Apply this result/ })).toBeNull();
+      unmount();
+    }
+  });
+
+  it("draws only the card where no page owns the apply actions", () => {
+    const { button } = card(finished);
+    expect(button).toBeInTheDocument();
+    expect(screen.queryByText("Apply this result")).toBeNull();
   });
 });
 

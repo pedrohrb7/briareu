@@ -1,0 +1,121 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 var(--space-1h) var(--space-1h);
+  border-radius: var(--radius-xl);
+  background: var(--color-background);
+  overflow-y: auto;
+}
+
+.list:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: calc(var(--focus-ring-width) * -1);
+}
+
+.group {
+  flex: none;
+  padding: var(--space-2h) var(--space-1h) var(--space-0);
+}
+
+.option {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-height: var(--size-row-sm);
+  padding: var(--space-1) var(--space-1h);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.option:hover {
+  background: var(--color-surface);
+}
+
+.selected {
+  background: var(--color-surface-strong);
+}
+
+.active {
+  outline: var(--focus-ring-width) solid var(--color-focus-ring);
+  outline-offset: calc(var(--focus-ring-width) * -1);
+}
+
+/* The cursor is only drawn while the list has focus. */
+.list:not(:focus-visible) .active {
+  outline: none;
+}
+
+.kind {
+  flex: none;
+  width: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
+  font-weight: var(--weight-semibold);
+  text-align: center;
+}
+
+.added {
+  color: var(--color-success);
+}
+
+.modified,
+.conflict {
+  color: var(--color-warning);
+}
+
+.deleted {
+  color: var(--color-danger);
+}
+
+.renamed,
+.type_changed {
+  color: var(--color-info);
+}
+
+.unchanged {
+  color: var(--color-text-tertiary);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.path {
+  display: flex;
+  min-width: 0;
+  font-size: var(--path-size, var(--text-mono-md));
+  line-height: var(--path-leading, var(--leading-mono-md));
+  white-space: nowrap;
+}
+
+.quiet {
+  color: var(--color-text-secondary);
+}
+
+.folder {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+}
+
+.name {
+  flex: none;
+}
+
+.caption {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-note);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

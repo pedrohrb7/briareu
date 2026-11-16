@@ -23,11 +23,14 @@ use serde::Serialize;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-use super::rows::{OrchestrationInsert, TaskRow, WorkerFailure, WorkerInsert, WorkerPatch};
+use super::rows::{
+    FirstCommitRow, OrchestrationInsert, TaskRow, WorkerFailure, WorkerInsert, WorkerPatch,
+};
 use super::{CommittedBatch, read, unix_millis};
 use crate::event::AgentEvent;
 use crate::id::{
-    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+    ApplyId, CheckId, FirstCommitId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId,
+    TaskId, WorkerId,
 };
 use crate::log::{EntryBody, LogEntry, OrchestratorRecord, RunnerRecord};
 use crate::state::{
@@ -106,6 +109,20 @@ pub(crate) enum WriteMsg {
         workers: Vec<WorkerInsert>,
         ack: Ack<u64>,
     },
+    /// [`WriteMsg::CreateOrchestration`] that also claims a note of a first commit in the same
+    /// transaction (Design 17.6). A note another creation claimed first is not an error: the
+    /// orchestration is created without it.
+    CreateOrchestrationClaiming {
+        orchestration: OrchestrationInsert,
+        tasks: Vec<TaskRow>,
+        workers: Vec<WorkerInsert>,
+        claim: FirstCommitId,
+        ack: Ack<u64>,
+    },
+    /// Record a first commit Briareu made. It has no log entry: a note belongs to no
+    /// orchestration or worker until it is claimed, and no client subscribes to it. A note
+    /// for the same folder and commit already stored is kept as it is.
+    InsertFirstCommit { row: FirstCommitRow, ack: Ack<()> },
     /// Check the transition, update the row, add a `state_changed` entry. A rejected
     /// transition writes nothing and answers `Err`. The ack carries the entry id.
     Transition {
@@ -161,6 +178,8 @@ impl WriteMsg {
             Self::Apply(set) => set.ack.is_some(),
             Self::Line { .. } => false,
             Self::CreateOrchestration { .. }
+            | Self::CreateOrchestrationClaiming { .. }
+            | Self::InsertFirstCommit { .. }
             | Self::Recover { .. }
             | Self::Flush { .. }
             | Self::Shutdown { .. } => true,
@@ -566,6 +585,25 @@ impl Writer {
                 let result = self.create_orchestration(&orchestration, &tasks, &workers, batch);
                 finish(result, Some(ack), batch)
             }
+            WriteMsg::CreateOrchestrationClaiming {
+                orchestration,
+                tasks,
+                workers,
+                claim,
+                ack,
+            } => {
+                let result = self
+                    .create_orchestration(&orchestration, &tasks, &workers, batch)
+                    .and_then(|last| {
+                        self.claim_first_commit(claim, orchestration.id)?;
+                        Ok(last)
+                    });
+                finish(result, Some(ack), batch)
+            }
+            WriteMsg::InsertFirstCommit { row, ack } => {
+                let result = self.insert_first_commit(&row);
+                finish(result, Some(ack), batch)
+            }
             WriteMsg::Transition {
                 worker_id,
                 to,
@@ -816,6 +854,37 @@ impl Writer {
             )?;
         }
         Ok(last)
+    }
+
+    fn insert_first_commit(&mut self, row: &FirstCommitRow) -> Result<(), WriteError> {
+        self.conn.execute(
+            "INSERT INTO first_commits (id, folder, commit_id, branch, files, made_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (folder, commit_id) DO NOTHING",
+            params![
+                row.id,
+                row.folder,
+                row.commit_id,
+                row.branch,
+                row.files,
+                row.made_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Gives the note to the orchestration unless another one has it. Zero rows changed (the
+    /// note is claimed, or gone) is not an error.
+    fn claim_first_commit(
+        &mut self,
+        id: FirstCommitId,
+        orchestration_id: OrchestrationId,
+    ) -> Result<(), WriteError> {
+        self.conn.execute(
+            "UPDATE first_commits SET orchestration_id = ?2, claimed_at = ?3 \
+             WHERE id = ?1 AND orchestration_id IS NULL",
+            params![id, orchestration_id, unix_millis()],
+        )?;
+        Ok(())
     }
 
     fn insert_orchestration(

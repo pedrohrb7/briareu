@@ -1,0 +1,116 @@
+.tree {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  border-radius: var(--radius-xl);
+  background: var(--color-background);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1h) var(--space-1h) var(--space-0) var(--space-3);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+}
+
+.header > :first-child {
+  flex: 1;
+}
+
+.body {
+  --column: calc(var(--space-8) * 2 + var(--space-3));
+  height: var(--size-dialog-tree);
+  padding: 0 var(--space-1h) var(--space-1h);
+  overflow-y: auto;
+}
+
+/* The tree clips its rows, so its focus ring is drawn inside it. */
+.body:focus-visible {
+  outline-offset: calc(var(--focus-ring-offset) * -1);
+}
+
+.rows {
+  position: relative;
+}
+
+.row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--column) var(--column);
+  align-items: center;
+  column-gap: var(--space-2);
+  padding: 0 var(--space-1h) 0 calc(var(--space-1h) + var(--lvl, 0) * var(--space-4));
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-xs);
+  cursor: default;
+}
+
+.row:hover {
+  background: var(--color-surface);
+}
+
+/* The keyboard cursor, drawn only while the tree has focus. */
+.body:focus-visible .current {
+  background: var(--color-surface-strong);
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.chevron {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-icon);
+  height: var(--size-icon);
+  color: var(--color-text-tertiary);
+}
+
+.chevron svg {
+  width: calc(var(--size-icon) * 0.75);
+  height: calc(var(--size-icon) * 0.75);
+}
+
+.collapsed svg {
+  transform: rotate(-90deg);
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flag {
+  flex: none;
+  margin-left: var(--space-1);
+}
+
+.count {
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* A line that is not an entry ("Loading", "out of date"): under its folder, in quiet words. */
+.status {
+  display: flex;
+  padding-left: calc(var(--space-1h) + var(--lvl, 0) * var(--space-4) + var(--size-icon) + var(--space-1));
+  color: var(--color-text-secondary);
+}

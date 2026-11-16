@@ -686,3 +686,170 @@ fn diff_types_round_trip_with_the_wire_shape() {
         json!({"kind": "none"})
     );
 }
+
+#[test]
+fn first_commit_types_round_trip_with_the_wire_shape() {
+    use briareu_core::api::{
+        CancelFirstCommitPreviewParams, CancelledPreview, EntryKind, FirstCommitAction,
+        FirstCommitBlocker, FirstCommitBrief, FirstCommitEntries, FirstCommitEntry,
+        FirstCommitFailure, FirstCommitOffer, FirstCommitOutcome, FirstCommitPreview,
+        FirstCommitStage, FlagKind, FlaggedEntry, GetFirstCommitEntriesParams, IdentityDefaults,
+        MakeFirstCommitParams, PreviewFirstCommitParams, ProtectedFolder,
+    };
+
+    let offer = FirstCommitOffer::Offered {
+        folder: "/p".into(),
+        init: true,
+    };
+    assert_eq!(
+        round_trip(&offer),
+        json!({"kind": "offered", "folder": "/p", "init": true})
+    );
+    assert_eq!(
+        round_trip(&FirstCommitOffer::InsideRepository { root: "/r".into() }),
+        json!({"kind": "inside_repository", "root": "/r"})
+    );
+    assert_eq!(
+        round_trip(&FirstCommitOffer::ProtectedFolder {
+            reason: ProtectedFolder::DriveRoot
+        }),
+        json!({"kind": "protected_folder", "reason": "drive_root"})
+    );
+    for blocker in [
+        FirstCommitBlocker::HasCommits,
+        FirstCommitBlocker::InsideRepository { root: "/r".into() },
+        FirstCommitBlocker::ProtectedFolder {
+            reason: ProtectedFolder::Home,
+        },
+        FirstCommitBlocker::BareRepository,
+    ] {
+        let error = ApiError {
+            code: ApiErrorCode::FirstCommitBlocked,
+            message: "m".into(),
+            fields: Vec::new(),
+            details: Some(ApiErrorDetails::FirstCommitBlocked { blocker }),
+        };
+        let json = round_trip(&error);
+        assert_eq!(json["code"], "first_commit_blocked");
+        assert_eq!(json["details"]["kind"], "first_commit_blocked");
+    }
+    let failure = FirstCommitFailure {
+        stage: FirstCommitStage::HookChangedFiles,
+        message: "m".into(),
+        output: "o".into(),
+        initialized: true,
+    };
+    let json = round_trip(&ApiError {
+        code: ApiErrorCode::FirstCommitFailed,
+        message: "m".into(),
+        fields: Vec::new(),
+        details: Some(ApiErrorDetails::FirstCommitFailed { failure }),
+    });
+    assert_eq!(json["details"]["failure"]["stage"], "hook_changed_files");
+    let json = round_trip(&ApiError {
+        code: ApiErrorCode::RepoNotGit,
+        message: "m".into(),
+        fields: Vec::new(),
+        details: Some(ApiErrorDetails::FirstCommitOffer { offer }),
+    });
+    assert_eq!(json["details"]["kind"], "first_commit_offer");
+    assert_eq!(json["details"]["offer"]["kind"], "offered");
+    assert_eq!(round_trip(&ApiErrorCode::Cancelled), json!("cancelled"));
+
+    let entry = FirstCommitEntry {
+        path: "src".into(),
+        name: "src".into(),
+        kind: EntryKind::Folder,
+        files: 2,
+        bytes: 30,
+    };
+    let preview = FirstCommitPreview {
+        token: "t".into(),
+        folder: "/p".into(),
+        as_of: 5,
+        action: FirstCommitAction::InitAndCommit,
+        branch: "main".into(),
+        message: "Initial commit".into(),
+        identity: IdentityDefaults {
+            name: Some("n".into()),
+            email: None,
+        },
+        files: 2,
+        bytes: 30,
+        staged: 0,
+        top_gitignore: false,
+        folder_empty: false,
+        nested_repositories: vec!["vendor".into()],
+        top: vec![entry.clone()],
+        flagged: vec![FlaggedEntry {
+            kind: FlagKind::LargeCommit,
+            path: None,
+            files: 2,
+            bytes: 30,
+        }],
+        flagged_omitted: 0,
+    };
+    let json = round_trip(&preview);
+    assert_eq!(json["action"], "init_and_commit");
+    assert_eq!(json["identity"]["email"], Value::Null);
+    assert_eq!(json["flagged"][0]["kind"], "large_commit");
+    let brief = FirstCommitBrief {
+        commit: "abc".into(),
+        branch: "main".into(),
+        files: 2,
+        made_at: 7,
+    };
+    assert_eq!(
+        round_trip(&FirstCommitOutcome::Committed {
+            first_commit: brief
+        })["outcome"],
+        "committed"
+    );
+    assert_eq!(
+        round_trip(&FirstCommitOutcome::Changed {
+            preview: Box::new(preview)
+        })["preview"]["token"],
+        "t"
+    );
+    assert_eq!(
+        round_trip(&FirstCommitOutcome::AlreadyHasCommit {
+            head_ref: None,
+            head_commit: "h".into()
+        }),
+        json!({"outcome": "already_has_commit", "head_ref": null, "head_commit": "h"})
+    );
+    round_trip(&FirstCommitEntries {
+        dir: "".into(),
+        entries: vec![entry],
+    });
+    round_trip(&CancelledPreview { cancelled: true });
+    for request in [
+        ApiRequest::PreviewFirstCommit(PreviewFirstCommitParams {
+            folder: "/p".into(),
+        }),
+        ApiRequest::GetFirstCommitEntries(GetFirstCommitEntriesParams {
+            folder: "/p".into(),
+            token: "t".into(),
+            dir: "src".into(),
+            recursive: true,
+        }),
+        ApiRequest::CancelFirstCommitPreview(CancelFirstCommitPreviewParams {
+            folder: "/p".into(),
+        }),
+        ApiRequest::MakeFirstCommit(MakeFirstCommitParams {
+            folder: "/p".into(),
+            token: "t".into(),
+            name: "n".into(),
+            email: "e".into(),
+            files_checked: true,
+        }),
+    ] {
+        round_trip(&request);
+    }
+    assert_eq!(
+        round_trip(&ApiRequest::PreviewFirstCommit(PreviewFirstCommitParams {
+            folder: "/p".into()
+        })),
+        json!({"method": "preview_first_commit", "params": {"folder": "/p"}})
+    );
+}

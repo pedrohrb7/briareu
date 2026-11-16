@@ -1,6 +1,8 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState } from "react";
 
 import type { BranchFile } from "../../bindings/BranchFile";
+import type { ChangedFile } from "../../bindings/ChangedFile";
+import type { ChangeSource } from "../../bindings/ChangeSource";
 import type { CheckCommandView } from "../../bindings/CheckCommandView";
 import type { CheckView } from "../../bindings/CheckView";
 import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
@@ -14,12 +16,18 @@ import { Dot, type DotKind } from "../../ui/Dot";
 import { LinkButton } from "../../ui/LinkButton";
 import { Notice, type NoticeTone } from "../../ui/Notice";
 import { useToast } from "../../ui/toastContext";
+import { useApplyActions } from "../apply/applyActionsContext";
+import { APPLY_TO_FOLDER } from "../apply/messages";
+import { ChangesDialog } from "../diff/ChangesDialog";
+import { visibleText } from "../diff/diffModel";
+import { Path } from "../diff/DiffFileList";
 import { FeedbackDialog, type FeedbackCopy } from "../plan/FeedbackDialog";
 import { CheckOutputDialog } from "./CheckOutputDialog";
 import {
   APPROVE_RESULT,
   APPROVE_RESULT_FAILED,
   BACK_TO_BOARD,
+  BRANCH_CHANGES_TITLE,
   CHANGES_EMPTY,
   CHANGES_FAILED,
   CHANGES_HINT,
@@ -35,11 +43,15 @@ import {
   checkRunning,
   FILE_STATUS_LETTER,
   FILE_STATUS_WORDS,
+  nothingCommittedApply,
+  renamedFrom,
   REQUEST_CHANGES,
+  subtaskChangesTitle,
   SUMMARY_CHANGED,
   SUMMARY_CHECKS,
   SUMMARY_DID,
   SUMMARY_FOOTER,
+  SUMMARY_FOOTER_PENDING,
   SUMMARY_HEADING,
   SUMMARY_ISSUES,
   SUMMARY_NO_CHANGES,
@@ -47,6 +59,8 @@ import {
   summaryRound,
   VERDICT_NONE,
   VERDICT_WORDS,
+  VIEW_CHANGES,
+  viewChangesLabel,
 } from "./messages";
 import styles from "./SummaryReview.module.css";
 
@@ -80,6 +94,14 @@ function commandDot(command: CheckCommandView): DotKind {
   return command.exit_code === 0 && !command.timed_out ? "success" : "danger";
 }
 
+/** What the changes dialog is open on: a subtask's accepted attempt, or the whole branch. */
+interface Viewing {
+  title: string;
+  source: ChangeSource;
+  files: readonly (ChangedFile | BranchFile)[];
+  initialPath: string | null;
+}
+
 /** "+86 -4", "+2", or nothing for a binary file or a summary stored without counts. */
 function lineCounts(file: BranchFile): string | null {
   if (file.added === null || file.removed === null) {
@@ -103,6 +125,9 @@ export function SummaryReview({ summary, review, checks, onLeave }: SummaryRevie
   const headingId = useId();
   const limit = useAppStore((state) => state.appInfo?.limits.feedback_max);
   const leaderId = summary.leader?.worker_id;
+  const applyActions = useApplyActions();
+  const subtasks = useAppStore((state) => state.details.get(summary.id)?.subtasks);
+  const [viewing, setViewing] = useState<Viewing | null>(null);
   const [approving, setApproving] = useState(false);
   const [asking, setAsking] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -113,6 +138,27 @@ export function SummaryReview({ summary, review, checks, onLeave }: SummaryRevie
   const body = review.body;
   const backing = body.checks.map((ref) => checks.find((check) => check.ref === ref)).filter((check) => check !== undefined);
   const verdict = body.verdict;
+  const pending = summary.apply.pending_subtasks;
+  const applyBlocked = summary.apply.in_flight || summary.repo_missing;
+  // The attempt each subtask had accepted, by ref: "View changes" reads that worker's result.
+  const acceptedBy = useMemo(() => {
+    const byRef = new Map<string, string>();
+    for (const item of subtasks ?? []) {
+      if (item.accepted !== null) {
+        byRef.set(item.ref, item.accepted.worker_id);
+      }
+    }
+    return byRef;
+  }, [subtasks]);
+
+  function viewSubtask(ref: string, title: string, workerId: string): void {
+    const files = store.getState().workers.get(workerId)?.changed_files ?? [];
+    setViewing({ title: subtaskChangesTitle(visibleText(ref), visibleText(title)), source: { kind: "worker", worker_id: workerId }, files, initialPath: null });
+  }
+
+  function viewBranchFile(path: string): void {
+    setViewing({ title: BRANCH_CHANGES_TITLE, source: { kind: "branch", summary_id: review.id }, files: review.changed_files, initialPath: path });
+  }
 
   async function approve(): Promise<void> {
     setApproving(true);
@@ -163,13 +209,27 @@ export function SummaryReview({ summary, review, checks, onLeave }: SummaryRevie
               <section className={styles.block}>
                 <h3 className={cx("label", styles.label)}>{SUMMARY_DID}</h3>
                 <ul>
-                  {body.subtasks.map((item) => (
-                    <li key={item.ref} className={styles.did}>
-                      <span className={cx("mono", styles.ref)}>{item.ref}</span>
-                      <span className={styles.didTitle}>{item.title}</span>
-                      <span className={styles.prose}>{item.summary}</span>
-                    </li>
-                  ))}
+                  {body.subtasks.map((item) => {
+                    const workerId = acceptedBy.get(item.ref);
+                    return (
+                      <li key={item.ref} className={styles.did}>
+                        <span className={cx("mono", styles.ref)}>{item.ref}</span>
+                        <span className={styles.didTitle}>{item.title}</span>
+                        <span className={styles.prose}>{item.summary}</span>
+                        {workerId === undefined ? null : (
+                          <LinkButton
+                            className={styles.viewChanges}
+                            aria-label={viewChangesLabel(item.ref, item.title)}
+                            onClick={() => {
+                              viewSubtask(item.ref, item.title, workerId);
+                            }}
+                          >
+                            {VIEW_CHANGES}
+                          </LinkButton>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             )}
@@ -226,18 +286,42 @@ export function SummaryReview({ summary, review, checks, onLeave }: SummaryRevie
               <h3 className={cx("label", styles.sideLabel, "tabular")}>{formatPlural(review.changed_files.length, SUMMARY_CHANGED)}</h3>
               {review.changed_files.length === 0 ? <p className={styles.quiet}>{SUMMARY_NO_CHANGES}</p> : null}
               <ul>
-                {review.changed_files.map((file) => (
-                  <li key={file.path} className={styles.file}>
-                    <span className={cx(styles.letter, styles[file.status])} title={FILE_STATUS_WORDS[file.status]}>
-                      <span aria-hidden="true">{FILE_STATUS_LETTER[file.status]}</span>
-                      <span className="visually-hidden">{FILE_STATUS_WORDS[file.status]}</span>
-                    </span>
-                    <span className={styles.path} title={file.path}>
-                      {file.path}
-                    </span>
-                    {lineCounts(file) === null ? null : <span className={styles.counts}>{lineCounts(file)}</span>}
-                  </li>
-                ))}
+                {review.changed_files.map((file) => {
+                  const renamed = file.status === "renamed" && file.old_path !== undefined;
+                  return (
+                    <li key={file.path}>
+                      <button
+                        type="button"
+                        className={cx(styles.file, renamed && styles.renamedRow)}
+                        onClick={() => {
+                          viewBranchFile(file.path);
+                        }}
+                      >
+                        <span className={cx(styles.letter, styles[file.status])} aria-hidden="true">
+                          {FILE_STATUS_LETTER[file.status]}
+                        </span>
+                        <span className="visually-hidden">
+                          {renamed ? renamedFrom(visibleText(file.old_path ?? ""), visibleText(file.path)) : FILE_STATUS_WORDS[file.status]}
+                        </span>
+                        {" "}
+                        {renamed ? (
+                          <span className={styles.paths} aria-hidden="true">
+                            <Path path={file.old_path ?? ""} quiet className={styles.pathFill} />
+                            <Path path={file.path} className={styles.pathFill} />
+                          </span>
+                        ) : (
+                          <Path path={file.path} className={styles.pathFill} />
+                        )}
+                        {lineCounts(file) === null ? null : (
+                          <>
+                            {" "}
+                            <span className={styles.counts}>{lineCounts(file)}</span>
+                          </>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           </div>
@@ -245,7 +329,10 @@ export function SummaryReview({ summary, review, checks, onLeave }: SummaryRevie
       </div>
 
       <footer className={styles.footer}>
-        <p className={styles.status}>{SUMMARY_FOOTER}</p>
+        <div className={styles.status}>
+          {pending > 0 ? <p className={styles.statusMain}>{nothingCommittedApply(pending)}</p> : null}
+          <p>{pending > 0 ? SUMMARY_FOOTER_PENDING : SUMMARY_FOOTER}</p>
+        </div>
         <Button
           onClick={() => {
             setAsking(true);
@@ -254,7 +341,7 @@ export function SummaryReview({ summary, review, checks, onLeave }: SummaryRevie
           {REQUEST_CHANGES}
         </Button>
         <Button
-          variant="primary"
+          variant={pending > 0 ? "secondary" : "primary"}
           pending={approving}
           onClick={() => {
             void approve();
@@ -262,6 +349,17 @@ export function SummaryReview({ summary, review, checks, onLeave }: SummaryRevie
         >
           {APPROVE_RESULT}
         </Button>
+        {pending > 0 ? (
+          <Button
+            variant="primary"
+            disabled={applyBlocked}
+            onClick={() => {
+              applyActions.openApply();
+            }}
+          >
+            {APPLY_TO_FOLDER}
+          </Button>
+        ) : null}
       </footer>
 
       <FeedbackDialog
@@ -280,6 +378,19 @@ export function SummaryReview({ summary, review, checks, onLeave }: SummaryRevie
           setFeedbackError(null);
         }}
       />
+      {viewing === null ? null : (
+        <ChangesDialog
+          open
+          title={viewing.title}
+          onClose={() => {
+            setViewing(null);
+          }}
+          orchestrationId={summary.id}
+          source={viewing.source}
+          files={viewing.files}
+          initialPath={viewing.initialPath}
+        />
+      )}
       <CheckOutputDialog
         command={output}
         leaderId={leaderId}

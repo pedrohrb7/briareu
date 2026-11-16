@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import type { ApplyId } from "../../bindings/ApplyId";
+import type { NoticeView } from "../../bindings/NoticeView";
 import type { OrchestrationId } from "../../bindings/OrchestrationId";
 import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
 import type { WorkerView } from "../../bindings/WorkerView";
@@ -11,6 +13,8 @@ import { toApiCallError } from "../../lib/transport";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
 import { Dot } from "../../ui/Dot";
+import * as applyText from "../apply/messages";
+import { noticeContent } from "../apply/noticeContent";
 import { CancelOrchestrationDialog } from "../board/CancelOrchestrationDialog";
 import { CANCEL_ORCHESTRATION } from "../board/messages";
 import { useToast } from "../../ui/toastContext";
@@ -73,6 +77,12 @@ interface NeedsYouProps {
   leader?: WorkerView | undefined;
   /** The subtasks that were running when the app closed, for "s2 and s3 were running". */
   interruptedRefs?: readonly string[];
+  /** Names the worker a notice is about ("s2", "the leader"). */
+  workerLabel?: (workerId: string) => string;
+  /** Undo last apply, offered on the notice of conflict markers while that apply can be undone. */
+  onUndo?: (applyId: ApplyId) => void;
+  /** The undo is running. */
+  undoing?: boolean;
 }
 
 /**
@@ -92,24 +102,52 @@ export function NeedsYou({
   summary,
   leader,
   interruptedRefs = [],
+  workerLabel = () => applyText.A_WORKER,
+  onUndo,
+  undoing = false,
 }: NeedsYouProps) {
   const store = useAppStoreApi();
   const toasts = useToast();
   const [restarting, setRestarting] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [dismissing, setDismissing] = useState<ReadonlySet<string>>(new Set());
   // Answers typed so far, per question, kept while the inbox collapses beside the inspector.
   const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(new Map());
 
   if (items.length === 0) {
     return null;
   }
+  const undoable = summary?.apply.undoable_apply_id ?? null;
   const shown = collapsed ? items.slice(0, 1) : items;
   const hidden = items.length - shown.length;
   // A single line (one item, or collapsed beside the inspector) does not count the wait; the list does.
   const showWaits = shown.length > 1;
   const opens = (item: NeedsYouItem): boolean =>
-    !collapsed && (item.kind === "leader" || (item.kind === "question" && item.question !== null)) && (items.length === 1 || chosen === item.key);
+    !collapsed &&
+    (item.kind === "leader" ||
+      (item.kind === "question" && item.question !== null) ||
+      (item.kind === "notice" && item.notice !== null && noticeContent(item.notice, workerLabel(item.notice.worker_id)).detail)) &&
+    (items.length === 1 || chosen === item.key);
+
+  async function dismiss(item: NeedsYouItem): Promise<void> {
+    if (item.kind !== "notice" || item.noticeId === null) {
+      return;
+    }
+    const { noticeId } = item;
+    setDismissing((held) => new Set(held).add(item.key));
+    try {
+      await store.dismissNotice({ orchestration_id: orchestrationId, notice_id: noticeId });
+    } catch (raw) {
+      toasts.push({ tone: "error", message: applyText.DISMISS_FAILED, detail: toApiCallError(raw).error.message });
+    } finally {
+      setDismissing((held) => {
+        const next = new Set(held);
+        next.delete(item.key);
+        return next;
+      });
+    }
+  }
 
   async function restart(): Promise<void> {
     setRestarting(true);
@@ -135,6 +173,10 @@ export function NeedsYou({
       case "summary":
         onReviewSummary?.();
         return;
+      case "dismiss":
+        void dismiss(item);
+        return;
+      case "open":
       case "answer":
         setChosen(item.key);
         if (collapsed) {
@@ -159,6 +201,23 @@ export function NeedsYou({
                     setDrafts((held) => new Map(held).set(item.key, text));
                   }}
                 />
+              ) : item.kind === "notice" && item.notice !== null ? (
+                <NoticeCard
+                  notice={item.notice}
+                  who={workerLabel(item.notice.worker_id)}
+                  dismissing={dismissing.has(item.key)}
+                  onDismiss={() => {
+                    void dismiss(item);
+                  }}
+                  {...(onUndo !== undefined && undoable !== null && item.notice.kind === "conflict_markers" && (item.notice.apply_id === null || item.notice.apply_id === undoable)
+                    ? {
+                        onUndo: () => {
+                          onUndo(undoable);
+                        },
+                        undoing,
+                      }
+                    : {})}
+                />
               ) : item.kind === "leader" ? (
                 <LeaderCard
                   resume={item.action === "resume"}
@@ -179,9 +238,13 @@ export function NeedsYou({
             </div>
           );
         }
-        const row = rowOf(item);
+        const row = rowOf(item, workerLabel);
         const kind = row.action.kind;
-        const enabled = kind === "restart" || kind === "answer" || (kind === "review" && onReview !== undefined) || (kind === "summary" && onReviewSummary !== undefined);
+        const enabled =
+          kind === "restart" ||
+          kind === "answer" ||
+          kind === "open" ||
+          (kind === "dismiss" && item.kind === "notice" && item.noticeId !== null) || (kind === "review" && onReview !== undefined) || (kind === "summary" && onReviewSummary !== undefined);
         return (
           <div key={item.key} className={styles.row} data-needs-key={item.key} tabIndex={-1}>
             <Dot kind={row.dot} />
@@ -200,7 +263,7 @@ export function NeedsYou({
               variant={index === 0 ? "primary" : "secondary"}
               data-needs-action={item.key}
               disabled={!enabled}
-              pending={kind === "restart" && restarting}
+              pending={(kind === "restart" && restarting) || (kind === "dismiss" && dismissing.has(item.key))}
               onClick={() => {
                 act(item, kind);
               }}
@@ -267,6 +330,57 @@ function LeaderCard({ resume, reason, interruptedRefs, restarting, onRestart, on
         ) : onActivity === undefined ? null : (
           <Button variant="ghost" onClick={onActivity}>
             {LEADER_ACTIVITY}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface NoticeCardProps {
+  notice: NoticeView;
+  who: string;
+  dismissing: boolean;
+  onDismiss: () => void;
+  onUndo?: () => void;
+  undoing?: boolean;
+}
+
+/** A notice open in place (states.html): what happened, the files or changes, Dismiss and, for markers, Undo. */
+function NoticeCard({ notice, who, dismissing, onDismiss, onUndo, undoing = false }: NoticeCardProps) {
+  const content = noticeContent(notice, who);
+  return (
+    <div className={styles.card}>
+      <div className={styles.head}>
+        <Dot kind={content.dot} />
+        <span className={styles.title}>{content.title}</span>
+      </div>
+      {content.text === null ? null : <p className={styles.secondary}>{content.text}</p>}
+      {content.lines.length === 0 ? null : (
+        <ul className={styles.lines}>
+          {content.lines.map((line) => (
+            <li key={line} className={cx("mono", styles.line)}>
+              {line}
+            </li>
+          ))}
+        </ul>
+      )}
+      {content.files.length === 0 ? null : (
+        <ul className={styles.lines} aria-label={applyText.CONFLICT_FILES_LABEL}>
+          {content.files.map((file) => (
+            <li key={file} className={cx("mono", styles.line)}>
+              {file}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className={styles.actions}>
+        <Button variant="primary" pending={dismissing} onClick={onDismiss}>
+          {applyText.DISMISS}
+        </Button>
+        {onUndo === undefined ? null : (
+          <Button variant="ghost" pending={undoing} onClick={onUndo}>
+            {applyText.UNDO_LAST}
           </Button>
         )}
       </div>

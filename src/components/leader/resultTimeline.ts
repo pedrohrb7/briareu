@@ -3,11 +3,11 @@
 
 import type { CheckView } from "../../bindings/CheckView";
 import type { LeaderMessageView } from "../../bindings/LeaderMessageView";
-import type { MergeRecord } from "../../bindings/MergeRecord";
+import type { ApplyView } from "../../bindings/ApplyView";
 import type { PlanVersionView } from "../../bindings/PlanVersionView";
 import type { QuestionView } from "../../bindings/QuestionView";
 import type { ReviewSummaryView } from "../../bindings/ReviewSummaryView";
-import { formatCommaList, formatNumber } from "../../lib/format";
+import { formatCommaList, formatList, formatNumber } from "../../lib/format";
 import { replanNeedsText } from "../plan/messages";
 import { HAPPENED } from "./messages";
 
@@ -17,9 +17,8 @@ export interface TimelineInput {
   leaderMessages: readonly LeaderMessageView[];
   checks: readonly CheckView[];
   summaries: readonly ReviewSummaryView[];
-  merge: MergeRecord | null;
-  /** The branch the merge went into. */
-  baseRef: string | null;
+  /** Every apply and undo to the user's folder. */
+  applies: readonly ApplyView[];
 }
 
 export interface TimelineLine {
@@ -75,6 +74,22 @@ function checkLine(check: CheckView): TimelineLine | null {
   return { key: `check-${check.ref}`, at: check.ended_at, text };
 }
 
+/** "s2, s3 and s5": the refs of the subtasks an apply carried, or their titles when they have none. */
+function appliedNames(apply: ApplyView): string {
+  return formatList(apply.subtasks.map((subtask) => subtask.ref ?? subtask.title));
+}
+
+function applyLines(apply: ApplyView): TimelineLine[] {
+  const lines: TimelineLine[] = [];
+  if (apply.applied_at !== null) {
+    lines.push({ key: `apply-${apply.id}`, at: apply.applied_at, text: HAPPENED.applied(appliedNames(apply)) });
+  }
+  if (apply.undone_at !== null) {
+    lines.push({ key: `undo-${apply.id}`, at: apply.undone_at, text: HAPPENED.undidApply(appliedNames(apply)) });
+  }
+  return lines;
+}
+
 /** The lines oldest first; equal times keep the order of the kinds above. */
 export function resultTimeline(input: TimelineInput): TimelineLine[] {
   const lines: TimelineLine[] = input.plans.flatMap(planLines);
@@ -106,9 +121,7 @@ export function resultTimeline(input: TimelineInput): TimelineLine[] {
       });
     }
   }
-  if (input.merge !== null && input.baseRef !== null) {
-    lines.push({ key: "merge", at: input.merge.at, text: HAPPENED.merged(input.baseRef) });
-  }
+  lines.push(...input.applies.flatMap(applyLines));
   return lines
     .map((line, index) => ({ line, index }))
     .sort((a, b) => a.line.at - b.line.at || a.index - b.index)

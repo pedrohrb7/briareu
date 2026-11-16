@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use briareu_core::api::{OrchestrationDetail, OrchestrationMode, TaskId, WorkerRole, WorkerView};
 
 use crate::apply_text;
+use crate::first_commit_text;
 use crate::format;
 use crate::leader::Model;
 
@@ -118,16 +119,31 @@ pub fn show(detail: &OrchestrationDetail) -> Vec<String> {
     if summary.repo_missing {
         lines.push("             (the repository directory no longer exists)".to_owned());
     }
+    // The base is the first commit Briareu made at the user's request (rule 76).
+    let first_commit = summary.first_commit.as_ref();
+    let base_is_first_commit =
+        first_commit.is_some_and(|brief| brief.commit == summary.base_commit);
     lines.push(format!(
-        "Base:        {} on {}{}",
+        "Base:        {} on {}{}{}",
         summary.base_commit,
         summary.base_ref.as_deref().unwrap_or("(detached HEAD)"),
+        if base_is_first_commit {
+            first_commit_text::BASE_LABEL
+        } else {
+            ""
+        },
         if summary.dirty_at_start {
             " (started on a dirty working tree)"
         } else {
             ""
         }
     ));
+    if let Some(brief) = first_commit {
+        lines.push(format!(
+            "             {}",
+            first_commit_text::activity_line(brief)
+        ));
+    }
     lines.push(format!("Permissions: {}", summary.permission_mode));
     lines.push(format!(
         "Git remotes: {}",

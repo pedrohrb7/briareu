@@ -7,21 +7,47 @@ import type { ApiResponse } from "../bindings/ApiResponse";
 import type { StreamMessage } from "../bindings/StreamMessage";
 import type { SubscriptionId } from "../bindings/SubscriptionId";
 import {
+  isApiError,
   toApiCallError,
   type Method,
+  type OpenFolderCode,
+  type OpenFolderResult,
   type RequestOf,
   type ResultOf,
   type Transport,
 } from "./transport";
 
 export { ApiCallError } from "./transport";
-export type { Method, ResultOf, Transport } from "./transport";
+export type { Method, OpenFolderCode, OpenFolderResult, ResultOf, Transport } from "./transport";
 
 async function invokeTyped<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (raw) {
     throw toApiCallError(raw);
+  }
+}
+
+const FOLDER_CODES: ReadonlySet<string> = new Set(["not_found", "missing", "open_failed"]);
+
+/**
+ * The two open commands fail with `{ code, message }`: `not_found`, `missing` or `open_failed` of
+ * the shell, or an `ApiError` of the core. Never throws: the caller shows the message of the code.
+ */
+async function openFolder(command: string, args: Record<string, unknown>): Promise<OpenFolderResult> {
+  try {
+    await invoke<null>(command, args);
+    return { ok: true };
+  } catch (raw) {
+    // An `ApiError` of the core (it has `fields`) can carry `not_found` too: only the shell's own
+    // refusals, which have just a code and a message, are folder codes.
+    if (typeof raw === "object" && raw !== null && !isApiError(raw)) {
+      const { code, message } = raw as { code?: unknown; message?: unknown };
+      if (typeof code === "string" && FOLDER_CODES.has(code) && typeof message === "string") {
+        return { ok: false, code: code as OpenFolderCode, message };
+      }
+    }
+    return { ok: false, code: "error", message: toApiCallError(raw).message };
   }
 }
 
@@ -58,6 +84,14 @@ export const tauriTransport: Transport = {
       stopping ??= invokeTyped<null>("api_unsubscribe", { id }).then(() => undefined, () => undefined);
       return stopping;
     };
+  },
+
+  openWorktree(orchestrationId, workerId) {
+    return openFolder("open_worktree", { orchestrationId, workerId: workerId ?? null });
+  },
+
+  openRepositoryFolder(orchestrationId) {
+    return openFolder("open_repository_folder", { orchestrationId });
   },
 
   async pickDirectory() {

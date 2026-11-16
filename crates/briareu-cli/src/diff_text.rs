@@ -10,7 +10,7 @@ use briareu_core::api::{
 };
 
 use crate::apply_text;
-use crate::format::terminal_safe;
+use crate::format::{size, terminal_safe};
 
 /// The most lines of a file the core shows whole (`WHOLE_FILE_MAX_LINES`).
 const WHOLE_FILE_LINES: &str = "20,000";
@@ -55,19 +55,6 @@ impl Folders {
 
 fn safe(text: &str) -> String {
     terminal_safe(text).into_owned()
-}
-
-/// Sizes as the labels of binary and large files read them.
-fn size(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    let value = bytes as f64;
-    if bytes < 1024 {
-        format!("{bytes} bytes")
-    } else if value < KB * KB {
-        format!("{:.1} KB", value / KB)
-    } else {
-        format!("{:.1} MB", value / (KB * KB))
-    }
 }
 
 fn line_ending(ending: LineEnding) -> &'static str {

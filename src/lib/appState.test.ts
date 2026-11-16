@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyView,
   batch,
   check,
   emptyLeaderDetail,
   entry,
   leaderMessage,
+  notice,
   planSubtask,
   planVersion,
   question,
@@ -245,5 +247,108 @@ describe("leader rows", () => {
     expect(state.details.get("o1")?.plans[0]?.subtasks[0]?.brief).toBe("whole");
     state = applyBatch(state, batch({ plans: [cut] })).state;
     expect(state.details.get("o1")?.plans[0]?.subtasks[0]?.brief).toBe("whole");
+  });
+});
+
+describe("applies and notices", () => {
+  const ready = () =>
+    applyDetail(
+      { ...initialState, view: { kind: "orchestration", id: "o1" } },
+      { cursor: 5, summary: summary("o1", { last_event_id: 5 }), tasks: [], ...emptyLeaderDetail, workers: [] },
+    );
+
+  it("keeps the applies of a snapshot by seq and the notices oldest first", () => {
+    const state = applyDetail(ready(), {
+      cursor: 6,
+      summary: summary("o1", { last_event_id: 6 }),
+      tasks: [],
+      ...emptyLeaderDetail,
+      workers: [],
+      applies: [applyView("a2", "o1", { seq: 2 }), applyView("a1", "o1", { seq: 1 })],
+      notices: [notice("n2", "o1", { created_at: 30 }), notice("n1", "o1", { created_at: 20 })],
+    });
+    const entry = state.details.get("o1");
+    expect(entry?.applies.map((a) => a.id)).toEqual(["a1", "a2"]);
+    expect(entry?.notices.map((n) => n.id)).toEqual(["n1", "n2"]);
+  });
+
+  it("routes the applies and notices of a batch by orchestration, in manual mode too, and drops unknown ones", () => {
+    const state = applyBatch(
+      ready(),
+      batch({
+        applies: [applyView("a1", "o1"), applyView("x", "other")],
+        notices: [notice("n1", "o1"), notice("y", "other")],
+      }),
+    ).state;
+    const entry = state.details.get("o1");
+    expect(entry?.applies.map((a) => a.id)).toEqual(["a1"]);
+    expect(entry?.notices.map((n) => n.id)).toEqual(["n1"]);
+    expect(state.details.has("other")).toBe(false);
+  });
+
+  it("replaces a notice with its dismissed row, never with an older one", () => {
+    let state = applyBatch(ready(), batch({ notices: [notice("n1", "o1", { last_event_id: 11 })] })).state;
+    state = applyBatch(state, batch({ notices: [notice("n1", "o1", { last_event_id: 15, dismissed_at: 99 })] })).state;
+    expect(state.details.get("o1")?.notices[0]?.dismissed_at).toBe(99);
+    state = applyBatch(state, batch({ notices: [notice("n1", "o1", { last_event_id: 11 })] })).state;
+    expect(state.details.get("o1")?.notices[0]?.dismissed_at).toBe(99);
+  });
+
+  it("takes the undoable flag of an older apply when the core sends the group again at the same event", () => {
+    let state = applyBatch(
+      ready(),
+      batch({ applies: [applyView("a1", "o1", { seq: 1, last_event_id: 10, undoable: true })] }),
+    ).state;
+    // The second apply lands: the first is no longer the latest, its own row did not change.
+    state = applyBatch(
+      state,
+      batch({
+        applies: [
+          applyView("a1", "o1", { seq: 1, last_event_id: 10, undoable: false }),
+          applyView("a2", "o1", { seq: 2, last_event_id: 20, undoable: true }),
+        ],
+      }),
+    ).state;
+    expect(state.details.get("o1")?.applies.map((a) => [a.id, a.undoable])).toEqual([
+      ["a1", false],
+      ["a2", true],
+    ]);
+  });
+
+  it("does not let an older snapshot of the group undo a newer one", () => {
+    let state = applyBatch(
+      ready(),
+      batch({
+        applies: [
+          applyView("a1", "o1", { seq: 1, last_event_id: 10, undoable: false }),
+          applyView("a2", "o1", { seq: 2, last_event_id: 20, undoable: true }),
+        ],
+      }),
+    ).state;
+    // A snapshot read before the second apply, delivered after the batch that carried it.
+    state = applyDetail(state, {
+      cursor: 3,
+      summary: summary("o1", { last_event_id: 3 }),
+      tasks: [],
+      ...emptyLeaderDetail,
+      workers: [],
+      applies: [applyView("a1", "o1", { seq: 1, last_event_id: 10, undoable: true })],
+    });
+    expect(state.details.get("o1")?.applies.map((a) => [a.id, a.undoable])).toEqual([
+      ["a1", false],
+      ["a2", true],
+    ]);
+  });
+
+  it("keeps the same entry when the rows brought are older than the held ones", () => {
+    const state = applyBatch(ready(), batch({ applies: [applyView("a1", "o1", { last_event_id: 10 })] })).state;
+    const again = applyBatch(state, batch({ applies: [applyView("a1", "o1", { last_event_id: 9, state: "undone" })] })).state;
+    expect(again.details).toBe(state.details);
+  });
+
+  it("folds one row of an action's result into its orchestration", () => {
+    const state = mergeLeaderRow(ready(), "o1", { applies: [applyView("a1", "o1")], notices: [notice("n1", "o1")] });
+    expect(state.details.get("o1")?.applies).toHaveLength(1);
+    expect(state.details.get("o1")?.notices).toHaveLength(1);
   });
 });

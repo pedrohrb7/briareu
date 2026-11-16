@@ -85,19 +85,19 @@ impl Default for Git {
 }
 
 /// What one finished git call produced.
-struct Output {
-    status: Option<i32>,
-    stdout: Vec<u8>,
-    stderr: String,
-    command: String,
+pub(crate) struct Output {
+    pub(crate) status: Option<i32>,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: String,
+    pub(crate) command: String,
 }
 
 impl Output {
-    fn success(&self) -> bool {
+    pub(crate) fn success(&self) -> bool {
         self.status == Some(0)
     }
 
-    fn failed(self) -> GitError {
+    pub(crate) fn failed(self) -> GitError {
         let status = match self.status {
             Some(code) => format!("exit code {code}"),
             None => "killed by a signal".to_owned(),
@@ -117,7 +117,7 @@ impl Output {
     }
 
     /// stdout as one trimmed UTF-8 line.
-    fn line(&self) -> Result<String, GitError> {
+    pub(crate) fn line(&self) -> Result<String, GitError> {
         let text = decode(&self.stdout)?;
         Ok(text.trim_end_matches(['\n', '\r']).to_owned())
     }
@@ -149,7 +149,7 @@ impl Git {
 
     /// A client whose calls also see `env`. Tests use it to hide the machine's git configuration.
     #[cfg(test)]
-    fn with_env(mut self, env: &[(&str, &OsStr)]) -> Self {
+    pub(crate) fn with_env(mut self, env: &[(&str, &OsStr)]) -> Self {
         self.env = env
             .iter()
             .map(|(name, value)| (OsString::from(name), (*value).to_owned()))
@@ -278,6 +278,36 @@ impl Git {
         match output.status {
             Some(0) => Ok(Some(output.line()?)),
             Some(1) => Ok(None),
+            _ => Err(output.failed()),
+        }
+    }
+
+    /// The full name `HEAD` points at (`refs/heads/main`), even when that branch has no commit
+    /// yet, or `None` when `HEAD` is detached. Unlike [`Self::head_ref`] it keeps the whole
+    /// reference, so a `HEAD` outside `refs/heads/` can still be updated or deleted.
+    pub(crate) async fn head_symbolic_ref(&self, root: &Path) -> Result<Option<String>, GitError> {
+        let args = ["symbolic-ref", "--quiet", "HEAD"].map(OsStr::new);
+        let output = self.run(Some(root), &args, true).await?;
+        match output.status {
+            Some(0) => Ok(Some(output.line()?)),
+            Some(1) => Ok(None),
+            _ => Err(output.failed()),
+        }
+    }
+
+    /// Whether commit `ancestor` is reachable from `descendant` (`git merge-base
+    /// --is-ancestor`; a commit is its own ancestor).
+    pub(crate) async fn is_ancestor(
+        &self,
+        root: &Path,
+        ancestor: &str,
+        descendant: &str,
+    ) -> Result<bool, GitError> {
+        let args = ["merge-base", "--is-ancestor", ancestor, descendant].map(OsStr::new);
+        let output = self.run(Some(root), &args, true).await?;
+        match output.status {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
             _ => Err(output.failed()),
         }
     }
@@ -1577,6 +1607,273 @@ fn nul_joined(paths: &[String]) -> Vec<u8> {
     bytes
 }
 
+// ---------------------------------------------------------------------------------------------
+// The first commit (spec "apply-to-my-folder", addendum 2026-11-15, Design 17). The one place
+// where the core commits outside a worktree in the data dir: `commit_first`, and the two ref
+// calls that verify and roll back its result.
+// ---------------------------------------------------------------------------------------------
+
+/// Repository-selecting variables set on purpose for one call, after the scrub of
+/// [`Git::command`]: the throwaway staging places of a first commit preview and the commit's
+/// private index.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StageEnv {
+    pub(crate) git_dir: Option<PathBuf>,
+    pub(crate) work_tree: Option<PathBuf>,
+    pub(crate) index_file: Option<PathBuf>,
+    pub(crate) object_dir: Option<PathBuf>,
+    pub(crate) alternates: Option<PathBuf>,
+    /// `key=value` configuration for this call only (`GIT_CONFIG_COUNT`, git 2.31 and later).
+    pub(crate) config: Vec<(String, String)>,
+}
+
+impl StageEnv {
+    fn apply(&self, cmd: &mut Command) {
+        if !self.config.is_empty() {
+            cmd.env("GIT_CONFIG_COUNT", self.config.len().to_string());
+            for (index, (key, value)) in self.config.iter().enumerate() {
+                cmd.env(format!("GIT_CONFIG_KEY_{index}"), key);
+                cmd.env(format!("GIT_CONFIG_VALUE_{index}"), value);
+            }
+        }
+        let pairs = [
+            ("GIT_DIR", &self.git_dir),
+            ("GIT_WORK_TREE", &self.work_tree),
+            ("GIT_INDEX_FILE", &self.index_file),
+            ("GIT_OBJECT_DIRECTORY", &self.object_dir),
+            ("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.alternates),
+        ];
+        for (name, value) in pairs {
+            if let Some(value) = value {
+                cmd.env(name, value);
+            }
+        }
+    }
+}
+
+/// How much of a commit's output (hooks included) is kept.
+pub(crate) const COMMIT_OUTPUT_LIMIT: usize = 64 * 1024;
+
+/// The call of [`Git::commit_first`].
+pub(crate) struct FirstCommitCall<'a> {
+    /// The folder (its top level), where the commit and its hooks run.
+    pub(crate) dir: &'a Path,
+    /// The private index the commit is made from (`GIT_INDEX_FILE`).
+    pub(crate) index_file: &'a Path,
+    pub(crate) name: &'a str,
+    pub(crate) email: &'a str,
+    pub(crate) message: &'a str,
+    pub(crate) allow_empty: bool,
+    /// The process group is killed at this limit.
+    pub(crate) timeout: std::time::Duration,
+}
+
+/// Why [`Git::commit_first`] did not make a commit.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CommitFirstError {
+    #[error("could not start git: {0}")]
+    Spawn(String),
+    /// git (or one of the user's hooks) refused: the exit status and what they printed.
+    #[error("git commit failed ({status})")]
+    Failed { status: String, output: String },
+    /// The group was killed at the limit.
+    #[error("git commit did not finish in time")]
+    TimedOut { output: String },
+}
+
+/// Reads `reader` to its end, keeping the first `limit` bytes.
+async fn read_capped<R: tokio::io::AsyncRead + Unpin>(mut reader: R, limit: usize) -> Vec<u8> {
+    use tokio::io::AsyncReadExt;
+
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => return kept,
+            Ok(read) => {
+                let room = limit.saturating_sub(kept.len());
+                kept.extend_from_slice(&chunk[..read.min(room)]);
+            }
+        }
+    }
+}
+
+impl Git {
+    /// Runs `git` with `stage` set after the scrub, optional stdin and a chosen locking mode.
+    /// Returns the output whatever the status.
+    pub(crate) async fn run_staged(
+        &self,
+        dir: &Path,
+        stage: &StageEnv,
+        args: &[&str],
+        input: Option<&[u8]>,
+        read_only: bool,
+    ) -> Result<Output, GitError> {
+        use tokio::io::AsyncWriteExt;
+
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        let mut cmd = self.command(Some(dir), &args, read_only);
+        stage.apply(&mut cmd);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        if input.is_some() {
+            cmd.stdin(Stdio::piped());
+        }
+        let command = describe(cmd.as_std());
+        let spawn_error = |source| GitError::Spawn {
+            program: self.program.display().to_string(),
+            source,
+        };
+        let mut child = cmd.spawn().map_err(spawn_error)?;
+        let stdin = child.stdin.take();
+        let feed = async move {
+            if let (Some(mut stdin), Some(input)) = (stdin, input) {
+                // git may stop reading early; the exit status tells.
+                let _ = stdin.write_all(input).await;
+            }
+        };
+        let (_, output) = tokio::join!(feed, child.wait_with_output());
+        let output = output.map_err(spawn_error)?;
+        Ok(Output {
+            status: output.status.code(),
+            stdout: output.stdout,
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            command,
+        })
+    }
+
+    /// The first commit of a folder: `git commit -q -m <message>` through the private index of
+    /// `call`, with the typed identity as author and committer in the environment only (never
+    /// in a config file), no editor, and with the user's hooks and signing (no `--no-verify`).
+    /// It runs as the leader of its own process group (a job object on Windows) that is killed
+    /// at `call.timeout`, so a hanging hook never outlives the call. Output is kept up to
+    /// [`COMMIT_OUTPUT_LIMIT`]. It runs in the user's locale, not `LC_ALL=C` like the plumbing
+    /// calls: hooks, signing and pinentry are the user's tools and speak the user's language.
+    /// Nothing parses its output; it is only shown (cut) in a failure.
+    pub(crate) async fn commit_first(
+        &self,
+        call: &FirstCommitCall<'_>,
+    ) -> Result<(), CommitFirstError> {
+        let mut command = process_wrap::tokio::CommandWrap::with_new(&self.program, |command| {
+            command
+                .arg("-c")
+                .arg("color.ui=false")
+                .arg("-C")
+                .arg(call.dir)
+                .arg("commit")
+                .arg("-q")
+                .arg("-m")
+                .arg(call.message);
+            if call.allow_empty {
+                command.arg("--allow-empty");
+            }
+            for name in REPOSITORY_ENV {
+                command.env_remove(name);
+            }
+            command
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .envs(self.env.iter().map(|(name, value)| (name, value)))
+                .env("GIT_INDEX_FILE", call.index_file)
+                .env("GIT_AUTHOR_NAME", call.name)
+                .env("GIT_AUTHOR_EMAIL", call.email)
+                .env("GIT_COMMITTER_NAME", call.name)
+                .env("GIT_COMMITTER_EMAIL", call.email)
+                .env("GIT_EDITOR", ":")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+        });
+        #[cfg(unix)]
+        command.wrap(process_wrap::tokio::ProcessGroup::leader());
+        #[cfg(windows)]
+        command.wrap(process_wrap::tokio::JobObject);
+        command.wrap(process_wrap::tokio::KillOnDrop);
+        let mut child = command
+            .spawn()
+            .map_err(|error| CommitFirstError::Spawn(error.to_string()))?;
+        let mut pumps = Vec::new();
+        if let Some(stdout) = child.stdout().take() {
+            pumps.push(tokio::spawn(read_capped(stdout, COMMIT_OUTPUT_LIMIT)));
+        }
+        if let Some(stderr) = child.stderr().take() {
+            pumps.push(tokio::spawn(read_capped(stderr, COMMIT_OUTPUT_LIMIT)));
+        }
+        let waited = tokio::time::timeout(call.timeout, child.wait()).await;
+        let timed_out = waited.is_err();
+        let status = match waited {
+            Ok(status) => Some(status),
+            Err(_) => {
+                if let Err(error) = child.start_kill() {
+                    tracing::debug!(%error, "killing the first commit's process group failed");
+                }
+                let _ = child.wait().await;
+                None
+            }
+        };
+        // The pipes close with the process; a hook's background child may keep them open.
+        let mut output = Vec::new();
+        let drain = async {
+            for pump in &mut pumps {
+                if let Ok(bytes) = pump.await {
+                    output.extend_from_slice(&bytes);
+                }
+            }
+        };
+        if tokio::time::timeout(std::time::Duration::from_secs(2), drain)
+            .await
+            .is_err()
+        {
+            tracing::warn!("a process outside the commit's process group still holds its pipes");
+        }
+        if let Err(error) = child.start_kill() {
+            tracing::debug!(%error, "killing the first commit's process group failed");
+        }
+        for pump in &pumps {
+            pump.abort();
+        }
+        output.truncate(COMMIT_OUTPUT_LIMIT);
+        let output = String::from_utf8_lossy(&output).trim().to_owned();
+        if timed_out {
+            return Err(CommitFirstError::TimedOut { output });
+        }
+        match status {
+            Some(Ok(status)) if status.success() => Ok(()),
+            Some(Ok(status)) => Err(CommitFirstError::Failed {
+                status: status.code().map_or_else(
+                    || "killed by a signal".to_owned(),
+                    |code| format!("exit code {code}"),
+                ),
+                output,
+            }),
+            Some(Err(error)) => Err(CommitFirstError::Spawn(error.to_string())),
+            None => Err(CommitFirstError::TimedOut { output }),
+        }
+    }
+
+    /// Moves `reference` from `old` to `new` only if it still holds `old`: `git update-ref`.
+    /// Puts back a user's commit that the first commit's verification found underneath its own.
+    pub(crate) async fn update_ref_checked(
+        &self,
+        dir: &Path,
+        reference: &str,
+        new: &str,
+        old: &str,
+    ) -> Result<(), GitError> {
+        self.mutate(dir, &["update-ref", reference, new, old]).await
+    }
+
+    /// Deletes `reference` only if it still holds `old`: `git update-ref -d`. Returns a
+    /// repository to no commits when the first commit's verification rejects its own commit.
+    pub(crate) async fn delete_ref_checked(
+        &self,
+        dir: &Path,
+        reference: &str,
+        old: &str,
+    ) -> Result<(), GitError> {
+        self.mutate(dir, &["update-ref", "-d", reference, old])
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -1770,6 +2067,42 @@ mod tests {
         let g = Git::default();
         assert_eq!(g.head_ref(&root).await.expect("ref"), None);
         assert!(g.head_commit(&root).await.expect("head").is_some());
+    }
+
+    #[tokio::test]
+    async fn head_symbolic_ref_keeps_the_whole_name_even_unborn() {
+        let tmp = TempDir::new().expect("tempdir");
+        let root = tmp.path().join("unborn");
+        fs::create_dir(&root).expect("mkdir");
+        git(&root, &["init", "-q"]);
+        git(&root, &["symbolic-ref", "HEAD", "refs/custom/main"]);
+        let g = Git::default();
+        assert_eq!(
+            g.head_symbolic_ref(&root).await.expect("ref").as_deref(),
+            Some("refs/custom/main")
+        );
+        let (_tmp, root) = repo();
+        assert_eq!(
+            g.head_symbolic_ref(&root).await.expect("ref").as_deref(),
+            Some("refs/heads/main")
+        );
+        git(&root, &["checkout", "--detach"]);
+        assert_eq!(g.head_symbolic_ref(&root).await.expect("ref"), None);
+    }
+
+    #[tokio::test]
+    async fn is_ancestor_tells_ancestors_from_others() {
+        let (_tmp, root) = repo();
+        let first = head(&root);
+        write(&root, "b.txt", "two\n");
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-m", "second"]);
+        let second = head(&root);
+        let g = Git::default();
+        assert!(g.is_ancestor(&root, &first, &second).await.expect("ok"));
+        assert!(g.is_ancestor(&root, &second, &second).await.expect("ok"));
+        assert!(!g.is_ancestor(&root, &second, &first).await.expect("ok"));
+        assert!(g.is_ancestor(&root, "nonsense", &second).await.is_err());
     }
 
     #[tokio::test]
@@ -3781,5 +4114,115 @@ mod tests {
 
         assert!(snapshot.refs.is_empty());
         assert_eq!(snapshot.head.as_deref(), Some("refs/heads/main"));
+    }
+
+    /// Design 17.11: the git subcommands that create a commit or move a ref appear, in the
+    /// non-test source of the core, only in the functions of this allowlist, each saying where
+    /// it runs. A new entry fails the test until the list is changed in review.
+    #[test]
+    fn commits_and_ref_moves_are_confined_to_the_allowlist() {
+        const SUBCOMMANDS: [&str; 10] = [
+            "commit",
+            "commit-tree",
+            "merge",
+            "cherry-pick",
+            "revert",
+            "rebase",
+            "reset",
+            "update-ref",
+            "branch",
+            "read-tree",
+        ];
+        // (file, function): where it runs.
+        const ALLOWED: [(&str, &str); 14] = [
+            // The worker's worktree, after a run.
+            ("git.rs", "commit_leftovers"),
+            // The orchestration worktree (accepting a worker's branch).
+            ("git.rs", "merge_branch"),
+            // Branches Briareu creates and deletes for its own worktrees.
+            ("git.rs", "create_branch"),
+            ("git.rs", "delete_branch"),
+            // The first commit and its verification (Design 17.4, steps 9 and 10).
+            ("git.rs", "commit_first"),
+            ("git.rs", "update_ref_checked"),
+            ("git.rs", "delete_ref_checked"),
+            // The first commit's index (step 11).
+            ("first_commit/commit.rs", "install_index"),
+            // Names of operations in progress and of an attribute; nothing is run.
+            ("git.rs", "as_str"),
+            ("git.rs", "binary_merge_paths"),
+            ("git.rs", "operation_in_progress"),
+            ("git.rs", "ref_snapshot"),
+            // A JSON field named `commit` in a tool answer, and the git commands the deny
+            // rules refuse a worker; neither runs git.
+            ("orchestrator/leader/accept.rs", "accept_result"),
+            ("adapter/claude_code.rs", "SHARED_GIT_COMMANDS"),
+        ];
+
+        fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(dir).expect("source folder") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|name| name == "tests") {
+                        continue;
+                    }
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|ext| ext == "rs")
+                    && path.file_name().is_some_and(|name| name != "tests.rs")
+                {
+                    out.push(path);
+                }
+            }
+        }
+
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&src, &mut files);
+        let mut offenders = Vec::new();
+        for file in files {
+            let rel = file
+                .strip_prefix(&src)
+                .expect("under src")
+                .to_string_lossy()
+                .replace('\\', "/");
+            // The classifier names these words as text to refuse; it runs nothing.
+            if rel == "git_guard.rs" {
+                continue;
+            }
+            let text = fs::read_to_string(&file).expect("source file");
+            let code = text
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .expect("code part");
+            let mut current = String::new();
+            for line in code.lines() {
+                if let Some(rest) = line.trim_start().split("fn ").nth(1)
+                    && line.trim_start().starts_with(['f', 'p', 'a'])
+                    && let Some(name) = rest.split(['(', '<']).next()
+                {
+                    current = name.to_owned();
+                }
+                let item = line.trim_start().trim_start_matches("pub(crate) ");
+                if let Some(rest) = item.strip_prefix("const ")
+                    && let Some(name) = rest.split(':').next()
+                {
+                    current = name.to_owned();
+                }
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for word in SUBCOMMANDS {
+                    if line.contains(&format!("\"{word}\""))
+                        && !ALLOWED.contains(&(rel.as_str(), current.as_str()))
+                    {
+                        offenders.push(format!("{rel}: fn {current}: \"{word}\""));
+                    }
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "a commit or ref-moving subcommand appears outside the allowlist: {offenders:#?}"
+        );
     }
 }

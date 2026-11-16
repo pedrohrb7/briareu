@@ -9,7 +9,8 @@ use rusqlite::{OptionalExtension, named_params, params};
 
 use super::{Ack, BatchState, WriteError, Writer, json};
 use crate::id::{
-    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+    ApplyId, CheckId, FirstCommitId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId,
+    TaskId, WorkerId,
 };
 use crate::log::EntryBody;
 use crate::state::{StateReason, WorkerState};
@@ -45,6 +46,9 @@ pub(crate) struct ChangeSet {
 #[derive(Debug)]
 pub(crate) enum RowChange {
     InsertOrchestration(OrchestrationInsert),
+    /// Gives a note of a first commit to the set's orchestration (Design 17.6). Applied after
+    /// the orchestration's insert; a note another creation claimed first changes nothing.
+    ClaimFirstCommit(FirstCommitId),
     PatchOrchestration(OrchestrationPatch),
     InsertTask(TaskRow),
     PatchTask(TaskId, TaskPatch),
@@ -164,6 +168,7 @@ impl Writer {
                 Self::expect_same(orchestration_id, insert.id)?;
                 self.insert_orchestration(&insert, batch)
             }
+            RowChange::ClaimFirstCommit(id) => self.claim_first_commit(id, orchestration_id),
             RowChange::PatchOrchestration(patch) => {
                 self.patch_orchestration(orchestration_id, &patch, ts, batch)
             }

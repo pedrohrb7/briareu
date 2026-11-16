@@ -136,6 +136,261 @@
     </footer>
   </main>
 </div>
+<div class="q cap"><h2 class="heading">The folder is not a git repository yet</h2><p class="t3">Same field in the manual form: the sentence, <b>Make the first commit...</b>, and Start unavailable. The subtasks below stay editable.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div style="flex: 1; min-height: 0; overflow: hidden; display: flex; justify-content: center; padding: 24px 24px 0;">
+      <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-b">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-b" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name-b">Name</label>
+            <input id="name-b" class="input filled" value="Rename the invoice fields">
+          </div>
+          <div class="field">
+            <label for="repo-b">Repository</label>
+            <input id="repo-b" class="input filled mono" value="/home/user/projects/invoices" aria-describedby="repo-s-b" style="font-size: 13px;">
+            <div id="repo-s-b"><div class="fstate"><span class="st warn"><span class="dot warn"></span><span>This folder is not a git repository yet.</span></span><button class="btn sm" type="button">Make the first commit...</button></div></div>
+          </div>
+          <div style="grid-column: 1 / -1; margin-top: -4px;">
+            <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l-b">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l-b">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Invoice model" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename inv_no to invoiceNumber and cust_id to customerId in src/server/invoice.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="Template fields" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in templates/*.html. Keep the markup and the order of the fields.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the fields in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Config file" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename the keys in invoices.config.json and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 240px 90px minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="model-b">Model</label>
+            <input id="model-b" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-b">Parallel</label>
+            <input id="conc-b" class="input filled num" value="2">
+          </div>
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px; height: 34px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start;">
+          <div class="row" style="gap: 10px; align-items: flex-start;">
+            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-b" aria-describedby="skip-d-b" style="margin-top: 1px;"></button>
+            <span class="col" style="gap: 2px;"><span id="skip-l-b">Let workers skip permission prompts</span><span id="skip-d-b" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
+          </div>
+          <div class="row" style="gap: 10px; align-items: flex-start;">
+            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l-b" aria-describedby="rem-d-b" style="margin-top: 1px;"></button>
+            <span class="col" style="gap: 2px;"><span id="rem-l-b">Let agents use git remotes</span><span id="rem-d-b" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
+          </div>
+        </div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <span class="t3" style="font-size: 12px;">Make the first commit to start</span>
+        <button class="btn primary" type="button" disabled aria-disabled="true" style="height: 34px; padding: 0 18px;">Start 4 workers</button>
+      </div>
+    </footer>
+  </main>
+</div>
+
+<div class="q cap"><h2 class="heading">Make the first commit... opens the dialog</h2><p class="t3">The same dialog as in the leader flow; only the form behind it differs.</p></div>
+<div class="q has-ov">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div style="flex: 1; min-height: 0; overflow: hidden; display: flex; justify-content: center; padding: 24px 24px 0;">
+      <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-b-c">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-b-c" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name-b-c">Name</label>
+            <input id="name-b-c" class="input filled" value="Rename the invoice fields">
+          </div>
+          <div class="field">
+            <label for="repo-b-c">Repository</label>
+            <input id="repo-b-c" class="input filled mono" value="/home/user/projects/invoices" aria-describedby="repo-s-b-c" style="font-size: 13px;">
+            <div id="repo-s-b-c"><div class="fstate"><span class="st warn"><span class="dot warn"></span><span>This folder is not a git repository yet.</span></span><button class="btn sm" type="button">Make the first commit...</button></div></div>
+          </div>
+          <div style="grid-column: 1 / -1; margin-top: -4px;">
+            <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l-b-c">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l-b-c">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Invoice model" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename inv_no to invoiceNumber and cust_id to customerId in src/server/invoice.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="Template fields" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in templates/*.html. Keep the markup and the order of the fields.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the fields in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Config file" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename the keys in invoices.config.json and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 240px 90px minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="model-b-c">Model</label>
+            <input id="model-b-c" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-b-c">Parallel</label>
+            <input id="conc-b-c" class="input filled num" value="2">
+          </div>
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px; height: 34px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start;">
+          <div class="row" style="gap: 10px; align-items: flex-start;">
+            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-b-c" aria-describedby="skip-d-b-c" style="margin-top: 1px;"></button>
+            <span class="col" style="gap: 2px;"><span id="skip-l-b-c">Let workers skip permission prompts</span><span id="skip-d-b-c" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
+          </div>
+          <div class="row" style="gap: 10px; align-items: flex-start;">
+            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l-b-c" aria-describedby="rem-d-b-c" style="margin-top: 1px;"></button>
+            <span class="col" style="gap: 2px;"><span id="rem-l-b-c">Let agents use git remotes</span><span id="rem-d-b-c" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
+          </div>
+        </div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <span class="t3" style="font-size: 12px;">Make the first commit to start</span>
+        <button class="btn primary" type="button" disabled aria-disabled="true" style="height: 34px; padding: 0 18px;">Start 4 workers</button>
+      </div>
+    </footer>
+  </main>
+<div class="ov"><div class="dialog fcd" role="dialog" aria-modal="false" aria-labelledby="fct32"><h2 id="fct32">Make the first commit</h2><div class="fc-body"><p class="t2">Briareu will run <span class="mono">git init</span> here and make the first commit.</p><dl class="kv"><dt>Folder</dt><dd class="mono ell" title="/home/user/projects/invoices">/home/user/projects/invoices</dd><dt>Branch</dt><dd class="mono">main</dd><dt>Message</dt><dd class="mono">Initial commit</dd></dl><div class="fc-id"><div class="field"><label for="f17">Name</label><input id="f17" class="input filled" value="Sam Rivera" autocomplete="off"></div><div class="field"><label for="f18">Email</label><input id="f18" class="input filled" value="sam@example.com" autocomplete="off"></div></div><p class="hint">Used for this commit only. To set them for every commit, use git config.</p><div class="fsum"><span class="lead num">128 files, 4.2 MB</span><span>No .gitignore in this folder: every file goes into the commit</span><span><span class="mono">vendor/pdf-kit/</span> Has its own git repository: left out</span></div><div class="etree"><div class="dlist-head"><span class="grow">As of 14:03</span><button class="btn sm ghost" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3.5v3h-3"/><path d="M12.6 6.5A5 5 0 1 0 13 8.5"/></svg> Refresh</button></div><div class="etree-body" role="tree" tabindex="0" aria-label="Files that go into the first commit"><div class="erow" role="treeitem" id="en19" aria-level="1" aria-expanded="false" aria-label="assets, folder, 9 files, 388 KB, collapsed" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">assets/</span></span><span class="c" aria-hidden="true">9 files</span><span class="c" aria-hidden="true">388 KB</span></div><div class="erow cur" role="treeitem" id="en20" aria-level="1" aria-expanded="true" aria-label="src, folder, 96 files, 3.1 MB, expanded" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span class="mono nm">src/</span></span><span class="c" aria-hidden="true">96 files</span><span class="c" aria-hidden="true">3.1 MB</span></div><div class="erow" role="treeitem" id="en21" aria-level="2" aria-expanded="false" aria-label="components, folder, 41 files, 1.2 MB, collapsed" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">components/</span></span><span class="c" aria-hidden="true">41 files</span><span class="c" aria-hidden="true">1.2 MB</span></div><div class="erow" role="treeitem" id="en22" aria-level="2" aria-expanded="false" aria-label="lib, folder, 22 files, 640 KB, collapsed" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">lib/</span></span><span class="c" aria-hidden="true">22 files</span><span class="c" aria-hidden="true">640 KB</span></div><div class="erow" role="treeitem" id="en23" aria-level="2" aria-expanded="false" aria-label="pdf, folder, 18 files, 968 KB, collapsed" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">pdf/</span></span><span class="c" aria-hidden="true">18 files</span><span class="c" aria-hidden="true">968 KB</span></div><div class="erow" role="treeitem" id="en24" aria-level="2" aria-expanded="false" aria-label="server, folder, 12 files, 300 KB, collapsed" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">server/</span></span><span class="c" aria-hidden="true">12 files</span><span class="c" aria-hidden="true">300 KB</span></div><div class="erow" role="treeitem" id="en25" aria-level="2" aria-label="index.ts, file, 1.4 KB" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">index.ts</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">1.4 KB</span></div><div class="erow" role="treeitem" id="en26" aria-level="2" aria-label="types.ts, file, 3.2 KB" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">types.ts</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">3.2 KB</span></div><div class="erow" role="treeitem" id="en27" aria-level="2" aria-label="vite-env.d.ts, file, 38 B" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">vite-env.d.ts</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">38 B</span></div><div class="erow" role="treeitem" id="en28" aria-level="1" aria-expanded="false" aria-label="templates, folder, 14 files, 612 KB, collapsed" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">templates/</span></span><span class="c" aria-hidden="true">14 files</span><span class="c" aria-hidden="true">612 KB</span></div><div class="erow" role="treeitem" id="en29" aria-level="1" aria-label=".editorconfig, file, 214 B" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">.editorconfig</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">214 B</span></div><div class="erow" role="treeitem" id="en30" aria-level="1" aria-label=".prettierrc, file, 96 B" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">.prettierrc</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">96 B</span></div><div class="erow" role="treeitem" id="en31" aria-level="1" aria-label="LICENSE, file, 1.1 KB" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">LICENSE</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">1.1 KB</span></div></div></div></div><div class="fc-foot"><button class="btn ghost is-focus" type="button">Cancel</button><button class="btn primary" type="button">Commit 128 files</button></div></div></div></div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
 </body>

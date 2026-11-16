@@ -57,6 +57,23 @@
   white-space: nowrap;
 }
 
+/* "(your first commit, made with Briareu)": quiet sans text beside the base commit, as running.html draws it. */
+.baseNote,
+.baseNoteQuiet {
+  flex: none;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  white-space: nowrap;
+}
+
+/* The manual header's label has more to say (the whole line, as its tooltip): a dotted underline tells the pointer. */
+.baseNote {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--color-text-tertiary);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
 .branch {
   flex: 0 1 auto;
   min-width: 0;

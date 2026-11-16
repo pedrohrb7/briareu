@@ -146,3 +146,55 @@ describe("setWindowTheme", () => {
     expect(tauri.invoke).toHaveBeenNthCalledWith(2, "set_window_theme", { theme: null });
   });
 });
+
+describe("openWorktree", () => {
+  it("asks the shell for the worker's worktree, never sending a path", async () => {
+    tauri.invoke.mockResolvedValue(null);
+    expect(await tauriTransport.openWorktree("o1", "w1")).toEqual({ ok: true });
+    expect(tauri.invoke).toHaveBeenCalledWith("open_worktree", { orchestrationId: "o1", workerId: "w1" });
+  });
+
+  it("asks for the orchestration's own worktree without a worker", async () => {
+    tauri.invoke.mockResolvedValue(null);
+    await tauriTransport.openWorktree("o1");
+    expect(tauri.invoke).toHaveBeenCalledWith("open_worktree", { orchestrationId: "o1", workerId: null });
+  });
+
+  it.each(["not_found", "missing", "open_failed"] as const)("returns the %s code of the shell with its message", async (code) => {
+    tauri.invoke.mockRejectedValue({ code, message: `text of ${code}` });
+    expect(await tauriTransport.openWorktree("o1", "w1")).toEqual({ ok: false, code, message: `text of ${code}` });
+  });
+
+  it("reports a failure of the core as the error code", async () => {
+    tauri.invoke.mockRejectedValue(apiError);
+    expect(await tauriTransport.openWorktree("o1")).toEqual({ ok: false, code: "error", message: "no such worker" });
+  });
+
+  it("does not take another code of the core's errors for a folder code", async () => {
+    tauri.invoke.mockRejectedValue({ ...apiError, code: "conflict" });
+    expect(await tauriTransport.openWorktree("o1")).toMatchObject({ ok: false, code: "error" });
+  });
+
+  it("turns an unexpected failure into the error code", async () => {
+    tauri.invoke.mockRejectedValue("boom");
+    expect(await tauriTransport.openWorktree("o1")).toEqual({ ok: false, code: "error", message: "boom" });
+  });
+});
+
+describe("openRepositoryFolder", () => {
+  it("asks the shell to open the user's folder by orchestration only", async () => {
+    tauri.invoke.mockResolvedValue(null);
+    expect(await tauriTransport.openRepositoryFolder("o1")).toEqual({ ok: true });
+    expect(tauri.invoke).toHaveBeenCalledWith("open_repository_folder", { orchestrationId: "o1" });
+  });
+
+  it.each(["not_found", "missing", "open_failed"] as const)("returns the %s code with its message", async (code) => {
+    tauri.invoke.mockRejectedValue({ code, message: "m" });
+    expect(await tauriTransport.openRepositoryFolder("o1")).toEqual({ ok: false, code, message: "m" });
+  });
+
+  it("reports an ApiError of the core as the error code", async () => {
+    tauri.invoke.mockRejectedValue(apiError);
+    expect(await tauriTransport.openRepositoryFolder("o1")).toMatchObject({ ok: false, code: "error" });
+  });
+});

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::diff::{ConflictResolution, MarkersConfirmation};
+use super::first_commit::FirstCommitBrief;
 use crate::apply as engine;
 use crate::event::TokenUsage;
 use crate::id::{
@@ -282,6 +283,10 @@ pub struct OrchestrationSummary {
     pub apply: ApplyStatus,
     /// What the clean-up after the approval did; `None` until it ended (rule 35).
     pub cleanup: Option<CleanupReport>,
+    /// The first commit Briareu made at the user's request that this orchestration shows (rule
+    /// 76): the newest one, in this folder, that the base commit contains. `None` otherwise,
+    /// and for every orchestration after the first one that shows it.
+    pub first_commit: Option<FirstCommitBrief>,
 }
 
 /// Where a leader orchestration is, derived in this order of precedence: a terminal phase, the

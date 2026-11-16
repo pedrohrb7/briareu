@@ -3,7 +3,7 @@
 
 import type { CancelledBy } from "../../bindings/CancelledBy";
 import type { WorkerState } from "../../bindings/WorkerState";
-import { formatList, formatPlural, joinFacts } from "../../lib/format";
+import { formatList, formatNumber, formatPlural, joinFacts } from "../../lib/format";
 import type { WorkerFailureReason } from "../../bindings/WorkerFailureReason";
 import type { WorkerHint } from "../../bindings/WorkerHint";
 
@@ -51,6 +51,9 @@ export const FAILURE_TEXT: Record<WorkerFailureReason, string> = {
   internal: "Briareu hit an internal error while running this worker.",
   commit_failed: "The changes the worker left behind could not be committed.",
   session_ended: "The leader process ended on its own.",
+  guard_bypassed: "A git command ran without going through Briareu's check, so the worker was stopped.",
+  sandbox_unavailable: "The sandbox for permission-free workers could not start, so the worker was stopped.",
+  cli_too_old: "The installed Claude Code is too old to run workers safely. Update it and start again.",
 };
 
 /** Who cancelled a worker (phase 2a), in words. */
@@ -139,6 +142,20 @@ export const MODEL_LABEL = "Model";
 export const PROVIDER_LABEL = "Provider";
 export const COPY_WORKTREE = "Copy worktree path";
 export const COPY_BRANCH = "Copy branch name";
+/** Next to the worktree path while the worktree exists (rule 23). */
+export const OPEN_FOLDER = "Open folder";
+
+// A manual worker's result and the user's folder (rules 18 and 19)
+/** Under the state of a finished manual worker whose result is not in the folder. */
+export const notInFolder = (files: number | null): string =>
+  files === null
+    ? "Not in your folder yet. Applying adds this result as uncommitted changes, combined with what you have there."
+    : formatPlural(files, {
+        one: "Not in your folder yet. Applying adds {count} file as uncommitted changes, combined with what you have there.",
+        other: "Not in your folder yet. Applying adds {count} files as uncommitted changes, combined with what you have there.",
+      });
+/** What the state line says instead of the time once the result is in the folder (manual.html). */
+export const appliedLine = (time: string | null): string => (time === null ? "applied" : `applied at ${time}`);
 
 export const TAB_LIST_LABEL = "Worker details";
 export const TAB_EVENTS = "Events";
@@ -197,12 +214,6 @@ export const FILES_WHEN_ENDED = "Available when the worker ends.";
 export const FILES_EMPTY = "This worker changed no files.";
 export const FILES_NOT_RECORDED = "The list of changed files was not recorded for this worker.";
 export const FILES_BASIS = "Compared with the base commit, including uncommitted changes.";
-export const FILE_STATUS = {
-  added: { letter: "A", word: "Added" },
-  modified: { letter: "M", word: "Modified" },
-  deleted: { letter: "D", word: "Deleted" },
-  type_changed: { letter: "T", word: "Type changed" },
-} as const;
 
 // Full entry dialog
 export const FULL_ENTRY_TITLE = "Full entry";
@@ -214,3 +225,24 @@ export const FULL_COPY = "Copy full text";
 export const FULL_STORED_CUT = "The stored line itself was cut at the size limit, so this is all that exists.";
 export const fullEntryMeta = (time: string, seq: string): string => `Entry ${seq} at ${time}`;
 export const fullRawMeta = (seq: string, bytes: string): string => `Raw line ${seq}, ${bytes}`;
+
+// The orchestrator's records about the user's folder and the git commands (spec Design 7 and 10).
+export const applyPrepared = (files: number): string =>
+  formatPlural(files, { one: "Apply prepared: {count} file", other: "Apply prepared: {count} files" });
+export const applied = (changed: number, withMarkers: number): string =>
+  withMarkers > 0
+    ? `${formatPlural(changed, { one: "Applied to your folder: {count} file changed", other: "Applied to your folder: {count} files changed" })}, ${formatNumber(withMarkers)} with conflict markers`
+    : formatPlural(changed, { one: "Applied to your folder: {count} file changed", other: "Applied to your folder: {count} files changed" });
+export const applyRolledBack = (message: string): string => `Apply rolled back: ${message}`;
+export const UNDO_STARTED = "Undo started";
+export const undone = (restored: number, left: number): string =>
+  left > 0
+    ? `${formatPlural(restored, { one: "Undone: {count} file restored", other: "Undone: {count} files restored" })}, ${formatNumber(left)} left as they are`
+    : formatPlural(restored, { one: "Undone: {count} file restored", other: "Undone: {count} files restored" });
+export const NOTICE_DISMISSED = "Notice dismissed";
+export const GIT_REFUSED = "Git command refused";
+export const GIT_REMOTE = "Git command allowed";
+export const GUARD_BYPASSED = "A git command ran without Briareu's check";
+export const repositoryChanged = (changes: number): string =>
+  formatPlural(changes, { one: "Repository changed: {count} change", other: "Repository changed: {count} changes" });
+export const REPOSITORY_UNCHECKED = "Repository not checked";

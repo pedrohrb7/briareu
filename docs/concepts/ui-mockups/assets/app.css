@@ -526,3 +526,93 @@ button.switch[disabled] { opacity: 0.45; cursor: not-allowed; }
 .fl.two .arr { flex: none; margin-right: 6px; color: var(--text-3); }
 .dvw > .dv, .dvp > .dv { flex: 1; min-height: 0; }
 .inspector { min-height: 0; overflow: hidden; }
+
+/* ---------------------------------------------------------------------------
+   Start from a plain folder: the repository field states and the first commit dialog
+   (docs/features/apply-to-my-folder, Design 13 and 17, task 34, addendum 2026-11-15).
+
+   PROPOSED measures, not in DESIGN_SYSTEM.md until the user approves them with this prototype
+   (Design 17.10). The mockup variable is on the left, the proposed design token in the comment.
+   Everything else the dialog draws reuses tokens that exist: --dialog (--color-surface-overlay),
+   --bg (--color-background), --line, --st-warn, --st-fail, --st-ok, --text-3, --accent.
+   The tree does not reuse --dialog-list-height (168px, 6 rows): the story's top level plus one
+   expanded folder needs 8 rows.
+   --------------------------------------------------------------------------- */
+.q {
+  --dialog-first-commit-width: 680px;  /* PROPOSED --measure-dialog-first-commit: the first commit dialog (neither apply 520px nor diff 1120px fits); 680 = 85 x 8 like 520 and 1120, 640px of content */
+  --dialog-tree-height: 224px;         /* PROPOSED --size-dialog-tree: the entry tree, 8 rows of 28px */
+}
+.q.sheet { height: auto; overflow: visible; }
+
+/* The repository field's state line: words, a dot, and the action beside them */
+.fstate { display: flex; align-items: center; gap: 10px; min-height: 26px; }
+.fstate .st { white-space: normal; min-width: 0; }
+.fstate .st { align-items: flex-start; line-height: 20px; }
+.fstate .st .dot { margin-top: 6px; }
+.fstate .btn { flex: none; }
+.q .input[aria-invalid="true"], .q .input.bad { border-color: var(--st-fail); }
+
+/* The first commit dialog: a title, a scrolling body, a footer that never scrolls away */
+.dialog.fcd { width: min(var(--dialog-first-commit-width), 100%); height: var(--fc-h, auto); max-height: 852px; gap: 12px; }
+.winmin .dialog.fcd { margin: 0 auto; height: 100%; max-height: none; }
+.ov .dialog.fcd { box-shadow: 0 12px 32px rgb(0 0 0 / 0.5); }
+/* overflow-y: auto makes overflow-x clip too, so a 2px focus ring with its 2px offset (4px) was cut at the edge of the first column.
+   The body keeps 4px of padding on every side and cancels it with an equal negative margin (the right side also keeps 8px for the scrollbar),
+   so the layout is unchanged and the ring has room. Copy this pair into the real component. */
+.dialog.fcd .fc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; margin: -4px -8px -4px -4px; padding: 4px 8px 4px 4px; }
+/* The tree clips its children (rounded corners): its own focus ring is drawn inside it */
+.etree-body:focus-visible { outline-offset: -2px; }
+.dialog.fcd .fc-foot { flex: none; display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.dialog.fcd .fc-foot .chk { margin-right: auto; }
+.dialog.fcd .fc-id { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.dialog.fcd .fc-id + .hint { margin-top: -4px; }
+.dialog.fcd .input.filled { background: var(--bg); }  /* the dialog is --dialog (white in light): a --surface field would vanish */
+.dialog.fcd .kv { grid-template-columns: 72px minmax(0, 1fr); }
+.dialog.fcd .fc-wait { flex: 1; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 12px; padding: 8px 0; }
+.dialog.fcd .fc-wait .st { font-size: 13px; color: var(--text); }
+
+.chk { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.ferr { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 18px; color: var(--st-fail); }
+.ferr svg { width: 14px; height: 14px; margin-top: 2px; flex: none; }
+
+.fsum { display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 18px; color: var(--text-2); }
+.fsum .lead { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--text); }
+.fsum .mono { color: var(--text); }
+
+/* Check these first: always expanded, above the tree */
+.fflag { display: flex; flex-direction: column; border-radius: 10px; background: var(--bg); padding: 10px 12px 4px; }
+.fflag-head { display: flex; align-items: center; gap: 8px; font-weight: 500; padding-bottom: 6px; }
+.fitem { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; padding: 7px 0 8px; border-top: 1px solid var(--line); align-items: baseline; }
+.fitem .nm { min-width: 0; }
+.fitem .sz { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fitem .why { grid-column: 1 / -1; font-size: 12px; line-height: 18px; color: var(--text-2); }
+.fitem.line .nm { font-weight: 500; }
+
+/* The entry tree: folders first, rows of one height, sizes aligned */
+.etree { flex: none; display: flex; flex-direction: column; border-radius: 10px; background: var(--bg); overflow: hidden; }
+.etree-body { height: var(--dialog-tree-height); overflow: hidden; padding: 0 6px 6px; display: flex; flex-direction: column; }
+.erow { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) 76px 76px; align-items: center; column-gap: 8px; height: 28px;
+  padding: 0 6px 0 calc(6px + var(--lvl, 0) * 16px); border-radius: 6px; font-size: 12px; color: var(--text); }
+.erow.cur { background: var(--surface-3); }
+.erow .en { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.erow .chev { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-3); }
+.erow .chev svg { width: 12px; height: 12px; }
+.erow .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.erow .c { text-align: right; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.erow .dot { margin-left: 4px; }
+.erow.left { color: var(--text-2); }
+.erow.left .c { grid-column: 2 / -1; text-align: right; }
+.etree-body.empty { align-items: flex-start; justify-content: center; padding: 0 12px 12px; font-size: 12px; color: var(--text-2); }
+
+.dialog .mono-box.out { max-height: 144px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 16px; }
+.dialog .mono-box.out b { font-weight: 600; color: var(--text); }
+
+/* The base label of a first commit: the whole line is its tooltip (title) and its screen-reader text */
+.meta .base-note { color: var(--text-2); font-family: var(--font); cursor: help; text-decoration: underline dotted; text-decoration-color: var(--text-3); text-underline-offset: 3px; }
+/* What the tooltip looks like on hover (a native title cannot be drawn: this is a drawing of it) */
+.tip { display: inline-block; max-width: 360px; padding: 6px 10px; border-radius: 6px; background: var(--dialog); color: var(--text); font-size: 12px; line-height: 18px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4); }
+.q.light .tip { box-shadow: 0 4px 12px rgb(22 23 26 / 0.12), 0 1px 3px rgb(22 23 26 / 0.08); }
+.q.cap.strip { padding: 0; }
+.q.cap.strip .top { padding-top: 14px; }
+.q.cap.strip .applybar { margin-bottom: 14px; }

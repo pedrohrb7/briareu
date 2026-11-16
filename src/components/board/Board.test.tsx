@@ -43,7 +43,7 @@ describe("Board", () => {
   it("marks the card whose inspector is open and reports a click on a card", async () => {
     const onToggle = vi.fn();
     const { user } = renderWithStore(<Board lanes={lanes} selectedWorkerId="c" onToggleWorker={onToggle} />);
-    expect(screen.getByRole("button", { name: "m1 Task C, finished" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "m1 Task C, finished, not in your folder" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "m1 Task A, running" })).toHaveAttribute("aria-pressed", "false");
 
     await user.click(screen.getByRole("button", { name: "m1 Task A, running" }));

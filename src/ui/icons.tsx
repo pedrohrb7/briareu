@@ -190,3 +190,12 @@ export function PencilIcon(props: SVGProps<SVGSVGElement>) {
     </Svg>
   );
 }
+
+/** A folder, as the prototype draws Open folder. */
+export function FolderIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <Svg {...props}>
+      <path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z" />
+    </Svg>
+  );
+}

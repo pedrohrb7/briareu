@@ -9,10 +9,11 @@ import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
 import type { SubtaskView } from "../../bindings/SubtaskView";
 import type { WorkerView } from "../../bindings/WorkerView";
 import { formatClockShort, formatCostShort, formatDuration, formatNumber, formatTokensShort, oneLine, SEPARATOR, shortSha } from "../../lib/format";
+import * as applyText from "../apply/messages";
 import { cancelledText, FAILURE_TEXT } from "../worker/messages";
 import * as t from "./messages";
 
-export type ActivityKind = "start" | "leader" | "plan" | "question" | "message" | "check" | "worker" | "acceptance";
+export type ActivityKind = "start" | "leader" | "plan" | "question" | "message" | "check" | "worker" | "acceptance" | "apply" | "git";
 
 export interface ActivityItem {
   key: string;
@@ -24,6 +25,8 @@ export interface ActivityItem {
   whoAccent?: boolean;
   /** The words after the who. */
   text: string | null;
+  /** The words with monospace pieces inside (the first commit line); drawn instead of `text`. */
+  segments?: readonly { text: string; mono?: true }[];
   /** Monospace after the words: a command, a commit, a model. */
   mono: string | null;
   /** The right side: cost and tokens, or a duration. */
@@ -44,6 +47,8 @@ export interface ActivityItem {
   waitingSince?: number;
   /** A leader turn was folded into this row (its tools and cost are the turn's). */
   leaderTurn?: boolean;
+  /** A link button after the words: Undo on the latest apply. */
+  action?: { label: string; applyId: string };
 }
 
 const item = (partial: Partial<ActivityItem> & Pick<ActivityItem, "key" | "ts" | "kind" | "dot" | "who">): ActivityItem => ({
@@ -196,6 +201,9 @@ function readLeaderLog(entries: readonly LogEntryView[]): { turns: Turn[]; stand
           break;
         case "dispatch_halted":
           note(entry, { kind: "leader", dot: "warning", who: t.WHO_LEADER, text: t.dispatchHalted(record.message) });
+          break;
+        case "git_command_refused":
+          note(entry, { kind: "git", dot: "warning", who: t.WHO_LEADER, text: t.GIT_REFUSED, mono: oneLine(record.command, 120), body: record.reason });
           break;
         case "merge_into_base":
           note(entry, { kind: "leader", dot: "success", who: t.WHO_YOU, text: t.mergedInto(record.branch), body: record.outcome });
@@ -436,10 +444,166 @@ function startRows(started: readonly Started[], subtasks: readonly SubtaskView[]
   return rows;
 }
 
+/** How a worker is named in a sentence: "s2 CSV formatter", or "The leader". */
+function labelsOf(detail: DetailEntry, workers: readonly WorkerView[]): { full: (workerId: string) => string; short: (workerId: string) => string } {
+  const subtaskOf = new Map(detail.subtasks.map((subtask) => [subtask.id, subtask]));
+  const byId = new Map(workers.map((worker) => [worker.id, worker]));
+  const find = (workerId: string): { role: "leader" | "worker"; ref: string | null; title: string } => {
+    const worker = byId.get(workerId);
+    if (worker === undefined) {
+      return { role: "worker", ref: null, title: applyText.A_WORKER };
+    }
+    const subtask = worker.task_id === null ? undefined : subtaskOf.get(worker.task_id);
+    return { role: worker.role === "leader" ? "leader" : "worker", ref: subtask?.ref ?? null, title: subtask?.title ?? worker.title };
+  };
+  return {
+    full: (workerId) => {
+      const found = find(workerId);
+      return found.role === "leader" ? t.WHO_LEADER : found.ref === null ? found.title : `${found.ref} ${found.title}`;
+    },
+    short: (workerId) => {
+      const found = find(workerId);
+      return found.role === "leader" ? applyText.THE_LEADER : (found.ref ?? found.title);
+    },
+  };
+}
+
+/** The applies: when they reached the folder, when they were undone, and a roll back. */
+function applyRows(detail: DetailEntry, workers: readonly WorkerView[]): ActivityItem[] {
+  const rows: ActivityItem[] = [];
+  const workerTitle = new Map(workers.map((worker) => [worker.id, worker.title]));
+  for (const apply of detail.applies) {
+    const names = apply.subtasks.map((subtask) => (subtask.ref === null ? (apply.worker_id === null ? subtask.title : (workerTitle.get(apply.worker_id) ?? subtask.title)) : `${subtask.ref} ${subtask.title}`));
+    if (apply.state === "rolled_back") {
+      rows.push(
+        item({
+          key: `apply-${apply.id}`,
+          ts: apply.created_at,
+          kind: "apply",
+          dot: "danger",
+          who: t.applyRolledBack(apply.subtasks.length),
+          body: [apply.rollback?.message, t.ROLLED_BACK_BODY].filter((part) => part !== undefined && part !== "").join(" "),
+        }),
+      );
+      continue;
+    }
+    if (apply.state === "applying") {
+      rows.push(item({ key: `apply-${apply.id}`, ts: apply.created_at, kind: "apply", dot: "running", who: t.applyingNow(apply.subtasks.length) }));
+      continue;
+    }
+    const body = [
+      t.appliedBody(names, apply.to_commit === null ? null : shortSha(apply.to_commit)),
+      apply.conflicts_confirmed_at === null ? null : t.markersConfirmedAt(formatClockShort(apply.conflicts_confirmed_at)),
+    ]
+      .filter((part) => part !== null)
+      .join(" ");
+    const undone = apply.state === "undone" && apply.undone_at !== null;
+    rows.push(
+      item({
+        key: `apply-${apply.id}`,
+        ts: apply.applied_at ?? apply.created_at,
+        kind: "apply",
+        dot: undone ? "idle" : "success",
+        who: applyText.appliedHeadline(apply),
+        text: applyText.appliedDetail(apply),
+        body: undone ? null : body,
+        state: undone && apply.undone_at !== null ? { tone: "quiet", text: t.undoneAt(formatClockShort(apply.undone_at)) } : null,
+        ...(apply.undoable ? { action: { label: t.UNDO, applyId: apply.id } } : {}),
+      }),
+    );
+    if (undone && apply.undone_at !== null) {
+      const left = apply.undo?.left ?? [];
+      rows.push(
+        item({
+          key: `undo-${apply.id}`,
+          ts: apply.undone_at,
+          kind: "apply",
+          dot: "success",
+          who: applyText.undidHeadline(apply),
+          text: applyText.undidRestored(apply),
+          body:
+            left.length === 0
+              ? null
+              : t.leftBody(
+                  left.length,
+                  left.map((file) => ({ path: file.path, reason: applyText.LEFT_REASON_INLINE[file.reason] })),
+                ),
+        }),
+      );
+    }
+  }
+  return rows;
+}
+
+/** The notices that are lines of the timeline too: git commands that ran, and the repository check. */
+function noticeRows(detail: DetailEntry, workers: readonly WorkerView[]): ActivityItem[] {
+  const labels = labelsOf(detail, workers);
+  const rows: ActivityItem[] = [];
+  for (const notice of detail.notices) {
+    switch (notice.kind) {
+      case "git_remote_command":
+        rows.push(
+          item({
+            key: `notice-${notice.id}`,
+            ts: notice.created_at,
+            kind: "git",
+            dot: "info",
+            who: labels.full(notice.worker_id),
+            text: t.GIT_REMOTE_RAN,
+            mono: notice.command === null ? null : oneLine(notice.command, 120),
+            body: notice.dismissed_at === null ? `${applyText.REMOTE_TEXT} ${t.ALSO_IN_NEEDS_YOU}` : applyText.REMOTE_TEXT,
+          }),
+        );
+        break;
+      case "repository_changed":
+        rows.push(
+          item({
+            key: `notice-${notice.id}`,
+            ts: notice.created_at,
+            kind: "git",
+            dot: "warning",
+            who: applyText.repositoryChangedActivity(labels.short(notice.worker_id), notice.refs.length, notice.head !== null),
+            body: [...notice.refs.map(applyText.refChangeLine), ...(notice.head === null ? [] : [applyText.headChangeLine(notice.head)])].join("; "),
+          }),
+        );
+        break;
+      case "repository_unchecked":
+        rows.push(
+          item({
+            key: `notice-${notice.id}`,
+            ts: notice.created_at,
+            kind: "git",
+            dot: "warning",
+            who: applyText.repositoryUncheckedActivity(labels.short(notice.worker_id), notice.message),
+          }),
+        );
+        break;
+      case "conflict_markers":
+        break;
+    }
+  }
+  return rows;
+}
+
 /** Everything that happened, newest first. */
 export function buildActivity({ summary, detail, workers, leaderEntries }: ActivitySource): ActivityItem[] {
   const leaderStopped = summary.stage === "leader_stopped" || summary.stage === "interrupted";
+  const first = summary.first_commit;
   const items: ActivityItem[] = [
+    // The oldest entry: listed first, so that a tie in time still sorts it below the start.
+    ...(first === null
+      ? []
+      : [
+          item({
+            key: "first-commit",
+            ts: Math.min(first.made_at, summary.created_at),
+            kind: "start",
+            dot: "success",
+            who: t.FIRST_COMMIT_WHO,
+            text: null,
+            segments: t.firstCommitSegments(shortSha(first.commit), first.branch, formatClockShort(first.made_at), first.files),
+          }),
+        ]),
     item({ key: "start", ts: summary.created_at, kind: "start", dot: "idle", who: t.WHO_YOU, text: t.STARTED, body: summary.goal }),
   ];
 
@@ -664,6 +828,9 @@ export function buildActivity({ summary, detail, workers, leaderEntries }: Activ
   }
   items.push(...startRows(started, detail.subtasks, summary));
 
+  items.push(...applyRows(detail, workers));
+  items.push(...noticeRows(detail, workers));
+
   // The leader's log: its turns fold into the rows above, and what the orchestrator refused stands alone.
   const log = readLeaderLog(leaderEntries);
   items.push(...log.standalone);
@@ -682,7 +849,7 @@ export function matchesFilter(entry: ActivityItem, filter: ActivityFilter): bool
     case "all":
       return true;
     case "leader":
-      return entry.kind === "leader" || entry.kind === "acceptance";
+      return entry.kind === "leader" || entry.kind === "acceptance" || entry.kind === "apply";
     case "plans":
       return entry.kind === "plan";
     case "questions":

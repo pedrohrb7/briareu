@@ -4,6 +4,7 @@ import { zeroTotals } from "../test/fixtures";
 import {
   formatAbsolute,
   formatBytes,
+  formatFileSize,
   formatCardTokens,
   formatClockShort,
   formatCommaList,
@@ -231,5 +232,32 @@ describe("plan words", () => {
   it("puts names side by side with commas", () => {
     expect(formatCommaList(["1", "3"])).toBe("1, 3");
     expect(formatCommaList(["s1"])).toBe("s1");
+  });
+});
+
+describe("formatFileSize", () => {
+  it.each([
+    [0, "0 bytes"],
+    [1, "1 byte"],
+    [1023, "1023 bytes"],
+    [1024, "1.0 KB"],
+    [2150, "2.1 KB"],
+    [1_048_575, "1.0 MB"],
+    [1_024 * 1024 - 52, "1023.9 KB"],
+    [1_024 * 1024 - 51, "1.0 MB"],
+    [1_536, "1.5 KB"],
+    [1_280 + 51, "1.3 KB"],
+    [1_048_576, "1.0 MB"],
+    [4_400_000, "4.2 MB"],
+    [1_073_741_824, "1.0 GB"],
+    [1_395_864_371, "1.3 GB"],
+    [-5, "0 bytes"],
+  ])("writes %d bytes as %s", (bytes, text) => {
+    expect(formatFileSize(bytes)).toBe(text);
+  });
+
+  it("does not show 1024.0 of a unit", () => {
+    expect(formatFileSize(1024 * 1024 - 1)).toBe("1.0 MB");
+    expect(formatFileSize(1024 ** 3 - 1)).toBe("1.0 GB");
   });
 });

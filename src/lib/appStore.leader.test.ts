@@ -31,7 +31,7 @@ import { ApiCallError } from "./transport";
 const frame = () => vi.advanceTimersByTimeAsync(20);
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
-const NEEDS: NeedsUser = { plan_version: null, questions: [], review: null, leader_action: null };
+const NEEDS: NeedsUser = { plan_version: null, questions: [], review: null, leader_action: null, notices: 0 };
 
 function detail(overrides: Record<string, unknown> = {}) {
   return {
@@ -48,6 +48,8 @@ function detail(overrides: Record<string, unknown> = {}) {
     checks: [],
     summaries: [],
     leader_messages: [],
+    applies: [],
+    notices: [],
     ...overrides,
   };
 }
@@ -149,7 +151,7 @@ describe("selectors", () => {
           summary("o1", {
             mode: "leader",
             last_event_id: 25,
-            needs_user: { plan_version: 2, questions: ["q1", "q2"], review: "sum1", leader_action: "restart" },
+            needs_user: { plan_version: 2, questions: ["q1", "q2"], review: "sum1", leader_action: "restart", notices: 0 },
           }),
         ],
         plans: [planVersion("o1", 2, [planSubtask("s1")], { last_event_id: 22 })],
@@ -372,6 +374,7 @@ describe("actions", () => {
       leader: { provider: "claude_code" },
       allowed_commands: [],
       bypass_permissions: false,
+      allow_git_remotes: false,
       confirm_dirty: false,
     });
     expect(created.summary.id).toBe("o9");
@@ -390,76 +393,5 @@ describe("actions", () => {
     const wrapped = await store.answerQuestion({ question_id: "x", answer: "y" }).catch((e: unknown) => e);
     expect(wrapped).toBeInstanceOf(ApiCallError);
     expect((wrapped as ApiCallError).error.code).toBe("internal");
-  });
-});
-
-describe("merge status", () => {
-  const status = (available: boolean) => ({
-    target_branch: "main",
-    orchestration_branch: "briareu/o1",
-    available,
-    blocker: available ? null : ({ kind: "not_completed" } as const),
-    merged_at: null,
-    merge_commit: null,
-  });
-
-  it("is fetched when asked, kept with its error, and fetched again after each change of the orchestration", async () => {
-    const { store, transport } = setup();
-    await focused(store, transport);
-    expect(store.getState().mergeStatus.size).toBe(0);
-
-    transport.on("get_merge_status", status(false));
-    store.loadMergeStatus("o1");
-    await settle();
-    expect(store.getState().mergeStatus.get("o1")?.status?.available).toBe(false);
-    expect(transport.callsTo("get_merge_status")).toHaveLength(1);
-
-    transport.on("get_merge_status", status(true));
-    transport.lastSubscription.push({
-      type: "batch",
-      ...batch({ cursor: 50, orchestrations: [summary("o1", { mode: "leader", last_event_id: 45 })] }),
-    });
-    await frame();
-    expect(store.getState().mergeStatus.get("o1")?.status?.available).toBe(true);
-    expect(transport.callsTo("get_merge_status")).toHaveLength(2);
-
-    // A message that changes nothing of the orchestration does not ask again.
-    transport.lastSubscription.push({ type: "batch", ...batch({ cursor: 51 }) });
-    await frame();
-    expect(transport.callsTo("get_merge_status")).toHaveLength(2);
-
-    transport.fail("get_merge_status", { code: "internal" });
-    store.loadMergeStatus("o1");
-    await settle();
-    expect(store.getState().mergeStatus.get("o1")?.error?.code).toBe("internal");
-    expect(store.getState().mergeStatus.get("o1")?.status?.available).toBe(true);
-  });
-
-  it("refreshes after approving the result and after merging; a blocker is a normal result", async () => {
-    const { store, transport } = setup();
-    await focused(store, transport);
-    transport.on("get_merge_status", status(false));
-    store.loadMergeStatus("o1");
-    await settle();
-    transport.on("approve_result", detail({ summary: summary("o1", { mode: "leader", last_event_id: 60 }) }));
-    await store.approveResult({ orchestration_id: "o1", summary_id: "sum1" });
-    await settle();
-    expect(transport.callsTo("get_merge_status")).toHaveLength(2);
-
-    transport.on("merge_into_base", { merged: false, commit: null, blocker: { kind: "dirty_tree", count: 1, paths: ["a"] }, conflicts: null });
-    const outcome = await store.mergeIntoBase("o1");
-    await settle();
-    expect(outcome.blocker?.kind).toBe("dirty_tree");
-    expect(transport.callsTo("get_merge_status")).toHaveLength(3);
-  });
-
-  it("is forgotten when another orchestration takes focus", async () => {
-    const { store, transport } = setup();
-    await focused(store, transport);
-    transport.on("get_merge_status", status(true));
-    store.loadMergeStatus("o1");
-    await settle();
-    store.selectView({ kind: "home" });
-    expect(store.getState().mergeStatus.size).toBe(0);
   });
 });

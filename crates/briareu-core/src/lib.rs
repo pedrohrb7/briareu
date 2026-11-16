@@ -16,6 +16,7 @@ pub mod event;
 // needs as views.
 mod apply;
 mod diff;
+mod first_commit;
 mod git;
 mod git_guard;
 mod id;

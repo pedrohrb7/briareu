@@ -56,7 +56,7 @@ describe("EventStream, entry kinds (rule 14)", () => {
       runner(13, { kind: "state_changed", state: "running", reason: null, message: null }),
       runner(14, { kind: "spawned", pid: 4242, program: "claude", args: ["--print"] }),
       runner(15, { kind: "exited", code: 3, signal: null }),
-      runner(16, { kind: "changed_files", files: [{ path: "src/b.ts", status: "added" }] }),
+      runner(16, { kind: "changed_files", files: [{ path: "src/b.ts", status: "added" }], result_commit: null, uncommitted: false }),
       agent(17, {
         kind: "completed",
         is_error: false,

@@ -1,5 +1,7 @@
 // Copy of the leader's part of the orchestration view: whole sentences, one place (src/CLAUDE.md).
 
+import { formatPlural } from "../../lib/format";
+
 // --- Needs you -------------------------------------------------------------------------------
 export const NEEDS_LABEL = "Needs you";
 export const needsMore = (count: string): string => `and ${count} more`;
@@ -51,9 +53,9 @@ export const INTERRUPTED_TEXT_IDLE = "Resume brings the leader back where it sto
 export const SUMMARY_HEADING = "The leader's summary";
 export const summaryRound = (round: string): string => `round ${round}`;
 export const VERDICT_WORDS = {
-  ready: "Ready to merge",
+  ready: "Ready to apply",
   ready_with_issues: "Ready, with known issues",
-  not_ready: "Not ready to merge",
+  not_ready: "Not ready to apply",
 } as const;
 export const VERDICT_NONE = "The leader's recommendation";
 export const SUMMARY_DID = "What each subtask did";
@@ -72,9 +74,21 @@ export const checkRunning = "running";
 export const checkExit = (code: string): string => `exit ${code}`;
 export const SUMMARY_CHANGED = { one: "Changed {count} file", other: "Changed {count} files" } as const;
 export const SUMMARY_NO_CHANGES = "The branch has no changes.";
-export const FILE_STATUS_LETTER = { added: "A", modified: "M", deleted: "D", type_changed: "T" } as const;
-export const FILE_STATUS_WORDS = { added: "added", modified: "modified", deleted: "deleted", type_changed: "type changed" } as const;
-export const SUMMARY_FOOTER = "Approving keeps the branch and cleans up the workers. Merging is a separate step.";
+export const FILE_STATUS_LETTER = { added: "A", modified: "M", deleted: "D", type_changed: "T", renamed: "R" } as const;
+export const FILE_STATUS_WORDS = { added: "added", modified: "modified", deleted: "deleted", type_changed: "type changed", renamed: "renamed" } as const;
+/** What assistive technology reads for a renamed file, in place of the letter and the two paths. */
+export const renamedFrom = (oldPath: string, newPath: string): string => `Renamed from ${oldPath} to ${newPath}`;
+export const VIEW_CHANGES = "View changes";
+export const viewChangesLabel = (ref: string, title: string): string => `View changes of ${ref} ${title}`;
+export const subtaskChangesTitle = (ref: string, title: string): string => `Changes of ${ref} ${title}`;
+export const BRANCH_CHANGES_TITLE = "Files changed on the branch";
+export const nothingCommittedApply = (count: number): string =>
+  formatPlural(count, {
+    one: "Nothing is committed. Apply brings {count} subtask to your folder as uncommitted changes.",
+    other: "Nothing is committed. Apply brings {count} subtasks to your folder as uncommitted changes.",
+  });
+export const SUMMARY_FOOTER_PENDING = "Approving keeps the branch and cleans up the workers. You can still apply afterwards.";
+export const SUMMARY_FOOTER = "Nothing is committed. Approving keeps the branch and cleans up the workers.";
 export const REQUEST_CHANGES = "Request changes";
 export const APPROVE_RESULT = "Approve result";
 export const APPROVE_RESULT_FAILED = "Could not approve the result.";
@@ -97,34 +111,24 @@ export const cleanupDoneOne = "The worker worktree and branch were removed; the 
 export const CLEANUP_NOTHING = "There was nothing to clean up; the orchestration branch keeps all the work.";
 export const CLEANUP_ERRORS = { one: "{count} thing could not be cleaned up", other: "{count} things could not be cleaned up" } as const;
 export const CLEANUP_ERRORS_HELP = "Remove them by hand with git worktree remove and git branch -D.";
-export const mergeHeading = (branch: string): string => `Merge into ${branch}`;
-export const mergeButton = (branch: string): string => `Merge into ${branch}`;
-export const CHECK_AGAIN = "Check again";
-export const MERGE_CHECKING = "Checking whether the branch can be merged...";
-export const MERGE_STATUS_FAILED = "Could not check whether the branch can be merged.";
-export const MERGE_FAILED = "Could not merge.";
-export const NOTHING_CHANGED = "Nothing was changed.";
-export const mergedInto = (branch: string, commit: string): string => `Merged into ${branch} as ${commit}.`;
-export const mergedAgo = (ago: string): string => `Merged ${ago}.`;
-export const DETACHED_START = "The orchestration started on a detached HEAD, so there is no branch to merge into.";
-export const MERGE_BLOCKERS = {
-  dirtyTitle: (branch: string, count: string): string => `${branch} has ${count}`,
-  dirtyCount: { one: "{count} uncommitted change", other: "{count} uncommitted changes" },
-  dirtyHelp: "Commit or stash them, then check again.",
-  notCheckedOutTitle: (branch: string): string => `${branch} is not checked out`,
-  notCheckedOutCurrent: (current: string): string => `The repository is on ${current}. Switch to the branch, then check again.`,
-  notCheckedOutDetached: "The repository is on a detached HEAD. Switch to the branch, then check again.",
-  repoMissing: "The repository is no longer there",
-  repoMissingHelp: "Move it back, then check again.",
-  branchMissing: "The orchestration branch no longer exists",
-  branchChanged: "The orchestration branch was changed outside Briareu",
-  branchChangedHelp: "Merge it yourself if the change is wanted.",
-  notCompleted: "The orchestration is not completed",
-  alreadyMerged: "The branch is already merged",
-};
-export const mergeConflicts = (branch: string): string => `The merge into ${branch} stopped on conflicts`;
-export const MERGE_CONFLICTS_HELP = "The merge was aborted. Merge it yourself to resolve them.";
-export const DO_IT_YOURSELF = "Or do it yourself";
+/** "Nothing was committed on main." follows the clean-up sentence. */
+export const nothingCommittedOn = (branch: string): string => `Nothing was committed on ${branch}.`;
+export const YOUR_FOLDER = "Your folder";
+export const applyAddsFiles = (folder: string): string =>
+  `Apply adds their files to ${folder} as uncommitted changes, combined with what you have there. Nothing is staged or committed.`;
+export const APPLIES = "Applies";
+export const subtaskLabel = (ref: string | null, title: string): string => (ref === null ? title : `${ref} ${title}`);
+/** "s1 Export endpoint, 2 files changed" */
+export const appliedSubline = (subtasks: string, detail: string): string => `${subtasks}, ${detail}`;
+export const undoneAt = (time: string): string => `undone ${time}`;
+export const APPLY_RUNNING = "Applying now";
+export const UNDO_RUNNING = "Undoing now";
+export const APPLY_ROLLED_BACK = "The apply could not be done";
+export const HISTORY_MERGED = "History: merged before Apply existed";
+export const mergedRecordLine = (branch: string, time: string, commit: string): string => `Merged into ${branch} at ${time} as ${commit}`;
+export const mergedRecordLineNoBranch = (time: string, commit: string): string => `Merged at ${time} as ${commit}`;
+export const MERGED_RECORD_NOTE = "Shown read-only on orchestrations that were merged by an earlier version.";
+export const DO_IT_YOURSELF = "Or merge it yourself";
 export const COPY_COMMAND = "Copy the command";
 export const WHAT_HAPPENED = "What happened";
 export const OPEN_EVERYTHING = "Open the graph and every event";
@@ -167,6 +171,7 @@ export const HAPPENED = {
   summarySentRound: (round: string): string => `Leader sent the summary, round ${round}`,
   changesRequested: "You asked for changes",
   resultApproved: "You approved the result",
-  merged: (branch: string): string => `You merged into ${branch}`,
+  applied: (subtasks: string): string => `You applied ${subtasks} to your folder`,
+  undidApply: (subtasks: string): string => `You undid the apply of ${subtasks}`,
 } as const;
 export const COPY = "Copy";

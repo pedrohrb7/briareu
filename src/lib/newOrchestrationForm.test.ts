@@ -71,6 +71,7 @@ describe("toNewOrchestration", () => {
       { type: "model", value: "  " },
       { type: "command_added", value: " npm test " },
       { type: "bypass", value: true },
+      { type: "git_remotes", value: true },
     );
     form = run(form);
 
@@ -82,8 +83,19 @@ describe("toNewOrchestration", () => {
       model: null,
       allowed_commands: ["npm test"],
       bypass_permissions: true,
+      allow_git_remotes: true,
       confirm_dirty: true,
     });
+  });
+
+  it("keeps git remotes off unless the user turns them on (rule 2c)", () => {
+    expect(start().allowGitRemotes).toBe(false);
+    expect(toNewOrchestration(start(), false).allow_git_remotes).toBe(false);
+    expect(toNewLeaderOrchestration(start(), { provider: "claude_code" }, false).allow_git_remotes).toBe(false);
+    const on = run(start(), { type: "git_remotes", value: true });
+    expect(toNewOrchestration(on, false).allow_git_remotes).toBe(true);
+    expect(toNewLeaderOrchestration(on, { provider: "claude_code" }, false).allow_git_remotes).toBe(true);
+    expect(toNewOrchestration(run(on, { type: "git_remotes", value: false }), false).allow_git_remotes).toBe(false);
   });
 });
 
@@ -116,6 +128,7 @@ describe("the leader form", () => {
       { type: "concurrency", value: " 3 " },
       { type: "command_added", value: " npm test " },
       { type: "bypass", value: true },
+      { type: "git_remotes", value: true },
     );
     expect(toNewLeaderOrchestration(form, { provider: "claude_code", model: " opus " }, true)).toEqual({
       goal: "goal",
@@ -124,6 +137,7 @@ describe("the leader form", () => {
       concurrency: 3,
       allowed_commands: ["npm test"],
       bypass_permissions: true,
+      allow_git_remotes: true,
       confirm_dirty: true,
     });
     expect(toNewLeaderOrchestration(form, { provider: "claude_code", model: "  " }, false).leader.model).toBeNull();

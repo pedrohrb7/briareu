@@ -3,7 +3,7 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { NeedsYouItem } from "../../lib/needsYou";
-import { leaderWorker, planVersion, question, reviewSummary, summary } from "../../test/fixtures";
+import { leaderWorker, noApply, notice, planVersion, question, reviewSummary, summary } from "../../test/fixtures";
 import { detail, readyTransport, renderWithStore } from "../../test/render";
 import { NeedsYou } from "./NeedsYou";
 import { focusNeedsItem } from "./needsFocus";
@@ -307,5 +307,148 @@ describe("NeedsYou", () => {
     await user.click(screen.getByRole("button", { name: "Add" }));
     expect(screen.getByRole("region", { name: "Needs you" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add" })).toHaveFocus();
+  });
+});
+
+describe("NeedsYou: notices", () => {
+  const noticeItem = (id: string, overrides: Parameters<typeof notice>[2] = {}): NeedsYouItem => ({
+    kind: "notice",
+    noticeId: id,
+    notice: notice(id, "o1", overrides),
+    key: `notice:${id}`,
+  });
+  const label = (workerId: string): string => (workerId === "w2" ? "s2" : "the leader");
+
+  it("opens a single notice of conflict markers in place with its files, Dismiss and Undo last apply", async () => {
+    const onUndo = vi.fn();
+    const transport = readyTransport().on("dismiss_notice", notice("n1", "o1", { dismissed_at: 5_000 }));
+    const { user } = renderWithStore(
+      <NeedsYou
+        orchestrationId="o1"
+        items={[noticeItem("n1", { files: ["src/a.ts", "tests/b.ts"], apply_id: "a1" })]}
+        collapsed={false}
+        summary={summary("o1", { mode: "leader", apply: { ...noApply, undoable_apply_id: "a1" } })}
+        onUndo={onUndo}
+      />,
+      transport,
+    );
+    expect(screen.getByText(/^Conflict markers in 2 files from the apply at \d\d:\d\d$/)).toBeInTheDocument();
+    expect(screen.getByText("Resolve the markers in your editor; they can break your running project until you do.")).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Conflicting files" })).toHaveTextContent("src/a.tstests/b.ts");
+    await user.click(screen.getByRole("button", { name: "Undo last apply" }));
+    expect(onUndo).toHaveBeenCalledWith("a1");
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(transport.callsTo("dismiss_notice")[0]).toMatchObject({ params: { orchestration_id: "o1", notice_id: "n1" } });
+  });
+
+  it("offers no Undo when that apply can no longer be undone", () => {
+    renderWithStore(
+      <NeedsYou
+        orchestrationId="o1"
+        items={[noticeItem("n1", { apply_id: "a1" })]}
+        collapsed={false}
+        summary={summary("o1", { mode: "leader", apply: { ...noApply, undoable_apply_id: "a2" } })}
+        onUndo={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Undo last apply" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
+  it("shows a git remote command as one line with the command and Dismiss", () => {
+    show([noticeItem("n2", { kind: "git_remote_command", command: "git push origin briareu/x", worker_id: "w2", files: [] })]);
+    const row = screen.getByRole("region", { name: "Needs you" });
+    expect(row).toHaveTextContent("ran a git command that reaches beyond its folder");
+    expect(row).toHaveTextContent("git push origin briareu/x");
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
+  it("says the repository changed while a worker ran, with one line per change (Design 8.2)", () => {
+    renderWithStore(
+      <NeedsYou
+        orchestrationId="o1"
+        items={[
+          noticeItem("n3", {
+            kind: "repository_changed",
+            worker_id: "w2",
+            files: [],
+            refs: [
+              { name: "refs/heads/main", change: "moved", from: "4f2a91c0000", to: "9e01b7a0000" },
+              { name: "refs/heads/brandnew", change: "created", from: null, to: "9e01b7a0000" },
+              { name: "refs/heads/old", change: "deleted", from: "1111111", to: null },
+              { name: "refs/heads/other-new", change: "broken", from: null, to: null },
+            ],
+            head: { from: "refs/heads/main", to: "refs/heads/other" },
+          }),
+        ]}
+        collapsed={false}
+        workerLabel={label}
+      />,
+    );
+    expect(screen.getByText("Your repository changed while s2 was running")).toBeInTheDocument();
+    expect(screen.getByText("Briareu did not make these changes. If you did not either, check your repository.")).toBeInTheDocument();
+    expect(screen.getByText("main moved 4f2a91c -> 9e01b7a")).toBeInTheDocument();
+    expect(screen.getByText("New branch brandnew")).toBeInTheDocument();
+    expect(screen.getByText("Branch old deleted")).toBeInTheDocument();
+    expect(screen.getByText("Broken ref other-new")).toBeInTheDocument();
+    expect(screen.getByText("HEAD now points at other (was main)")).toBeInTheDocument();
+  });
+
+  it("names the leader when the notice is about it", () => {
+    renderWithStore(
+      <NeedsYou
+        orchestrationId="o1"
+        items={[noticeItem("n3", { kind: "repository_changed", worker_id: "leader", files: [], refs: [] })]}
+        collapsed={false}
+        workerLabel={label}
+      />,
+    );
+    expect(screen.getByText("Your repository changed while the leader was running")).toBeInTheDocument();
+  });
+
+  it("says why the repository could not be checked, with Dismiss", () => {
+    renderWithStore(
+      <NeedsYou
+        orchestrationId="o1"
+        items={[noticeItem("n4", { kind: "repository_unchecked", worker_id: "w2", files: [], message: "git timed out" })]}
+        collapsed={false}
+        workerLabel={label}
+      />,
+    );
+    expect(screen.getByText("Briareu could not check your repository after s2: git timed out")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
+  it("lists several items one line each: Show opens a notice with details in place, Dismiss acts at once", async () => {
+    const transport = readyTransport().on("dismiss_notice", notice("n2", "o1", { dismissed_at: 5_000 }));
+    const { user } = renderWithStore(
+      <NeedsYou
+        orchestrationId="o1"
+        items={[noticeItem("n1", { files: ["a.ts"] }), noticeItem("n2", { kind: "git_remote_command", command: "git fetch", files: [] })]}
+        collapsed={false}
+      />,
+      transport,
+    );
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Show", "Dismiss"]);
+    await user.click(screen.getByRole("button", { name: "Show" }));
+    expect(screen.getByRole("list", { name: "Conflicting files" })).toHaveTextContent("a.ts");
+    const rowDismiss = screen.getAllByRole("button", { name: "Dismiss" }).find((button) => button.dataset["needsAction"] === "notice:n2");
+    expect(rowDismiss).toBeDefined();
+    await user.click(rowDismiss as HTMLElement);
+    expect(transport.callsTo("dismiss_notice")[0]).toMatchObject({ params: { notice_id: "n2" } });
+  });
+
+  it("keeps a notice whose rows are not held yet as a line with Dismiss disabled", () => {
+    show([{ kind: "notice", noticeId: null, notice: null, key: "notice:unread:1" }]);
+    expect(screen.getByText("Something needs your attention")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeDisabled();
+  });
+
+  it("says when a notice could not be dismissed", async () => {
+    const transport = readyTransport();
+    transport.fail("dismiss_notice", { code: "internal", message: "no such notice" });
+    const { user } = show([noticeItem("n2", { kind: "git_remote_command", command: "git fetch", files: [] })], false, transport);
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("The notice could not be dismissed.")).toBeInTheDocument();
   });
 });

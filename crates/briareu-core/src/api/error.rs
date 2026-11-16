@@ -4,9 +4,12 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use super::first_commit::{FirstCommitBlocker, FirstCommitFailure, FirstCommitOffer};
 use super::types::{ApplyBlocker, ApplyView};
+use crate::first_commit as engine;
 use crate::git::GitError;
 use crate::orchestrator::diff::DiffError;
+use crate::orchestrator::first_commit::FirstCommitError;
 use crate::orchestrator::{FieldError, LeaderError, OrchestratorError};
 use crate::store::writer::WriteError;
 
@@ -56,6 +59,12 @@ pub enum ApiErrorCode {
     Conflict,
     /// The core is shutting down.
     ShuttingDown,
+    /// The first commit is not possible here; `details` names the blocker and nothing changed.
+    FirstCommitBlocked,
+    /// The preview or the first commit failed; `details` has the failure. No commit was made.
+    FirstCommitFailed,
+    /// The call was cancelled (a preview that `cancel_first_commit_preview` stopped).
+    Cancelled,
     /// Something failed inside the core; the details are in its logs.
     Internal,
 }
@@ -75,6 +84,12 @@ pub enum ApiErrorDetails {
     ApplyBlocked { blocker: ApplyBlocker },
     /// For `apply_failed`: the apply row, state `rolled_back`, with its `rollback` report.
     ApplyFailed { apply: Box<ApplyView> },
+    /// For `repo_not_git` and `repo_no_commits`: what Briareu can do about the folder.
+    FirstCommitOffer { offer: FirstCommitOffer },
+    /// For `first_commit_blocked`.
+    FirstCommitBlocked { blocker: FirstCommitBlocker },
+    /// For `first_commit_failed`.
+    FirstCommitFailed { failure: FirstCommitFailure },
 }
 
 /// A failed call.
@@ -147,6 +162,82 @@ pub(crate) fn from_diff(error: DiffError) -> ApiError {
     }
 }
 
+fn with_offer(
+    code: ApiErrorCode,
+    message: String,
+    offer: Option<crate::orchestrator::FirstCommitOffer>,
+) -> ApiError {
+    ApiError {
+        details: offer.map(|offer| ApiErrorDetails::FirstCommitOffer {
+            offer: offer.into(),
+        }),
+        ..ApiError::new(code, message)
+    }
+}
+
+pub(crate) fn from_first_commit(error: FirstCommitError) -> ApiError {
+    match error {
+        FirstCommitError::Engine(error) => from_engine(error),
+        FirstCommitError::PreviewExpired => ApiError::new(
+            ApiErrorCode::PreviewExpired,
+            "this preview expired; refresh to see the folder again",
+        ),
+        FirstCommitError::DirNotFound(_) => ApiError::not_found(error.to_string()),
+        FirstCommitError::Orchestrator(error) => from_orchestrator(error),
+    }
+}
+
+fn from_engine(error: engine::Error) -> ApiError {
+    use engine::Error as E;
+    let message = error.to_string();
+    match error {
+        E::NotFound(_) => ApiError::new(ApiErrorCode::RepoNotFound, message),
+        E::Blocked(blocker) => ApiError {
+            details: Some(ApiErrorDetails::FirstCommitBlocked {
+                blocker: blocker.into(),
+            }),
+            ..ApiError::new(ApiErrorCode::FirstCommitBlocked, message)
+        },
+        E::Failed(failure) => ApiError {
+            details: Some(ApiErrorDetails::FirstCommitFailed {
+                failure: failure.into(),
+            }),
+            ..ApiError::new(ApiErrorCode::FirstCommitFailed, message)
+        },
+        E::InvalidInput(errors) => ApiError {
+            fields: errors.into_iter().map(identity_field_error).collect(),
+            ..ApiError::new(ApiErrorCode::InvalidInput, message)
+        },
+        E::FilesNotChecked => ApiError::invalid_field(
+            "files_checked",
+            "the flagged files must be confirmed as checked",
+        ),
+        E::Cancelled => ApiError::new(ApiErrorCode::Cancelled, "the preview was cancelled"),
+        E::GitUnavailable(_) => ApiError::new(ApiErrorCode::GitUnavailable, message),
+        E::GitTimeout(_) => ApiError::new(ApiErrorCode::GitTimeout, message),
+    }
+}
+
+/// The field error of a name or an email that failed the checks of rule 70. The wording is for
+/// logs and the CLI; the desktop app words its own from the field.
+fn identity_field_error(error: engine::FieldError) -> FieldError {
+    use engine::Problem;
+    let field = match error.field {
+        engine::Field::Name => "name",
+        engine::Field::Email => "email",
+    };
+    let message = match error.problem {
+        Problem::Empty => "must not be empty",
+        Problem::ControlCharacter => "must not contain control characters or line breaks",
+        Problem::AngleBracket => "must not contain < or >",
+        Problem::Whitespace => "must not contain spaces",
+    };
+    FieldError {
+        field: field.to_owned(),
+        message: message.to_owned(),
+    }
+}
+
 pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
     use OrchestratorError as E;
     let message = error.to_string();
@@ -157,9 +248,9 @@ pub(crate) fn from_orchestrator(error: OrchestratorError) -> ApiError {
         },
         E::BypassUnavailable { .. } => ApiError::new(ApiErrorCode::BypassUnavailable, message),
         E::RepoNotFound { .. } => ApiError::new(ApiErrorCode::RepoNotFound, message),
-        E::RepoNotGit { .. } => ApiError::new(ApiErrorCode::RepoNotGit, message),
+        E::RepoNotGit { offer, .. } => with_offer(ApiErrorCode::RepoNotGit, message, offer),
         E::RepoBare { .. } => ApiError::new(ApiErrorCode::RepoBare, message),
-        E::RepoNoCommits { .. } => ApiError::new(ApiErrorCode::RepoNoCommits, message),
+        E::RepoNoCommits { offer, .. } => with_offer(ApiErrorCode::RepoNoCommits, message, offer),
         E::DirtyTreeUnconfirmed {
             dirty_count,
             dirty_paths,

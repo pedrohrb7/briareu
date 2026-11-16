@@ -6,7 +6,11 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use briareu_core::api::{ApiError, ApiErrorCode, ApiErrorDetails, ApplyBlocker, OpenError};
+use briareu_core::api::{
+    ApiError, ApiErrorCode, ApiErrorDetails, ApplyBlocker, FirstCommitOffer, OpenError,
+};
+
+use crate::first_commit_text;
 
 /// The command ran, but at least one worker did not succeed.
 pub const EXIT_WORKERS_FAILED: u8 = 1;
@@ -116,11 +120,14 @@ impl CliError {
                 | ApiErrorCode::NotFound
                 | ApiErrorCode::ApplyBlocked
                 | ApiErrorCode::PreviewExpired
+                | ApiErrorCode::FirstCommitBlocked
+                | ApiErrorCode::Cancelled
                 | ApiErrorCode::Conflict => EXIT_INVALID_INPUT,
                 ApiErrorCode::GitUnavailable
                 | ApiErrorCode::ShuttingDown
                 | ApiErrorCode::ApplyFailed
                 | ApiErrorCode::GitTimeout
+                | ApiErrorCode::FirstCommitFailed
                 | ApiErrorCode::Internal => EXIT_INTERNAL,
             },
             Self::DataDirInUse { .. } => EXIT_DATA_DIR_IN_USE,
@@ -223,6 +230,27 @@ pub fn api_lines(error: &ApiError) -> Vec<String> {
             }
             lines
         }
+        (
+            ApiErrorCode::RepoNotGit | ApiErrorCode::RepoNoCommits,
+            Some(ApiErrorDetails::FirstCommitOffer { offer }),
+        ) => {
+            // Inside another repository and the protected folders have their own sentences
+            // (rule 59); the other refusals say what is wrong, then the command.
+            let mut lines = match offer {
+                FirstCommitOffer::Offered { .. } => vec![error.message.clone()],
+                _ => Vec::new(),
+            };
+            lines.extend(first_commit_text::offer_lines(offer));
+            lines
+        }
+        (
+            ApiErrorCode::FirstCommitBlocked,
+            Some(ApiErrorDetails::FirstCommitBlocked { blocker }),
+        ) => vec![first_commit_text::blocker_sentence(blocker)],
+        (
+            ApiErrorCode::FirstCommitFailed,
+            Some(ApiErrorDetails::FirstCommitFailed { failure }),
+        ) => first_commit_text::failure_lines(failure),
         (ApiErrorCode::GitTimeout, _) => vec![
             error.message.clone(),
             "a git command in your repository took too long; try again, and check that the repository is not locked or on a slow disk".to_owned(),
@@ -314,6 +342,13 @@ mod tests {
         assert_eq!(api(ApiErrorCode::ApplyFailed).exit_code(), 4);
         assert_eq!(api(ApiErrorCode::GitTimeout).exit_code(), 4);
         assert_eq!(CliError::ConflictsLeft { count: 2 }.exit_code(), 2);
+    }
+
+    #[test]
+    fn first_commit_codes_have_their_exit_codes() {
+        assert_eq!(api(ApiErrorCode::FirstCommitBlocked).exit_code(), 2);
+        assert_eq!(api(ApiErrorCode::Cancelled).exit_code(), 2);
+        assert_eq!(api(ApiErrorCode::FirstCommitFailed).exit_code(), 4);
     }
 
     fn error(code: ApiErrorCode, message: &str, details: Option<ApiErrorDetails>) -> ApiError {

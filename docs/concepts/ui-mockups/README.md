@@ -41,7 +41,7 @@ The sidebar is rendered by `proto.js` into `<aside class="side" data-sidebar>`. 
 - `data-workers`: the number in the "workers running" line. It counts the manual orchestration's 2 plus the leader orchestration's running workers. `0` hides it.
 - `data-empty`: the first-run sidebar with no orchestrations.
 
-`states.html`, `dialogs.html` and `apply.html` are sheets, not app screens: they have no sidebar.
+`states.html`, `dialogs.html`, `apply.html` and `first-commit.html` are sheets, not app screens: they have no sidebar.
 
 ## Screens by group
 
@@ -51,7 +51,7 @@ The sidebar is rendered by `proto.js` into `<aside class="side" data-sidebar>`. 
 | Manual flow | `new-manual`, `manual` |
 | First run and profiles | `welcome` -> `profile-new` -> `onboarding-agents` -> `home-empty` -> `new`; `profiles` (startup picker, only with more than one profile); `settings-profile` |
 | App | `home`, `home-empty`, `usage`, `settings`, `settings-agents` (Defaults), `integrations`, `settings-storage` |
-| Sheets | `states`, `dialogs`, `apply` |
+| Sheets | `states`, `dialogs`, `apply`, `first-commit` |
 
 The sidebar ends with a profile switcher (avatar and name, links to `profiles.html`). It always shows "Personal" in this story.
 
@@ -75,6 +75,17 @@ Plan addendum "see the code of the changes" and spec Design 13 and 16 (task 23).
 - `manual.html`: the worker panel's Files tab with a diff before Apply this result, a renamed row, and a worker whose folder was removed. `running.html`: a leader worker's panel with its diff, docked and overlaying at 960 by 600. `summary.html`: **View changes** on each subtask, the files changed on the branch as buttons (one renamed), and the changes dialog open on both.
 - **Proposed tokens** (Design 16.10), marked PROPOSED at the top of the diff block in `app.css` until the user approves them: `--removed-soft` (`--color-removed-subtle`), `--marker-soft` (`--color-marker-subtle`), `--dialog-diff-width` (1120px, `--measure-dialog-diff`), `--diff-files-width` (280px, `--size-diff-files`), `--diff-number-width` (48px, `--size-diff-number`) and `--diff-sign-width` (20px, `--size-diff-sign`). The values are the Quiet theme columns of the table; the diff otherwise reuses `--add-soft`, `--st-ok`, `--st-fail`, `--st-wait` (info, the marker tag and the rename letter), `--text-3`, `--side` and the accent outline of the current change. Text, `--text-3`, `--st-ok`, `--st-fail` and `--st-wait` measure 4.97:1 or better on the three line tints, dark and light.
 - Diff classes: `.dpane`, `.dlist` and `.dfile` (the file list), `.dv`, `.dl` and `.dblk` (the viewer, its lines and change blocks), `.dvw` (viewer with tabs), `.pwrap` (worker panel), `.winmin` and `.q.min` (960 by 600), `.q.cap` (caption strip between frames).
+
+## Start from a plain folder (addendum 2026-11-15)
+
+Plan addendum "start from a plain folder" and spec Design 13 and 17 (task 34). The story gains a plain folder, `/home/user/projects/invoices` (no `.git`, 128 files, 4.2 MB, branch `main`), the identity Sam Rivera <sam@example.com>, and a first commit `1a2b3c4` made at 14:03. Both themes (Theme button) and both modes (leader and manual forms); frames are 1440 by 900 unless a caption says 960 by 600.
+
+- `first-commit.html` (new sheet): the dialog behind **Make the first commit...**: loading, the preview of a plain folder (`git init`, then the commit; `src/` expanded; a nested repository left out), **Check these first** unticked (button off) and ticked, changed since the preview (tick cleared), a repository with no commits (staged files counted), an empty folder and one where every file is ignored, identity incomplete (Email empty) and not configured, committing, two errors (a hook stopped it, a hook changed the files), and two windows at 960 by 600.
+- `new.html` and `new-manual.html`: the repository field on the plain folder ("This folder is not a git repository yet." and **Make the first commit...**, Start unavailable), and the dialog open over the form in each mode.
+- `states.html`: the field's other states (no commits yet, inside another repository with no commits, the home folder or a root, after the first commit) and the toasts "First commit made on `main`: `1a2b3c4`, 128 files" and "This folder already has a commit".
+- `running.html`, `manual.html`, `activity.html`: the header on the plain folder whose base commit is the first commit. Leader: "(your first commit, made with Briareu)" beside the base commit, and the whole line as the first line of the Activity. Manual (no Activity view): the same label carries the whole line as its tooltip (`title`) and as visually hidden text (decided 2026-11-15, open question 9); the dotted underline marks it, and `manual.html` draws what the tooltip looks like.
+- **Proposed measures**, marked PROPOSED at the end of `app.css` until the user approves them (Design 17.10): `--dialog-first-commit-width` (680px, `--measure-dialog-first-commit`: the apply width 520px is too narrow for two identity fields side by side and the tree, the diff width 1120px too wide) and `--dialog-tree-height` (224px, `--size-dialog-tree`: 8 rows of 28px; the apply list height 168px shows 6). The dialog is at most the window minus 24px on each side, and its body scrolls between a fixed title and footer.
+- New classes: `.fstate` (the field's state line with its action), `.dialog.fcd`, `.fc-body`, `.fc-foot`, `.fc-id`, `.fc-wait`, `.chk` (the checkbox), `.ferr`, `.fsum`, `.fflag` and `.fitem` (Check these first), `.etree` and `.erow` (the entry tree), `.base-note` and `.tip` (the base label and a drawing of its tooltip), `.q.cap.strip` (a caption strip that holds a header only). `.q.sheet` now has `height: auto; overflow: visible`, so a sheet is as tall as its content.
 
 ## Proposals
 

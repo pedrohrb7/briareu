@@ -2,13 +2,14 @@
 // stream messages into it. No timers, no transport, no React: tested directly.
 
 import type { ApiError } from "../bindings/ApiError";
+import type { ApplyView } from "../bindings/ApplyView";
 import type { AppInfo } from "../bindings/AppInfo";
 import type { CheckView } from "../bindings/CheckView";
 import type { LeaderMessageView } from "../bindings/LeaderMessageView";
 import type { LogBatch } from "../bindings/LogBatch";
 import type { LogEntryView } from "../bindings/LogEntryView";
 import type { LogPage } from "../bindings/LogPage";
-import type { MergeStatus } from "../bindings/MergeStatus";
+import type { NoticeView } from "../bindings/NoticeView";
 import type { OrchestrationDetail } from "../bindings/OrchestrationDetail";
 import type { OrchestrationId } from "../bindings/OrchestrationId";
 import type { OrchestrationSummary } from "../bindings/OrchestrationSummary";
@@ -51,6 +52,10 @@ export interface DetailEntry {
   summaries: readonly ReviewSummaryView[];
   /** By `seq`: the order the leader receives them in. */
   leaderMessages: readonly LeaderMessageView[];
+  /** Every apply and undo to the user's folder, in order (`seq`), the newest last. Both modes. */
+  applies: readonly ApplyView[];
+  /** The open notices and the last dismissed ones, oldest first. Both modes. */
+  notices: readonly NoticeView[];
 }
 
 /** A detail entry with no rows, in the given status. */
@@ -66,10 +71,15 @@ export function emptyDetail(status: DetailEntry["status"], error: ApiError | nul
     checks: [],
     summaries: [],
     leaderMessages: [],
+    applies: [],
+    notices: [],
   };
 }
 
-/** The leader-mode detail rows, as snapshots (`OrchestrationDetail`) and batches (`LogBatch`) carry them. */
+/**
+ * The detail rows, as snapshots (`OrchestrationDetail`) and batches (`LogBatch`) carry them: the
+ * leader-mode ones, and the applies and notices of both modes.
+ */
 export interface LeaderRows {
   subtasks: readonly SubtaskView[];
   plans: readonly PlanVersionView[];
@@ -77,16 +87,9 @@ export interface LeaderRows {
   checks: readonly CheckView[];
   summaries: readonly ReviewSummaryView[];
   leader_messages: readonly LeaderMessageView[];
+  applies: readonly ApplyView[];
+  notices: readonly NoticeView[];
 }
-
-/** What the last `get_merge_status` said for the orchestration in focus (the summary area asks for it). */
-export interface MergeState {
-  status: MergeStatus | null;
-  loading: boolean;
-  error: ApiError | null;
-}
-
-export const emptyMergeState: MergeState = { status: null, loading: false, error: null };
 
 export interface LogState {
   /** In `seq` order, gapless from 1. */
@@ -138,8 +141,6 @@ export interface AppState {
   logs: ReadonlyMap<WorkerId, LogState>;
   /** Raw stdout lines of the worker whose panel is open (the Raw tab asks for them). */
   rawLines: ReadonlyMap<WorkerId, RawLinesState>;
-  /** Merge availability of the orchestration in focus, once its summary area asked for it. */
-  mergeStatus: ReadonlyMap<OrchestrationId, MergeState>;
   /** The message boxes by orchestration; an absent entry is an empty box. */
   composers: ReadonlyMap<OrchestrationId, ComposerState>;
   view: View;
@@ -156,7 +157,6 @@ export const initialState: AppState = {
   workers: new Map(),
   logs: new Map(),
   rawLines: new Map(),
-  mergeStatus: new Map(),
   composers: new Map(),
   view: { kind: "home" },
 };
@@ -255,6 +255,20 @@ const planReplaces = (stored: PlanVersionView, row: PlanVersionView): boolean =>
     stored.subtasks.some((subtask) => subtask.brief_truncated) &&
     !row.subtasks.some((subtask) => subtask.brief_truncated));
 
+/**
+ * An apply row replaces the stored one when newer. `undoable` of the older applies depends on the
+ * newest one, so the core sends all of an orchestration's applies when any changes, and an older
+ * row can come with the same `last_event_id` and a new `undoable`: it replaces the stored one when
+ * the group it comes in is at least as new as the stored group, never when an older snapshot
+ * arrives after a batch.
+ */
+function appliesReplace(stored: ApplyView, row: ApplyView, incomingNewest: number, storedNewest: number): boolean {
+  return newer(stored, row) || (row.last_event_id === stored.last_event_id && incomingNewest >= storedNewest);
+}
+
+const newestEvent = (rows: readonly { last_event_id: number }[]): number =>
+  rows.reduce((newest, row) => Math.max(newest, row.last_event_id), 0);
+
 const byNumber = (a: number, b: number): number => a - b;
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -284,17 +298,36 @@ export function mergeLeaderRows(entry: DetailEntry, rows: Partial<LeaderRows>): 
     newer,
     (a, b) => byNumber(a.seq, b.seq),
   );
+  const incomingApplies = rows.applies ?? [];
+  const storedNewest = newestEvent(entry.applies);
+  const incomingNewest = newestEvent(incomingApplies);
+  const applies = mergeRows(
+    entry.applies,
+    incomingApplies,
+    (r) => r.id,
+    (stored, row) => appliesReplace(stored, row, incomingNewest, storedNewest),
+    (a, b) => byNumber(a.seq, b.seq),
+  );
+  const notices = mergeRows(
+    entry.notices,
+    rows.notices ?? [],
+    (r) => r.id,
+    newer,
+    (a, b) => byNumber(a.created_at, b.created_at) || byText(a.id, b.id),
+  );
   if (
     subtasks === entry.subtasks &&
     plans === entry.plans &&
     questions === entry.questions &&
     checks === entry.checks &&
     summaries === entry.summaries &&
-    leaderMessages === entry.leaderMessages
+    leaderMessages === entry.leaderMessages &&
+    applies === entry.applies &&
+    notices === entry.notices
   ) {
     return entry;
   }
-  return { ...entry, subtasks, plans, questions, checks, summaries, leaderMessages };
+  return { ...entry, subtasks, plans, questions, checks, summaries, leaderMessages, applies, notices };
 }
 
 /** Folds a single plan, question, message... into the entry of its orchestration (an action's result). */
@@ -341,6 +374,12 @@ function applyLeaderRows(state: AppState, batch: LogBatch): AppState["details"] 
   });
   batch.leader_messages.forEach((row) => {
     route(row.orchestration_id, "leader_messages", row);
+  });
+  batch.applies.forEach((row) => {
+    route(row.orchestration_id, "applies", row);
+  });
+  batch.notices.forEach((row) => {
+    route(row.orchestration_id, "notices", row);
   });
 
   let details: Map<OrchestrationId, DetailEntry> | null = null;
@@ -493,12 +532,6 @@ export function patchRaw(state: AppState, workerId: WorkerId, patch: Partial<Raw
     return state;
   }
   return { ...state, rawLines: new Map(state.rawLines).set(workerId, { ...raw, ...patch }) };
-}
-
-/** Stores the outcome of a `get_merge_status` for the summary area. */
-export function patchMerge(state: AppState, id: OrchestrationId, patch: Partial<MergeState>): AppState {
-  const held = state.mergeStatus.get(id) ?? emptyMergeState;
-  return { ...state, mergeStatus: new Map(state.mergeStatus).set(id, { ...held, ...patch }) };
 }
 
 /** Changes the message box of an orchestration; an entry that returns to empty is dropped. */

@@ -364,7 +364,7 @@ describe("the plan under review", () => {
     it("asks for the text, sends it with Ctrl+Enter and goes back to the orchestration view", async () => {
       const plan = firstPlan();
       const rejected = detailOf({
-        summary: reviewSummary({ stage: "planning", last_event_id: 90, needs_user: { plan_version: null, questions: [], review: null, leader_action: null } }),
+        summary: reviewSummary({ stage: "planning", last_event_id: 90, needs_user: { plan_version: null, questions: [], review: null, leader_action: null, notices: 0 } }),
         plans: [{ ...plan, status: "rejected", feedback: "Split the endpoint", last_event_id: 90 }],
       });
       const transport = serveReview({ plans: [plan] }).on("reject_plan", rejected);
@@ -403,7 +403,7 @@ describe("the plan under review", () => {
   });
 
   it("cancels the orchestration after the same confirmation as the header's menu", async () => {
-    const cancelled = detailOf({ summary: reviewSummary({ stage: "cancelled", state: "finished", last_event_id: 90, needs_user: { plan_version: null, questions: [], review: null, leader_action: null } }), plans: [firstPlan({ status: "superseded" })] });
+    const cancelled = detailOf({ summary: reviewSummary({ stage: "cancelled", state: "finished", last_event_id: 90, needs_user: { plan_version: null, questions: [], review: null, leader_action: null, notices: 0 } }), plans: [firstPlan({ status: "superseded" })] });
     const transport = serveReview({ plans: [firstPlan()] }).on("cancel_orchestration", cancelled);
     const { user } = openReview(transport);
     await user.click(await screen.findByRole("button", { name: "Cancel orchestration" }));
@@ -509,7 +509,7 @@ describe("the plan under review", () => {
           type: "batch",
           ...batch({
             cursor: 70,
-            orchestrations: [reviewSummary({ last_event_id: 60, needs_user: { plan_version: 2, questions: [], review: null, leader_action: null } })],
+            orchestrations: [reviewSummary({ last_event_id: 60, needs_user: { plan_version: 2, questions: [], review: null, leader_action: null, notices: 0 } })],
             plans: [{ ...firstPlan({ status: "superseded" }), last_event_id: 60 }, newerVersion()],
           }),
         });
@@ -546,7 +546,7 @@ describe("the plan under review", () => {
       // The race seen with a fast leader: the rejection's answer already holds the next version,
       // so the pending version goes from 1 to 2 in one step.
       const answered = detailOf({
-        summary: reviewSummary({ last_event_id: 60, needs_user: { plan_version: 2, questions: [], review: null, leader_action: null } }),
+        summary: reviewSummary({ last_event_id: 60, needs_user: { plan_version: 2, questions: [], review: null, leader_action: null, notices: 0 } }),
         plans: [{ ...firstPlan(), status: "rejected", feedback: "Smaller, please.", last_event_id: 55 }, newerVersion()],
       });
       const transport = serveReview({ plans: [firstPlan()] }).on("reject_plan", answered);
@@ -580,7 +580,7 @@ describe("the plan under review", () => {
   it("shows the first plan again after the leader answers feedback with another", async () => {
     const rejected = firstPlan({ status: "rejected", feedback: "Fewer subtasks", decided_at: Date.now() - 4 * 60_000 });
     const second = planVersion("o1", 2, [planSubtask("s1", { title: "Just one" })], { based_on: null, created_at: Date.now(), rationale: "One is enough." });
-    const head = summary("o1", { ...reviewSummary(), needs_user: { plan_version: 2, questions: [], review: null, leader_action: null } });
+    const head = summary("o1", { ...reviewSummary(), needs_user: { plan_version: 2, questions: [], review: null, leader_action: null, notices: 0 } });
     const { user } = openReview(serveReview({ summary: head, plans: [rejected, second] }));
     expect(await screen.findByText("One is enough.")).toBeInTheDocument();
     expect(screen.getByText("You, 4 min ago:")).toBeInTheDocument();

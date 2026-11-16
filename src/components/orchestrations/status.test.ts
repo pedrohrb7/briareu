@@ -9,6 +9,7 @@ const needs = (overrides: Partial<ReturnType<typeof summary>["needs_user"]>) => 
   questions: [],
   review: null,
   leader_action: null,
+  notices: 0,
   ...overrides,
 });
 

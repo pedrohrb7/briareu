@@ -14,8 +14,12 @@ export function useNeedsNotifications(): void {
   useEffect(() => {
     let loaded = store.getState().loaded;
     let previous = store.getState().orchestrations;
+    // The detail rows held before this update: they tell which notices are new by id.
+    let previousDetails = store.getState().details;
     return store.subscribe(() => {
       const state = store.getState();
+      const detailsBefore = previousDetails;
+      previousDetails = state.details;
       if (!state.loaded) {
         return;
       }
@@ -37,7 +41,9 @@ export function useNeedsNotifications(): void {
       for (const [id, summary] of next) {
         // An orchestration that was not in the list yet (made from the CLI, say) is new in full.
         const was = before.get(id)?.needs_user ?? null;
-        for (const item of newNeedsItems(was, summary.needs_user, state.details.get(id)?.plans)) {
+        const held = state.details.get(id);
+        // The plan rows say a change from a plan, the notice rows say which notice it is.
+        for (const item of newNeedsItems(was, summary.needs_user, held?.plans, held?.notices, detailsBefore.get(id)?.notices)) {
           void store.notifyUser(notificationTitle(item), summary.goal);
         }
       }

@@ -24,6 +24,7 @@ const valid: NewOrchestration = {
   tasks: [{ title: "A", brief: "do a" }],
   allowed_commands: [],
   bypass_permissions: false,
+  allow_git_remotes: false,
   confirm_dirty: false,
 };
 const check = (patch: Partial<NewOrchestration>, limits = DEFAULT_LIMITS) =>

@@ -1,43 +1,28 @@
+import { useCallback, useMemo } from "react";
+
 import type { ChangedFile } from "../../bindings/ChangedFile";
+import type { ChangeSource } from "../../bindings/ChangeSource";
 import type { WorkerView } from "../../bindings/WorkerView";
+import { useAppStoreApi } from "../../hooks/useAppStore";
 import { isCancellable } from "../../lib/board";
-import { cx } from "../../ui/cx";
+import type { DiffFileItem } from "../diff/DiffFileList";
+import { DiffPane, type FileDiffResult } from "../diff/DiffPane";
+import { UNCOMMITTED_GONE_NOTE } from "../diff/messages";
+import { useOpenFolder } from "../diff/useOpenFolder";
 import styles from "./ChangedFiles.module.css";
-import {
-  FILE_STATUS,
-  FILES_BASIS,
-  FILES_EMPTY,
-  FILES_LABEL,
-  FILES_NOT_RECORDED,
-  FILES_WHEN_ENDED,
-} from "./messages";
+import { FILES_BASIS, FILES_EMPTY, FILES_LABEL, FILES_NOT_RECORDED, FILES_WHEN_ENDED } from "./messages";
 import { EmptyState } from "./PanelState";
 
-/** The path with its folder shrinking first, so the file name always shows ("middle" truncation). */
-function Path({ path }: { path: string }) {
-  const cut = path.lastIndexOf("/") + 1;
-  return (
-    <span className={cx(styles.path, "mono")} title={path}>
-      <span className={styles.folder}>{path.slice(0, cut)}</span>
-      <span className={styles.name}>{path.slice(cut)}</span>
-    </span>
-  );
+/** A file of the worker's list as the shared file list draws it (a rename shows both paths, Design 16.11). */
+function toItem(file: ChangedFile): DiffFileItem {
+  return { path: file.path, oldPath: file.old_path ?? null, kind: file.status };
 }
 
-function FileRow({ file }: { file: ChangedFile }) {
-  const status = FILE_STATUS[file.status];
-  return (
-    <li className={styles.row}>
-      <span className={cx(styles.status, styles[file.status])} title={status.word}>
-        <span aria-hidden="true">{status.letter}</span>
-        <span className="visually-hidden">{status.word}</span>
-      </span>
-      <Path path={file.path} />
-    </li>
-  );
-}
-
-/** The Changed files tab (rule 16): from git, after the worker ends. */
+/**
+ * The Changed files tab (rules 16 and 28 to 30): the list from git after the worker ends, and the
+ * diff of the selected file in its place, with Back to files. In both orchestration modes, before
+ * Apply this result in a manual one.
+ */
 export function ChangedFiles({ worker }: { worker: WorkerView }) {
   const files = worker.changed_files;
   if (files === null) {
@@ -46,14 +31,36 @@ export function ChangedFiles({ worker }: { worker: WorkerView }) {
   if (files.length === 0) {
     return <EmptyState>{FILES_EMPTY}</EmptyState>;
   }
+  return <FilesWithDiffs worker={worker} files={files} />;
+}
+
+function FilesWithDiffs({ worker, files }: { worker: WorkerView; files: readonly ChangedFile[] }) {
+  const store = useAppStoreApi();
+  const openFolder = useOpenFolder(worker.orchestration_id);
+  const items = useMemo(() => files.map(toItem), [files]);
+  const source = useMemo<ChangeSource>(() => ({ kind: "worker", worker_id: worker.id }), [worker.id]);
+
+  const load = useCallback(
+    async (path: string, wholeFile: boolean): Promise<FileDiffResult> => {
+      const result = await store.getChangeDiff({ orchestration_id: worker.orchestration_id, source, path, whole_file: wholeFile });
+      return { diff: result.diff, note: result.uncommitted_unavailable ? UNCOMMITTED_GONE_NOTE : undefined };
+    },
+    [store, worker.orchestration_id, source],
+  );
+
   return (
     <div className={styles.wrap}>
       <p className={styles.basis}>{FILES_BASIS}</p>
-      <ul className={styles.list} aria-label={FILES_LABEL}>
-        {files.map((file) => (
-          <FileRow key={file.path} file={file} />
-        ))}
-      </ul>
+      <DiffPane
+        layout="stacked"
+        className={styles.pane}
+        listLabel={FILES_LABEL}
+        files={items}
+        load={load}
+        // What a diff reads changes when the folder goes away (committed work instead of the worktree).
+        resetKey={`${worker.id}:${String(worker.worktree_exists)}`}
+        onOpenFolder={openFolder}
+      />
     </div>
   );
 }

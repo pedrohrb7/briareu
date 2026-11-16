@@ -167,3 +167,19 @@
   padding: 0;
   list-style: none;
 }
+
+/* Apply this result under the state words: it sits at its own width, not stretched across the box. */
+.apply {
+  align-self: flex-start;
+}
+
+/* The small icon button beside a path (22px, 14px icon), like the copy button next to it. */
+.small {
+  width: var(--size-icon-button-sm);
+  height: var(--size-icon-button-sm);
+}
+
+.small svg {
+  width: var(--size-icon-sm);
+  height: var(--size-icon-sm);
+}

@@ -1,4 +1,4 @@
-/* completed.html: two columns, the merge on the left and what happened on the right. */
+/* completed.html: two columns, your folder and the applies on the left and what happened on the right. */
 .scroll {
   flex: 1;
   min-height: 0;
@@ -63,23 +63,10 @@
   overflow-wrap: anywhere;
 }
 
-/* "Merge into main": 15px on the page's 20px line. */
-.mergeSection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
 .heading {
   font-size: var(--text-lg);
   line-height: var(--leading-sm);
   font-weight: var(--weight-semibold);
-}
-
-.monoLine {
-  color: var(--color-text-secondary);
-  font-family: var(--font-mono);
-  overflow-wrap: anywhere;
 }
 
 .actions {
@@ -132,4 +119,86 @@
 .everything {
   align-self: flex-start;
   margin-top: var(--space-1h);
+}
+
+/* "4 accepted subtasks not applied": a callout with the accent dot, as .callout draws it. */
+.callout {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2h);
+  padding: var(--space-3) var(--space-3h);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.calloutDot {
+  margin-block-start: calc((var(--leading-sm) - var(--size-dot)) / 2);
+}
+
+.calloutBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1h);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.calloutTitle {
+  color: var(--color-text-primary);
+  font-weight: var(--weight-medium);
+}
+
+/* One apply: time, two lines, and Undo or its state; a hairline above each, as .did draws it. */
+.applyRow {
+  display: grid;
+  grid-template-columns: var(--size-col-timeline-time) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: var(--border-width) solid var(--color-border-subtle);
+}
+
+.applyTime {
+  padding-top: var(--space-px);
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.applyBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.applySub,
+.applyNote {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+}
+
+.applyNote {
+  white-space: nowrap;
+}
+
+/* The record of a merge made before Apply existed. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-3h);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.mergedLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }

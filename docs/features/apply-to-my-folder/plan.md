@@ -3,11 +3,13 @@
 - **Date:** 2026-11-09
 - **Status:** Approved (2026-11-12)
 - **Spec:** [spec.md](spec.md)
-- **Addenda:** [2026-11-14: see the code of the changes](#addendum-2026-11-14-see-the-code-of-the-changes)
+- **Addenda:** [2026-11-14: see the code of the changes](#addendum-2026-11-14-see-the-code-of-the-changes) · [2026-11-15: start from a plain folder](#addendum-2026-11-15-start-from-a-plain-folder)
 
 ## Goal
 
 The user sees and runs the agents' accepted work in their own project folder, where their local dev server and tests already run, without Briareu ever committing or pushing for them. They always know where the work is happening and what has reached their folder, and they can always go back.
+
+Addendum 2026-11-15: one exception, on the user's explicit action only: the first commit of a folder that has none, so a plain folder can be used (decision 17).
 
 ## Context
 
@@ -24,7 +26,7 @@ Decisions taken on 2026-11-09, in conversation with Pedro:
 1. Workers keep their isolated worktrees outside the repository, in the app's data folder, so no project tool ever sees them. `CONSTRAINTS.md` keeps its isolation rule.
 2. The leader keeps merging accepted results one at a time into the orchestration branch, so conflicts between agents are resolved there, before anything reaches the user's folder.
 3. A button applies the accepted work to the user's folder as uncommitted changes. It is never automatic.
-4. Briareu itself never commits on the user's branch and never pushes. The user's folder stays on whatever branch it is on. Agents are different: they can run whatever commands the user allows them (the allowlist, or skipping permission prompts), git included; see "What agents can do".
+4. Briareu itself never commits on the user's branch and never pushes. The user's folder stays on whatever branch it is on. Agents are different: they can run whatever commands the user allows them (the allowlist, or skipping permission prompts), git included; see "What agents can do". Addendum 2026-11-15: revised as "Briareu itself never pushes, and never commits on the user's branch except the first commit of a folder that has none, made only when the user asks for it (decision 17)."
 5. Briareu never takes back applied changes on its own: if the user requests changes or cancels afterwards, what was applied stays for the user to handle.
 6. Manual orchestrations (subtasks written by hand, no leader) get Apply too, per worker result.
 7. Where the applied work and the user's own uncommitted edits change the same file in different places, they are combined automatically.
@@ -46,6 +48,7 @@ Decisions taken on 2026-11-09, in conversation with Pedro:
 - Blocking agents' git commands that reach beyond their folder by default, the opt-in **Let agents use git remotes**, and showing those commands when they run.
 - Replacing the final "Merge into `<branch>`" step, which commits, with Apply.
 - Addendum 2026-11-14: read-only code diffs of each file in the apply preview (for a conflict, both sides and the file as conflict markers would write it) and in each worker's result and the final review (rules 25 to 51); applying with conflict markers needs an explicit confirmation (rules 52 to 56); the CLI prints diffs on request (rule 57).
+- Addendum 2026-11-15: starting from a plain folder: the New orchestration form and the CLI offer to make the first commit of a folder that is not a git repository or has no commits, on the user's explicit action (rules 58 to 79).
 
 **Out of scope:**
 
@@ -55,10 +58,11 @@ Decisions taken on 2026-11-09, in conversation with Pedro:
 - Asking the leader to adapt its change to the user's edits (a follow-up, decision 8).
 - Writing the agent's version of a conflicting file next to the user's (for example `file.briareu`).
 - Moving worktrees into the repository or letting the user choose their location.
-- Briareu committing, pushing or opening pull requests itself.
+- Briareu committing, pushing or opening pull requests itself. Addendum 2026-11-15: except the first commit of decision 17.
 - An operating-system sandbox that confines every command an agent runs to its folder (blocking here works on commands, see rule 2d).
 - Remote hosts (phase 2.5): the same rules apply on the host that owns the repository.
 - Addendum 2026-11-14: a diff after the apply (in the toast or the activity line); editing, staging, reverting or accepting lines from a diff; a live diff while a worker runs; the user's own accept or reject per diff (PRD O8, phase 3).
+- Addendum 2026-11-15: any commit by Briareu other than the first commit of decision 17; Briareu writing a `.gitignore` or any other file; saving the identity typed for the first commit; choosing the branch name in the dialog; undoing the first commit from Briareu; adding a remote.
 
 ## Business rules
 
@@ -135,6 +139,7 @@ Decisions taken on 2026-11-09, in conversation with Pedro:
 - **A worker refused a push it needed (for example the task was to open a pull request).** The refusal reaches the leader like any denied command; the user can restart the orchestration with remotes allowed.
 - **The repository is missing or no longer a git repository.** Apply and Undo are refused with that reason, as for the other repository errors.
 - Addendum 2026-11-14: the edge cases of the code diffs (stale preview, worktree removed, large, binary, renamed and other files) are in [the addendum](#edge-cases-of-the-code-diffs).
+- Addendum 2026-11-15: the edge cases of the first commit (no identity, empty or very large folder, flagged files, a parent repository, failing halfway and others) are in [the addendum](#edge-cases-of-the-first-commit).
 
 ## Approach
 
@@ -152,7 +157,7 @@ Decisions taken on 2026-11-09, in conversation with Pedro:
 
 ### Docs
 
-`CONSTRAINTS.md` gains "Briareu never commits on the user's branch and never pushes; accepted work reaches the user's folder only through Apply, as uncommitted changes, and never overwrites the user's uncommitted work. Agents' git commands that reach beyond their folder are denied by default, in every permission mode, unless the user allows remotes for that orchestration." `PRD.md` (O28 says "optional merge into their branch"), `README.md` ("Worktrees and cleanup"), `docs/concepts/architecture.md` and `DESIGN_SYSTEM.md` (the apply and conflict dialog, the header line) are updated by the spec. Addendum 2026-11-14: also `DESIGN_SYSTEM.md` (the diff view and its colors) and `PRD.md` (O8), see the addendum.
+`CONSTRAINTS.md` gains "Briareu never commits on the user's branch and never pushes; accepted work reaches the user's folder only through Apply, as uncommitted changes, and never overwrites the user's uncommitted work. Agents' git commands that reach beyond their folder are denied by default, in every permission mode, unless the user allows remotes for that orchestration." `PRD.md` (O28 says "optional merge into their branch"), `README.md` ("Worktrees and cleanup"), `docs/concepts/architecture.md` and `DESIGN_SYSTEM.md` (the apply and conflict dialog, the header line) are updated by the spec. Addendum 2026-11-14: also `DESIGN_SYSTEM.md` (the diff view and its colors) and `PRD.md` (O8), see the addendum. Addendum 2026-11-15: the `CONSTRAINTS.md` sentence above is replaced, and phase 1's rule 2 gets a note, see [the addendum's docs](#docs-of-the-first-commit).
 
 ## Risks & mitigations
 
@@ -162,6 +167,7 @@ Decisions taken on 2026-11-09, in conversation with Pedro:
 - **Agents reaching the user's remote or other folders.** Mitigation: blocked by default even in skip-prompts mode (rules 2b to 2d), shown when allowed; the spec verifies that the agent CLIs honor deny rules in every permission mode and records it in `docs/concepts/agent-cli-contracts.md`.
 - **The final merge goes away.** Users who liked a merge commit lose it. Mitigation: the orchestration branch is kept, so `git merge` stays one command away; the README says so.
 - Addendum 2026-11-14: the risks of the code diffs, and of writing conflict markers by accident, are in the addendum.
+- Addendum 2026-11-15: the risks of the first commit (secrets or build output committed, the wrong folder, the exception growing) are in its addendum.
 
 ## Open questions
 
@@ -170,6 +176,8 @@ None open. Decided on 2026-11-09 with Pedro: agents' git commands that reach bey
 Also decided on 2026-11-09 with Pedro: manual orchestrations get Apply per worker (decision 6); edits in different places of the same file are combined automatically (decision 7); conflicts make an apply all or nothing, with conflict markers or cancel, and asking the leader to adapt comes later (decision 8); Undo last apply is in (decision 9).
 
 Addendum 2026-11-14: the four questions on the code diffs were decided with Pedro the same day; see the addendum.
+
+Addendum 2026-11-15: the four questions on the first commit were decided with Pedro the same day; see that addendum.
 
 ## Addendum 2026-11-14: see the code of the changes
 
@@ -299,3 +307,168 @@ The prototype gains these states before implementation (`apply.html` with the ne
 ### Open questions
 
 None open. Decided with Pedro on 2026-11-14, after this addendum's first draft: one column now, side by side with O8 in phase 3 (decision 15, rule 31); the final review's "files changed on the branch" opens the same viewer (rule 29); the CLI prints diffs on request (decision 16, rule 57); the third view of a text conflict, the file as conflict markers would write it, is in (rule 26); and applying with conflict markers needs an explicit confirmation (decision 14, rules 52 to 56).
+
+## Addendum 2026-11-15: start from a plain folder
+
+Decided with Pedro on 2026-11-15: pointing an orchestration at a plain folder must be possible. Until now, creating an orchestration is refused when the folder is not a git repository (`RepoNotGit`) or has no commits (`RepoNoCommits`), by rule 2 of [phase 1](../phase-1-workers/plan.md), and the form says "This repository has no commits yet. Make a first commit, then try again." A base commit is required because every worktree branches from the orchestration's base commit (`HEAD` at creation, phase 1 rule 3). The agents cannot make that commit: they run only inside worktrees, which need it first, and running one in the user's folder breaks the isolation of `CONSTRAINTS.md`. The plan stays Approved. This addendum adds decisions 17 to 22 and rules 58 to 79, and narrows decision 4 (and the out-of-scope line on Briareu committing) by one exception. Rules 1 to 57 are unchanged.
+
+Decisions:
+
+17. **A plain folder can be used.** When the chosen folder is not a git repository, or is one with no commits, the New orchestration form offers **Make the first commit...**, which runs `git init` (only when needed) and makes the first commit on the user's branch. This is a deliberate, narrow exception to decision 4: only on the user's explicit action, only for a folder with no commits, and only that one first commit. Everything else of decision 4 stays: Briareu never pushes, Apply leaves uncommitted changes, and Briareu never commits on the user's branch after that. Decision 4 now reads: "Briareu itself never pushes, and never commits on the user's branch except the first commit of a folder that has none, made only when the user asks for it (decision 17)."
+18. **The identity is typed in the dialog, used once, never saved.** Name and Email fields, filled from whatever part of the user's git identity is already configured, are the commit's author for this commit only. Nothing is written to any git config, and Briareu does not keep them.
+19. **What goes into the commit:** every file the user's ignore rules do not exclude. The dialog shows a summary of the top-level folders and files with counts and sizes, which expands down to files. Flagged files come first, already expanded.
+20. **Flagged files need a deliberate check.** Files that look like secrets or build output, a file over 50 MiB, or a commit over 1 GB, with no ignore rule covering them, appear in "Check these first". The user must tick "I checked these files" before the commit button turns on. This applies only when something was flagged, in line with decision 14's explicit confirmations.
+21. **The message is fixed:** "Initial commit", with no line naming Briareu or the agents. Briareu's own activity records that the commit was made at the user's request.
+22. **The action stands on its own.** It is a separate action of the repository field with its own confirmation, not part of Start. The first orchestration created on that folder afterwards records it. An empty folder gets an empty first commit. The CLI has the same action as its own command (headless parity, as rule 24 does for Apply).
+
+### When it is offered
+
+58. The repository field offers **Make the first commit...** when the chosen folder is not a git repository ("This folder is not a git repository yet.") or is the top folder of a repository with no commits ("This repository has no commits yet."). It replaces "Make a first commit, then try again." Start stays unavailable until the folder has a commit: phase 1 rule 2 still holds for creating an orchestration.
+59. It is not offered, and the refusal stays with its reason, when:
+
+    | The folder | The field says |
+    |---|---|
+    | is inside another repository that has no commits | "This folder is inside the git repository at `<root>`, which has no commits yet. Choose that folder to make its first commit." |
+    | is the user's home folder, the filesystem root or the root of a drive | "Briareu does not make a repository of this folder. Choose your project's folder." |
+    | is a bare repository, does not exist, or git cannot be run | the refusal of today, unchanged |
+
+    A folder inside a repository that has commits works as today: the orchestration uses that repository.
+
+### What it does
+
+60. When the folder is not a repository, Briareu runs `git init` there first. It then makes one commit holding every file the user's ignore rules do not exclude (the folder's `.gitignore` files, the repository's exclude file and the user's global excludes file), plus any file the user had already staged. These are the files `git add --all` would stage. Symbolic links are committed as links and never followed.
+61. Nested repositories (subfolders with their own `.git`) are left out of the commit and named in the dialog.
+62. Briareu never changes, moves or deletes the user's files. It creates nothing in the folder except the `.git` folder: no `.gitignore`, no other file.
+63. When the folder is empty, or every file in it is ignored, the action makes one empty commit so the agents start from nothing. The dialog says so.
+64. The commit goes on the branch `HEAD` names. In a new repository that is the user's `init.defaultBranch`, or git's own default when it is not set. In an existing repository with no commits it is the branch the repository is on, whatever its name. The dialog names the branch before the user confirms. Choosing another name is not offered; the user can rename the branch with git.
+65. The message is exactly "Initial commit", with no other line and no trailer.
+66. The Name and Email of the dialog are the commit's author and committer (rule 70). Hooks and commit signing from the user's git config apply as they do to any commit of the user's; Briareu never skips or disables them.
+67. Exactly one commit is made. Briareu never commits on that branch again (decision 4), pushes nothing and adds no remote.
+
+### The dialog
+
+68. **Make the first commit...** opens a dialog. While it reads the folder it shows "Reading the folder" with **Cancel**. Then it shows:
+    - the folder's path;
+    - what will happen: "Briareu will run `git init` here and make the first commit" or "Briareu will make the first commit of this repository";
+    - the branch and the message;
+    - the identity fields;
+    - the summary: "N files, X MB". It adds "No .gitignore in this folder: every file goes into the commit" when the top folder has no `.gitignore`, "N files you already staged are included" when some were staged, and each nested repository as "Has its own git repository: left out";
+    - the file list;
+    - "As of HH:MM" with **Refresh**.
+69. **The file list** shows the top-level folders and files. A folder shows its file count and total size and expands to its folders and files; a file shows its size. "Check these first" (rule 71) sits above the list, always expanded. Ignored files are neither listed nor counted.
+70. **Identity.** The Name and Email fields are filled from the identity git would use for this folder, from any level where it is set (the repository, global or system config, or git's identity environment variables). A part that is not configured starts empty. Both are required:
+    - trimmed of surrounding spaces, neither may be empty;
+    - each is one line with no `<` or `>`;
+    - the Email has no spaces.
+
+    An error shows under its field after the field loses focus, or when the user tries to confirm. A note under the fields says "Used for this commit only. To set them for every commit, use git config." The values are never written to any git config and never kept by Briareu. The next dialog fills them again from git.
+71. **Check these first.** Files that go into the commit are flagged when they match:
+
+    | Kind | Matches | Shown as |
+    |---|---|---|
+    | May hold a secret | `.env` and `.env.*` (except `.env.example`, `.env.sample`, `.env.template`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` (not their `.pub`), `.netrc`, `.npmrc`, `.pypirc`, `credentials`, `credentials.*` | the file, "May hold a secret" |
+    | Build or dependency output | a folder named `node_modules`, `target`, `dist`, `build`, `out`, `.next`, `.venv`, `venv`, `__pycache__`, `coverage` or `.gradle`, at any depth | the folder with its file count and size, "Usually build or dependency output" |
+    | Large file | any file over 50 MiB | the file and its size, "Over 50 MiB: git hosts warn above 50 MiB, and GitHub refuses files over 100 MiB" |
+    | Large commit | a total over 1 GB | one line, "The commit would hold X GB" |
+
+    Only files that go into the commit are checked, so an ignored file is never flagged. Flagging is advice: it never takes a file out of the commit. To leave a file out, the user cancels or keeps the dialog open, adds an ignore rule, then uses **Refresh**.
+72. **Confirming.** The button names what it does: "Commit N files", or "Make an empty first commit" (rule 63). It turns on only when both identity fields are valid. When anything is flagged, an unticked checkbox "I checked these files" sits next to the button, and the button stays off until it is ticked. The checkbox starts unticked on every preview, and there is no "don't ask again". The button is never the default action: Enter in a field never confirms. **Cancel** closes the dialog with nothing changed, not even `git init`.
+73. **A confirmation covers exactly its preview:** the same files with the same content, the same ignore rules, and a folder still without a commit. If anything differs at confirmation, Briareu does nothing, not even `git init`. The dialog shows the new preview with "The folder changed since the preview", the tick is cleared, and the typed identity stays. If the folder got a commit meanwhile, the dialog says "This folder already has a commit" and closes, and the field checks the folder again.
+
+### Result and record
+
+74. **All or nothing.** Either the commit exists with exactly the previewed files, or there is no commit, even if the app closes during the action. When `git init` ran and a later step failed (a hook, signing, a file that could not be read, the disk):
+    - the new `.git` stays (it holds no history);
+    - the staging area goes back to how it was (empty after a new `git init`);
+    - the dialog shows the reason in plain words, with git's or the hook's output, and **Try again**;
+    - the field now says "This repository has no commits yet.", and the next attempt does not run `git init`.
+
+    The user's files are never touched.
+75. **After success** the dialog closes and a toast says "First commit made on `main`: `1a2b3c4`, 128 files". The repository field checks the folder again and shows its branch and commit, as for any repository. The working tree is clean, so phase 1's dirty-tree warning (rule 4) does not appear. It applies as usual to anything changed after the commit, including nested repositories left out (rule 61), which count as uncommitted folders like any other.
+76. **The record.** Briareu keeps a note of each first commit it made: folder, commit, branch and time, never the identity. The note survives a restart. The first orchestration created on that folder afterwards shows it as the first line of its activity: "First commit `1a2b3c4` made at your request on `main` at 14:03: 128 files". When that orchestration's base commit is this commit, the header's base commit says "your first commit, made with Briareu". `briareu show` prints the same line. If no orchestration is ever created on the folder, the commit lives only in git, like any other commit of the user's.
+
+### The CLI
+
+77. `briareu first-commit <folder>` prints the same preview: what will happen, the branch, the message, the identity, the summary, the top-level list with counts and sizes, and "Check these first". It writes nothing. `--all` lists every file instead of the top-level summary, and `--json` prints the preview and the result as JSON. Paths and names are escaped like every terminal-facing view (`CONSTRAINTS.md`). The refusals of rule 59 come with the same reasons.
+78. `--yes` makes the commit, of exactly what the same run previewed (rule 73): if the folder changed in between, nothing is written and the new preview is printed.
+    - **Identity:** `--name` and `--email` give the identity for this commit only, replacing the configured parts, with the checks of rule 70. Nothing is saved. When either part is still missing, `--yes` writes nothing and says which flag to add.
+    - **Flagged files:** `--yes` alone writes nothing and says to check them and add `--files-checked`. Only `--files-checked`, given by the user, confirms them. It is never implied by `--yes`, `--json` or any setting.
+79. When `briareu run` or `briareu lead` is refused for a folder that is not a git repository or has no commits, the message names `briareu first-commit`. After the first commit, orchestrations on that folder follow every rule of this plan and of phase 1 as on any repository.
+
+### Edge cases of the first commit
+
+| Situation | Expected behavior |
+|---|---|
+| No git identity configured | Both fields empty, with the note of rule 70; the button stays off until both are valid. CLI: `--yes` asks for `--name` and `--email`. |
+| Only the name, or only the email, configured | That field is filled and the other is empty. |
+| The configured identity is not what the user wants here | The user edits the fields; only this commit uses the new values, and git config is untouched. |
+| Empty folder, or only ignored files | "Make an empty first commit" (rule 63). |
+| A folder with only a `.gitignore` | A commit of that one file. |
+| Very large folder, or build output or files that look like secrets with no `.gitignore` | The summary and "Check these first" with the tick (rules 69, 71, 72); nothing is left out automatically. The user can add a `.gitignore` and use **Refresh**. |
+| Tens of thousands of files | "Reading the folder" with **Cancel**; the list shows top-level entries only until expanded. |
+| Folder inside another repository that has no commits | Not offered; the field names that repository's root (rule 59). |
+| Folder inside a repository that has commits | Works as today: the orchestration uses that repository; no first commit. |
+| The home folder, the filesystem root or a drive's root | Not offered (rule 59). |
+| A bare repository | Refused as today; not offered. |
+| Git missing or cannot run | Refused as today ("Git could not be run on this machine..."); not offered. |
+| A repository with no commits whose `HEAD` names a branch other than the default (for example `trunk`) | The commit goes on that branch, named in the dialog (rule 64). |
+| A repository with no commits and files already staged | Included, and the dialog says how many (rule 68). |
+| Nested repositories in the folder | Left out and named (rule 61); the dirty-tree warning lists them at Start (rule 75). |
+| The folder changes between the preview and the confirmation | Nothing is done, and the new preview shows with the tick cleared (rule 73). |
+| Someone makes the first commit in a terminal meanwhile | "This folder already has a commit"; the dialog closes, and the field shows the repository (rule 73). |
+| `git init` ran, then the commit failed | `.git` stays, staging is restored, and the reason and output show with **Try again**; the next attempt does not run `git init` (rule 74). |
+| A hook of the user's config rejects the commit | No commit; the hook's output shows (rules 66, 74). |
+| Commit signing is on and fails (no key, no passphrase prompt) | No commit; git's output shows. The user can sign from a terminal with `briareu first-commit`, or change the setting. |
+| A file cannot be read | The preview or the commit fails naming the file; nothing is committed. |
+| The folder cannot be written (read-only disk, permissions) | `git init` fails with the reason; nothing changes. |
+| A symbolic link that points outside the folder | Committed as a link; its target is never read. |
+| The app closes during the action | No commit, or the complete commit; the field shows which on the next start (rule 74). |
+| The user closes the form after the commit without starting | The commit stays in git; the note waits for the first orchestration on that folder (rule 76). |
+| The user wants the first commit gone | It is the user's history: Briareu does not undo it, and git can. |
+
+### Approach
+
+| Screen | Change |
+|---|---|
+| New orchestration, repository field | For a plain folder or a repository with no commits: the state's sentence (rule 58) and **Make the first commit...**; for the cases of rule 59, the refusal with its reason and no action. Start stays unavailable until the folder has a commit. |
+| First commit dialog, loading | "Reading the folder", **Cancel**. |
+| First commit dialog, preview | What will happen, folder, branch, message "Initial commit", Name and Email with the note, summary, the top-level list, "As of HH:MM" and **Refresh**; **Cancel** and "Commit N files". |
+| First commit dialog, flagged | "Check these first" above the list, expanded; "I checked these files", unticked; the button off until ticked. |
+| First commit dialog, empty folder | "This folder is empty: the first commit will hold no files", and "Make an empty first commit". |
+| First commit dialog, identity incomplete | The empty or invalid field with its error; the button off. |
+| First commit dialog, committing | "Making the first commit"; no action that can interrupt it halfway. |
+| First commit dialog, changed since the preview | The new preview with "The folder changed since the preview"; the tick cleared. |
+| First commit dialog, error | The reason in plain words, git's or the hook's output, **Try again** and **Cancel**. |
+| After success | The toast of rule 75; the field shows the branch and commit; no dirty-tree warning. |
+| Orchestration activity and header | The first line of rule 76; the base commit label when it matches. |
+| CLI | `briareu first-commit` with preview by default, `--yes`, `--name`, `--email`, `--files-checked`, `--all`, `--json`; the `run` and `lead` refusals name it. |
+
+Everything happens on the user's computer and works offline. Before task 18, the prototype (`new.html` and `new-manual.html`, or a new screen next to them) gains the repository field states and every dialog state above, in both themes and both modes, for the user's approval.
+
+**For the spec** (written by `specker` as its own addendum): the backend and CLI work for this addendum (preflight of a plain folder, the preview, the commit, the note, `briareu first-commit`, the `run` and `lead` refusals) comes before task 18. Task 18 depends on it and takes on the repository field states and the first commit dialog. Task 22 adds the end-to-end checks of a plain folder, an empty folder and a flagged folder.
+
+### Docs of the first commit
+
+- `CONSTRAINTS.md`: the sentence given in this plan's Docs section becomes "Briareu never pushes and never commits on the user's branch, with one exception: the first commit of a folder that has none (running `git init` first when needed), made only on the user's explicit action, with the identity the user confirms for that commit. Accepted work reaches the user's folder only through Apply, as uncommitted changes, and never overwrites the user's uncommitted work. Agents' git commands that reach beyond their folder are denied by default, in every permission mode, unless the user allows remotes for that orchestration."
+- [Phase 1 plan](../phase-1-workers/plan.md), a dated note on rule 2 and its edge case "Repository without commits": "Addendum 2026-11-15 (apply-to-my-folder, rules 58 to 79): a folder that is not a git repository, or a repository with no commits, is no longer a dead end. The form and `briareu first-commit` offer to make its first commit on the user's explicit action. Creating an orchestration still needs a commit, so rule 2 refuses until then, and the refusal offers the action."
+- `README.md`: "it needs at least one commit" in the quick start, and the exit-code table's "no commits", point to the first commit action and `briareu first-commit`.
+- `DESIGN_SYSTEM.md`: the first commit dialog, its summary list and the "Check these first" group.
+- `PRD.md`: wherever it says the repository must already have a commit, if anywhere.
+
+### Risks & mitigations
+
+- **A secret or build output committed.** Mitigation: "Check these first" with a required tick (rules 71 and 72), the commit stays local because Briareu never pushes, and the dialog points to ignore rules and **Refresh**.
+- **A commit in the wrong folder.** The worst case is the whole home folder, or a parent repository the user did not mean. Mitigation: rule 59 guards a parent repository with no commits, the home folder and the filesystem and drive roots, and the dialog names the folder and the branch.
+- **The wrong author.** Mitigation: the fields are filled from git and shown before confirming (rule 70); nothing is saved, so a typo affects only this commit, which the user can amend with git.
+- **The exception growing.** Mitigation: one action, one commit (rule 67), the revised `CONSTRAINTS.md` sentence, and spec tests asserting that no other path of Briareu commits on the user's branch.
+- **The dialog and the commit disagree.** Mitigation: the confirmation is tied to the exact preview, content included (rule 73), and the action is all or nothing (rule 74).
+
+### Open questions
+
+None open. Decided with Pedro on 2026-11-15, after this addendum's first round:
+- the identity is typed in the dialog, filled from git, used once and never saved (decision 18, rule 70);
+- the file list is a top-level summary that expands, with flagged files first (decision 19, rule 69);
+- flagged files need the "I checked these files" tick (decision 20, rules 71 and 72);
+- the message is fixed as "Initial commit" (decision 21, rule 65).
+
+The other behaviors (the separate action and its record, the empty commit, the cases of rule 59, ignore rules and staged files, the branch, hooks and signing, the confirmation tied to the preview, failure halfway, nested repositories, no dirty-tree warning right after, the CLI command and the spec order) were proposed in that round and accepted for writing. They go to Pedro for review with this addendum.

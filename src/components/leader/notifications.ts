@@ -2,6 +2,7 @@
 // Whole sentences: the title says what is waiting, the body names the orchestration by its goal.
 
 import type { NeedsKey } from "../../lib/needsYou";
+import { noticeNotificationTitle } from "../apply/noticeContent";
 
 export function notificationTitle(item: NeedsKey): string {
   switch (item.kind) {
@@ -13,5 +14,7 @@ export function notificationTitle(item: NeedsKey): string {
       return "Result to approve";
     case "leader":
       return item.action === "resume" ? "Orchestration interrupted" : "The leader stopped";
+    case "notice":
+      return noticeNotificationTitle(item.noticeKind);
   }
 }

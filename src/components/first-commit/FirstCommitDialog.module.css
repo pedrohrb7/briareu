@@ -1,0 +1,173 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* While it reads or commits, the dialog has a fixed height and the status line is centred in it. */
+.waitRoot {
+  flex: 1;
+  min-height: 0;
+}
+
+.will {
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.will :global(.mono),
+.note :global(.mono),
+.summary :global(.mono) {
+  color: var(--color-text-primary);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: calc(var(--size-kv-label) * 0.75) minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+}
+
+.facts dt {
+  color: var(--color-text-tertiary);
+}
+
+.facts dd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-primary);
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-note);
+  overflow-wrap: anywhere;
+}
+
+.lead {
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A line of words on the page's tone: the changed banner, the empty folder, a failure. */
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2h);
+  border-radius: var(--radius-lg);
+  background: var(--color-background);
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-note);
+  overflow-wrap: anywhere;
+}
+
+.noteDot {
+  flex: none;
+  margin-top: calc((var(--leading-note) - var(--size-dot)) / 2);
+}
+
+.strong {
+  color: var(--color-text-primary);
+  font-weight: var(--weight-semibold);
+}
+
+/* "I checked these files" sits at the footer's start, away from the buttons. */
+.tick {
+  margin-right: auto;
+}
+
+/* Reading the folder and making the commit: one status line, centered in the body's height. */
+.wait {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.waitNote {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+}
+
+/* Git reports no progress, so the bar has no value: a segment that travels along the track. */
+.progress {
+  align-self: stretch;
+  height: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-strong);
+  overflow: hidden;
+}
+
+.progress > i {
+  display: block;
+  width: 35%;
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  animation: travel 1.4s var(--ease-standard) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress > i {
+    width: 100%;
+    animation: none;
+  }
+}
+
+@keyframes travel {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(290%);
+  }
+}
+
+.output {
+  max-height: calc(var(--space-8) * 4.5);
+  padding: var(--space-2) var(--space-2h);
+  border-radius: var(--radius-lg);
+  background: var(--color-background);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-sm);
+  line-height: var(--leading-mono-sm);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

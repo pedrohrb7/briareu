@@ -30,6 +30,29 @@ export function formatTotalTokens(totals: Totals): string {
   return totals.usage_is_estimate ? `${text} (est.)` : text;
 }
 
+/**
+ * The size of a file version in the diff labels ("Binary file, not shown", too large), in parity
+ * with the CLI's `format::size`: "1 byte", "512 bytes", "2.1 KB", "4.2 MB", "1.5 GB". Units of
+ * 1024, one decimal with ties rounded up, done in integers like the CLI so both agree on every
+ * byte count. A value that would round up to 1024.0 of a unit moves to the next unit; GB is the
+ * last unit and starts at 1 GiB.
+ */
+export function formatFileSize(bytes: number): string {
+  const size = Math.max(0, Math.floor(bytes));
+  if (size < 1024) {
+    return size === 1 ? "1 byte" : `${String(size)} bytes`;
+  }
+  let divisor = 1024n;
+  for (const unit of ["KB", "MB", "GB"]) {
+    const tenths = (BigInt(size) * 10n + divisor / 2n) / divisor;
+    if (unit === "GB" || tenths < 10_240n) {
+      return `${String(tenths / 10n)}.${String(tenths % 10n)} ${unit}`;
+    }
+    divisor *= 1024n;
+  }
+  return `${String(size)} bytes`;
+}
+
 /** 4 decimals under $1 (small costs matter), 2 from $1. */
 export function formatUsd(value: number): string {
   return `$${value.toFixed(Math.abs(value) < 1 ? 4 : 2)}`;

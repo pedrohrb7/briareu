@@ -14,7 +14,7 @@ const running = (overrides: Partial<OrchestrationSummary> = {}): OrchestrationSu
     stage: "running",
     orchestration_branch: "briareu/add-csv-1a2b3c4d",
     leader: { worker_id: "lw", provider: "claude_code", model: "claude-opus-5-5", state: "idle", usage: zeroUsage, usage_final: false, cost_usd: 0.22, cost_final: false },
-    needs_user: { plan_version: null, questions: [], review: null, leader_action: null },
+    needs_user: { plan_version: null, questions: [], review: null, leader_action: null, notices: 0 },
     ...overrides,
   });
 
@@ -46,6 +46,8 @@ function detail(overrides: Partial<OrchestrationDetail> = {}): OrchestrationDeta
     checks: [],
     summaries: [],
     leader_messages: [],
+    applies: [],
+    notices: [],
     ...overrides,
   };
 }
@@ -135,7 +137,7 @@ describe("the delegation graph", () => {
 
   it("draws the pending plan greyed, with nothing to open, before the first approval", async () => {
     const pending = planVersion("o1", 1, [planSubtask("s1", { title: "Export endpoint" }), planSubtask("s2", { title: "CSV formatter", depends_on: ["s1"] })]);
-    const waiting = running({ stage: "awaiting_approval", needs_user: { plan_version: 1, questions: [], review: null, leader_action: null } });
+    const waiting = running({ stage: "awaiting_approval", needs_user: { plan_version: 1, questions: [], review: null, leader_action: null, notices: 0 } });
     const { user } = open(detail({ summary: waiting, subtasks: [], workers: [leaderWorker("lw", "o1")], plans: [pending], questions: [] }));
     // The first plan fills the main area; stepping away shows the views.
     await user.click(await screen.findByRole("button", { name: "Back to the board" }));

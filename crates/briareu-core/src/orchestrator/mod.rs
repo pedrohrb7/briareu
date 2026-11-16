@@ -35,6 +35,7 @@
 pub(crate) mod apply;
 pub(crate) mod diff;
 mod dispatch;
+pub(crate) mod first_commit;
 pub(crate) mod guard;
 mod leader;
 mod recovery;
@@ -60,6 +61,7 @@ use tracing::Instrument;
 use ts_rs::TS;
 
 pub(crate) use self::dispatch::repo_present_blocking;
+pub(crate) use self::first_commit::FirstCommitOffer;
 pub use self::leader::plan::{
     DiffChange, DiffSubtask, PlanDiff, PlanField, PlanInput, PlanSubtaskInput,
 };
@@ -273,11 +275,18 @@ pub(crate) enum OrchestratorError {
     #[error("the repository path does not exist or is not a directory: {}", .path.display())]
     RepoNotFound { path: PathBuf },
     #[error("not a git repository: {}", .path.display())]
-    RepoNotGit { path: PathBuf },
+    RepoNotGit {
+        path: PathBuf,
+        /// What the user can do about it (spec 17.2); `None` when nothing is offered.
+        offer: Option<FirstCommitOffer>,
+    },
     #[error("bare repository (no working tree): {}", .path.display())]
     RepoBare { path: PathBuf },
     #[error("the repository has no commits yet: {}", .path.display())]
-    RepoNoCommits { path: PathBuf },
+    RepoNoCommits {
+        path: PathBuf,
+        offer: Option<FirstCommitOffer>,
+    },
     /// Rule 4: the working tree is dirty and the user did not confirm.
     #[error("the working tree has {dirty_count} uncommitted change(s); confirm to go on")]
     DirtyTreeUnconfirmed {
@@ -336,7 +345,7 @@ fn describe(errors: &[FieldError]) -> String {
 fn repo_error(error: GitError) -> OrchestratorError {
     match error {
         GitError::NotFound(path) => OrchestratorError::RepoNotFound { path },
-        GitError::NotARepository(path) => OrchestratorError::RepoNotGit { path },
+        GitError::NotARepository(path) => OrchestratorError::RepoNotGit { path, offer: None },
         GitError::Bare(path) => OrchestratorError::RepoBare { path },
         other => OrchestratorError::Git(other),
     }
@@ -358,6 +367,7 @@ pub(crate) async fn preflight_repository(
             .await?
             .ok_or_else(|| OrchestratorError::RepoNoCommits {
                 path: repo_root.clone(),
+                offer: None,
             })?;
     let head_ref = git.head_ref(&repo_root).await?;
     let (dirty_count, dirty_paths) = git.dirty_paths(&repo_root, DIRTY_PATH_LIMIT).await?;
@@ -391,6 +401,12 @@ struct Inner {
     /// The file versions of the latest apply preview per orchestration (or manual worker),
     /// for the diffs of the apply dialog (spec 16.5). Never held across an await.
     previews: Mutex<diff::PreviewCache>,
+    /// The first commit preview cache and the previews in flight (spec 17.7). Never held across
+    /// an await.
+    first_commits: Mutex<first_commit::State>,
+    /// Replaces the engine's configuration, so tests isolate git from the machine.
+    #[cfg(test)]
+    first_commit_config: Mutex<Option<crate::first_commit::Config>>,
 }
 
 impl Inner {
@@ -681,6 +697,9 @@ impl Orchestrator {
             conductor_gate: tokio::sync::Mutex::new(()),
             guard,
             previews: Mutex::new(diff::PreviewCache::default()),
+            first_commits: Mutex::new(first_commit::State::default()),
+            #[cfg(test)]
+            first_commit_config: Mutex::new(None),
         };
         // Configuration files of runs a crash left behind hold dead tokens (spec 3.1).
         let run_dir = inner.config.data_dir.join("run");
@@ -787,9 +806,30 @@ impl Orchestrator {
         path: &Path,
     ) -> Result<RepoPreflight, OrchestratorError> {
         let limit = self.inner.config.timing.git_timeout;
-        tokio::time::timeout(limit, preflight_repository(&self.inner.git, path))
+        let result = tokio::time::timeout(limit, preflight_repository(&self.inner.git, path))
             .await
-            .map_err(|_| OrchestratorError::GitTimeout(limit))?
+            .map_err(|_| OrchestratorError::GitTimeout(limit))?;
+        match result {
+            Err(OrchestratorError::RepoNotGit { path: found, .. }) => {
+                let offer = self.first_commit_offer(path).await;
+                Err(OrchestratorError::RepoNotGit { path: found, offer })
+            }
+            Err(OrchestratorError::RepoNoCommits { path: found, .. }) => {
+                let offer = self.first_commit_offer(path).await;
+                Err(OrchestratorError::RepoNoCommits { path: found, offer })
+            }
+            other => other,
+        }
+    }
+
+    /// Makes the engine of the first commit use `config` (tests isolate git with it).
+    #[cfg(test)]
+    pub(crate) fn use_first_commit_config(&self, config: crate::first_commit::Config) {
+        *self
+            .inner
+            .first_commit_config
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(config);
     }
 
     /// Creates an orchestration and starts running it (spec 4.5): validates, resolves the
@@ -820,6 +860,7 @@ impl Orchestrator {
             });
         }
 
+        let preflight_root = preflight.repo_root.clone();
         let id = OrchestrationId::new();
         let model = input.model.as_deref().map(|model| model.trim().to_owned());
         let titles: Vec<&str> = input.tasks.iter().map(|task| task.title.trim()).collect();
@@ -883,15 +924,26 @@ impl Orchestrator {
         }
         let worker_ids: Vec<WorkerId> = workers.iter().map(|worker| worker.id).collect();
 
+        let claim = inner
+            .first_commit_to_claim(&preflight_root, &orchestration.base_commit)
+            .await;
         let (ack, answer) = oneshot::channel();
-        inner
-            .send(WriteMsg::CreateOrchestration {
+        let message = match claim {
+            Some(claim) => WriteMsg::CreateOrchestrationClaiming {
+                orchestration,
+                tasks,
+                workers,
+                claim,
+                ack,
+            },
+            None => WriteMsg::CreateOrchestration {
                 orchestration,
                 tasks,
                 workers,
                 ack,
-            })
-            .await?;
+            },
+        };
+        inner.send(message).await?;
         answer.await.map_err(|_| OrchestratorError::ShutDown)??;
 
         // Re-read before the dispatcher exists: every worker is still queued.

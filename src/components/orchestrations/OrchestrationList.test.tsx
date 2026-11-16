@@ -63,7 +63,7 @@ describe("OrchestrationList", () => {
   });
 
   it("shows how many items wait for the user, as a count after the goal, in leader mode", async () => {
-    const waiting = { plan_version: null, questions: ["q1", "q2"], review: null, leader_action: null };
+    const waiting = { plan_version: null, questions: ["q1", "q2"], review: null, leader_action: null, notices: 0 };
     const transport = new FakeTransport().on("list_orchestrations", {
       cursor: 1,
       items: [summary("o1", { goal: "Ship it", mode: "leader", stage: "running", needs_user: waiting })],

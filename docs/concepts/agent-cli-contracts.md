@@ -2,7 +2,7 @@
 
 What Briareu relies on from each agent CLI, verified by running it or against its current docs. Re-verify after CLI upgrades: adapters break silently when these change.
 
-Last verified: 2026-11-12 (hooks, deny rules, write block and auto mode with Claude Code 2.1.323; the sandbox could not run on the verifying machine, see below).
+Last verified: 2026-11-14 (hooks, deny rules, write block, auto mode and the sandbox with Claude Code 2.1.323 and 2.1.325; the real-run check of apply to my folder is at the end of the Claude Code section). No contract changed with the first commit: it runs only git, never an agent CLI.
 
 ## Claude Code
 

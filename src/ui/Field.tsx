@@ -11,6 +11,8 @@ export interface FieldProps {
   hint?: ReactNode;
   /** A line under the field that brings its own look (a result of checking the value), outside the hint's paragraph. */
   note?: ReactNode;
+  /** Ids of elements elsewhere on the page that also describe the control (after the hint, before the error). */
+  describedBy?: string | undefined;
   /** The validation message; the field is invalid while it is set. */
   error?: string | undefined;
 }
@@ -27,11 +29,11 @@ export interface ControlProps {
 }
 
 /** Label above a control, with helper text and an error message below, linked for assistive tech. */
-export function Field({ label, labelHidden = false, hint, note, error, children }: FieldFrameProps) {
+export function Field({ label, labelHidden = false, hint, note, describedBy: extraIds, error, children }: FieldFrameProps) {
   const id = useId();
   const hintId = `${id}-hint`;
   const errorId = `${id}-error`;
-  const describedBy = [hint === undefined ? null : hintId, error === undefined ? null : errorId]
+  const describedBy = [hint === undefined ? null : hintId, extraIds ?? null, error === undefined ? null : errorId]
     .filter((part) => part !== null)
     .join(" ");
   return (

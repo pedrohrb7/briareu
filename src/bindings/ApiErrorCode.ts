@@ -3,4 +3,4 @@
 /**
  * Why a call failed, as a stable machine-readable code.
  */
-export type ApiErrorCode = "invalid_input" | "repo_not_found" | "repo_not_git" | "repo_bare" | "repo_no_commits" | "dirty_tree_unconfirmed" | "git_unavailable" | "bypass_unavailable" | "apply_blocked" | "apply_failed" | "git_timeout" | "preview_expired" | "leader_unavailable" | "orchestration_branch_missing" | "orchestration_branch_changed" | "not_found" | "conflict" | "shutting_down" | "internal";
+export type ApiErrorCode = "invalid_input" | "repo_not_found" | "repo_not_git" | "repo_bare" | "repo_no_commits" | "dirty_tree_unconfirmed" | "git_unavailable" | "bypass_unavailable" | "apply_blocked" | "apply_failed" | "git_timeout" | "preview_expired" | "leader_unavailable" | "orchestration_branch_missing" | "orchestration_branch_changed" | "not_found" | "conflict" | "shutting_down" | "first_commit_blocked" | "first_commit_failed" | "cancelled" | "internal";

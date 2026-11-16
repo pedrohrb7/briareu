@@ -1,15 +1,18 @@
-import { memo, type CSSProperties } from "react";
+import { memo, useContext, type CSSProperties } from "react";
 
 import type { WorkerView } from "../../bindings/WorkerView";
 import { useNow } from "../../hooks/useNow";
 import { isTicking } from "../../lib/board";
 import { formatCostShort, formatElapsed, modelFamily } from "../../lib/format";
 import { cx } from "../../ui/cx";
+import { Button } from "../../ui/Button";
 import { Dot } from "../../ui/Dot";
+import { CheckIcon } from "../../ui/icons";
+import { ApplyActionsContext } from "../apply/applyActionsContext";
 import { BYPASS_LABEL } from "../worker/messages";
 import styles from "./BoardCard.module.css";
 import type { CardModel, CardNote } from "./cardModel";
-import { CARD_COST_ESTIMATE, COST_LABEL, ELAPSED_LABEL, NO_ELAPSED } from "./messages";
+import { APPLY_THIS_RESULT, applyResultOf, CARD_COST_ESTIMATE, COST_LABEL, ELAPSED_LABEL, NO_ELAPSED } from "./messages";
 
 /** A time or cost with the word that names it for assistive technology, which the eye does not need. */
 function Fact({ text, label }: { text: string; label: string }) {
@@ -65,8 +68,37 @@ function Note({ note }: { note: CardNote }) {
       >
         {note.text}
       </span>
-      {note.extra === null ? null : <span className={cx(styles.extra, note.extraMono === true && "mono")}>{note.extra}</span>}
+      {note.extra === null ? null : (
+        <span className={cx(styles.extra, note.extraMono === true && "mono", note.extraCheck === true && styles.mark)}>
+          {note.extraCheck === true ? <CheckIcon className={styles.check} /> : null}
+          {note.extra}
+        </span>
+      )}
     </span>
+  );
+}
+
+/**
+ * Apply this result, beside the card's own button (a button cannot sit inside a button). It needs
+ * the page's apply actions; a card drawn without them offers nothing to press.
+ */
+function ApplyAction({ workerId, title, refText }: { workerId: string; title: string; refText: string }) {
+  const actions = useContext(ApplyActionsContext);
+  if (actions === null) {
+    return null;
+  }
+  return (
+    <div className={styles.action}>
+      <Button
+        size="sm"
+        aria-label={applyResultOf(refText, title)}
+        onClick={() => {
+          actions.openApply(workerId);
+        }}
+      >
+        {APPLY_THIS_RESULT}
+      </Button>
+    </div>
   );
 }
 
@@ -83,7 +115,8 @@ interface BoardCardProps {
 /**
  * One card as the prototype draws it: dot, title and ref; model, time and cost; state words or the
  * last step. A button that opens the inspector once the subtask has a worker; before that it is
- * plain text (there is nothing to inspect).
+ * plain text (there is nothing to inspect). A finished manual worker's result that is not in the
+ * folder yet adds Apply this result under the button (manual.html).
  */
 export const BoardCard = memo(function BoardCard({ card, selected, onToggle, variant = "card", style }: BoardCardProps) {
   const { worker, workerId } = card;
@@ -121,6 +154,25 @@ export const BoardCard = memo(function BoardCard({ card, selected, onToggle, var
     return (
       <div className={classes} style={style}>
         {body}
+      </div>
+    );
+  }
+  if (card.apply === "available") {
+    return (
+      <div className={cx(classes, styles.hasAction)} style={style}>
+        <button
+          type="button"
+          className={styles.hit}
+          data-worker-id={workerId}
+          aria-pressed={selected}
+          aria-label={card.label}
+          onClick={() => {
+            onToggle(workerId);
+          }}
+        >
+          {body}
+        </button>
+        <ApplyAction workerId={workerId} title={card.title} refText={card.ref} />
       </div>
     );
   }

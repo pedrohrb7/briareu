@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import type { OrchestrationId } from "../bindings/OrchestrationId";
+import { ApplyActionsProvider } from "../components/apply/ApplyActionsProvider";
+import { useApplyActions } from "../components/apply/applyActionsContext";
+import { THE_LEADER, A_WORKER } from "../components/apply/messages";
+import { useOpenFolder } from "../components/diff/useOpenFolder";
 import { ActivityView } from "../components/activity/ActivityView";
 import { Board, BoardSkeleton, type Lane } from "../components/board/Board";
 import { subtaskCardModel, workerCard } from "../components/board/cardModel";
@@ -66,7 +70,17 @@ const NO_CHECKS: never[] = [];
  * which worker is open (`view.workerId`), so the panel survives a re-render and Escape closes it.
  */
 export function OrchestrationPage({ id }: { id: OrchestrationId }) {
+  return (
+    <ApplyActionsProvider orchestrationId={id}>
+      <OrchestrationView id={id} />
+    </ApplyActionsProvider>
+  );
+}
+
+function OrchestrationView({ id }: { id: OrchestrationId }) {
   const store = useAppStoreApi();
+  const applyActions = useApplyActions();
+  const openFolder = useOpenFolder(id);
   const goalId = useId();
   const summary = useAppStore((state) => state.orchestrations.get(id));
   const detail = useAppStore((state) => state.details.get(id));
@@ -94,6 +108,22 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
   const subtaskColumns = groupCards(cards);
   const questions = detail?.questions ?? NO_MESSAGES;
   const workspace = useRef<HTMLDivElement>(null);
+
+  // How a notice names the worker it is about: its subtask ref ("s2"), or "the leader".
+  const workerLabel = useCallback(
+    (workerId: string): string => {
+      if (workerId === leaderId) {
+        return THE_LEADER;
+      }
+      const worker = workers.find((candidate) => candidate.id === workerId);
+      if (worker === undefined) {
+        return A_WORKER;
+      }
+      const ref = detail?.subtasks.find((subtask) => subtask.id === worker.task_id)?.ref;
+      return ref ?? worker.title;
+    },
+    [workers, detail?.subtasks, leaderId],
+  );
 
   // The Activity view reads the leader's log; it is paged in when that view is first shown.
   const watching = view === "activity";
@@ -270,8 +300,18 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
             }
           : {})}
         {...(leaderMode ? { actions: <OrchestrationMenu summary={summary} /> } : {})}
+        apply={{
+          onApply: () => {
+            applyActions.openApply();
+          },
+          onUndo: applyActions.undo,
+          undoing: applyActions.undoing !== null,
+          onOpenFolder: () => {
+            openFolder({ kind: "orchestration" });
+          },
+        }}
       />
-      {leaderMode ? (
+      {leaderMode || shownNeeds.length > 0 ? (
         <NeedsYou
           orchestrationId={id}
           items={shownNeeds}
@@ -285,6 +325,9 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
           summary={summary}
           leader={leaderWorker}
           interruptedRefs={interruptedRefs}
+          workerLabel={workerLabel}
+          onUndo={applyActions.undo}
+          undoing={applyActions.undoing !== null}
         />
       ) : null}
       {/* The key handler serves everything inside: the board and the panel. */}
@@ -371,6 +414,8 @@ export function OrchestrationPage({ id }: { id: OrchestrationId }) {
                       store.reloadWorkerLog(leaderId);
                     }
                   }}
+                  onUndo={applyActions.undo}
+                  undoing={applyActions.undoing}
                 />
               ) : leaderMode && view === "graph" ? (
                 <GraphView summary={summary} graph={graph} questions={questions} selectedWorkerId={openWorkerId} onToggleWorker={toggleWorker} />

@@ -4,6 +4,25 @@ import { createPortal } from "react-dom";
 import { cx } from "./cx";
 import styles from "./Dialog.module.css";
 
+export type DialogSize =
+  | "default"
+  | "wide"
+  | "apply"
+  | "diff"
+  | "first-commit"
+  | "first-commit-reading"
+  | "first-commit-committing";
+
+const SIZE_CLASS: Record<DialogSize, string | undefined> = {
+  default: undefined,
+  wide: styles.wide,
+  apply: styles.apply,
+  diff: styles.diff,
+  "first-commit": styles.firstCommit,
+  "first-commit-reading": cx(styles.firstCommit, styles.reading),
+  "first-commit-committing": cx(styles.firstCommit, styles.committing),
+};
+
 export interface DialogProps {
   open: boolean;
   title: string;
@@ -11,8 +30,13 @@ export interface DialogProps {
   onClose: () => void;
   /** Actions, right-aligned: the secondary one first, the primary or danger one last. */
   footer: ReactNode;
-  /** `wide` is for content that needs room, such as the full text of a log entry. */
-  size?: "default" | "wide";
+  /**
+   * `wide` is for content that needs room, such as the full text of a log entry. `apply` is the
+   * apply dialog's states without a code viewer, `diff` the code viewer's (the window's height too),
+   * `first-commit` the first commit dialog, and its `-reading` and `-committing` the two waiting
+   * states, which keep a height of their own so the dialog does not jump (DESIGN_SYSTEM.md, Dialogs).
+   */
+  size?: DialogSize;
   /** The element that gets focus on open; defaults to the first focusable element. */
   initialFocus?: RefObject<HTMLElement | null>;
   children: ReactNode;
@@ -99,7 +123,7 @@ function DialogSurface({ title, onClose, footer, size = "default", initialFocus,
     >
       <div
         ref={panel}
-        className={cx(styles.dialog, size === "wide" && styles.wide)}
+        className={cx(styles.dialog, SIZE_CLASS[size])}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

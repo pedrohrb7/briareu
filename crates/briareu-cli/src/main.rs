@@ -9,6 +9,7 @@ mod data_dir;
 mod diff_text;
 mod entry;
 mod error;
+mod first_commit_text;
 mod format;
 mod leader;
 mod progress;
@@ -22,6 +23,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 
 use commands::apply::ApplyArgs;
+use commands::first_commit::FirstCommitArgs;
 use commands::lead::LeadArgs;
 use commands::replay::ProviderArg;
 use commands::run::RunArgs;
@@ -138,6 +140,39 @@ enum Command {
         /// Print the preview, or with `--yes` the outcome, as JSON.
         #[arg(long)]
         json: bool,
+        #[command(flatten)]
+        data: DataDirArg,
+    },
+    /// Make the first commit of a folder that is not a git repository or has no commits: the
+    /// only commit Briareu ever makes on your branch. Without `--yes` it prints what the commit
+    /// would hold (files, what to check first, the name and email) and writes nothing. With
+    /// `--yes` it makes exactly the commit it printed; if the folder changed meanwhile, it
+    /// writes nothing and prints the new preview. Exit 0 when previewed or committed, 2 when
+    /// refused or nothing was written, 4 when the commit failed (no commit was made).
+    FirstCommit {
+        /// The folder to commit (a project folder, not your home folder).
+        folder: PathBuf,
+        /// List every file instead of the top-level summary.
+        #[arg(long)]
+        all: bool,
+        /// Print the preview, or with `--yes` the outcome too, as one JSON object.
+        #[arg(long)]
+        json: bool,
+        /// Make the commit.
+        #[arg(long)]
+        yes: bool,
+        /// The name for this commit, instead of the one git is configured with. Used for this
+        /// commit only.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// The email for this commit, instead of the one git is configured with. Used for this
+        /// commit only.
+        #[arg(long, value_name = "EMAIL")]
+        email: Option<String>,
+        /// With `--yes`: you checked the files listed under "Check these first". Needed when
+        /// anything is listed, and never implied by another flag.
+        #[arg(long)]
+        files_checked: bool,
         #[command(flatten)]
         data: DataDirArg,
     },
@@ -290,6 +325,28 @@ async fn execute(command: Command) -> Result<(), CliError> {
                 yes,
                 conflict_markers,
                 json,
+                data_dir: data_dir::resolve(data.data_dir)?,
+            })
+            .await
+        }
+        Command::FirstCommit {
+            folder,
+            all,
+            json,
+            yes,
+            name,
+            email,
+            files_checked,
+            data,
+        } => {
+            commands::first_commit::execute(FirstCommitArgs {
+                folder,
+                all,
+                json,
+                yes,
+                name,
+                email,
+                files_checked,
                 data_dir: data_dir::resolve(data.data_dir)?,
             })
             .await

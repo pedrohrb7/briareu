@@ -33,6 +33,8 @@ export function detail(id: string, goal = "goal"): OrchestrationDetail {
     checks: [],
     summaries: [],
     leader_messages: [],
+    applies: [],
+    notices: [],
   };
 }
 

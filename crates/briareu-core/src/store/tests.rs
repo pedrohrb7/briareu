@@ -15,17 +15,19 @@ use tokio::sync::{broadcast, oneshot};
 
 use super::rows::{
     ApplyMode, ApplyPatch, ApplyRow, ApplySource, ApplyState, CheckPatch, CheckRow, CheckState,
-    InboxPatch, InboxRow, LeaderSetup, NoticeKind, NoticePatch, NoticeRow, OrchestrationInsert,
-    OrchestrationMode, OrchestrationPatch, OrchestrationPhase, Party, PermissionMode, PlanStatus,
-    PlanVersionPatch, PlanVersionRow, QuestionPatch, QuestionRow, QuestionState, SummaryPatch,
-    SummaryRow, SummaryState, TaskPatch, TaskRow, WorkerFailure, WorkerInsert, WorkerPatch,
+    FirstCommitRow, InboxPatch, InboxRow, LeaderSetup, NoticeKind, NoticePatch, NoticeRow,
+    OrchestrationInsert, OrchestrationMode, OrchestrationPatch, OrchestrationPhase, Party,
+    PermissionMode, PlanStatus, PlanVersionPatch, PlanVersionRow, QuestionPatch, QuestionRow,
+    QuestionState, SummaryPatch, SummaryRow, SummaryState, TaskPatch, TaskRow, WorkerFailure,
+    WorkerInsert, WorkerPatch,
 };
 use super::writer::apply::{ChangeSet, NewEntry, RowChange};
 use super::writer::{Ack, LineOutcome, WriteError, WriteMsg};
 use super::{CommittedBatch, MIGRATIONS, OpenError, Store, StoreConfig, read};
 use crate::event::{AgentEvent, TokenUsage};
 use crate::id::{
-    ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
+    ApplyId, CheckId, FirstCommitId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId,
+    TaskId, WorkerId,
 };
 use crate::log::{
     AppliedFile, AppliedSubtask, ApplyChange, BranchFile, ChangedFile, ChangedFileStatus,
@@ -217,7 +219,7 @@ fn fresh_open_creates_the_schema_at_the_latest_version() {
     let mode: String = conn
         .pragma_query_value(None, "journal_mode", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     assert_eq!(tables, 5);
     assert_eq!(mode, "wal");
     assert!(!dir.path().join("briareu.sqlite3.bak-v0").exists());
@@ -254,7 +256,7 @@ fn a_newer_schema_is_refused_and_the_file_is_left_alone() {
             error,
             OpenError::SchemaTooNew {
                 found: 99,
-                supported: 6
+                supported: 7
             }
         ),
         "{error:?}"
@@ -272,11 +274,11 @@ fn a_newer_schema_is_refused_and_the_file_is_left_alone() {
 #[test]
 fn a_non_empty_database_is_backed_up_before_pending_migrations() {
     // The migration list is a parameter of `open_with`, so the test applies one more, test-only
-    // migration on top of the real ones to simulate "database at v6, binary at v7".
-    let mut v6 = MIGRATIONS.to_vec();
-    v6.push(M::up("CREATE TABLE added_in_v6 (x INTEGER);"));
+    // migration on top of the real ones to simulate "database at v7, binary at v8".
+    let mut v7 = MIGRATIONS.to_vec();
+    v7.push(M::up("CREATE TABLE added_in_v7 (x INTEGER);"));
     let dir = TempDir::new().unwrap();
-    let backup = dir.path().join("briareu.sqlite3.bak-v6");
+    let backup = dir.path().join("briareu.sqlite3.bak-v7");
     {
         let store = open(dir.path());
         create(&store, 1);
@@ -286,13 +288,13 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
         "a fresh or current database needs no backup"
     );
 
-    let store = Store::open_with(dir.path(), config(2, 10), &v6).expect("migrates");
+    let store = Store::open_with(dir.path(), config(2, 10), &v7).expect("migrates");
 
     let live = store.reader().unwrap();
     let live_version: u32 = live
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(live_version, 7);
+    assert_eq!(live_version, 8);
     assert!(backup.exists());
     let old = Connection::open(&backup).unwrap();
     let old_version: u32 = old
@@ -300,7 +302,7 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
         .unwrap();
     let has_new_table: bool = old
         .query_row(
-            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'added_in_v6'",
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'added_in_v7'",
             [],
             |r| r.get(0),
         )
@@ -308,10 +310,10 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
     let orchestrations: u32 = old
         .query_row("SELECT COUNT(*) FROM orchestrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(old_version, 6);
+    assert_eq!(old_version, 7);
     assert!(!has_new_table, "the backup holds the pre-migration schema");
     assert_eq!(orchestrations, 1, "and its data");
-    assert!(!dir.path().join("briareu.sqlite3.bak-v6.partial").exists());
+    assert!(!dir.path().join("briareu.sqlite3.bak-v7.partial").exists());
 }
 
 #[test]
@@ -1333,7 +1335,7 @@ fn migrating_a_phase_1_database_keeps_data_and_ids_and_links() {
     let version: u32 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     // Backup of the phase 1 file, written before migrating.
     let backup = Connection::open(dir.path().join("briareu.sqlite3.bak-v1")).unwrap();
     let old_version: u32 = backup
@@ -3396,9 +3398,9 @@ fn migrating_a_v3_database_with_real_rows_backs_it_up_and_keeps_every_row() {
     assert_eq!(old_workers, 2);
     assert!(!dir.path().join("briareu.sqlite3.bak-v3.partial").exists());
 
-    // The live one is at v6 with the rows and the log untouched.
+    // The live one is at v7 with the rows and the log untouched.
     let conn = store.reader().unwrap();
-    assert_eq!(user_version(&conn), 6);
+    assert_eq!(user_version(&conn), 7);
     assert_eq!(all_entries(&store), entries_before);
     assert_eq!(
         read::task(&conn, read::tasks(&conn, made.orchestration).unwrap()[0].id)
@@ -4388,7 +4390,7 @@ fn migrating_a_v4_database_rebuilds_notices_keeps_rows_and_accepts_the_new_kinds
     let old = Connection::open(&backup).unwrap();
     assert_eq!(user_version(&old), 4);
     let conn = store.reader().unwrap();
-    assert_eq!(user_version(&conn), 6);
+    assert_eq!(user_version(&conn), 7);
     let after = read::notice(&conn, kept.id).unwrap().unwrap();
     assert_eq!(after.body, kept.body);
     assert_eq!(after.kind, NoticeKind::GitRemoteCommand);
@@ -4557,9 +4559,9 @@ fn migrating_a_v5_database_adds_the_result_columns_with_defaults_and_backs_it_up
     assert_eq!((old_has_columns, old_workers), (0, 2));
     assert!(!dir.path().join("briareu.sqlite3.bak-v5.partial").exists());
 
-    // The live one is at v6: rows and log untouched, both columns at their defaults.
+    // The live one is at v7: rows and log untouched, both columns at their defaults.
     let conn = store.reader().unwrap();
-    assert_eq!(user_version(&conn), 6);
+    assert_eq!(user_version(&conn), 7);
     assert_eq!(all_entries(&store), entries_before);
     for id in &made.workers {
         let row = read::worker(&conn, *id).unwrap().unwrap();
@@ -4700,4 +4702,262 @@ fn rename_records_round_trip_and_old_rows_read_without_old_path() {
     };
     assert!(files.iter().all(|f| f.old_path.is_none()));
     assert_eq!(files[0].status, ChangedFileStatus::Deleted);
+}
+
+// --- first commits: migration 0007, the notes and their claim ---------------------------------
+
+fn first_commit_row(folder: &str, commit: char, made_at: u64) -> FirstCommitRow {
+    FirstCommitRow {
+        id: FirstCommitId::new(),
+        folder: folder.into(),
+        commit_id: commit.to_string().repeat(40),
+        branch: "main".into(),
+        files: 128,
+        made_at,
+        orchestration_id: None,
+        claimed_at: None,
+    }
+}
+
+fn insert_first_commit(store: &Store, row: &FirstCommitRow) {
+    call(store, |ack| WriteMsg::InsertFirstCommit {
+        row: row.clone(),
+        ack,
+    })
+    .expect("note inserted");
+}
+
+/// A manual orchestration with no task, created with a claim on `note`.
+fn create_claiming(store: &Store, note: FirstCommitId) -> OrchestrationId {
+    let id = OrchestrationId::new();
+    let insert = OrchestrationInsert {
+        leader: None,
+        ..leader_orchestration(id)
+    };
+    call(store, |ack| WriteMsg::CreateOrchestrationClaiming {
+        orchestration: insert,
+        tasks: Vec::new(),
+        workers: Vec::new(),
+        claim: note,
+        ack,
+    })
+    .expect("created");
+    id
+}
+
+#[test]
+fn migrating_a_v6_database_adds_the_first_commits_table_and_backs_it_up() {
+    let dir = TempDir::new().unwrap();
+    let backup = dir.path().join("briareu.sqlite3.bak-v6");
+    let (made, entries_before) = {
+        let store = Store::open_with(dir.path(), config(2, 10), &MIGRATIONS[..6]).unwrap();
+        let made = create(&store, 2);
+        assert_eq!(user_version(&store.reader().unwrap()), 6);
+        (made, all_entries(&store))
+    };
+    assert!(!backup.exists(), "a current database needs no backup");
+
+    let store = open(dir.path());
+
+    let old = Connection::open(&backup).unwrap();
+    assert_eq!(user_version(&old), 6);
+    let old_has_table: u32 = old
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'first_commits'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let old_workers: u32 = old
+        .query_row("SELECT COUNT(*) FROM workers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!((old_has_table, old_workers), (0, 2));
+    assert!(!dir.path().join("briareu.sqlite3.bak-v6.partial").exists());
+
+    let conn = store.reader().unwrap();
+    assert_eq!(user_version(&conn), 7);
+    assert_eq!(all_entries(&store), entries_before);
+    let workers = read::workers_of(&conn, made.orchestration).unwrap();
+    assert_eq!(workers.len(), 2);
+    let notes: u32 = conn
+        .query_row("SELECT COUNT(*) FROM first_commits", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(notes, 0);
+}
+
+#[test]
+fn a_note_round_trips_unclaimed_and_a_repeat_of_the_same_commit_changes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let row = first_commit_row("/home/me/site", 'a', 5_000);
+
+    insert_first_commit(&store, &row);
+    let again = FirstCommitRow {
+        id: FirstCommitId::new(),
+        files: 1,
+        ..row.clone()
+    };
+    insert_first_commit(&store, &again);
+
+    let conn = store.reader().unwrap();
+    assert_eq!(
+        read::first_commit(&conn, row.id).unwrap(),
+        Some(row.clone())
+    );
+    assert_eq!(read::first_commit(&conn, again.id).unwrap(), None);
+    assert_eq!(
+        read::first_commit_candidates(&conn, "/home/me/site").unwrap(),
+        vec![row]
+    );
+}
+
+#[test]
+fn a_note_belongs_to_no_log_and_no_broadcast() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let mut events = store.subscribe();
+
+    insert_first_commit(&store, &first_commit_row("/home/me/site", 'a', 5_000));
+    flush(&store);
+
+    assert!(all_entries(&store).is_empty());
+    while let Ok(batch) = events.try_recv() {
+        assert!(batch.is_empty(), "a note is published to nobody");
+    }
+}
+
+#[test]
+fn candidates_are_the_unclaimed_notes_of_the_folder_newest_first() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let old = first_commit_row("/home/me/site", 'a', 1_000);
+    let new = first_commit_row("/home/me/site", 'b', 3_000);
+    let claimed = first_commit_row("/home/me/site", 'c', 2_000);
+    let elsewhere = first_commit_row("/home/me/other", 'd', 4_000);
+    for row in [&old, &new, &claimed, &elsewhere] {
+        insert_first_commit(&store, row);
+    }
+    create_claiming(&store, claimed.id);
+
+    let conn = store.reader().unwrap();
+    let ids: Vec<_> = read::first_commit_candidates(&conn, "/home/me/site")
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(ids, vec![new.id, old.id]);
+    assert!(
+        read::first_commit_candidates(&conn, "/nowhere")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_creation_batch_claims_the_note_once_and_a_second_claim_updates_nothing() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let note = first_commit_row("/home/me/site", 'a', 1_000);
+    insert_first_commit(&store, &note);
+
+    let first = create_claiming(&store, note.id);
+    let second = create_claiming(&store, note.id);
+
+    let conn = store.reader().unwrap();
+    let claimed = read::first_commit_of(&conn, first)
+        .unwrap()
+        .expect("claimed");
+    assert_eq!(claimed.id, note.id);
+    assert_eq!(claimed.orchestration_id, Some(first));
+    assert!(claimed.claimed_at.is_some());
+    // The second creation succeeded and has no note.
+    assert!(read::orchestration(&conn, second).unwrap().is_some());
+    assert_eq!(read::first_commit_of(&conn, second).unwrap(), None);
+    assert!(
+        read::first_commit_candidates(&conn, "/home/me/site")
+            .unwrap()
+            .is_empty()
+    );
+    // The first claim is untouched by the second.
+    let again = read::first_commit(&conn, note.id).unwrap().unwrap();
+    assert_eq!(again, claimed);
+}
+
+#[test]
+fn a_claim_of_an_unknown_note_is_not_an_error() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+
+    let id = create_claiming(&store, FirstCommitId::new());
+
+    let conn = store.reader().unwrap();
+    assert!(read::orchestration(&conn, id).unwrap().is_some());
+    assert_eq!(read::first_commit_of(&conn, id).unwrap(), None);
+}
+
+#[test]
+fn a_change_set_claims_the_note_in_the_same_transaction_as_the_orchestration() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let note = first_commit_row("/home/me/site", 'a', 1_000);
+    insert_first_commit(&store, &note);
+    let orchestration = OrchestrationId::new();
+    let leader = WorkerId::new();
+    let worker = WorkerInsert {
+        id: leader,
+        orchestration_id: orchestration,
+        task_id: None,
+        role: WorkerRole::Leader,
+        provider: "claude_code".into(),
+        model: Some("opus".into()),
+        branch: format!("briareu/{}", orchestration.short()),
+        worktree_path: "/data/worktrees/x".into(),
+        created_at: 1_000,
+        attempt: 1,
+        base_commit: Some("a".repeat(40)),
+    };
+
+    apply(
+        &store,
+        orchestration,
+        vec![stage(leader, "planning")],
+        vec![
+            RowChange::InsertOrchestration(leader_orchestration(orchestration)),
+            RowChange::InsertWorker(worker),
+            RowChange::ClaimFirstCommit(note.id),
+        ],
+    )
+    .expect("created");
+
+    let conn = store.reader().unwrap();
+    let claimed = read::first_commit_of(&conn, orchestration)
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.id, note.id);
+
+    // A set that fails after the claim undoes it.
+    let other = OrchestrationId::new();
+    let second = first_commit_row("/home/me/site", 'b', 2_000);
+    insert_first_commit(&store, &second);
+    let refused = apply(
+        &store,
+        other,
+        vec![stage(leader, "planning")],
+        vec![
+            RowChange::InsertOrchestration(leader_orchestration(other)),
+            RowChange::ClaimFirstCommit(second.id),
+        ],
+    );
+    assert!(
+        refused.is_err(),
+        "the entry names a worker of another orchestration"
+    );
+    let conn = store.reader().unwrap();
+    assert_eq!(
+        read::first_commit_candidates(&conn, "/home/me/site")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(read::orchestration(&conn, other).unwrap().is_none());
 }

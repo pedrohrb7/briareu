@@ -126,6 +126,8 @@ pub(crate) struct Timing {
     pub(crate) git_timeout: Duration,
     /// Upper bound of one check command of a leader orchestration (rule 31).
     pub(crate) check_timeout: Duration,
+    /// Upper bound of the first commit and its hooks (spec 17.4 step 9).
+    pub(crate) first_commit_timeout: Duration,
 }
 
 impl Default for Timing {
@@ -136,6 +138,7 @@ impl Default for Timing {
             max_line_bytes: 64 * 1024 * 1024,
             git_timeout: Duration::from_secs(300),
             check_timeout: Duration::from_secs(30 * 60),
+            first_commit_timeout: Duration::from_secs(10 * 60),
         }
     }
 }

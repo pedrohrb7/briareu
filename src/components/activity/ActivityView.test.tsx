@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { emptyDetail } from "../../lib/appState";
-import { entryWith, leaderMessage, planSubtask, planVersion, question, summary } from "../../test/fixtures";
+import { applyView, entryWith, firstCommitBrief, leaderMessage, planSubtask, planVersion, question, summary } from "../../test/fixtures";
 import { renderWithStore } from "../../test/render";
 import { ActivityView } from "./ActivityView";
 
@@ -97,5 +97,41 @@ describe("ActivityView", () => {
     const { user } = show();
     await user.click(screen.getByRole("button", { name: "Checks" }));
     expect(screen.getByText("Nothing has happened yet.")).toBeInTheDocument();
+  });
+});
+
+describe("ActivityView: Undo", () => {
+  const detail = { ...emptyDetail("ready"), applies: [applyView("a1", "o1")] };
+
+  it("shows the Undo link of the latest apply and undoes it", async () => {
+    const onUndo = vi.fn();
+    const { user } = show({ onUndo }, detail);
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(onUndo).toHaveBeenCalledWith("a1");
+  });
+
+  it("shows no Undo link without a handler or when the apply cannot be undone", () => {
+    show({}, detail);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    show({ onUndo: vi.fn() }, { ...emptyDetail("ready"), applies: [applyView("a1", "o1", { undoable: false })] });
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("disables the link while an undo runs", () => {
+    show({ onUndo: vi.fn(), undoing: "a1" }, detail);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+  });
+
+  it("ends with the first commit line when Briareu made it, the hash and branch in monospace", () => {
+    show({ summary: { ...base, first_commit: firstCommitBrief() } });
+    const timeline = screen.getByRole("region", { name: "Activity, newest first" });
+    expect(timeline).toHaveTextContent(/First commit\s*1a2b3c4 made at your request on main at \d\d:\d\d: 128 files/);
+    expect(within(timeline).getByText("1a2b3c4")).toHaveClass("mono");
+    expect(within(timeline).getByText("main")).toHaveClass("mono");
+  });
+
+  it("has no first commit line without first_commit", () => {
+    show();
+    expect(screen.getByRole("region", { name: "Activity, newest first" })).not.toHaveTextContent("First commit");
   });
 });

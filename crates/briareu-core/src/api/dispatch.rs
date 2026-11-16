@@ -7,6 +7,11 @@ use ts_rs::TS;
 use super::Briareu;
 use super::diff::{ApplyFileDiff, ChangeDiff, GetApplyDiffParams, GetChangeDiffParams};
 use super::error::ApiError;
+use super::first_commit::{
+    CancelFirstCommitPreviewParams, CancelledPreview, FirstCommitEntries, FirstCommitOutcome,
+    FirstCommitPreview, GetFirstCommitEntriesParams, MakeFirstCommitParams,
+    PreviewFirstCommitParams,
+};
 use super::types::{
     AnswerQuestionParams, AppInfo, ApplyOutcome, ApplyParams, ApplyPreview, ApplyView,
     ApprovePlanParams, ApproveResultParams, CancelWorkerParams, DismissNoticeParams,
@@ -51,6 +56,10 @@ pub enum ApiRequest {
     DismissNotice(DismissNoticeParams),
     GetApplyDiff(GetApplyDiffParams),
     GetChangeDiff(GetChangeDiffParams),
+    PreviewFirstCommit(PreviewFirstCommitParams),
+    GetFirstCommitEntries(GetFirstCommitEntriesParams),
+    CancelFirstCommitPreview(CancelFirstCommitPreviewParams),
+    MakeFirstCommit(MakeFirstCommitParams),
 }
 
 /// The answer to an [`ApiRequest`], with the same method name: `{ "method": ..., "result": ... }`.
@@ -84,6 +93,10 @@ pub enum ApiResponse {
     DismissNotice(NoticeView),
     GetApplyDiff(ApplyFileDiff),
     GetChangeDiff(ChangeDiff),
+    PreviewFirstCommit(FirstCommitPreview),
+    GetFirstCommitEntries(FirstCommitEntries),
+    CancelFirstCommitPreview(CancelledPreview),
+    MakeFirstCommit(FirstCommitOutcome),
 }
 
 impl Briareu {
@@ -197,6 +210,24 @@ impl Briareu {
                 )
                 .await?,
             ),
+            ApiRequest::PreviewFirstCommit(params) => {
+                ApiResponse::PreviewFirstCommit(self.preview_first_commit(&params.folder).await?)
+            }
+            ApiRequest::GetFirstCommitEntries(params) => ApiResponse::GetFirstCommitEntries(
+                self.get_first_commit_entries(
+                    &params.folder,
+                    &params.token,
+                    &params.dir,
+                    params.recursive,
+                )
+                .await?,
+            ),
+            ApiRequest::CancelFirstCommitPreview(params) => ApiResponse::CancelFirstCommitPreview(
+                self.cancel_first_commit_preview(&params.folder).await?,
+            ),
+            ApiRequest::MakeFirstCommit(params) => {
+                ApiResponse::MakeFirstCommit(self.make_first_commit(params).await?)
+            }
         })
     }
 }

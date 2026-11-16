@@ -142,6 +142,20 @@ function lab(hex) {
   return { L, hue };
 }
 
+// A color of a combination as a hex string. `tint@base` is the translucent token `tint` drawn over
+// the opaque token `base` (how a diff line sits on the page), composited the way a browser does.
+function colorOf(map, spec) {
+  const [tint, base] = spec.split("@");
+  const value = map.get(tint);
+  if (base === undefined) return value;
+  const m = /^rgb\((\d+) (\d+) (\d+) \/ ([\d.]+)\)$/.exec(value);
+  if (!m) throw new Error(`${tint} is not an rgb(r g b / a) color: ${value}`);
+  const under = rgb(map.get(base)).map((v) => v * 255);
+  const alpha = Number(m[4]);
+  const mixed = [m[1], m[2], m[3]].map((v, i) => Math.round(Number(v) * alpha + under[i] * (1 - alpha)));
+  return `#${mixed.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
 // ---- 3. Contrast ----
 // Surfaces a piece of text can sit on: the page, the sidebar and inspector, cards, buttons and chips,
 // pressed controls, and dialogs or toasts.
@@ -169,6 +183,18 @@ pairs.push(["--color-idle", "--color-surface-strong", 3, "idle dot or ring"]);
 pairs.push(["--color-text-primary", "--color-accent-subtle", 4.5, "selected text"]);
 pairs.push(["--color-text-on-accent", "--color-accent", 4.5, "primary button"]);
 pairs.push(["--color-text-on-accent", "--color-accent-hover", 4.5, "primary button hover"]);
+// The code viewer (DESIGN_SYSTEM.md, Code viewer): its rows sit on --color-background, so only
+// these tint-on-background pairs are drawn. Line numbers (tertiary) are on every tinted row; the
+// signs are text of the row's own state color; code is primary. Context gutters and folds sit on
+// --color-sidebar, already covered above.
+for (const tint of ["added", "removed", "marker"]) {
+  const bg = `--color-${tint}-subtle@--color-background`;
+  pairs.push(["--color-text-primary", bg, 4.5, "code on a diff line"]);
+  pairs.push(["--color-text-tertiary", bg, 4.5, "line numbers on a diff line"]);
+}
+pairs.push(["--color-success", "--color-added-subtle@--color-background", 4.5, "+ sign"]);
+pairs.push(["--color-success", "--color-marker-subtle@--color-background", 4.5, "+ sign of a marker line"]);
+pairs.push(["--color-danger", "--color-removed-subtle@--color-background", 4.5, "- sign"]);
 
 const contrast = new Map(); // `${fg}|${bg}` -> { comboId: ratio }
 let contrastChecks = 0;
@@ -176,7 +202,7 @@ for (const c of COMBOS) {
   const map = combos.get(c.id);
   if (!map) continue;
   for (const [fg, bg, min, role] of pairs) {
-    const r = ratio(map.get(fg), map.get(bg));
+    const r = ratio(colorOf(map, fg), colorOf(map, bg));
     contrastChecks++;
     const key = `${fg}|${bg}`;
     contrast.set(key, { ...contrast.get(key), [c.id]: r });

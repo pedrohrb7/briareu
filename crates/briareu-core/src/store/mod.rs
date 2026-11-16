@@ -54,6 +54,10 @@ const MIGRATIONS: &[M<'static>] = &[
     // worker's diff survives its worktree. Two added columns, no down migration: the backup
     // taken before it (`.bak-v5`) is the way back.
     M::up(include_str!("migrations/0006_worker_result.sql")),
+    // The notes of the first commits Briareu made at the user's request, claimed by the first
+    // orchestration created on the folder afterwards. One new table, no down migration: the
+    // backup taken before it (`.bak-v6`) is the way back.
+    M::up(include_str!("migrations/0007_first_commits.sql")),
 ];
 
 /// Tuning knobs of the store. The defaults are the ones of spec 4.1 and 4.2; tests shrink them.

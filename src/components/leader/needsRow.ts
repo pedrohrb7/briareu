@@ -2,6 +2,8 @@
 // the inbox of the orchestration view and Home's card.
 
 import type { NeedsYouItem } from "../../lib/needsYou";
+import { A_WORKER, DISMISS, NOTICE_UNKNOWN, NOTICE_UNKNOWN_TEXT, SHOW } from "../apply/messages";
+import { noticeContent } from "../apply/noticeContent";
 import { formatNumber } from "../../lib/format";
 import type { DotKind } from "../../ui/Dot";
 import { replanNeedsText } from "../plan/messages";
@@ -24,7 +26,7 @@ import {
   THE_LEADER,
 } from "./messages";
 
-export type ActionKind = "restart" | "review" | "summary" | "answer";
+export type ActionKind = "restart" | "review" | "summary" | "answer" | "open" | "dismiss";
 
 export interface RowModel {
   dot: DotKind;
@@ -36,7 +38,7 @@ export interface RowModel {
 }
 
 /** One item as a collapsed row: what it is, and the action that deals with it. */
-export function rowOf(item: NeedsYouItem): RowModel {
+export function rowOf(item: NeedsYouItem, who: (workerId: string) => string = () => A_WORKER): RowModel {
   switch (item.kind) {
     case "leader":
       return item.action === "resume"
@@ -82,5 +84,18 @@ export function rowOf(item: NeedsYouItem): RowModel {
         since: null,
         action: { label: ACTION_REVIEW, kind: "summary" },
       };
+    case "notice": {
+      if (item.notice === null) {
+        return { dot: "idle", title: NOTICE_UNKNOWN, text: NOTICE_UNKNOWN_TEXT, since: null, action: { label: DISMISS, kind: "dismiss" } };
+      }
+      const content = noticeContent(item.notice, who(item.notice.worker_id));
+      return {
+        dot: content.dot,
+        title: content.title,
+        text: content.rowText,
+        since: null,
+        action: content.detail ? { label: SHOW, kind: "open" } : { label: DISMISS, kind: "dismiss" },
+      };
+    }
   }
 }
