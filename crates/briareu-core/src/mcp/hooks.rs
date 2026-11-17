@@ -1,5 +1,6 @@
 //! The HTTP hook endpoints of Claude Code's `PreToolUse`, `PostToolUse` and `PostToolUseFailure`
-//! events for `Bash` (spec 7.2). They sit on the MCP server, behind the same per-run bearer token
+//! events for the command tools (`Bash`, `Monitor`, `PowerShell`) and, on the pre route, the
+//! `Agent` tool (spec 7.2). They sit on the MCP server, behind the same per-run bearer token
 //! and the same `Origin` refusal (see [`super::auth`]), at `/hooks/pre-tool-use` and
 //! `/hooks/post-tool-use`.
 //!
@@ -48,16 +49,33 @@ pub(crate) enum HookKind {
     PostFailure,
 }
 
-/// A `Bash` call as a hook reports it.
+/// The tool a hook call is about. The hooks of one settings file share the two routes, so the
+/// payload's `tool_name` tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HookTool {
+    /// `Bash`: a shell command.
+    Bash,
+    /// `Monitor`: a command whose output is watched, or a URL (no command then).
+    Monitor,
+    /// `PowerShell`: judged with the text mode of a `Bash` command.
+    PowerShell,
+    /// `Agent`: a subagent call. Not a command: the guard answers it on its own terms.
+    Agent,
+}
+
+/// A tool call as a hook reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HookCall {
     pub(crate) kind: HookKind,
+    pub(crate) tool: HookTool,
     /// Claude Code's id of the `tool_use`.
     pub(crate) tool_use_id: String,
     pub(crate) session_id: Option<String>,
     /// The directory the command runs in.
     pub(crate) cwd: Option<String>,
-    pub(crate) command: String,
+    /// The command, for the command tools. `None` for a `Monitor` call that watches a URL and
+    /// for an `Agent` call.
+    pub(crate) command: Option<String>,
 }
 
 /// The future of [`HookSink::handle`]: the reason to refuse the call, or `None` to let it go on.
@@ -94,19 +112,21 @@ struct Payload {
 enum Unusable {
     /// Not JSON, or fields of the wrong type: refuse (the hook fails closed).
     Malformed,
-    /// A tool other than `Bash` (the matcher should not send it): nothing to do.
+    /// A tool no hook entry selects (the matcher should not send it): nothing to do.
     OtherTool,
 }
 
 fn parse(kind: HookKind, body: &[u8]) -> Result<HookCall, Unusable> {
     let payload: Payload = serde_json::from_slice(body).map_err(|_| Unusable::Malformed)?;
-    if payload
-        .tool_name
-        .as_deref()
-        .is_some_and(|name| name != "Bash")
-    {
-        return Err(Unusable::OtherTool);
-    }
+    let tool = match payload.tool_name.as_deref() {
+        Some("Bash") | None => HookTool::Bash,
+        Some("Monitor") => HookTool::Monitor,
+        Some("PowerShell") => HookTool::PowerShell,
+        // Only the pre route is configured for `Agent` (task 4); on the post route it is not a
+        // call to observe.
+        Some("Agent") if kind == HookKind::Pre => HookTool::Agent,
+        Some(_) => return Err(Unusable::OtherTool),
+    };
     // The route and the event name must agree: a post payload on the pre route would otherwise
     // be judged as a call that has not run.
     let kind = match (kind, payload.hook_event_name.as_deref()) {
@@ -123,14 +143,19 @@ fn parse(kind: HookKind, body: &[u8]) -> Result<HookCall, Unusable> {
         .as_ref()
         .and_then(|input| input.get("command"))
         .and_then(Value::as_str)
-        .ok_or(Unusable::Malformed)?
-        .to_owned();
+        .map(str::to_owned);
+    // A shell call without a command cannot be judged. A `Monitor` call has none when it
+    // watches a URL, and an `Agent` call never has one.
+    if command.is_none() && matches!(tool, HookTool::Bash | HookTool::PowerShell) {
+        return Err(Unusable::Malformed);
+    }
     let tool_use_id = payload
         .tool_use_id
         .filter(|id| !id.is_empty())
         .ok_or(Unusable::Malformed)?;
     Ok(HookCall {
         kind,
+        tool,
         tool_use_id,
         session_id: payload.session_id,
         cwd: payload.cwd,
@@ -219,7 +244,8 @@ mod tests {
         .expect("a call");
 
         assert_eq!(call.kind, HookKind::Pre);
-        assert_eq!(call.command, "git status");
+        assert_eq!(call.tool, HookTool::Bash);
+        assert_eq!(call.command.as_deref(), Some("git status"));
         assert_eq!(call.tool_use_id, "toolu_1");
         assert_eq!(call.cwd.as_deref(), Some("/w"));
     }
@@ -247,6 +273,55 @@ mod tests {
                             "tool_use_id": "t" });
 
         assert!(matches!(pre(&value), Err(Unusable::OtherTool)));
+    }
+
+    #[test]
+    fn the_command_tools_yield_their_command() {
+        for (name, tool) in [
+            ("Monitor", HookTool::Monitor),
+            ("PowerShell", HookTool::PowerShell),
+        ] {
+            let call = pre(&json!({ "tool_name": name, "hook_event_name": "PreToolUse",
+                "tool_input": { "command": "git status" }, "tool_use_id": "t" }))
+            .ok()
+            .expect("a call");
+
+            assert_eq!(call.tool, tool, "{name}");
+            assert_eq!(call.command.as_deref(), Some("git status"), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_monitor_payload_without_a_command_is_a_call_without_one() {
+        let call = pre(&json!({ "tool_name": "Monitor",
+            "tool_input": { "url": "http://localhost:3000" }, "tool_use_id": "t" }))
+        .ok()
+        .expect("a call");
+
+        assert_eq!((call.tool, call.command), (HookTool::Monitor, None));
+        // Only a call that has a command to judge needs one.
+        for name in ["Bash", "PowerShell"] {
+            let value = json!({ "tool_name": name, "tool_input": { "url": "u" },
+                                "tool_use_id": "t" });
+            assert!(matches!(pre(&value), Err(Unusable::Malformed)), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_agent_payload_is_not_a_command_and_only_the_pre_route_takes_it() {
+        let value = json!({ "tool_name": "Agent", "hook_event_name": "PreToolUse",
+            "tool_input": { "subagent_type": "reviewer", "prompt": "p", "description": "d" },
+            "tool_use_id": "toolu_a" });
+
+        let call = pre(&value).ok().expect("a call");
+        assert_eq!((call.tool, call.command), (HookTool::Agent, None));
+        assert_eq!(call.tool_use_id, "toolu_a");
+        let post = json!({ "tool_name": "Agent", "hook_event_name": "PostToolUse",
+            "tool_input": {}, "tool_use_id": "toolu_a" });
+        assert!(matches!(
+            parse(HookKind::Post, post.to_string().as_bytes()),
+            Err(Unusable::OtherTool)
+        ));
     }
 
     #[test]

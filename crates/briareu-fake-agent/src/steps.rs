@@ -26,6 +26,10 @@ pub enum Step {
     Call(CallStep),
     /// Run a `Bash` command the way the CLI does, with the hooks of `--settings`.
     Bash(BashStep),
+    /// A `Monitor` call: a background watch started through the same hooks as `Bash`.
+    Monitor(MonitorStep),
+    /// An `Agent` (subagent) call through the `Agent` hooks of `--settings`.
+    Agent(AgentStep),
     /// Print an assistant text line.
     Say(SayStep),
     /// Print the `result` line that ends the turn.
@@ -95,6 +99,50 @@ pub struct BashStep {
     /// guard's observation test needs a `Bash` call the hook never saw.
     #[serde(default)]
     pub skip_hooks: bool,
+    /// What a user hook that rewrote the command would leave: `PostToolUse` carries this
+    /// command in `tool_input` where `PreToolUse` carried `command`. The command that runs is
+    /// still `command`, so a test can rewrite to a refused command without running it.
+    #[serde(default)]
+    pub rewrite: Option<String>,
+}
+
+/// A `Monitor` call. Exactly one of `command` (run to completion, like `Bash`) and `url`
+/// (nothing runs) is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorStep {
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    /// The tool input's `description`.
+    #[serde(default)]
+    pub description: String,
+    /// Call no hook.
+    #[serde(default)]
+    pub skip_hooks: bool,
+    /// As for `bash`: the command `PostToolUse` reports (a `command` watch only).
+    #[serde(default)]
+    pub rewrite: Option<String>,
+}
+
+/// An `Agent` call. The hooks see `subagent_type`, `description`, `prompt` and, when set,
+/// `isolation`. A refusal prints the hook denial and nothing starts; otherwise a foreground
+/// subagent starts and ends at once (`task_started`, `task_updated`, the call's result).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentStep {
+    pub subagent_type: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub prompt: String,
+    /// `tool_input.isolation` (`"worktree"`), left out of the input when `None`.
+    #[serde(default)]
+    pub isolation: Option<String>,
+    /// Call no hook.
+    #[serde(default)]
+    pub skip_hooks: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,13 +151,27 @@ pub struct SayStep {
     pub text: String,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct EndTurnStep {
     /// Cost of this turn; `total_cost_usd` adds it to the turns before.
     pub cost_usd: f64,
     /// Print the `result` with `is_error: true`.
     pub is_error: bool,
+    /// How many `result` lines the turn prints (default 1; 0 counts as 1), like a run with a
+    /// background task that wakes the agent again. Each line adds `cost_usd` and one turn to
+    /// the totals, so `total_cost_usd` and `modelUsage` are cumulative across them.
+    pub results: u32,
+}
+
+impl Default for EndTurnStep {
+    fn default() -> Self {
+        Self {
+            cost_usd: 0.0,
+            is_error: false,
+            results: 1,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -168,6 +230,11 @@ pub struct Session {
     pub totals_file: Option<StateFile>,
     /// The HTTP hooks of `--settings=<file>`, when the CLI was given one.
     pub hooks: Option<Hooks>,
+    /// The launch loads the user's configuration (`--setting-sources` names `project`): the
+    /// `init` line carries the configuration lists.
+    pub mine: bool,
+    /// Keys set on every `init` line after the fake's own (the scenario's `init_override`).
+    pub init_override: serde_json::Map<String, Value>,
     ids: Ids,
     started: bool,
     tools: Vec<String>,
@@ -199,6 +266,8 @@ impl Session {
             totals,
             totals_file,
             hooks: None,
+            mine: false,
+            init_override: serde_json::Map::new(),
             ids: Ids::default(),
             started: false,
             tools: Vec::new(),
@@ -222,6 +291,8 @@ impl Session {
                 }
                 Step::Call(call) => self.call(call)?,
                 Step::Bash(bash) => self.bash(bash)?,
+                Step::Monitor(monitor) => self.monitor(monitor)?,
+                Step::Agent(agent) => self.agent(agent)?,
                 Step::Say(say) => {
                     self.open_turn()?;
                     self.last_text.clone_from(&say.text);
@@ -292,14 +363,18 @@ impl Session {
             .mcp
             .as_ref()
             .map(|mcp| (mcp.server_name(), self.server_connected));
-        let line = stream::init(
+        let mut line = stream::init(
             &mut self.ids,
             &self.session_id,
             &self.cwd,
             &self.model,
             &self.tools,
             server,
+            self.mine,
         );
+        for (key, value) in &self.init_override {
+            line[key] = value.clone();
+        }
         self.print(&line)?;
         self.turn_open = true;
         self.turn_started = Some(Instant::now());
@@ -374,25 +449,17 @@ impl Session {
         );
         self.print(&line)?;
 
-        let hooks = self
-            .hooks
-            .as_ref()
-            .filter(|hooks| !bash.skip_hooks && !hooks.is_empty());
-        if let Some(hooks) = hooks {
-            let refusal = match hooks.pre_tool_use(&bash.command, &bash.description, &tool_use_id) {
-                PreDecision::Proceed => None,
-                PreDecision::Denied(reason) | PreDecision::Blocked(reason) => Some(reason),
-            };
-            if let Some(reason) = refusal {
-                self.denials.push(serde_json::json!({
-                    "tool_name": "Bash",
-                    "tool_use_id": tool_use_id,
-                    "tool_input": input,
-                }));
-                let line =
-                    stream::bash_refused(&mut self.ids, &self.session_id, &tool_use_id, &reason);
-                return self.print(&line);
-            }
+        let hooks = applicable(self.hooks.as_ref(), "Bash", bash.skip_hooks);
+        if let Some(hooks) = hooks
+            && let Some(reason) = refusal(hooks.pre_tool_use("Bash", &input, &tool_use_id))
+        {
+            self.denials.push(serde_json::json!({
+                "tool_name": "Bash",
+                "tool_use_id": tool_use_id,
+                "tool_input": input,
+            }));
+            let line = stream::bash_refused(&mut self.ids, &self.session_id, &tool_use_id, &reason);
+            return self.print(&line);
         }
 
         let started = Instant::now();
@@ -406,13 +473,8 @@ impl Session {
             Some(error) => BashOutcome::Failed { error },
         };
         if let Some(hooks) = hooks {
-            hooks.post_tool_use(
-                &bash.command,
-                &bash.description,
-                &tool_use_id,
-                &outcome,
-                started.elapsed(),
-            );
+            let reported = rewritten(&input, bash.rewrite.as_deref());
+            hooks.post_tool_use("Bash", &reported, &tool_use_id, &outcome, started.elapsed());
         }
         let decider = if hooks.is_some() {
             Decider::Hook
@@ -429,27 +491,221 @@ impl Session {
         self.print(&line)
     }
 
-    fn end_turn(&mut self, end: &EndTurnStep) -> io::Result<()> {
+    /// One `Monitor` call. The watch is a background task: the call's result says it started,
+    /// then (the command having run to completion) the task is updated, notified and gone, as
+    /// in `mine_monitor.jsonl`. Hooks work as for `Bash`; a refusal prints the denial and starts
+    /// nothing.
+    fn monitor(&mut self, monitor: &MonitorStep) -> io::Result<()> {
+        if monitor.command.is_some() == monitor.url.is_some() {
+            return Err(io::Error::other(
+                "a `monitor` step needs exactly one of `command` and `url`",
+            ));
+        }
         self.open_turn()?;
-        self.totals.cost_usd += end.cost_usd;
-        self.totals.turns += 1;
-        let duration_ms = self.turn_started.map_or(0, |started| {
-            u64::try_from(started.elapsed().as_millis()).unwrap_or(0)
-        });
-        let line = stream::result(
+        let tool_use_id = self.ids.tool_use();
+        let mut input = serde_json::json!({ "timeout_ms": MONITOR_TIMEOUT_MS });
+        if let Some(command) = &monitor.command {
+            input["command"] = Value::String(command.clone());
+        }
+        if let Some(url) = &monitor.url {
+            input["url"] = Value::String(url.clone());
+        }
+        if !monitor.description.is_empty() {
+            input["description"] = Value::String(monitor.description.clone());
+        }
+        let line = stream::assistant_tool_use(
             &mut self.ids,
             &self.session_id,
             &self.model,
-            &self.totals,
-            &TurnSummary {
-                text: &self.last_text,
-                is_error: end.is_error,
-                num_turns: self.turn_lines.max(1),
-                duration_ms,
-                denials: &self.denials,
-            },
+            &tool_use_id,
+            "Monitor",
+            &input,
         );
         self.print(&line)?;
+
+        let hooked = applicable(self.hooks.as_ref(), "Monitor", monitor.skip_hooks).is_some();
+        if hooked
+            && let Some(hooks) = self.hooks.as_ref()
+            && let Some(reason) = refusal(hooks.pre_tool_use("Monitor", &input, &tool_use_id))
+        {
+            self.denials.push(serde_json::json!({
+                "tool_name": "Monitor",
+                "tool_use_id": tool_use_id,
+                "tool_input": input,
+            }));
+            let line = stream::tool_refused(
+                &mut self.ids,
+                &self.session_id,
+                "Monitor",
+                &tool_use_id,
+                &reason,
+            );
+            return self.print(&line);
+        }
+
+        let started = Instant::now();
+        let ran = match &monitor.command {
+            Some(command) => Some(run_shell(command)?),
+            None => None,
+        };
+        let task_id = format!("task{}", self.ids.next_task());
+        let task = stream::background_task(&task_id, "local_bash", &monitor.description);
+        let lines = [
+            stream::background_tasks_changed(
+                &mut self.ids,
+                &self.session_id,
+                std::slice::from_ref(&task),
+            ),
+            stream::monitor_task_started(
+                &mut self.ids,
+                &self.session_id,
+                &task_id,
+                &tool_use_id,
+                &monitor.description,
+            ),
+            stream::monitor_started(
+                &mut self.ids,
+                &self.session_id,
+                &tool_use_id,
+                &task_id,
+                MONITOR_TIMEOUT_MS,
+            ),
+        ];
+        for line in &lines {
+            self.print(line)?;
+        }
+        if hooked && let Some(hooks) = self.hooks.as_ref() {
+            let reported = rewritten(&input, monitor.rewrite.as_deref());
+            let stdout = ran.as_ref().map_or("", |ran| ran.stdout.as_str());
+            let outcome = BashOutcome::Succeeded { stdout, stderr: "" };
+            hooks.post_tool_use(
+                "Monitor",
+                &reported,
+                &tool_use_id,
+                &outcome,
+                started.elapsed(),
+            );
+        }
+        let summary = format!("Monitor \"{}\" stream ended", monitor.description);
+        let lines = [
+            stream::task_updated_completed(&mut self.ids, &self.session_id, &task_id),
+            stream::task_notification(
+                &mut self.ids,
+                &self.session_id,
+                &task_id,
+                &tool_use_id,
+                &summary,
+            ),
+            stream::background_tasks_changed(&mut self.ids, &self.session_id, &[]),
+        ];
+        for line in &lines {
+            self.print(line)?;
+        }
+        Ok(())
+    }
+
+    /// One `Agent` call: `PreToolUse` with the subagent's type, then (when allowed) a subagent
+    /// that starts and ends at once. A refusal ends the call before anything starts; it is
+    /// listed in `permission_denials` under the name `Task`, like the recording.
+    fn agent(&mut self, agent: &AgentStep) -> io::Result<()> {
+        self.open_turn()?;
+        let tool_use_id = self.ids.tool_use();
+        let mut input = serde_json::json!({
+            "description": agent.description,
+            "prompt": agent.prompt,
+            "subagent_type": agent.subagent_type,
+        });
+        if let Some(isolation) = &agent.isolation {
+            input["isolation"] = Value::String(isolation.clone());
+        }
+        let line = stream::assistant_tool_use(
+            &mut self.ids,
+            &self.session_id,
+            &self.model,
+            &tool_use_id,
+            "Agent",
+            &input,
+        );
+        self.print(&line)?;
+
+        let hooked = applicable(self.hooks.as_ref(), "Agent", agent.skip_hooks).is_some();
+        if hooked
+            && let Some(hooks) = self.hooks.as_ref()
+            && let Some(reason) = refusal(hooks.pre_tool_use("Agent", &input, &tool_use_id))
+        {
+            self.denials.push(serde_json::json!({
+                "tool_name": "Task",
+                "tool_use_id": tool_use_id,
+                "tool_input": input,
+            }));
+            let line = stream::tool_refused(
+                &mut self.ids,
+                &self.session_id,
+                "Agent",
+                &tool_use_id,
+                &reason,
+            );
+            return self.print(&line);
+        }
+
+        let started = Instant::now();
+        let task_id = format!("task{}", self.ids.next_task());
+        let report = "The subagent finished.";
+        let lines = [
+            stream::subagent_task_started(
+                &mut self.ids,
+                &self.session_id,
+                &task_id,
+                &tool_use_id,
+                &input,
+            ),
+            stream::task_updated_completed(&mut self.ids, &self.session_id, &task_id),
+            stream::subagent_result(
+                &mut self.ids,
+                &self.session_id,
+                &tool_use_id,
+                &input,
+                &task_id,
+                report,
+            ),
+        ];
+        for line in &lines {
+            self.print(line)?;
+        }
+        if hooked && let Some(hooks) = self.hooks.as_ref() {
+            let outcome = BashOutcome::Succeeded {
+                stdout: report,
+                stderr: "",
+            };
+            hooks.post_tool_use("Agent", &input, &tool_use_id, &outcome, started.elapsed());
+        }
+        Ok(())
+    }
+
+    /// The `result` line(s) that end the turn: `results` of them, cumulative.
+    fn end_turn(&mut self, end: &EndTurnStep) -> io::Result<()> {
+        self.open_turn()?;
+        for _ in 0..end.results.max(1) {
+            self.totals.cost_usd += end.cost_usd;
+            self.totals.turns += 1;
+            let duration_ms = self.turn_started.map_or(0, |started| {
+                u64::try_from(started.elapsed().as_millis()).unwrap_or(0)
+            });
+            let line = stream::result(
+                &mut self.ids,
+                &self.session_id,
+                &self.model,
+                &self.totals,
+                &TurnSummary {
+                    text: &self.last_text,
+                    is_error: end.is_error,
+                    num_turns: self.turn_lines.max(1),
+                    duration_ms,
+                    denials: &self.denials,
+                },
+            );
+            self.print(&line)?;
+        }
         self.turn_open = false;
         if let Some(file) = &self.totals_file {
             let json = serde_json::to_string(&self.totals).map_err(io::Error::other)?;
@@ -464,6 +720,31 @@ impl Session {
         writeln!(stdout, "{line}")?;
         stdout.flush()
     }
+}
+
+/// How long a `Monitor` watch may run, as the recorded call asks for.
+const MONITOR_TIMEOUT_MS: u64 = 60_000;
+
+/// The hooks that apply to a call of `tool`, none when the step skips them.
+fn applicable<'a>(hooks: Option<&'a Hooks>, tool: &str, skip: bool) -> Option<&'a Hooks> {
+    hooks.filter(|hooks| !skip && hooks.applies_to(tool))
+}
+
+/// The reason of a refusal (a deny, or a hook failure that blocks), `None` to go on.
+fn refusal(decision: PreDecision) -> Option<String> {
+    match decision {
+        PreDecision::Proceed => None,
+        PreDecision::Denied(reason) | PreDecision::Blocked(reason) => Some(reason),
+    }
+}
+
+/// `input` with its `command` replaced when a rewrite is set.
+fn rewritten(input: &Value, rewrite: Option<&str>) -> Value {
+    let mut input = input.clone();
+    if let Some(command) = rewrite {
+        input["command"] = Value::String(command.to_owned());
+    }
+    input
 }
 
 /// What a shell command left behind.
@@ -551,6 +832,46 @@ mod tests {
         };
         assert_eq!(call.expect, Expect::Error);
         assert_eq!(call.arguments, serde_json::json!({}));
+    }
+
+    #[test]
+    fn the_mine_steps_parse_in_their_documented_shapes() {
+        let steps: Vec<Step> = serde_json::from_str(
+            r#"[{"monitor":{"command":"echo hi","description":"d","rewrite":"git push"}},
+                {"monitor":{"url":"http://localhost/x"}},
+                {"agent":{"subagent_type":"a","isolation":"worktree"}},
+                {"end_turn":{"cost_usd":0.1,"results":3}},
+                {"end_turn":{}}]"#,
+        )
+        .unwrap();
+        let Step::Monitor(monitor) = &steps[0] else {
+            panic!("a monitor step")
+        };
+        assert_eq!(monitor.rewrite.as_deref(), Some("git push"));
+        assert!(monitor.url.is_none() && !monitor.skip_hooks);
+        let Step::Monitor(url) = &steps[1] else {
+            panic!("a monitor step")
+        };
+        assert!(url.command.is_none() && url.url.is_some());
+        let Step::Agent(agent) = &steps[2] else {
+            panic!("an agent step")
+        };
+        assert_eq!(agent.isolation.as_deref(), Some("worktree"));
+        assert!(agent.description.is_empty() && agent.prompt.is_empty());
+        let (Step::EndTurn(many), Step::EndTurn(one)) = (&steps[3], &steps[4]) else {
+            panic!("end_turn steps")
+        };
+        assert_eq!((many.results, one.results), (3, 1));
+    }
+
+    #[test]
+    fn a_rewrite_changes_only_the_command_of_the_input() {
+        let input = serde_json::json!({ "command": "a", "description": "d" });
+        assert_eq!(rewritten(&input, None), input);
+        assert_eq!(
+            rewritten(&input, Some("b")),
+            serde_json::json!({ "command": "b", "description": "d" })
+        );
     }
 
     #[test]

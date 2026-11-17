@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -133,6 +134,8 @@ impl Fixture {
             permission_mode: PermissionMode::AcceptEdits,
             allowed_commands: Vec::new(),
             allow_git_remotes: false,
+            workers_config: crate::adapter::ConfigSource::Isolated,
+            leader_config: None,
             created_at: 1,
             leader: None,
         };
@@ -1736,6 +1739,8 @@ impl Fixture {
             permission_mode: PermissionMode::AcceptEdits,
             allowed_commands: Vec::new(),
             allow_git_remotes: false,
+            workers_config: crate::adapter::ConfigSource::Isolated,
+            leader_config: None,
             created_at: 1,
             leader: Some(LeaderSetup {
                 leader_provider: "claude_code".into(),
@@ -3470,4 +3475,493 @@ async fn without_an_observer_no_call_is_judged() {
     let run = fx.run_guarded(plain_bash(), RunExtras::default()).await;
 
     assert_eq!(run.outcome.state, WorkerState::Succeeded);
+}
+
+// ---- agent configuration: Mine runs (task 6) --------------------------------------------------
+
+impl Fixture {
+    /// A worker request that loads the user's configuration (Mine), with the guard and, when
+    /// asked, Briareu's MCP server attached.
+    fn mine_request(&self, scenario: &Value, with_mcp: bool) -> LaunchRequest {
+        let mut request = LaunchRequest::new(scenario.to_string(), &self.worktree);
+        request.config_source = ConfigSource::Mine;
+        request.guard = Some(self.guard());
+        if with_mcp {
+            request.mcp = Some(McpAttachment {
+                config_path: self
+                    .data
+                    .path()
+                    .join("run")
+                    .join(format!("{}-1.mcp.json", self.worker)),
+                server_name: "briareu".into(),
+                url: "http://127.0.0.1:9/mcp".into(),
+                bearer_token: "secret-token".into(),
+            });
+        }
+        request
+    }
+
+    async fn run_request(&self, request: LaunchRequest, extras: RunExtras) -> GuardedOutcome {
+        let context = self.context_with(&fake_agent().to_string_lossy(), request, fast());
+        tokio::time::timeout(WAIT, run_worker_with(context, StopSignal::new(), extras))
+            .await
+            .expect("the run ends")
+    }
+}
+
+/// A scenario that says one thing and then waits for a stop that only the runner can send.
+fn says_then_hangs(init_override: Option<Value>) -> Value {
+    let mut scenario = json!({ "steps": [{ "say": { "text": "hello" } }, "hang"] });
+    if let Some(init) = init_override {
+        scenario["init_override"] = init;
+    }
+    scenario
+}
+
+fn briareu_server(source: &str) -> Value {
+    json!({ "name": "briareu", "status": "connected", "source": source })
+}
+
+const CONFLICT_ADVICE: &str = "rename it, or start a new orchestration with Isolated";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_run_with_briareus_server_listed_once_as_launch_runs() {
+    let fx = Fixture::new().await;
+    let scenario = json!({ "steps": [{ "say": { "text": "hello" } }, end_turn()] });
+
+    let run = fx
+        .run_request(fx.mine_request(&scenario, true), RunExtras::default())
+        .await;
+
+    assert_eq!(
+        run.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        run.outcome
+    );
+    let loaded = fx
+        .agent_events()
+        .into_iter()
+        .find_map(|event| match event {
+            AgentEvent::ConfigLoaded { config } => Some(config),
+            _ => None,
+        })
+        .expect("a config_loaded event");
+    assert_eq!(
+        loaded
+            .mcp_servers
+            .iter()
+            .map(|server| (server.name.as_str(), server.origin))
+            .collect::<Vec<_>>(),
+        [("briareu", McpOrigin::Launch)]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_run_whose_briareu_server_is_not_the_launched_one_fails_with_config_conflict() {
+    let clashes = [
+        // The user's server under Briareu's name.
+        (
+            "user origin",
+            json!({ "mcp_servers": [briareu_server("user")] }),
+        ),
+        (
+            "project origin",
+            json!({ "mcp_servers": [briareu_server("project")] }),
+        ),
+        // Briareu's, and the user's next to it.
+        (
+            "twice",
+            json!({ "mcp_servers": [briareu_server("dynamic"), briareu_server("user")] }),
+        ),
+        // Missing: fail closed too.
+        ("missing", json!({ "mcp_servers": [] })),
+    ];
+    for (label, init) in clashes {
+        let fx = Fixture::new().await;
+
+        // The agent would hang after its first message: only the runner can end the run.
+        let run = fx
+            .run_request(
+                fx.mine_request(&says_then_hangs(Some(init)), true),
+                RunExtras::default(),
+            )
+            .await;
+
+        assert_eq!(run.outcome.state, WorkerState::Failed, "{label}");
+        assert_eq!(
+            run.outcome.reason,
+            failure(WorkerFailureReason::ConfigConflict),
+            "{label}"
+        );
+        let message = run.outcome.message.expect("a message");
+        assert!(
+            message.contains("MCP server named `briareu`"),
+            "{label}: {message}"
+        );
+        assert!(message.contains(CONFLICT_ADVICE), "{label}: {message}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_mine_run_with_briareus_server_is_checked_for_a_name_clash() {
+    let scenario = || {
+        let mut scenario = json!({ "steps": [{ "say": { "text": "hello" } }, end_turn()] });
+        scenario["init_override"] = json!({ "mcp_servers": [briareu_server("user")] });
+        scenario
+    };
+
+    // Isolated: the user's configuration never loaded, nothing to compare.
+    let fx = Fixture::new().await;
+    let mut request = fx.mine_request(&scenario(), true);
+    request.config_source = ConfigSource::Isolated;
+    let isolated = fx.run_request(request, RunExtras::default()).await;
+    assert_eq!(
+        isolated.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        isolated.outcome
+    );
+
+    // A manual worker has no Briareu server attached, Mine or not.
+    let fx = Fixture::new().await;
+    let manual = fx
+        .run_request(fx.mine_request(&scenario(), false), RunExtras::default())
+        .await;
+    assert_eq!(
+        manual.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        manual.outcome
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_config_report_is_not_checked_again() {
+    // The first report is the one the stop is decided on; a later one only settles the states.
+    let fx = Fixture::new().await;
+    let mut scenario = json!({ "steps": [
+        { "say": { "text": "one" } }, end_turn(),
+        { "say": { "text": "two" } }, end_turn(),
+    ]});
+    scenario["init_override"] = json!({ "mcp_servers": [briareu_server("dynamic")] });
+
+    let run = fx
+        .run_request(fx.mine_request(&scenario, true), RunExtras::default())
+        .await;
+
+    assert_eq!(
+        run.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        run.outcome
+    );
+    let reports = fx
+        .agent_events()
+        .iter()
+        .filter(|event| matches!(event, AgentEvent::ConfigLoaded { .. }))
+        .count();
+    assert_eq!(reports, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_leader_whose_briareu_server_clashes_fails_with_config_conflict() {
+    let fx = Fixture::new_leader().await;
+    let mut request = fx.leader_request(&says_then_hangs(Some(
+        json!({ "mcp_servers": [briareu_server("user")] }),
+    )));
+    request.config_source = ConfigSource::Mine;
+    request.guard = Some(fx.guard());
+    let leader = fx.start_leader_with(request, None);
+
+    let outcome = leader.finish().await;
+
+    assert_eq!(outcome.state, WorkerState::Failed, "{outcome:?}");
+    assert_eq!(outcome.reason, failure(WorkerFailureReason::ConfigConflict));
+    assert!(
+        outcome
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains(CONFLICT_ADVICE))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_isolated_leader_is_never_checked_for_a_name_clash() {
+    let fx = Fixture::new_leader().await;
+    let mut scenario = two_turns();
+    scenario["init_override"] = json!({ "mcp_servers": [briareu_server("user")] });
+    let mut leader = fx.start_leader(&scenario, None);
+
+    leader.wait_for(TURN_ENDED).await;
+    leader.close_input();
+    let outcome = leader.finish().await;
+
+    assert_ne!(outcome.reason, failure(WorkerFailureReason::ConfigConflict));
+}
+
+// ---- several `result` lines in one run ---------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_with_several_result_lines_is_read_to_the_exit_and_ends_with_the_last_cost() {
+    let fx = Fixture::new().await;
+    let scenario = json!({ "steps": [
+        { "say": { "text": "first" } },
+        { "end_turn": { "cost_usd": 0.05, "results": 2 } },
+        { "say": { "text": "after the results" } },
+        { "end_turn": { "cost_usd": 0.02 } },
+    ]});
+
+    let run = fx
+        .run_request(fx.mine_request(&scenario, true), RunExtras::default())
+        .await;
+
+    assert_eq!(
+        run.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        run.outcome
+    );
+    let events = fx.agent_events();
+    let completed = events
+        .iter()
+        .filter(|event| matches!(event, AgentEvent::Completed(_)))
+        .count();
+    assert_eq!(completed, 3, "every result line was read");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            AgentEvent::Message { text, .. } if text == "after the results"
+        )),
+        "the stream was read past the first result"
+    );
+    let row = fx.row();
+    near(row.cost_usd, 0.12);
+    assert!(row.cost_final);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_run_reports_the_cumulative_session_usage_and_an_isolated_one_the_results_usage() {
+    let scenario = json!({ "steps": [
+        { "say": { "text": "hello" } },
+        { "end_turn": { "cost_usd": 0.01, "results": 3 } },
+    ]});
+
+    let fx = Fixture::new().await;
+    let mine = fx
+        .run_request(fx.mine_request(&scenario, true), RunExtras::default())
+        .await;
+    let mine_usage = fx.row().usage;
+    let fx = Fixture::new().await;
+    let mut request = fx.mine_request(&scenario, true);
+    request.config_source = ConfigSource::Isolated;
+    let isolated = fx.run_request(request, RunExtras::default()).await;
+    let isolated_usage = fx.row().usage;
+
+    assert_eq!(mine.outcome.state, WorkerState::Succeeded);
+    assert_eq!(isolated.outcome.state, WorkerState::Succeeded);
+    assert!(isolated_usage.output > 0);
+    assert_eq!(mine_usage.output, 3 * isolated_usage.output);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_result_decides_how_the_run_is_classified() {
+    let fx = Fixture::new().await;
+    let scenario = json!({ "steps": [
+        { "say": { "text": "first" } },
+        { "end_turn": { "cost_usd": 0.01 } },
+        { "say": { "text": "second" } },
+        { "end_turn": { "cost_usd": 0.01, "is_error": true } },
+    ]});
+
+    let run = fx
+        .run_request(fx.mine_request(&scenario, true), RunExtras::default())
+        .await;
+
+    assert_eq!(run.outcome.state, WorkerState::Failed, "{:?}", run.outcome);
+    assert_eq!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::ResultError)
+    );
+}
+
+/// Answers `Allowed` for the first command call it is asked about and `Unseen` for the rest,
+/// and keeps every `ConfigLoaded` it is handed.
+struct FirstThenUnseen {
+    asked: std::sync::atomic::AtomicUsize,
+    configs: Mutex<Vec<LoadedConfig>>,
+}
+
+impl FirstThenUnseen {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            asked: std::sync::atomic::AtomicUsize::new(0),
+            configs: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl ToolObserver for FirstThenUnseen {
+    fn bash_result(&self, _call_id: &str) -> Seen {
+        if self.asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            Seen::Allowed
+        } else {
+            Seen::Unseen
+        }
+    }
+
+    fn config_loaded(&self, config: &LoadedConfig) {
+        self.configs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(config.clone());
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_watch_goes_on_after_a_result_and_a_later_unseen_command_still_stops_the_worker() {
+    let fx = Fixture::new().await;
+    let scenario = json!({ "steps": [
+        bash_step("echo one"),
+        { "end_turn": { "cost_usd": 0.05, "results": 2 } },
+        bash_step("echo two"),
+        "hang",
+    ]});
+    let extras = RunExtras {
+        observer: Some(FirstThenUnseen::new()),
+        snapshot_path: None,
+    };
+
+    let run = fx
+        .run_request(fx.mine_request(&scenario, true), extras)
+        .await;
+
+    assert_eq!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::GuardBypassed),
+        "{:?}",
+        run.outcome
+    );
+    assert_eq!(fx.guard_bypassed_records().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_runner_hands_each_config_report_to_the_observer() {
+    let fx = Fixture::new().await;
+    let mut scenario = json!({ "steps": [
+        { "say": { "text": "one" } }, end_turn(),
+        { "say": { "text": "two" } }, end_turn(),
+    ]});
+    scenario["init_override"] = json!({
+        "mcp_servers": [briareu_server("dynamic")],
+        "skills": ["review"],
+    });
+    let observer = FirstThenUnseen::new();
+    let extras = RunExtras {
+        observer: Some(observer.clone()),
+        snapshot_path: None,
+    };
+
+    let run = fx
+        .run_request(fx.mine_request(&scenario, true), extras)
+        .await;
+
+    assert_eq!(
+        run.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        run.outcome
+    );
+    let configs = observer.configs.lock().unwrap().clone();
+    assert_eq!(configs.len(), 2, "one per `init` line");
+    assert!(configs.iter().all(|config| config.skills == ["review"]));
+}
+
+// ---- a Mine worker and the sandbox's temporary folder ------------------------------------------
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_accept_edits_worker_with_a_long_home_uses_the_short_root() {
+    let fx = Fixture::new().await;
+    let xdg = tempfile::Builder::new()
+        .prefix("x")
+        .tempdir_in("/tmp")
+        .expect("xdg");
+    let request = fx.mine_request(
+        &json!({ "steps": [bash_step("echo \"$TMPDIR\""), end_turn()] }),
+        false,
+    );
+    assert!(request.sandbox.is_none(), "no sandbox of Briareu's own");
+    let mut context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    context.temp.root = fx.data.path().join("l".repeat(120));
+    context.temp.xdg_runtime_dir = Some(xdg.path().to_owned());
+
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends");
+
+    assert_eq!(outcome.state, WorkerState::Succeeded, "{outcome:?}");
+    let output = fx
+        .agent_events()
+        .into_iter()
+        .find_map(|event| match event {
+            AgentEvent::ToolResult { output, .. } => Some(output),
+            _ => None,
+        })
+        .expect("a tool result");
+    assert!(
+        output.starts_with(&xdg.path().join("briareu").display().to_string()),
+        "{output}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_worker_with_no_root_that_fits_fails_with_sandbox_unavailable() {
+    let fx = Fixture::new().await;
+    let request = fx.mine_request(&fixture_scenario("bash_tool.jsonl"), false);
+    let mut context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    context.temp.root = fx.data.path().join("l".repeat(120));
+    context.temp.xdg_runtime_dir = None;
+
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends");
+
+    assert_eq!(
+        outcome.reason,
+        failure(WorkerFailureReason::SandboxUnavailable)
+    );
+    assert!(
+        outcome
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("too long for Claude Code's sandbox"))
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_worker_whose_bash_result_reports_bridge_sockets_ends_at_once() {
+    let fx = Fixture::new().await;
+    let scenario = json!({
+        "steps": [bash_step(&format!("echo '{BRIDGE_FAILURE}' >&2; exit 1")), "hang"],
+    });
+    let request = fx.mine_request(&scenario, false);
+    let context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+
+    let outcome = tokio::time::timeout(WAIT, run_worker(context, StopSignal::new()))
+        .await
+        .expect("the run ends although the agent would hang");
+
+    assert_eq!(outcome.state, WorkerState::Failed);
+    assert_eq!(
+        outcome.reason,
+        failure(WorkerFailureReason::SandboxUnavailable)
+    );
+    let message = outcome.message.expect("a message");
+    assert!(
+        message.contains(&fx.tmpdir().display().to_string()),
+        "{message}"
+    );
 }

@@ -154,6 +154,8 @@ impl Orchestrator {
                 PermissionMode::AcceptEdits
             },
             allowed_commands: input.allowed_commands,
+            workers_config: crate::adapter::ConfigSource::Isolated,
+            leader_config: Some(crate::adapter::ConfigSource::Isolated),
             allow_git_remotes: input.allow_git_remotes,
             created_at,
             leader: Some(LeaderSetup {

@@ -951,6 +951,9 @@ fn failure_text(reason: WorkerFailureReason) -> &'static str {
             "the sandbox it needs is not available on this computer"
         }
         WorkerFailureReason::CliTooOld => "the agent CLI is too old for this version of Briareu",
+        WorkerFailureReason::ConfigConflict => {
+            "the configuration it loads has an MCP server named like Briareu's own"
+        }
     }
 }
 

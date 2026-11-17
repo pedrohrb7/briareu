@@ -616,3 +616,72 @@ button.switch[disabled] { opacity: 0.45; cursor: not-allowed; }
 .q.cap.strip { padding: 0; }
 .q.cap.strip .top { padding-top: 14px; }
 .q.cap.strip .applybar { margin-bottom: 14px; }
+
+/* ---------------------------------------------------------------------------
+   Agent configuration: the Configuration control, the Mine warning, the header notice and the
+   inspector's Loaded section (docs/features/agent-configuration, Design 8 and 12, task 2,
+   2026-11-16). No new token and no new measure: everything below reuses the tokens above
+   (--surface, --bg, --line, --text-2, --text-3, --st-warn, --st-wait, --st-ok, --st-fail, --accent,
+   the 4px, 6px, 8px, 10px, 12px, 14px, 18px, 20px and 24px steps, 11px, 12px and 13px type).
+   --------------------------------------------------------------------------- */
+
+/* A form frame that draws the form scrolled: the 1440 by 900 frame cannot hold the whole form with the
+   control and the warning, so the frame shows the form scrolled (--scrolled) under its sticky footer,
+   as the real form scrolls. --top is the form's top padding (40px leader form, 24px manual form). */
+.fscroll { flex: 1; min-height: 0; overflow: hidden; display: flex; justify-content: center; align-items: flex-start; padding: 0 24px; }
+.fscroll > form { margin-top: calc(var(--top, 40px) - var(--scrolled, 0px)); flex: none; }
+
+/* Configuration control */
+.cfg { display: flex; flex-direction: column; gap: 8px; }
+.cfg-head { display: flex; align-items: center; gap: 12px; min-height: 18px; }
+.cfg-head .flabel { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.cfg .seg { align-self: flex-start; }
+.seg > [disabled] { opacity: 0.45; cursor: not-allowed; }
+.cfg-hints { display: flex; flex-direction: column; gap: 2px; }
+.cfg-hints p { font-size: 12px; line-height: 18px; color: var(--text-3); }
+.cfg-hints b { font-weight: 500; color: var(--text-2); }
+.cfg-hints p.cur { color: var(--text-2); }
+.cfg-hints p.cur b { color: var(--text); }
+.cfg-roles { display: flex; flex-direction: column; gap: 8px; }
+.cfg-role { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; column-gap: 12px; row-gap: 4px; }
+.cfg-role .rl { font-size: 12px; font-weight: 500; color: var(--text-2); }
+.cfg-role .seg { justify-self: start; }
+.cfg-role .cfg-why { grid-column: 2; font-size: 12px; line-height: 18px; color: var(--text-2); }
+
+/* The Mine warning: a callout (dot, title, text) with a short list of what the configuration decides */
+.mwarn .mbody { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mwarn .mtitle { font-weight: 500; }
+.mlist { display: flex; flex-direction: column; gap: 6px; }
+.mlist > li { position: relative; padding-left: 12px; font-size: 12px; line-height: 18px; color: var(--text-2); }
+.mlist > li::before { content: ""; position: absolute; left: 0; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
+.mfiles { display: flex; flex-direction: column; margin-top: 2px; }
+.mfiles > li { font-family: var(--mono); font-size: 12px; line-height: 20px; color: var(--text); overflow-wrap: anywhere; }
+.mfiles > li.more { font-family: var(--font); color: var(--text-3); }
+
+/* The header notice: a callout under the apply bar */
+.hnotice { flex: none; margin: 0 24px 12px; }
+.callout .ctitle { font-weight: 500; }
+.callout .ctext { color: var(--text-2); }
+
+/* The inspector's Loaded section (above the tabs, after the facts list) */
+.loaded { display: flex; flex-direction: column; gap: 10px; }
+.loaded > .label { padding: 0; }
+.loaded .lnone { color: var(--text-2); }
+.lgroup { display: flex; flex-direction: column; gap: 2px; }
+.lgroup-h { display: flex; align-items: baseline; gap: 6px; font-size: 12px; font-weight: 500; }
+.lgroup-h .n { color: var(--text-3); font-weight: 400; font-variant-numeric: tabular-nums; }
+.lnames { font-family: var(--mono); font-size: 12px; line-height: 20px; color: var(--text-2); overflow-wrap: anywhere; }
+.lbuilt { font-family: var(--font); font-size: 12px; color: var(--text-3); }
+.lsrv { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 12px; }
+.lsrv .mono { color: var(--text-2); }
+.lsrv .st { margin-left: auto; }
+.lgroup .link { align-self: flex-start; }
+
+/* Events: the quiet config_loaded row and the subagent tag */
+.ev .qrow { color: var(--text-3); }
+.ev .stag { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+
+/* The worker panel's summary (everything above the tabs) is capped at 60% of the panel and scrolls on its own
+   (WorkerPanel.module.css, .summary). A frame draws it scrolled: --sumscroll hides what has scrolled off the top. */
+.sumcap { flex: none; max-height: 60%; overflow: hidden; }
+.sumcap > .sumin { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 14px; margin-top: calc(var(--sumscroll, 0px) * -1); }

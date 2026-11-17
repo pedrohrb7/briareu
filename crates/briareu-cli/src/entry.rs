@@ -1,7 +1,7 @@
 //! One log entry as text, in full: the CLI never prints a cut value.
 
 use briareu_core::api::{EntryBody, LogEntryView, OrchestratorRecord, RunnerRecord};
-use briareu_core::event::{AgentEvent, FileChange, RunResult};
+use briareu_core::event::{AgentEvent, FileChange, RunResult, SubagentStatus};
 
 use crate::apply_text;
 use crate::format::{self, terminal_safe};
@@ -376,7 +376,7 @@ fn agent(event: &AgentEvent) -> (&'static str, String, String) {
             ),
             String::new(),
         ),
-        AgentEvent::Message { text } => {
+        AgentEvent::Message { text, .. } => {
             let (summary, body) = inline_or_body(String::new(), text);
             ("message", summary, body)
         }
@@ -384,12 +384,15 @@ fn agent(event: &AgentEvent) -> (&'static str, String, String) {
             call_id,
             tool,
             input,
+            ..
         } => (
             "tool_call",
             format!("{tool} ({call_id})"),
             serde_json::to_string_pretty(input).unwrap_or_else(|_| input.to_string()),
         ),
-        AgentEvent::Command { call_id, command } => {
+        AgentEvent::Command {
+            call_id, command, ..
+        } => {
             let (summary, body) = inline_or_body(format!("({call_id}) $"), command);
             ("command", summary, body)
         }
@@ -397,12 +400,13 @@ fn agent(event: &AgentEvent) -> (&'static str, String, String) {
             call_id,
             is_error,
             output,
+            ..
         } => {
             let status = if *is_error { "error" } else { "ok" };
             let (summary, body) = inline_or_body(format!("{status} ({call_id})"), output);
             ("tool_result", summary, body)
         }
-        AgentEvent::FileChanged { path, change } => {
+        AgentEvent::FileChanged { path, change, .. } => {
             let change = match change {
                 FileChange::Created => "created",
                 FileChange::Modified => "modified",
@@ -426,6 +430,39 @@ fn agent(event: &AgentEvent) -> (&'static str, String, String) {
         AgentEvent::Error { message, .. } => {
             let (summary, body) = inline_or_body(String::new(), message);
             ("error", summary, body)
+        }
+        // Provisional lines; the headless output of these events is refined with the CLI task.
+        AgentEvent::ConfigLoaded { config } => (
+            "config_loaded",
+            format!(
+                "{} skills, {} agents, {} plugins, {} mcp servers",
+                config.skills.len(),
+                config.agents.len(),
+                config.plugins.len(),
+                config.mcp_servers.len()
+            ),
+            String::new(),
+        ),
+        AgentEvent::Subagent {
+            call_id,
+            agent,
+            status,
+            message,
+            ..
+        } => {
+            let status = match status {
+                SubagentStatus::Started => "started",
+                SubagentStatus::Finished => "finished",
+                SubagentStatus::Failed => "failed",
+            };
+            let summary = format!("{} ({call_id}) {status}", agent.as_deref().unwrap_or("-"));
+            match message {
+                Some(message) => {
+                    let (summary, body) = inline_or_body(format!("{summary}:"), message);
+                    ("subagent", summary, body)
+                }
+                None => ("subagent", summary, String::new()),
+            }
         }
         AgentEvent::Completed(result) => completed(result),
     }
@@ -547,6 +584,7 @@ mod tests {
         let text = render(&entry(EntryBody::Agent {
             event: AgentEvent::Message {
                 text: "hello".into(),
+                parent_call_id: None,
             },
         }));
 
@@ -609,6 +647,7 @@ mod tests {
                 call_id: "c1".into(),
                 is_error: false,
                 output,
+                parent_call_id: None,
             },
         }));
 

@@ -14,17 +14,20 @@ use tokio::sync::broadcast::Receiver;
 use tokio::sync::{broadcast, oneshot};
 
 use super::rows::{
-    ApplyMode, ApplyPatch, ApplyRow, ApplySource, ApplyState, CheckPatch, CheckRow, CheckState,
-    FirstCommitRow, InboxPatch, InboxRow, LeaderSetup, NoticeKind, NoticePatch, NoticeRow,
-    OrchestrationInsert, OrchestrationMode, OrchestrationPatch, OrchestrationPhase, Party,
-    PermissionMode, PlanStatus, PlanVersionPatch, PlanVersionRow, QuestionPatch, QuestionRow,
-    QuestionState, SummaryPatch, SummaryRow, SummaryState, TaskPatch, TaskRow, WorkerFailure,
-    WorkerInsert, WorkerPatch,
+    AGENT_DEFAULTS_KEY, AgentDefaults, ApplyMode, ApplyPatch, ApplyRow, ApplySource, ApplyState,
+    CheckPatch, CheckRow, CheckState, FirstCommitRow, InboxPatch, InboxRow, LeaderSetup,
+    NoticeKind, NoticePatch, NoticeRow, OrchestrationInsert, OrchestrationMode, OrchestrationPatch,
+    OrchestrationPhase, Party, PermissionMode, PlanStatus, PlanVersionPatch, PlanVersionRow,
+    QuestionPatch, QuestionRow, QuestionState, SummaryPatch, SummaryRow, SummaryState, TaskPatch,
+    TaskRow, WorkerFailure, WorkerInsert, WorkerPatch,
 };
 use super::writer::apply::{ChangeSet, NewEntry, RowChange};
 use super::writer::{Ack, LineOutcome, WriteError, WriteMsg};
 use super::{CommittedBatch, MIGRATIONS, OpenError, Store, StoreConfig, read};
-use crate::event::{AgentEvent, TokenUsage};
+use crate::adapter::ConfigSource;
+use crate::event::{
+    AgentEvent, LoadedConfig, LoadedMcpServer, LoadedPlugin, McpOrigin, McpState, TokenUsage,
+};
 use crate::id::{
     ApplyId, CheckId, FirstCommitId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId,
     TaskId, WorkerId,
@@ -95,6 +98,8 @@ fn create(store: &Store, worker_count: usize) -> Created {
         permission_mode: PermissionMode::AcceptEdits,
         allowed_commands: vec!["cargo".into()],
         allow_git_remotes: false,
+        workers_config: ConfigSource::Isolated,
+        leader_config: None,
         created_at: 1_000,
         leader: None,
     };
@@ -170,7 +175,10 @@ fn message_line(worker_id: WorkerId, text: &str) -> WriteMsg {
         received_at: 5,
         bytes: format!("{{\"text\":\"{text}\"}}").into_bytes(),
         truncated: false,
-        outcome: LineOutcome::Events(vec![AgentEvent::Message { text: text.into() }]),
+        outcome: LineOutcome::Events(vec![AgentEvent::Message {
+            parent_call_id: None,
+            text: text.into(),
+        }]),
         patch: WorkerPatch::default(),
     }
 }
@@ -219,7 +227,7 @@ fn fresh_open_creates_the_schema_at_the_latest_version() {
     let mode: String = conn
         .pragma_query_value(None, "journal_mode", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     assert_eq!(tables, 5);
     assert_eq!(mode, "wal");
     assert!(!dir.path().join("briareu.sqlite3.bak-v0").exists());
@@ -256,7 +264,7 @@ fn a_newer_schema_is_refused_and_the_file_is_left_alone() {
             error,
             OpenError::SchemaTooNew {
                 found: 99,
-                supported: 7
+                supported: 8
             }
         ),
         "{error:?}"
@@ -274,11 +282,11 @@ fn a_newer_schema_is_refused_and_the_file_is_left_alone() {
 #[test]
 fn a_non_empty_database_is_backed_up_before_pending_migrations() {
     // The migration list is a parameter of `open_with`, so the test applies one more, test-only
-    // migration on top of the real ones to simulate "database at v7, binary at v8".
-    let mut v7 = MIGRATIONS.to_vec();
-    v7.push(M::up("CREATE TABLE added_in_v7 (x INTEGER);"));
+    // migration on top of the real ones to simulate "database at v8, binary at v9".
+    let mut v8 = MIGRATIONS.to_vec();
+    v8.push(M::up("CREATE TABLE added_in_v8 (x INTEGER);"));
     let dir = TempDir::new().unwrap();
-    let backup = dir.path().join("briareu.sqlite3.bak-v7");
+    let backup = dir.path().join("briareu.sqlite3.bak-v8");
     {
         let store = open(dir.path());
         create(&store, 1);
@@ -288,13 +296,13 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
         "a fresh or current database needs no backup"
     );
 
-    let store = Store::open_with(dir.path(), config(2, 10), &v7).expect("migrates");
+    let store = Store::open_with(dir.path(), config(2, 10), &v8).expect("migrates");
 
     let live = store.reader().unwrap();
     let live_version: u32 = live
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(live_version, 8);
+    assert_eq!(live_version, 9);
     assert!(backup.exists());
     let old = Connection::open(&backup).unwrap();
     let old_version: u32 = old
@@ -302,7 +310,7 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
         .unwrap();
     let has_new_table: bool = old
         .query_row(
-            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'added_in_v7'",
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'added_in_v8'",
             [],
             |r| r.get(0),
         )
@@ -310,10 +318,10 @@ fn a_non_empty_database_is_backed_up_before_pending_migrations() {
     let orchestrations: u32 = old
         .query_row("SELECT COUNT(*) FROM orchestrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(old_version, 7);
+    assert_eq!(old_version, 8);
     assert!(!has_new_table, "the backup holds the pre-migration schema");
     assert_eq!(orchestrations, 1, "and its data");
-    assert!(!dir.path().join("briareu.sqlite3.bak-v7.partial").exists());
+    assert!(!dir.path().join("briareu.sqlite3.bak-v8.partial").exists());
 }
 
 #[test]
@@ -413,8 +421,14 @@ fn a_raw_line_and_its_events_commit_together_raw_line_first() {
             bytes: b"{\"two\":\"events\"}".to_vec(),
             truncated: false,
             outcome: LineOutcome::Events(vec![
-                AgentEvent::Message { text: "a".into() },
-                AgentEvent::Message { text: "b".into() },
+                AgentEvent::Message {
+                    parent_call_id: None,
+                    text: "a".into(),
+                },
+                AgentEvent::Message {
+                    parent_call_id: None,
+                    text: "b".into(),
+                },
             ]),
             patch: WorkerPatch::default(),
         },
@@ -624,7 +638,7 @@ fn seq_is_gapless_and_ordered_across_interleaved_producers() {
                 .filter_map(|e| {
                     let text = match &e.body {
                         EntryBody::Agent {
-                            event: AgentEvent::Message { text },
+                            event: AgentEvent::Message { text, .. },
                         } => text,
                         EntryBody::Runner {
                             record: RunnerRecord::Stderr { text },
@@ -958,8 +972,12 @@ fn every_row_change_sets_last_event_id_to_the_entry_it_came_with() {
             bytes: b"x".to_vec(),
             truncated: false,
             outcome: LineOutcome::Events(vec![
-                AgentEvent::Message { text: "a".into() },
+                AgentEvent::Message {
+                    parent_call_id: None,
+                    text: "a".into(),
+                },
                 AgentEvent::Command {
+                    parent_call_id: None,
                     call_id: "c".into(),
                     command: "ls".into(),
                 },
@@ -1335,7 +1353,7 @@ fn migrating_a_phase_1_database_keeps_data_and_ids_and_links() {
     let version: u32 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
     // Backup of the phase 1 file, written before migrating.
     let backup = Connection::open(dir.path().join("briareu.sqlite3.bak-v1")).unwrap();
     let old_version: u32 = backup
@@ -1433,7 +1451,10 @@ fn migrating_a_phase_1_database_keeps_data_and_ids_and_links() {
     assert_eq!(
         entries[1].body,
         EntryBody::Agent {
-            event: AgentEvent::Message { text: "hi".into() }
+            event: AgentEvent::Message {
+                parent_call_id: None,
+                text: "hi".into()
+            }
         }
     );
     let raw = read::raw_line(&conn, workers[0], 1).unwrap().unwrap();
@@ -1677,6 +1698,8 @@ fn leader_orchestration(id: OrchestrationId) -> OrchestrationInsert {
         permission_mode: PermissionMode::AcceptEdits,
         allowed_commands: vec!["cargo test".into()],
         allow_git_remotes: false,
+        workers_config: ConfigSource::Isolated,
+        leader_config: Some(ConfigSource::Isolated),
         created_at: 1_000,
         leader: Some(LeaderSetup {
             leader_provider: "claude_code".into(),
@@ -1715,12 +1738,11 @@ fn apply(
     })
 }
 
-/// `create_leader` for a store at schema v3: the writer inserts the column v4 adds, so the
-/// orchestration row is written with the v3 columns by hand.
-fn create_leader_v3(store: &Store, dir: &Path) -> Leader {
-    let orchestration = OrchestrationId::new();
-    let insert = leader_orchestration(orchestration);
-    let setup = insert.leader.clone().unwrap();
+/// Writes an orchestration row with the columns every schema from v3 on has. The writer's own
+/// insert names the columns later migrations add, so a store opened at an older schema needs
+/// its rows written by hand.
+fn insert_orchestration_by_hand(dir: &Path, insert: &OrchestrationInsert) {
+    let setup = insert.leader.as_ref();
     Connection::open(dir.join("briareu.sqlite3"))
         .unwrap()
         .execute(
@@ -1728,8 +1750,8 @@ fn create_leader_v3(store: &Store, dir: &Path) -> Leader {
                dirty_at_start, provider, model, concurrency, permission_mode, allowed_commands, \
                created_at, mode, phase, leader_provider, leader_model, orchestration_branch, \
                orchestration_worktree, orchestration_tip) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'leader', 'planning', \
-               ?14, ?15, ?16, ?17, ?18)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
+               ?18, ?19, ?20)",
             rusqlite::params![
                 insert.id,
                 insert.short_id,
@@ -1744,14 +1766,23 @@ fn create_leader_v3(store: &Store, dir: &Path) -> Leader {
                 insert.permission_mode,
                 serde_json::to_string(&insert.allowed_commands).unwrap(),
                 insert.created_at,
-                setup.leader_provider,
-                setup.leader_model,
-                setup.orchestration_branch,
-                setup.orchestration_worktree,
-                setup.orchestration_tip,
+                if setup.is_some() { "leader" } else { "manual" },
+                setup.map(|_| "planning"),
+                setup.map(|s| s.leader_provider.clone()),
+                setup.and_then(|s| s.leader_model.clone()),
+                setup.map(|s| s.orchestration_branch.clone()),
+                setup.map(|s| s.orchestration_worktree.clone()),
+                setup.map(|s| s.orchestration_tip.clone()),
             ],
         )
         .unwrap();
+}
+
+/// `create_leader` for a store at an older schema (v3 to v7), see
+/// [`insert_orchestration_by_hand`].
+fn create_leader_v3(store: &Store, dir: &Path) -> Leader {
+    let orchestration = OrchestrationId::new();
+    insert_orchestration_by_hand(dir, &leader_orchestration(orchestration));
     let leader = WorkerId::new();
     let worker = WorkerInsert {
         id: leader,
@@ -1776,6 +1807,56 @@ fn create_leader_v3(store: &Store, dir: &Path) -> Leader {
     Leader {
         orchestration,
         leader,
+    }
+}
+
+/// `create` for a store at an older schema (v3 to v7): the orchestration row by hand, then the
+/// tasks and workers through the writer.
+fn create_by_hand(store: &Store, dir: &Path, worker_count: usize) -> Created {
+    let orchestration = OrchestrationId::new();
+    let short_id = orchestration.short();
+    let insert = OrchestrationInsert {
+        leader: None,
+        leader_config: None,
+        ..leader_orchestration(orchestration)
+    };
+    insert_orchestration_by_hand(dir, &insert);
+    let mut workers = Vec::new();
+    for position in 0..worker_count {
+        let task_id = TaskId::new();
+        let task = TaskRow::manual(
+            task_id,
+            &insert,
+            u32::try_from(position).unwrap(),
+            format!("task {position}"),
+            format!("task-{position}"),
+            "do it".into(),
+        );
+        let worker = WorkerInsert {
+            id: WorkerId::new(),
+            orchestration_id: orchestration,
+            task_id: Some(task_id),
+            role: WorkerRole::Worker,
+            provider: "claude_code".into(),
+            model: Some("haiku".into()),
+            branch: format!("briareu/{short_id}/task-{position}"),
+            worktree_path: format!("/data/worktrees/{short_id}/task-{position}"),
+            created_at: 1_000,
+            attempt: 1,
+            base_commit: Some("a".repeat(40)),
+        };
+        workers.push(worker.id);
+        apply(
+            store,
+            orchestration,
+            vec![stage(worker.id, "queued")],
+            vec![RowChange::InsertTask(task), RowChange::InsertWorker(worker)],
+        )
+        .expect("task and worker created");
+    }
+    Created {
+        orchestration,
+        workers,
     }
 }
 
@@ -3398,9 +3479,9 @@ fn migrating_a_v3_database_with_real_rows_backs_it_up_and_keeps_every_row() {
     assert_eq!(old_workers, 2);
     assert!(!dir.path().join("briareu.sqlite3.bak-v3.partial").exists());
 
-    // The live one is at v7 with the rows and the log untouched.
+    // The live one is at v8 with the rows and the log untouched.
     let conn = store.reader().unwrap();
-    assert_eq!(user_version(&conn), 7);
+    assert_eq!(user_version(&conn), 8);
     assert_eq!(all_entries(&store), entries_before);
     assert_eq!(
         read::task(&conn, read::tasks(&conn, made.orchestration).unwrap()[0].id)
@@ -4117,6 +4198,7 @@ fn the_apply_records_have_the_json_of_the_spec_and_round_trip_through_the_log() 
                 command: "git push origin main".into(),
                 reach: reach.clone(),
                 reason: "it reaches a remote".into(),
+                rewritten: false,
             },
             "git_command_refused",
             json!({
@@ -4358,7 +4440,7 @@ fn migrating_a_v4_database_rebuilds_notices_keeps_rows_and_accepts_the_new_kinds
     let backup = dir.path().join("briareu.sqlite3.bak-v4");
     let (made, kept) = {
         let store = Store::open_with(dir.path(), config(2, 10), &MIGRATIONS[..4]).unwrap();
-        let made = create_leader(&store);
+        let made = create_leader_v3(&store, dir.path());
         let notice = NoticeRow {
             kind: NoticeKind::GitRemoteCommand,
             body: NoticeBody {
@@ -4390,7 +4472,7 @@ fn migrating_a_v4_database_rebuilds_notices_keeps_rows_and_accepts_the_new_kinds
     let old = Connection::open(&backup).unwrap();
     assert_eq!(user_version(&old), 4);
     let conn = store.reader().unwrap();
-    assert_eq!(user_version(&conn), 7);
+    assert_eq!(user_version(&conn), 8);
     let after = read::notice(&conn, kept.id).unwrap().unwrap();
     assert_eq!(after.body, kept.body);
     assert_eq!(after.kind, NoticeKind::GitRemoteCommand);
@@ -4534,7 +4616,7 @@ fn migrating_a_v5_database_adds_the_result_columns_with_defaults_and_backs_it_up
     let backup = dir.path().join("briareu.sqlite3.bak-v5");
     let (made, entries_before) = {
         let store = Store::open_with(dir.path(), config(2, 10), &MIGRATIONS[..5]).unwrap();
-        let made = create(&store, 2);
+        let made = create_by_hand(&store, dir.path(), 2);
         assert_eq!(user_version(&store.reader().unwrap()), 5);
         (made, all_entries(&store))
     };
@@ -4559,9 +4641,9 @@ fn migrating_a_v5_database_adds_the_result_columns_with_defaults_and_backs_it_up
     assert_eq!((old_has_columns, old_workers), (0, 2));
     assert!(!dir.path().join("briareu.sqlite3.bak-v5.partial").exists());
 
-    // The live one is at v7: rows and log untouched, both columns at their defaults.
+    // The live one is at v8: rows and log untouched, both columns at their defaults.
     let conn = store.reader().unwrap();
-    assert_eq!(user_version(&conn), 7);
+    assert_eq!(user_version(&conn), 8);
     assert_eq!(all_entries(&store), entries_before);
     for id in &made.workers {
         let row = read::worker(&conn, *id).unwrap().unwrap();
@@ -4704,6 +4786,366 @@ fn rename_records_round_trip_and_old_rows_read_without_old_path() {
     assert_eq!(files[0].status, ChangedFileStatus::Deleted);
 }
 
+// --- agent configuration: migration 0008, the sources, `loaded` and the preferences ----------
+
+fn loaded_config(skill: &str) -> LoadedConfig {
+    LoadedConfig {
+        skills: vec![skill.into()],
+        agents: vec!["reviewer".into()],
+        plugins: vec![LoadedPlugin {
+            name: "notes".into(),
+            builtin: false,
+            path: Some("/home/me/.claude/plugins/notes".into()),
+        }],
+        mcp_servers: vec![LoadedMcpServer {
+            name: "briareu".into(),
+            origin: McpOrigin::Launch,
+            state: McpState::Connected,
+            status: "connected".into(),
+        }],
+    }
+}
+
+fn config_loaded_line(worker: WorkerId, config: &LoadedConfig, patch: WorkerPatch) -> WriteMsg {
+    WriteMsg::Line {
+        worker_id: worker,
+        received_at: 6,
+        bytes: b"{\"type\":\"system\"}".to_vec(),
+        truncated: false,
+        outcome: LineOutcome::Events(vec![AgentEvent::ConfigLoaded {
+            config: config.clone(),
+        }]),
+        patch,
+    }
+}
+
+fn set_preference(store: &Store, key: &str, value: &str) {
+    call(store, |ack| WriteMsg::SetPreference {
+        key: key.into(),
+        value: value.into(),
+        ack,
+    })
+    .expect("preference stored");
+}
+
+#[test]
+fn migrating_a_v7_database_with_real_rows_keeps_them_isolated_and_backs_it_up() {
+    let dir = TempDir::new().unwrap();
+    let backup = dir.path().join("briareu.sqlite3.bak-v7");
+    let (manual, leader, entries_before) = {
+        let store = Store::open_with(dir.path(), config(2, 10), &MIGRATIONS[..7]).unwrap();
+        let manual = create_by_hand(&store, dir.path(), 2);
+        let leader = create_leader_v3(&store, dir.path());
+        assert_eq!(user_version(&store.reader().unwrap()), 7);
+        (manual, leader, all_entries(&store))
+    };
+    assert!(!backup.exists(), "a current database needs no backup");
+
+    let store = open(dir.path());
+
+    // The pre-migration copy is a complete v7 database without the new columns and table.
+    let old = Connection::open(&backup).unwrap();
+    assert_eq!(user_version(&old), 7);
+    let old_new_parts: u32 = old
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM pragma_table_info('orchestrations') \
+                       WHERE name IN ('workers_config', 'leader_config')) \
+                  + (SELECT COUNT(*) FROM pragma_table_info('workers') WHERE name = 'loaded') \
+                  + (SELECT COUNT(*) FROM sqlite_master WHERE name = 'preferences')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let old_rows: (u32, u32) = old
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM orchestrations), (SELECT COUNT(*) FROM workers)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(old_new_parts, 0);
+    assert_eq!(old_rows, (2, 3));
+    assert!(!dir.path().join("briareu.sqlite3.bak-v7.partial").exists());
+
+    // The live one is at v8: every orchestration ran Isolated, nothing reported yet, log intact.
+    let conn = store.reader().unwrap();
+    assert_eq!(user_version(&conn), 8);
+    assert_eq!(all_entries(&store), entries_before);
+    let manual_row = read::orchestration(&conn, manual.orchestration)
+        .unwrap()
+        .unwrap();
+    assert_eq!(manual_row.workers_config, ConfigSource::Isolated);
+    assert_eq!(manual_row.leader_config, None, "manual mode has no leader");
+    let leader_row = read::orchestration(&conn, leader.orchestration)
+        .unwrap()
+        .unwrap();
+    assert_eq!(leader_row.workers_config, ConfigSource::Isolated);
+    assert_eq!(leader_row.leader_config, Some(ConfigSource::Isolated));
+    for id in manual.workers.iter().chain([&leader.leader]) {
+        let row = read::worker(&conn, *id).unwrap().unwrap();
+        assert_eq!(row.loaded, None);
+    }
+    assert_eq!(
+        read::agent_defaults(&conn).unwrap(),
+        AgentDefaults::default()
+    );
+    let problems = conn
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .query_map([], |_| Ok(()))
+        .unwrap()
+        .count();
+    assert_eq!(problems, 0);
+}
+
+#[test]
+fn the_configuration_columns_refuse_other_values() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create_leader(&store);
+    let conn = Connection::open(dir.path().join("briareu.sqlite3")).unwrap();
+
+    for statement in [
+        "UPDATE orchestrations SET workers_config = 'other'",
+        "UPDATE orchestrations SET workers_config = NULL",
+        "UPDATE orchestrations SET leader_config = 'other'",
+        "UPDATE orchestrations SET workers_config = 'Mine'",
+    ] {
+        assert!(conn.execute(statement, []).is_err(), "{statement}");
+    }
+    // A leader's source may be cleared (manual mode has none) and both values are accepted.
+    conn.execute("UPDATE orchestrations SET leader_config = NULL", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE orchestrations SET leader_config = 'mine', workers_config = 'mine'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let row = read::orchestration(&store.reader().unwrap(), made.orchestration)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.workers_config, ConfigSource::Mine);
+    assert_eq!(row.leader_config, Some(ConfigSource::Mine));
+}
+
+#[test]
+fn both_sources_are_stored_at_creation_and_read_back() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let conn = store.reader().unwrap();
+
+    // A leader orchestration whose two roles differ.
+    let leader_id = OrchestrationId::new();
+    let leader = OrchestrationInsert {
+        workers_config: ConfigSource::Isolated,
+        leader_config: Some(ConfigSource::Mine),
+        ..leader_orchestration(leader_id)
+    };
+    call(&store, |ack| WriteMsg::CreateOrchestration {
+        orchestration: leader,
+        tasks: Vec::new(),
+        workers: Vec::new(),
+        ack,
+    })
+    .expect("created");
+    let row = read::orchestration(&conn, leader_id).unwrap().unwrap();
+    assert_eq!(row.workers_config, ConfigSource::Isolated);
+    assert_eq!(row.leader_config, Some(ConfigSource::Mine));
+
+    // The default source of a leader orchestration written through the change set.
+    let made = create_leader(&store);
+    let row = read::orchestration(&conn, made.orchestration)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.workers_config, ConfigSource::Isolated);
+    assert_eq!(row.leader_config, Some(ConfigSource::Isolated));
+
+    // A manual orchestration with Mine workers, created through `CreateOrchestration`.
+    let id = OrchestrationId::new();
+    let insert = OrchestrationInsert {
+        leader: None,
+        leader_config: None,
+        workers_config: ConfigSource::Mine,
+        ..leader_orchestration(id)
+    };
+    call(&store, |ack| WriteMsg::CreateOrchestration {
+        orchestration: insert,
+        tasks: Vec::new(),
+        workers: Vec::new(),
+        ack,
+    })
+    .expect("created");
+    let row = read::orchestration(&conn, id).unwrap().unwrap();
+    assert_eq!(row.workers_config, ConfigSource::Mine);
+    assert_eq!(row.leader_config, None);
+}
+
+#[test]
+fn loaded_is_patched_from_the_report_with_its_entry_and_a_newer_report_replaces_it() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create(&store, 1);
+    let worker = made.workers[0];
+    let conn = store.reader().unwrap();
+    assert_eq!(read::worker(&conn, worker).unwrap().unwrap().loaded, None);
+
+    let first = loaded_config("pdf");
+    send(
+        &store,
+        config_loaded_line(
+            worker,
+            &first,
+            WorkerPatch {
+                loaded: Some(first.clone()),
+                ..WorkerPatch::default()
+            },
+        ),
+    );
+    flush(&store);
+    let row = read::worker(&conn, worker).unwrap().unwrap();
+    assert_eq!(row.loaded.as_ref(), Some(&first));
+    let entry = all_entries(&store)
+        .into_iter()
+        .find(|e| {
+            matches!(
+                e.body,
+                EntryBody::Agent {
+                    event: AgentEvent::ConfigLoaded { .. }
+                }
+            )
+        })
+        .expect("the report is in the log");
+    assert_eq!(
+        row.last_event_id, entry.id,
+        "the row change carries its entry"
+    );
+
+    // Another patch leaves it; a newer report replaces the whole value.
+    apply(
+        &store,
+        made.orchestration,
+        vec![NewEntry {
+            worker_id: worker,
+            body: EntryBody::Runner {
+                record: RunnerRecord::Stderr { text: "n".into() },
+            },
+        }],
+        vec![RowChange::PatchWorker(
+            worker,
+            WorkerPatch {
+                model: Some("m".into()),
+                ..WorkerPatch::default()
+            },
+        )],
+    )
+    .unwrap();
+    assert_eq!(
+        read::worker(&conn, worker)
+            .unwrap()
+            .unwrap()
+            .loaded
+            .as_ref(),
+        Some(&first)
+    );
+    let second = LoadedConfig {
+        skills: Vec::new(),
+        ..loaded_config("pdf")
+    };
+    send(
+        &store,
+        config_loaded_line(
+            worker,
+            &second,
+            WorkerPatch {
+                loaded: Some(second.clone()),
+                ..WorkerPatch::default()
+            },
+        ),
+    );
+    flush(&store);
+    assert_eq!(
+        read::worker(&conn, worker)
+            .unwrap()
+            .unwrap()
+            .loaded
+            .as_ref(),
+        Some(&second)
+    );
+}
+
+#[test]
+fn a_preference_is_upserted_without_a_log_entry_and_a_bad_value_reads_as_isolated() {
+    let dir = TempDir::new().unwrap();
+    let store = open(dir.path());
+    let made = create(&store, 1);
+    let conn = store.reader().unwrap();
+    let entries_before = all_entries(&store);
+    let version_of = |worker| read::worker(&conn, worker).unwrap().unwrap().last_event_id;
+    let worker_before = version_of(made.workers[0]);
+    let mut sub = store.subscribe();
+
+    // Nothing stored: Isolated for both.
+    assert_eq!(read::preference(&conn, AGENT_DEFAULTS_KEY).unwrap(), None);
+    assert_eq!(
+        read::agent_defaults(&conn).unwrap(),
+        AgentDefaults::default()
+    );
+
+    set_preference(
+        &store,
+        AGENT_DEFAULTS_KEY,
+        r#"{"leader":"isolated","workers":"mine"}"#,
+    );
+    assert_eq!(
+        read::agent_defaults(&conn).unwrap(),
+        AgentDefaults {
+            leader: ConfigSource::Isolated,
+            workers: ConfigSource::Mine,
+        }
+    );
+
+    // The same key again replaces the value, still one row.
+    set_preference(
+        &store,
+        AGENT_DEFAULTS_KEY,
+        r#"{"leader":"mine","workers":"mine"}"#,
+    );
+    assert_eq!(
+        read::agent_defaults(&conn).unwrap(),
+        AgentDefaults {
+            leader: ConfigSource::Mine,
+            workers: ConfigSource::Mine,
+        }
+    );
+    let rows: u32 = conn
+        .query_row("SELECT COUNT(*) FROM preferences", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 1);
+
+    // Not JSON, an unknown value and a missing field each read as Isolated for both.
+    for bad in [
+        "not json",
+        r#"{"leader":"mine","workers":"bogus"}"#,
+        r#"{"leader":"mine"}"#,
+    ] {
+        set_preference(&store, AGENT_DEFAULTS_KEY, bad);
+        assert_eq!(
+            read::agent_defaults(&conn).unwrap(),
+            AgentDefaults::default(),
+            "{bad}"
+        );
+    }
+
+    // No log entry, no row change and nothing broadcast.
+    assert_eq!(all_entries(&store), entries_before);
+    assert_eq!(version_of(made.workers[0]), worker_before);
+    assert!(
+        drain(&mut sub).iter().all(|batch| batch.is_empty()),
+        "no client hears about a preference"
+    );
+}
+
 // --- first commits: migration 0007, the notes and their claim ---------------------------------
 
 fn first_commit_row(folder: &str, commit: char, made_at: u64) -> FirstCommitRow {
@@ -4751,7 +5193,7 @@ fn migrating_a_v6_database_adds_the_first_commits_table_and_backs_it_up() {
     let backup = dir.path().join("briareu.sqlite3.bak-v6");
     let (made, entries_before) = {
         let store = Store::open_with(dir.path(), config(2, 10), &MIGRATIONS[..6]).unwrap();
-        let made = create(&store, 2);
+        let made = create_by_hand(&store, dir.path(), 2);
         assert_eq!(user_version(&store.reader().unwrap()), 6);
         (made, all_entries(&store))
     };
@@ -4775,7 +5217,7 @@ fn migrating_a_v6_database_adds_the_first_commits_table_and_backs_it_up() {
     assert!(!dir.path().join("briareu.sqlite3.bak-v6.partial").exists());
 
     let conn = store.reader().unwrap();
-    assert_eq!(user_version(&conn), 7);
+    assert_eq!(user_version(&conn), 8);
     assert_eq!(all_entries(&store), entries_before);
     let workers = read::workers_of(&conn, made.orchestration).unwrap();
     assert_eq!(workers.len(), 2);

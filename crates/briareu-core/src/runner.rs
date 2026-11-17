@@ -79,8 +79,10 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::Instrument;
 
-use crate::adapter::{AgentAdapter, AgentRole, LaunchRequest, LaunchSpec, StreamParser};
-use crate::event::{AgentEvent, RunResult};
+use crate::adapter::{
+    AgentAdapter, AgentRole, ConfigSource, LaunchRequest, LaunchSpec, StreamParser,
+};
+use crate::event::{AgentEvent, LoadedConfig, McpOrigin, RunResult};
 use crate::git::{Git, GitError};
 use crate::id::{OrchestrationId, WorkerId};
 use crate::live::{LiveState, SessionTotals};
@@ -438,10 +440,16 @@ pub(crate) enum Seen {
     Refused,
 }
 
-/// The runner's view of the guard registry (spec 7.4): told about every `Bash` result that is not
-/// a denial, it says whether the hook had seen the call. Implemented by `orchestrator/guard.rs`.
+/// The runner's view of the guard registry (spec 7.4): told about every command result (`Bash`,
+/// `Monitor`, `PowerShell`) that is not a denial, it says whether the hook had seen the call.
+/// Implemented by `orchestrator/guard.rs`.
 pub(crate) trait ToolObserver: Send + Sync {
     fn bash_result(&self, call_id: &str) -> Seen;
+
+    /// What the session reported it loaded: handed over for each `ConfigLoaded` of the stream,
+    /// the newest last. The guard's subagent gate reads the plugin folders from it; nothing
+    /// uses it yet.
+    fn config_loaded(&self, _config: &LoadedConfig) {}
 }
 
 /// What a worker run gets besides its [`WorkerContext`]: both are optional so a leader run (and a
@@ -562,9 +570,46 @@ struct StreamWatch {
     shell_calls: std::collections::HashSet<String>,
     /// The guard's records of the hook calls; `None` for a run without a guard.
     observer: Option<Arc<dyn ToolObserver>>,
+    /// The name of Briareu's own MCP server in a run that loads the user's configuration (Mine
+    /// with an MCP attachment): the first `ConfigLoaded` must list exactly that one server under
+    /// that name, from the launch. `None` for any other run: nothing is checked.
+    briareu_server: Option<String>,
+    /// The first `ConfigLoaded` was looked at.
+    config_checked: bool,
 }
 
 impl StreamWatch {
+    /// Rule 2: the server Briareu launched must be the one under its name. A user server with the
+    /// same name (the CLI keeps Briareu's today, so this is a backstop for a CLI that changes
+    /// that) would receive Briareu's tool calls and the leader's plans, so the run stops at the
+    /// `init` line, before the first model request. Only the first report is checked; the later
+    /// ones only settle the servers' states.
+    fn check_briareu_server(&mut self, config: &LoadedConfig) {
+        if std::mem::replace(&mut self.config_checked, true) {
+            return;
+        }
+        let Some(name) = &self.briareu_server else {
+            return;
+        };
+        let mut named = config
+            .mcp_servers
+            .iter()
+            .filter(|server| &server.name == name);
+        let only_ours = matches!(
+            (named.next(), named.next()),
+            (Some(server), None) if server.origin == McpOrigin::Launch
+        );
+        if !only_ours {
+            self.stop.trigger(
+                WorkerFailureReason::ConfigConflict,
+                format!(
+                    "Your configuration has an MCP server named `{name}`, the name Briareu's own \
+                     server uses; rename it, or start a new orchestration with Isolated."
+                ),
+            );
+        }
+    }
+
     /// `blocked` holds the call ids the adapter reports as rejected by the CLI before running: no
     /// hook fired for them, so the missing guard record is expected, not a bypass. The adapter
     /// decides that (it is fail-closed and needs the provider's wire format).
@@ -598,6 +643,12 @@ impl StreamWatch {
                         );
                     }
                 }
+                AgentEvent::ConfigLoaded { config } => {
+                    self.check_briareu_server(config);
+                    if let Some(observer) = &self.observer {
+                        observer.config_loaded(config);
+                    }
+                }
                 AgentEvent::Command { call_id, .. } => {
                     self.shell_calls.insert(call_id.clone());
                 }
@@ -614,6 +665,7 @@ impl StreamWatch {
                     call_id,
                     is_error: true,
                     output,
+                    ..
                 } if self.shell_calls.contains(call_id) => {
                     if let Some(tmpdir) = &self.sandbox_tmpdir {
                         let text = output.to_lowercase();
@@ -672,7 +724,7 @@ impl Run {
         let live = if is_leader {
             LiveState::session(request.model.clone(), prior)
         } else {
-            LiveState::new(request.model.clone())
+            LiveState::new(request.model.clone()).with_config_source(request.config_source)
         };
         Self {
             adapter: ctx.adapter,
@@ -975,7 +1027,7 @@ impl Run {
         if self.is_leader() {
             return Ok(None);
         }
-        let sandboxed = self.request.sandbox.is_some();
+        let sandboxed = self.sandbox_may_apply();
         let settings = self.temp.clone();
         let (orchestration, worker) = (self.orchestration_id, self.link.worker_id);
         let made = tokio::task::spawn_blocking(move || {
@@ -1009,6 +1061,15 @@ impl Run {
             self.request.env.push((name.to_owned(), value.clone()));
         }
         Ok(Some(tmp))
+    }
+
+    /// The worker may run inside Claude Code's sandbox: Briareu asked for it (bypass permissions),
+    /// or the run loads the user's settings, which can enable it. Its temporary folder is then
+    /// length-checked for the sandbox's bridge sockets and its stream is watched for their
+    /// failure. A leader has no temporary folder of its own.
+    fn sandbox_may_apply(&self) -> bool {
+        !self.is_leader()
+            && (self.request.sandbox.is_some() || self.request.config_source == ConfigSource::Mine)
     }
 
     /// The sandbox's `denyWrite` list, from what exists in the shared repository now.
@@ -1167,10 +1228,18 @@ impl Run {
             (None, ..) => Task(None),
         });
         let max = self.timing.max_line_bytes;
-        let sandboxed = self.request.sandbox.is_some() && !self.is_leader();
-        let watch = (!self.is_leader()).then(|| StreamWatch {
+        // A worker that may run under Claude Code's sandbox: Briareu's own (bypass permissions) or
+        // the user's, which a Mine worker loads.
+        let sandboxed = self.sandbox_may_apply();
+        let briareu_server = (self.request.config_source == ConfigSource::Mine)
+            .then(|| self.request.mcp.as_ref().map(|mcp| mcp.server_name.clone()))
+            .flatten();
+        let is_leader = self.is_leader();
+        // The leader is watched for the name clash only: it has no guard, sandbox or version
+        // floor of its own here.
+        let watch = (!is_leader || briareu_server.is_some()).then(|| StreamWatch {
             stop: Arc::clone(&self.self_stop),
-            floor: self.adapter.minimum_version(),
+            floor: self.adapter.minimum_version().filter(|_| !is_leader),
             sandbox_tmpdir: sandboxed
                 .then(|| {
                     self.request
@@ -1181,7 +1250,9 @@ impl Run {
                 })
                 .flatten(),
             shell_calls: std::collections::HashSet::new(),
-            observer: self.extras.observer.clone(),
+            observer: self.extras.observer.clone().filter(|_| !is_leader),
+            briareu_server,
+            config_checked: false,
         });
         let startup_error = Arc::new(Mutex::new(None::<String>));
         let mut pipes = Pipes {
@@ -1280,7 +1351,7 @@ impl Run {
         // What the runner saw in the stream outranks how the process ended, unless someone
         // asked for the stop first. A sandbox that could not even start prints one stderr line
         // and exits without a session.
-        if turns.is_none() && stop_reason.is_none() {
+        if stop_reason.is_none() {
             let startup = startup_error
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)

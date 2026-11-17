@@ -7,9 +7,11 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 
 use super::rows::{
-    ApplyRow, CheckRow, FirstCommitRow, InboxRow, NoticeKind, NoticeRow, OrchestrationRow,
-    PlanVersionRow, QuestionRow, RawLine, SummaryRow, TaskRow, WorkerFailure, WorkerRow,
+    AGENT_DEFAULTS_KEY, AgentDefaults, ApplyRow, CheckRow, FirstCommitRow, InboxRow, NoticeKind,
+    NoticeRow, OrchestrationRow, PlanVersionRow, QuestionRow, RawLine, SummaryRow, TaskRow,
+    WorkerFailure, WorkerRow,
 };
+use crate::adapter::ConfigSource;
 use crate::event::TokenUsage;
 use crate::id::{
     ApplyId, CheckId, FirstCommitId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId,
@@ -24,13 +26,14 @@ const WORKER_COLUMNS: &str = "id, orchestration_id, task_id, provider, model, st
     usage_cache_read, usage_cache_write, usage_final, cost_usd, cost_final, last_step, denials, \
     changed_files, hints, created_at, last_event_id, role, attempt, base_commit, cancel_by, \
     cancel_message, waiting_question_id, waiting_since, leftover_commit, \
-    result_commit, result_uncommitted";
+    result_commit, result_uncommitted, loaded";
 
 const ORCHESTRATION_COLUMNS: &str = "id, short_id, goal, repo_path, base_commit, base_ref, \
     dirty_at_start, provider, model, concurrency, permission_mode, allowed_commands, \
     created_at, finished_at, last_event_id, mode, phase, leader_provider, leader_model, \
     orchestration_branch, orchestration_worktree, orchestration_tip, current_plan_version, \
-    pending_plan_version, cleanup, merged_at, merge_commit, allow_git_remotes";
+    pending_plan_version, cleanup, merged_at, merge_commit, allow_git_remotes, \
+    workers_config, leader_config";
 
 const TASK_COLUMNS: &str = "id, orchestration_id, ref, position, title, slug, brief, provider, \
     model, depends_on, added_in_version, changed_in_version, removed_in_version, \
@@ -83,6 +86,24 @@ fn optional_json_column<T: DeserializeOwned>(
     .transpose()
 }
 
+/// A `workers_config` or `leader_config` text; the CHECK constraint keeps anything else out.
+fn config_source(text: &str, index: usize) -> rusqlite::Result<ConfigSource> {
+    match text {
+        "isolated" => Ok(ConfigSource::Isolated),
+        "mine" => Ok(ConfigSource::Mine),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            index,
+            Type::Text,
+            format!("unknown configuration source: {other}").into(),
+        )),
+    }
+}
+
+fn source_column(row: &Row<'_>, index: usize) -> rusqlite::Result<ConfigSource> {
+    let text: String = row.get(index)?;
+    config_source(&text, index)
+}
+
 fn worker_from_row(row: &Row<'_>) -> rusqlite::Result<WorkerRow> {
     let reason: Option<WorkerFailureReason> = row.get(6)?;
     let message = row.get(7)?;
@@ -128,6 +149,7 @@ fn worker_from_row(row: &Row<'_>) -> rusqlite::Result<WorkerRow> {
         leftover_commit: row.get(37)?,
         result_commit: row.get(38)?,
         result_uncommitted: row.get(39)?,
+        loaded: optional_json_column(row, 40)?,
     })
 }
 
@@ -161,6 +183,11 @@ fn orchestration_from_row(row: &Row<'_>) -> rusqlite::Result<OrchestrationRow> {
         merged_at: row.get(25)?,
         merge_commit: row.get(26)?,
         allow_git_remotes: row.get(27)?,
+        workers_config: source_column(row, 28)?,
+        leader_config: row
+            .get::<_, Option<String>>(29)?
+            .map(|text| config_source(&text, 29))
+            .transpose()?,
     })
 }
 
@@ -1039,4 +1066,26 @@ pub(crate) fn first_commit(
     ))?
     .query_row([id], first_commit_from_row)
     .optional()
+}
+
+/// The stored JSON text of a preference, if any.
+pub(crate) fn preference(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    conn.prepare_cached("SELECT value FROM preferences WHERE key = ?1")?
+        .query_row([key], |row| row.get(0))
+        .optional()
+}
+
+/// The defaults for new orchestrations. A missing or unreadable value is Isolated for both
+/// (rule 5's first default): a bad preference never blocks creating an orchestration.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the orchestrator and the API read it (tasks 8 and 9)"
+    )
+)]
+pub(crate) fn agent_defaults(conn: &Connection) -> rusqlite::Result<AgentDefaults> {
+    Ok(preference(conn, AGENT_DEFAULTS_KEY)?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default())
 }

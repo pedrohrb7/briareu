@@ -3,4 +3,4 @@
 /**
  * Why a worker ended as `failed`.
  */
-export type WorkerFailureReason = "cli_not_found" | "spawn_failed" | "worktree_exists" | "branch_exists" | "worktree_failed" | "repo_missing" | "killed_by_signal" | "exit_nonzero" | "no_result" | "result_error" | "internal" | "commit_failed" | "session_ended" | "guard_bypassed" | "sandbox_unavailable" | "cli_too_old";
+export type WorkerFailureReason = "cli_not_found" | "spawn_failed" | "worktree_exists" | "branch_exists" | "worktree_failed" | "repo_missing" | "killed_by_signal" | "exit_nonzero" | "no_result" | "result_error" | "internal" | "commit_failed" | "session_ended" | "guard_bypassed" | "sandbox_unavailable" | "cli_too_old" | "config_conflict";

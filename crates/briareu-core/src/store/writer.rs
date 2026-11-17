@@ -25,6 +25,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 use super::rows::{
     FirstCommitRow, OrchestrationInsert, TaskRow, WorkerFailure, WorkerInsert, WorkerPatch,
+    source_text,
 };
 use super::{CommittedBatch, read, unix_millis};
 use crate::event::AgentEvent;
@@ -123,6 +124,21 @@ pub(crate) enum WriteMsg {
     /// orchestration or worker until it is claimed, and no client subscribes to it. A note
     /// for the same folder and commit already stored is kept as it is.
     InsertFirstCommit { row: FirstCommitRow, ack: Ack<()> },
+    /// Store a user preference (`value` is JSON text), replacing the one under `key`. Like a
+    /// first commit it has no log entry: it belongs to no orchestration or worker, and no
+    /// client subscribes to it.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the API stores the defaults (task 9); the store tests send it until then"
+        )
+    )]
+    SetPreference {
+        key: String,
+        value: String,
+        ack: Ack<()>,
+    },
     /// Check the transition, update the row, add a `state_changed` entry. A rejected
     /// transition writes nothing and answers `Err`. The ack carries the entry id.
     Transition {
@@ -180,6 +196,7 @@ impl WriteMsg {
             Self::CreateOrchestration { .. }
             | Self::CreateOrchestrationClaiming { .. }
             | Self::InsertFirstCommit { .. }
+            | Self::SetPreference { .. }
             | Self::Recover { .. }
             | Self::Flush { .. }
             | Self::Shutdown { .. } => true,
@@ -604,6 +621,10 @@ impl Writer {
                 let result = self.insert_first_commit(&row);
                 finish(result, Some(ack), batch)
             }
+            WriteMsg::SetPreference { key, value, ack } => {
+                let result = self.set_preference(&key, &value);
+                finish(result, Some(ack), batch)
+            }
             WriteMsg::Transition {
                 worker_id,
                 to,
@@ -787,6 +808,7 @@ impl Writer {
                    leftover_commit = COALESCE(:leftover_commit, leftover_commit), \
                    result_commit = COALESCE(:result_commit, result_commit), \
                    result_uncommitted = COALESCE(:result_uncommitted, result_uncommitted), \
+                   loaded = COALESCE(:loaded, loaded), \
                    last_event_id = COALESCE(:last_event_id, last_event_id) \
                  WHERE id = :id",
             )?
@@ -825,6 +847,7 @@ impl Writer {
                 ":leftover_commit": patch.leftover_commit,
                 ":result_commit": patch.result_commit,
                 ":result_uncommitted": patch.result_uncommitted,
+                ":loaded": json(patch.loaded.as_ref())?,
                 ":last_event_id": last_event_id,
             })?;
         batch.note_worker(worker_id);
@@ -854,6 +877,15 @@ impl Writer {
             )?;
         }
         Ok(last)
+    }
+
+    fn set_preference(&mut self, key: &str, value: &str) -> Result<(), WriteError> {
+        self.conn.execute(
+            "INSERT INTO preferences (key, value, updated_at) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![key, value, unix_millis()],
+        )?;
+        Ok(())
     }
 
     fn insert_first_commit(&mut self, row: &FirstCommitRow) -> Result<(), WriteError> {
@@ -897,9 +929,10 @@ impl Writer {
             "INSERT INTO orchestrations (id, short_id, goal, repo_path, base_commit, base_ref, \
                dirty_at_start, provider, model, concurrency, permission_mode, allowed_commands, \
                created_at, mode, phase, leader_provider, leader_model, orchestration_branch, \
-               orchestration_worktree, orchestration_tip, allow_git_remotes) \
+               orchestration_worktree, orchestration_tip, allow_git_remotes, workers_config, \
+               leader_config) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-               ?18, ?19, ?20, ?21)",
+               ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
                 orchestration.id,
                 orchestration.short_id,
@@ -922,6 +955,8 @@ impl Writer {
                 leader.map(|l| l.orchestration_worktree.as_str()),
                 leader.map(|l| l.orchestration_tip.as_str()),
                 orchestration.allow_git_remotes,
+                source_text(orchestration.workers_config),
+                orchestration.leader_config.map(source_text),
             ],
         )?;
         batch.note_orchestration(orchestration.id);

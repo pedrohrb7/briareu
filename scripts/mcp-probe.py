@@ -11,7 +11,11 @@ three tools to every caller (Briareu's own server gives workers only `ask_leader
   `notifications/progress` every --progress-seconds (15), then answers with a fixed license
   header. This is the shape that makes Claude Code print `tool_progress` lines.
 
-It writes an MCP config file in the shape Briareu's adapter writes (`--mcp-config=<file>`),
+With --stdio it is instead a stdio server entry (newline-delimited JSON-RPC on stdin and stdout, the first
+two tools, the name given by --name, and an optional --touch file written at startup to show where a stdio
+server's process may write).
+
+In HTTP mode it writes an MCP config file in the shape Briareu's adapter writes (`--mcp-config=<file>`),
 logs every request to stderr (method, protocol version, user agent, progress token), and runs
 until interrupted. Usage and the recording procedure: docs/concepts/agent-cli-contracts.md,
 "Recording fixtures".
@@ -235,13 +239,60 @@ class Handler(BaseHTTPRequestHandler):
         event(text_result(request_id, LEADER_ANSWER))
 
 
+def serve_stdio(name, touch):
+    """Serve the same tools over stdio (newline-delimited JSON-RPC), as a configured stdio MCP server.
+
+    `touch` is a file the server writes when it starts, to show where a stdio server's process
+    can write (the agent configuration probes check it against the OS sandbox).
+    """
+    if touch:
+        try:
+            with open(touch, "w", encoding="utf-8") as file:
+                file.write(f"written by the stdio server {name} at {time.time()}\n")
+            log(f"touch {touch}: written")
+        except OSError as error:
+            log(f"touch {touch}: refused ({error})")
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        message = json.loads(line)
+        method, request_id = message.get("method"), message.get("id")
+        log(f"stdio {name}: {method}")
+        if request_id is None:
+            continue
+        if method == "initialize":
+            version = (message.get("params") or {}).get("protocolVersion", DEFAULT_PROTOCOL)
+            result = {
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": name, "version": "0.1.0"},
+            }
+            reply = {"jsonrpc": "2.0", "id": request_id, "result": result}
+        elif method == "tools/list":
+            reply = {"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOLS[:2]}}
+        elif method == "tools/call":
+            reply = text_result(request_id, f"answered by the stdio server {name}")
+        else:
+            reply = {"jsonrpc": "2.0", "id": request_id, "result": {}}
+        print(json.dumps(reply), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--config", required=True, help="where to write the MCP config file for --mcp-config")
+    parser.add_argument("--config", help="where to write the MCP config file for --mcp-config (HTTP mode)")
+    parser.add_argument("--stdio", action="store_true", help="serve over stdio instead (a stdio server entry)")
+    parser.add_argument("--name", default=SERVER_NAME, help="server name reported in --stdio mode")
+    parser.add_argument("--touch", help="--stdio mode: write this file at startup")
     parser.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
     parser.add_argument("--ask-seconds", type=float, default=70.0, help="how long ask_leader blocks")
     parser.add_argument("--progress-seconds", type=float, default=15.0, help="progress notification interval")
     args = parser.parse_args()
+    if args.stdio:
+        serve_stdio(args.name, args.touch)
+        return
+    if not args.config:
+        parser.error("--config is required in HTTP mode")
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.daemon_threads = True

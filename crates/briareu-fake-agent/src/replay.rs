@@ -1,10 +1,11 @@
-//! Hooks around the `Bash` calls of a replayed fixture.
+//! Hooks around the `Bash`, `Monitor` and `Agent` calls of a replayed fixture.
 //!
 //! A recorded stream replayed with `--settings=<file>` behaves like the real CLI would with that
-//! file: after the `assistant` line that holds a `Bash` `tool_use`, the `PreToolUse` hooks are
-//! called with its command; a refusal (or a blocking hook failure) replaces the recorded
-//! `tool_result` with the denial of `hook_denied.jsonl` (the command is not run, it was never
-//! going to be: the result is a recording); otherwise the recorded `tool_result` is printed and
+//! file: after the `assistant` line that holds a `tool_use` of a tool some hook selects, the
+//! `PreToolUse` hooks are called with its input; a refusal (or a blocking hook failure) replaces
+//! the recorded `tool_result` with the denial of `hook_denied.jsonl` (the command is not run, it
+//! was never going to be: the result is a recording); otherwise the recorded `tool_result` is
+//! printed and
 //! `PostToolUse` (or `PostToolUseFailure` for an error result) follows. Without `--settings`, or
 //! with hooks disabled, the stream passes through untouched.
 
@@ -16,10 +17,10 @@ use serde_json::Value;
 use crate::hooks::{Hooks, PreDecision};
 use crate::stream::{self, BashOutcome, Ids};
 
-/// What the fixture said about one `Bash` call.
+/// What the fixture said about one hooked call.
 struct Call {
-    command: String,
-    description: String,
+    tool: String,
+    input: Value,
     /// The reason the hooks gave for refusing it, when they did.
     refused: Option<String>,
     seen_at: Instant,
@@ -34,7 +35,7 @@ pub struct Replay {
 }
 
 impl Replay {
-    /// `None` when the settings file has no hook for `Bash`.
+    /// `None` when the settings file has no hook for a played tool.
     pub fn new(hooks: Hooks, session_id: &str) -> Option<Self> {
         (!hooks.is_empty()).then(|| Self {
             hooks,
@@ -60,7 +61,7 @@ impl Replay {
         }
     }
 
-    /// `PreToolUse` for every `Bash` call of an assistant line.
+    /// `PreToolUse` for every hooked call of an assistant line.
     fn tool_uses(&mut self, value: &Value) {
         let blocks = value
             .pointer("/message/content")
@@ -68,31 +69,28 @@ impl Replay {
             .into_iter()
             .flatten();
         for block in blocks {
-            if block.get("type").and_then(Value::as_str) != Some("tool_use")
-                || block.get("name").and_then(Value::as_str) != Some("Bash")
-            {
+            if block.get("type").and_then(Value::as_str) != Some("tool_use") {
                 continue;
             }
-            let (Some(id), Some(command)) = (
+            let (Some(id), Some(tool), Some(input)) = (
                 block.get("id").and_then(Value::as_str),
-                block.pointer("/input/command").and_then(Value::as_str),
+                block.get("name").and_then(Value::as_str),
+                block.get("input"),
             ) else {
                 continue;
             };
-            let description = block
-                .pointer("/input/description")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let refused = match self.hooks.pre_tool_use(command, &description, id) {
+            if !self.hooks.applies_to(tool) {
+                continue;
+            }
+            let refused = match self.hooks.pre_tool_use(tool, input, id) {
                 PreDecision::Proceed => None,
                 PreDecision::Denied(reason) | PreDecision::Blocked(reason) => Some(reason),
             };
             self.calls.insert(
                 id.to_owned(),
                 Call {
-                    command: command.to_owned(),
-                    description,
+                    tool: tool.to_owned(),
+                    input: input.clone(),
                     refused,
                     seen_at: Instant::now(),
                 },
@@ -100,7 +98,7 @@ impl Replay {
         }
     }
 
-    /// The recorded result of a `Bash` call, or its denial.
+    /// The recorded result of a hooked call, or its denial.
     fn results(&mut self, value: &Value, line: &[u8]) -> Vec<Vec<u8>> {
         let blocks: Vec<&Value> = value
             .pointer("/message/content")
@@ -126,8 +124,10 @@ impl Replay {
                 .all(|(id, _)| self.calls[*id].refused.is_some());
         if all_refused {
             for (id, _) in &tracked {
-                let reason = self.calls[*id].refused.clone().unwrap_or_default();
-                let refusal = stream::bash_refused(&mut self.ids, &self.session_id, id, &reason);
+                let call = &self.calls[*id];
+                let reason = call.refused.clone().unwrap_or_default();
+                let refusal =
+                    stream::tool_refused(&mut self.ids, &self.session_id, &call.tool, id, &reason);
                 out.push(refusal.to_string().into_bytes());
             }
             return out;
@@ -154,8 +154,8 @@ impl Replay {
                 }
             };
             self.hooks.post_tool_use(
-                &call.command,
-                &call.description,
+                &call.tool,
+                &call.input,
                 id,
                 &outcome,
                 call.seen_at.elapsed().max(Duration::ZERO),

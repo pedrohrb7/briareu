@@ -49,4 +49,10 @@ changed: number, combined: number, with_markers: number, kept_yours: number,
 /**
  * The `ref` of every applied subtask that has one.
  */
-subtask_refs: Array<string>, } | { "kind": "apply_rolled_back", apply_id: ApplyId, reason: RollbackReason, message: string, left: Array<string>, } | { "kind": "undo_started", apply_id: ApplyId, } | { "kind": "undone", apply_id: ApplyId, restored: Array<string>, left: Array<UndoLeft>, } | { "kind": "notice_dismissed", notice_id: NoticeId, } | { "kind": "git_command_refused", tool_use_id: string, command: string, reach: GitReach, reason: string, } | { "kind": "git_remote_command", tool_use_id: string, command: string, reach: GitReach, summary: string, } | { "kind": "guard_bypassed", tool_use_id: string, tool: string, } | { "kind": "repository_changed", refs: Array<RefChange>, head: HeadChange | null, } | { "kind": "repository_unchecked", reason: string, };
+subtask_refs: Array<string>, } | { "kind": "apply_rolled_back", apply_id: ApplyId, reason: RollbackReason, message: string, left: Array<string>, } | { "kind": "undo_started", apply_id: ApplyId, } | { "kind": "undone", apply_id: ApplyId, restored: Array<string>, left: Array<UndoLeft>, } | { "kind": "notice_dismissed", notice_id: NoticeId, } | { "kind": "git_command_refused", tool_use_id: string, command: string, reach: GitReach, reason: string, 
+/**
+ * The refused command is not the one the PreToolUse hook judged: a hook of the user's
+ * rewrote it and it already ran (rule 17). Absent from records written before, and
+ * from the ones of a command refused before it ran.
+ */
+rewritten?: boolean, } | { "kind": "git_remote_command", tool_use_id: string, command: string, reach: GitReach, summary: string, } | { "kind": "guard_bypassed", tool_use_id: string, tool: string, } | { "kind": "repository_changed", refs: Array<RefChange>, head: HeadChange | null, } | { "kind": "repository_unchecked", reason: string, };

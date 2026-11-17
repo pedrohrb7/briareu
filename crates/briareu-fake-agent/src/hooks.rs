@@ -1,5 +1,6 @@
-//! The fake agent's HTTP hooks: what Claude Code does around a `Bash` tool call when
-//! `--settings=<file>` holds `hooks` entries of `type: "http"`.
+//! The fake agent's HTTP hooks: what Claude Code does around a `Bash`, `Monitor` or `Agent` tool
+//! call when `--settings=<file>` holds `hooks` entries of `type: "http"` whose matcher selects
+//! the tool.
 //!
 //! Behavior reproduced (recorded on Claude Code 2.1.323, `docs/concepts/agent-cli-contracts.md`):
 //!
@@ -11,6 +12,11 @@
 //!   `stdout`, `stderr`, `interrupted`, no exit code). A command that failed runs
 //!   `PostToolUseFailure` instead (payload has `error`, no `tool_response`). Their answers do
 //!   not change the call.
+//!
+//! A `Monitor` call carries its `command` (or `url`) in `tool_input` like a `Bash` one; an
+//! `Agent` call carries `subagent_type`, `description`, `prompt` and, when the call has it,
+//! `isolation`, and no `agent_id` (the fake plays the main agent only), as recorded in
+//! `mine_agent_hook_deny.jsonl`.
 //!
 //! Every response is echoed on stderr as `fake-agent-hook {"event","status","body"}` (`status`
 //! is `null` when there was no response, `body` then holds the failure text).
@@ -24,8 +30,8 @@ use serde_json::{Value, json};
 
 use crate::stream::BashOutcome;
 
-/// The tool the hooks of the settings file are matched against.
-const TOOL: &str = "Bash";
+/// The tools the fake plays hooks for; an entry whose matcher selects none of them is left out.
+pub const PLAYED_TOOLS: [&str; 3] = ["Bash", "Monitor", "Agent"];
 
 /// Timeout of a hook that sets none; Claude Code's own default is far longer, this only has
 /// to be bounded for a test that points a hook at a silent server.
@@ -41,6 +47,13 @@ struct HttpHook {
     agent: ureq::Agent,
 }
 
+/// A hook entry and the matcher of the group it came from.
+#[derive(Debug)]
+struct Entry {
+    matcher: String,
+    hook: HttpHook,
+}
+
 /// What the `PreToolUse` hooks decided about a call.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PreDecision {
@@ -52,13 +65,13 @@ pub enum PreDecision {
     Blocked(String),
 }
 
-/// The hooks of a settings file that apply to `Bash`, plus the session facts their payloads
-/// carry.
+/// The hooks of a settings file that apply to a played tool, plus the session facts their
+/// payloads carry.
 #[derive(Debug)]
 pub struct Hooks {
-    pre: Vec<HttpHook>,
-    post: Vec<HttpHook>,
-    post_failure: Vec<HttpHook>,
+    pre: Vec<Entry>,
+    post: Vec<Entry>,
+    post_failure: Vec<Entry>,
     session_id: String,
     cwd: String,
     permission_mode: String,
@@ -81,7 +94,7 @@ impl Hooks {
             .get("disableAllHooks")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let collect = |event: &str| -> Result<Vec<HttpHook>, String> {
+        let collect = |event: &str| -> Result<Vec<Entry>, String> {
             if disabled {
                 return Ok(Vec::new());
             }
@@ -94,7 +107,7 @@ impl Hooks {
             let mut found = Vec::new();
             for group in groups {
                 let matcher = group.get("matcher").and_then(Value::as_str).unwrap_or("");
-                if !matches_tool(matcher) {
+                if !PLAYED_TOOLS.iter().any(|tool| matches_tool(matcher, tool)) {
                     continue;
                 }
                 let entries = group
@@ -103,7 +116,10 @@ impl Hooks {
                     .ok_or_else(|| format!("a `hooks.{event}` group has no `hooks` list"))?;
                 for entry in entries {
                     if entry.get("type").and_then(Value::as_str) == Some("http") {
-                        found.push(HttpHook::from_entry(entry, event)?);
+                        found.push(Entry {
+                            matcher: matcher.to_owned(),
+                            hook: HttpHook::from_entry(entry, event)?,
+                        });
                     }
                 }
             }
@@ -119,14 +135,12 @@ impl Hooks {
         })
     }
 
-    /// Calls every `PreToolUse` hook, in order, until one refuses or blocks.
-    pub fn pre_tool_use(&self, command: &str, description: &str, tool_use_id: &str) -> PreDecision {
-        let payload = self.payload(
-            "PreToolUse",
-            tool_use_id,
-            json!({ "command": command, "description": description }),
-        );
-        for hook in &self.pre {
+    /// Calls every `PreToolUse` hook that selects `tool`, in order, until one refuses or
+    /// blocks. `input` is the call's `tool_input`.
+    pub fn pre_tool_use(&self, tool: &str, input: &Value, tool_use_id: &str) -> PreDecision {
+        let payload = self.payload("PreToolUse", tool, tool_use_id, input.clone());
+        for entry in selecting(&self.pre, tool) {
+            let hook = &entry.hook;
             match hook.send("PreToolUse", &payload) {
                 Ok(body) => {
                     if let Some(reason) = denial(&body) {
@@ -140,20 +154,22 @@ impl Hooks {
         PreDecision::Proceed
     }
 
-    /// Calls the `PostToolUse` hooks after a success, or `PostToolUseFailure` after a failure.
-    /// Their answers and failures never change the call.
+    /// Calls the `PostToolUse` hooks that select `tool` after a success, or
+    /// `PostToolUseFailure` after a failure. `input` is the `tool_input` the call ended with
+    /// (a hook that rewrote it makes it differ from the one `PreToolUse` saw). Their answers
+    /// and failures never change the call.
     pub fn post_tool_use(
         &self,
-        command: &str,
-        description: &str,
+        tool: &str,
+        input: &Value,
         tool_use_id: &str,
         outcome: &BashOutcome<'_>,
         duration: Duration,
     ) {
-        let input = json!({ "command": command, "description": description });
+        let input = input.clone();
         let (event, hooks, mut payload) = match outcome {
             BashOutcome::Succeeded { stdout, stderr } => {
-                let mut payload = self.payload("PostToolUse", tool_use_id, input);
+                let mut payload = self.payload("PostToolUse", tool, tool_use_id, input);
                 payload["tool_response"] = json!({
                     "stdout": stdout,
                     "stderr": stderr,
@@ -164,32 +180,39 @@ impl Hooks {
                 ("PostToolUse", &self.post, payload)
             }
             BashOutcome::Failed { error } => {
-                let mut payload = self.payload("PostToolUseFailure", tool_use_id, input);
+                let mut payload = self.payload("PostToolUseFailure", tool, tool_use_id, input);
                 payload["error"] = json!(error);
                 payload["is_interrupt"] = json!(false);
                 ("PostToolUseFailure", &self.post_failure, payload)
             }
         };
         payload["duration_ms"] = json!(u64::try_from(duration.as_millis()).unwrap_or(0));
-        for hook in hooks {
+        for entry in selecting(hooks, tool) {
             // Failures are echoed by `send`; a post hook cannot stop anything.
-            let _ = hook.send(event, &payload);
+            let _ = entry.hook.send(event, &payload);
         }
     }
 
-    /// Whether any hook applies to a `Bash` call.
+    /// Whether no hook applies to any played tool.
     pub fn is_empty(&self) -> bool {
         self.pre.is_empty() && self.post.is_empty() && self.post_failure.is_empty()
     }
 
-    fn payload(&self, event: &str, tool_use_id: &str, tool_input: Value) -> Value {
+    /// Whether some hook (of any event) selects `tool`.
+    pub fn applies_to(&self, tool: &str) -> bool {
+        [&self.pre, &self.post, &self.post_failure]
+            .into_iter()
+            .any(|entries| selecting(entries, tool).next().is_some())
+    }
+
+    fn payload(&self, event: &str, tool: &str, tool_use_id: &str, tool_input: Value) -> Value {
         json!({
             "session_id": self.session_id,
             "transcript_path": format!("{}/.fake-agent-transcript.jsonl", self.cwd),
             "cwd": self.cwd,
             "permission_mode": self.permission_mode,
             "hook_event_name": event,
-            "tool_name": TOOL,
+            "tool_name": tool,
             "tool_input": tool_input,
             "tool_use_id": tool_use_id,
         })
@@ -269,10 +292,17 @@ impl HttpHook {
     }
 }
 
-/// Whether a settings `matcher` selects `Bash`: empty or `*` selects every tool, otherwise a
+/// The entries whose matcher selects `tool`.
+fn selecting<'a>(entries: &'a [Entry], tool: &'a str) -> impl Iterator<Item = &'a Entry> {
+    entries
+        .iter()
+        .filter(move |entry| matches_tool(&entry.matcher, tool))
+}
+
+/// Whether a settings `matcher` selects `tool`: empty or `*` selects every tool, otherwise a
 /// `|` list of names (the regex subset the settings written by Briareu use).
-fn matches_tool(matcher: &str) -> bool {
-    matcher.is_empty() || matcher == "*" || matcher.split('|').any(|name| name == TOOL)
+fn matches_tool(matcher: &str, tool: &str) -> bool {
+    matcher.is_empty() || matcher == "*" || matcher.split('|').any(|name| name == tool)
 }
 
 /// The reason of a `deny` decision in a hook's answer, when it is one.
@@ -331,12 +361,12 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(hooks.pre.len(), 1);
-        assert!(hooks.pre[0].block_on_failure);
+        assert!(hooks.pre[0].hook.block_on_failure);
         assert_eq!(
-            hooks.pre[0].headers,
+            hooks.pre[0].hook.headers,
             [("Authorization".to_owned(), "Bearer t".to_owned())]
         );
-        assert!(!hooks.post[0].block_on_failure);
+        assert!(!hooks.post[0].hook.block_on_failure);
         assert_eq!(hooks.post_failure.len(), 1);
     }
 
@@ -357,13 +387,33 @@ mod tests {
     }
 
     #[test]
-    fn matchers_select_bash_by_name_list_or_wildcard() {
-        assert!(matches_tool("Bash"));
-        assert!(matches_tool("Write|Bash"));
-        assert!(matches_tool(""));
-        assert!(matches_tool("*"));
-        assert!(!matches_tool("Write"));
-        assert!(!matches_tool("BashOutput"));
+    fn matchers_select_tools_by_name_list_or_wildcard() {
+        assert!(matches_tool("Bash", "Bash"));
+        assert!(matches_tool("Write|Bash", "Bash"));
+        assert!(matches_tool("Bash|Monitor", "Monitor"));
+        assert!(matches_tool("", "Agent"));
+        assert!(matches_tool("*", "Monitor"));
+        assert!(!matches_tool("Write", "Bash"));
+        assert!(!matches_tool("BashOutput", "Bash"));
+        assert!(!matches_tool("Bash", "Monitor"));
+    }
+
+    #[test]
+    fn a_group_applies_to_the_played_tools_its_matcher_selects() {
+        let hooks = hooks_of(&json!({ "hooks": { "PreToolUse": [
+            { "matcher": "Bash|Monitor", "hooks": [{ "type": "http", "url": "http://x/" }] },
+            { "matcher": "Agent", "hooks": [{ "type": "http", "url": "http://y/" }] },
+        ] } }))
+        .unwrap();
+        assert!(hooks.applies_to("Bash") && hooks.applies_to("Monitor"));
+        assert!(hooks.applies_to("Agent"));
+        assert!(!hooks.applies_to("Write"));
+        let bash_only = hooks_of(&json!({ "hooks": { "PreToolUse": [
+            { "matcher": "Bash", "hooks": [{ "type": "http", "url": "http://x/" }] },
+        ] } }))
+        .unwrap();
+        assert!(bash_only.applies_to("Bash"));
+        assert!(!bash_only.applies_to("Monitor") && !bash_only.applies_to("Agent"));
     }
 
     #[test]

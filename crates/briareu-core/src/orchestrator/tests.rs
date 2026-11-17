@@ -1607,6 +1607,8 @@ async fn seed(
         permission_mode: PermissionMode::AcceptEdits,
         allowed_commands: Vec::new(),
         allow_git_remotes: false,
+        workers_config: crate::adapter::ConfigSource::Isolated,
+        leader_config: None,
         created_at: 1,
         leader: None,
     };

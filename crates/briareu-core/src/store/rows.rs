@@ -12,7 +12,8 @@
     )
 )]
 
-use crate::event::{PermissionDenial, TokenUsage};
+use crate::adapter::ConfigSource;
+use crate::event::{LoadedConfig, PermissionDenial, TokenUsage};
 use crate::id::{
     ApplyId, CheckId, FirstCommitId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId,
     TaskId, WorkerId,
@@ -217,6 +218,10 @@ pub(crate) struct OrchestrationRow {
     pub(crate) merge_commit: Option<String>,
     /// The user let agents use git remotes (rule 2c); fixed at creation.
     pub(crate) allow_git_remotes: bool,
+    /// The configuration the workers load (rule 4); fixed at creation.
+    pub(crate) workers_config: ConfigSource,
+    /// The leader's configuration; `None` in manual mode. Fixed at creation.
+    pub(crate) leader_config: Option<ConfigSource>,
 }
 
 /// A row of `tasks`. Also the input for creating one.
@@ -359,6 +364,8 @@ pub(crate) struct WorkerRow {
     /// The worktree held changes beyond `result_commit` (a manual worker's untracked or
     /// modified files).
     pub(crate) result_uncommitted: bool,
+    /// What the agent reported loading (the newest report); `None` until it reports one.
+    pub(crate) loaded: Option<LoadedConfig>,
 }
 
 /// A raw stdout line as stored.
@@ -389,6 +396,10 @@ pub(crate) struct OrchestrationInsert {
     pub(crate) allowed_commands: Vec<String>,
     /// Rule 2c: agents may use git remotes. Stored once, never updated.
     pub(crate) allow_git_remotes: bool,
+    /// Rule 4: the configuration the workers load. Stored once, never updated.
+    pub(crate) workers_config: ConfigSource,
+    /// The leader's configuration; `Some` exactly for a leader orchestration. Never updated.
+    pub(crate) leader_config: Option<ConfigSource>,
     pub(crate) created_at: u64,
     /// `Some` makes it a leader orchestration (`mode = 'leader'`, `phase = 'planning'`).
     pub(crate) leader: Option<LeaderSetup>,
@@ -446,6 +457,8 @@ pub(crate) struct WorkerPatch {
     pub(crate) leftover_commit: Option<String>,
     pub(crate) result_commit: Option<String>,
     pub(crate) result_uncommitted: Option<bool>,
+    /// The newest `ConfigLoaded` report; replaces the stored one.
+    pub(crate) loaded: Option<LoadedConfig>,
 }
 
 impl WorkerPatch {
@@ -709,4 +722,24 @@ pub(crate) struct FirstCommitRow {
     pub(crate) orchestration_id: Option<OrchestrationId>,
     /// Ignored on insert.
     pub(crate) claimed_at: Option<u64>,
+}
+
+/// The user's choices for new orchestrations (`preferences` key `agent_defaults`): which
+/// configuration the leader and the workers of a new orchestration start with. Read back, a
+/// missing or unreadable value is [`AgentDefaults::default`], Isolated for both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct AgentDefaults {
+    pub(crate) leader: ConfigSource,
+    pub(crate) workers: ConfigSource,
+}
+
+/// The `preferences` key of [`AgentDefaults`].
+pub(crate) const AGENT_DEFAULTS_KEY: &str = "agent_defaults";
+
+/// The stored text of a [`ConfigSource`] (`orchestrations.workers_config` and `leader_config`).
+pub(crate) const fn source_text(source: ConfigSource) -> &'static str {
+    match source {
+        ConfigSource::Isolated => "isolated",
+        ConfigSource::Mine => "mine",
+    }
 }

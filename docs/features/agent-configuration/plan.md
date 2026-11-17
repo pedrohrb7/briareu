@@ -2,8 +2,9 @@
 
 - **Date:** 2026-11-10
 - **Revised:** 2026-11-16, rewritten in place from the user's decisions of that day, then split into three plans the same day: this one (the configuration source), [Protection settings](../protection-settings/plan.md) and [Leader with editing tools](../leader-editing/plan.md). See [Decisions](#decisions).
+- **Revised:** 2026-11-16, corrected after task 1 of the spec verified Claude Code 2.1.326 (rules 8, 10, 13a, 16 and the related edge cases); see the [Addendum](#addendum-2026-11-16-verified-with-claude-code-21326).
 - **Status:** Approved (by the user, 2026-11-16)
-- **Spec:** not written yet (`spec.md` in this folder), after this plan is approved and `CONSTRAINTS.md` is brought up to date (see [Precondition](#precondition-before-the-spec))
+- **Spec:** [spec.md](spec.md) (Draft, 2026-11-16)
 
 ## Goal
 
@@ -93,15 +94,16 @@ The user's point (2026-11-10): their skills and agents were made to develop the 
 5. The user sets the default source of the leader and of the workers in Settings. A new orchestration starts from it and the user can change it on the form. The first default is Isolated for both.
 6. A role whose CLI adapter cannot load the user's configuration is Isolated, and the form says why. Claude Code supports both sources.
 7. **Isolated** is today's behavior, unchanged: nothing from the user's CLI configuration loads; the repository's committed project configuration does, because it is part of the worktree; the agent gets Briareu's tool list (workers: Read, Edit, Write, Glob, Grep, Bash; the leader: Read, Glob, Grep), with no skills and no subagents.
-8. **Mine** loads everything the CLI loads when the user runs it from their terminal in a worktree of this repository: user, project and local settings, `CLAUDE.md` files, skills, agents (subagents), plugins, hooks, MCP servers and auto memory. Briareu filters nothing from it.
+8. **Mine** loads everything the CLI loads when the user runs it from their terminal in a worktree of this repository: user, project and local settings, `CLAUDE.md` files, skills, agents (subagents), plugins, hooks, MCP servers, the account's claude.ai connectors and auto memory. Briareu filters nothing from it (connectors: decided 2026-11-16, [Addendum](#addendum-2026-11-16-verified-with-claude-code-21326)).
 9. With Mine, an agent gets the built-in tools the CLI offers in a terminal session, the Skill and Agent tools included, plus the tools of the user's MCP servers, except two groups no agent gets in this plan: the CLI's own orchestration tools (Claude Code: its worktrees, background agents, scheduled runs, messaging between sessions, workflows; a setting in [Protection settings](../protection-settings/plan.md)), and the leader's editing and shell tools (rule 11; a setting in [Leader with editing tools](../leader-editing/plan.md)).
-10. Mine needs no copy of the user's local settings: in a linked worktree, Claude Code reads `.claude/settings.local.json` from the main checkout's root, and loads the main checkout's untracked project skills, agents and commands when the worktree has no `.claude/skills` (or `agents`, `commands`) folder of its own ([settings](https://code.claude.com/docs/en/settings), "Where Claude Code keeps the local file in a git repository"; [worktrees](https://code.claude.com/docs/en/worktrees), "What worktrees share with the main checkout"). So the 2026-11-10 decision not to copy it holds. Files the CLI reads only from the working folder and above it (an untracked `CLAUDE.local.md`, `CLAUDE.md` files in folders above the repository) are not in the agents' copies and do not load: Mine loads only what the CLI loads in a worktree of the repository, and the Mine warning names the files left out (decided 2026-11-16).
+10. Mine needs no copy of the user's local settings: in a linked worktree, Claude Code always loads the main checkout's `.claude/settings.local.json`, also when the worktree has its own `.claude/` folder or its own local settings, and the main checkout's value wins on a conflict. It loads the main checkout's untracked project skills, agents and commands per kind, only when the worktree has no `.claude/skills` (or `agents`, `commands`) folder of its own (verified with 2.1.326, [Addendum](#addendum-2026-11-16-verified-with-claude-code-21326); [settings](https://code.claude.com/docs/en/settings), "Where Claude Code keeps the local file in a git repository"; [worktrees](https://code.claude.com/docs/en/worktrees), "What worktrees share with the main checkout"). So the 2026-11-10 decision not to copy it holds. Files the CLI reads only from the working folder and above it (an untracked `CLAUDE.local.md`, `CLAUDE.md` files in folders above the repository) are not in the agents' copies and do not load: Mine loads only what the CLI loads in a worktree of the repository, and the Mine warning names the files left out (decided 2026-11-16).
 
 ### The leader and subagents
 
 11. The leader stays read-only in either source: its built-in tools are Read, Glob and Grep, and it acts on the repository only through Briareu's tools. With Mine it also has the user's skills, agents and MCP servers, and the user's permission rules apply to those tools.
 12. With Mine, the leader may use subagents, limited to the leader's tools, so they can only read the repository (decided 2026-11-10).
 13. With Mine, workers may use subagents. Every subagent runs inside its agent's session, and its work is shown and counted with that agent (rules 22 and 23).
+13a. A subagent defined with `isolation: worktree` is refused in this feature, for the leader and the workers: the CLI would create a worktree and a branch inside the user's main checkout (`.claude/worktrees/agent-<id>`, branch `worktree-agent-<id>`), and the CLI's orchestration tools stay off here (rule 9). The Mine warning lists such subagents as not loading, and the agent's events show each refusal. [Protection settings](../protection-settings/plan.md)' orchestration-tools setting will allow them (decided 2026-11-16, [Addendum](#addendum-2026-11-16-verified-with-claude-code-21326)).
 
 ### Mine and the protections
 
@@ -112,7 +114,8 @@ The user's point (2026-11-10): their skills and agents were made to develop the 
     - their hooks run in every agent and can approve a command the allowlist would deny, block any call, or wait;
     - their sandbox settings add their paths to Briareu's sandbox, when it applies;
     - their auto memory for this repository is read and written by every agent, shared with their own sessions;
-    - their MCP servers' tools are available to the agents, with whatever those servers can do.
+    - their MCP servers (user, local and project scope, plugins and the account's claude.ai connectors) start with the agent, but their tools are callable only where the user's own permission rules allow them; any other call is denied and listed (Briareu allows only its own server);
+    - everything that loads adds to each agent's context and cost: the account's claude.ai connectors alone cost about USD 0.29 on a cold run in the 2026-11-16 probe, against under USD 0.01 without them.
 17. With Mine, Briareu's own refusals still win over the user's allow rules and hooks: the git guard's hook and deny rules (verified 2026-11-12 with user settings loaded, `agent-cli-contracts.md`, item 6) and the write block, which no settings file can lift ([settings](https://code.claude.com/docs/en/settings), "Exceptions to managed settings precedence").
 
 ### Choices stored
@@ -138,14 +141,15 @@ The user's point (2026-11-10): their skills and agents were made to develop the 
 | The repository's committed `.claude/` and the user's configuration define a skill or agent with the same name | The CLI's own precedence applies; Briareu does not merge or rename. |
 | The repository commits a `.claude/skills` folder and the user also has untracked project skills | Only the committed folder loads in the worktree (the CLI's read-through needs the folder to be absent, rule 10); the Loaded section shows which. |
 | A worker's task needs instructions from an untracked `CLAUDE.local.md` | They do not load (rule 10); the Mine warning names the file, and the user can import personal instructions from their home folder, as Claude Code's docs suggest for worktrees. |
-| A user MCP server has the same name as Briareu's | Briareu's server must be the one agents reach (rule 2). If the CLI would load the user's instead, the orchestration does not start and names the clashing server. |
+| A user, local or project MCP server has the same name as Briareu's | Briareu's server wins and is the one agents reach (verified with 2.1.326); the user's same-named server does not load. Should a future CLI load the user's instead, the orchestration does not start and names the clashing server (rule 2). |
 | The user's deny rules refuse Briareu's own tools | Denied and listed like any denial. A leader that cannot call Briareu's tools cannot plan; the failure names the denied tool. |
-| A user MCP tool that neither the allowlist nor the user's rules allow | Denied and listed, as today; the denial says the allowlist or the user's rules would allow it. |
+| A user MCP tool that the user's own rules do not allow | Denied and listed, as today (rule 16); the denial says a rule in the user's settings would allow it. The Loaded section shows the server as connected all the same. |
 | The user's settings set a permission mode (bypass, auto) | Briareu's explicit mode wins (rule 14); the Mine warning says so. Taking the mode from the user's settings comes with [Protection settings](../protection-settings/plan.md). |
 | Mine with **Skip permission prompts** | The OS sandbox applies to the agent's commands as today, with the user's sandbox paths added (rule 16); the user's hooks and MCP servers run outside it (rule 15). |
 | A user hook rewrites a command before it runs | The guard judges the command it was shown. If the spec finds a rewritten command can escape the guard, the Mine warning lists the git guard among the protections the configuration decides (To verify). |
 | An organization's managed settings override Briareu's flags, hooks or sandbox | Managed settings win over everything, in both sources. A protection that cannot run fails closed: the worker stops with the reason. |
-| A user subagent asks for its own worktree (`isolation: worktree`) | It does not get one (rule 9); the spec verifies whether it runs in the agent's worktree or fails, and the agent's events show which. |
+| A user subagent asks for its own worktree (`isolation: worktree`) | Refused (rule 13a): nothing is created in the user's checkout; the agent's events show the refusal and the Mine warning lists the subagent as not loading. |
+| The worktree has its own `.claude/` folder or its own `settings.local.json` | The main checkout's local settings still load and merge, and the main checkout's value wins on a conflict (rule 10). |
 | Windows, or a repository whose root is the home folder or is not owned by the user | Claude Code keeps local settings with the worktree in these cases, so the checkout's `settings.local.json` does not load; the Mine warning says so on those systems. |
 | A local profile with its own configuration directory (O31) | Mine means that profile's directory. |
 | Remote hosts (phase 2.5) | Mine is the configuration of the host where the agents run, not the laptop's. |
@@ -158,7 +162,7 @@ The user's point (2026-11-10): their skills and agents were made to develop the 
 | Part | Content |
 | --- | --- |
 | **Configuration** | Isolated or Mine, one control for the leader and the workers, with **Choose separately** to split it in two (manual mode: workers only). Starts from the Settings default. A CLI that cannot load Mine shows Isolated with the reason. |
-| **Mine warning** | Shown when any role uses Mine: "Your whole configuration loads with the same permissions as your terminal", then the protections it decides (rule 16), then what does not load (rule 10), with the system-specific line where it applies. |
+| **Mine warning** | Shown when any role uses Mine: "Your whole configuration loads with the same permissions as your terminal", then the protections it decides (rule 16, including the cost line), then what does not load (rule 10, and subagents with `isolation: worktree`, rule 13a), with the system-specific line where it applies. |
 | Existing controls | The allowlist, **Skip permission prompts** and **Let agents use git remotes** stay as they are (rule 14). |
 
 | State | Behavior |
@@ -234,4 +238,14 @@ Facts about Claude Code the rules depend on, checked with the real CLI and recor
 - How a session reports what it loaded (rule 21): the `init` line's skills, agents, plugins and MCP server states.
 - Which server agents reach when a user MCP server has Briareu's name (rule 2).
 - Whether a user PreToolUse hook that rewrites a command's input can run a command other than the one Briareu's guard was shown (rule 17).
-- What a subagent with `isolation: worktree` does without the CLI's orchestration tools and with the write block on (rule 9).
+- What a subagent with `isolation: worktree` does without the CLI's orchestration tools and with the write block on (rule 9). Answered 2026-11-16: it gets a worktree inside the user's main checkout, hence rule 13a.
+
+## Addendum 2026-11-16: verified with Claude Code 2.1.326
+
+Task 1 of the spec checked the rules against Claude Code 2.1.326 (`docs/concepts/agent-cli-contracts.md`, "Agent configuration: Mine"). The plan stays Approved; these corrections and decisions were folded into the rules above:
+
+1. **Subagents with `isolation: worktree` (decided by the user on 2026-11-16):** refused in this feature, because the CLI creates their worktree and branch inside the user's main checkout; the Mine warning lists them as not loading and the agent's events show the refusal; Protection settings' orchestration-tools setting will allow them (rule 13a, edge case).
+2. **Local settings:** the main checkout's `settings.local.json` always loads in a worktree and wins on conflict; the "no folder of its own" condition applies only to untracked skills, agents and commands, per kind (rule 10, edge case).
+3. **The user's MCP servers:** their tools are callable only where the user's own permission rules allow them; the CLI denies them otherwise in a headless run (rule 16, edge case).
+4. **The account's claude.ai connectors (decided by the user on 2026-11-16):** they load with Mine like the rest of the configuration, with no filter; the warning's cost line covers them (rules 8 and 16).
+5. **Name clash:** Briareu's MCP server always wins over a same-named user, local or project server (edge case).

@@ -29,9 +29,15 @@
 //! message does not name one. Totals continue from the earlier runs (`<id>.totals.json`).
 //!
 //! Hooks: with `--settings=<file>` (or `--settings <file>`) the `hooks` entries of `type:
-//! "http"` for `Bash` are played around `bash` steps (`disableAllHooks: true` turns them
+//! "http"` for `Bash`, `Monitor` and `Agent` are played around `bash`, `monitor` and `agent`
+//! steps (`disableAllHooks: true` turns them
 //! off); see `hooks.rs`. The payload's `permission_mode` is `--permission-mode` (default
 //! `acceptEdits`).
+//!
+//! Mine: with `--setting-sources` naming `user` (the arguments of a launch that loads the
+//! user's configuration) the `init` line carries empty `agents`, `skills`, `plugins` and
+//! `slash_commands` lists, like `mine_worker_init.jsonl`; `init_override` sets any of them.
+//! The arguments themselves are echoed by `echo_invocation`.
 //!
 //! Stderr echoes (all one line, prefix then JSON): `fake-agent-hook {"event","status","body"}`
 //! per hook response, `fake-agent-invocation`,
@@ -122,8 +128,10 @@ struct Scenario {
     ///   `tool_result` line. `expect` is `ok` (default), `error` (a JSON-RPC error, an HTTP
     ///   error or `isError`) or `any`; a mismatch exits with 3 after printing the lines.
     /// - `{"say": {"text": "..."}}`: an assistant text line.
-    /// - `{"end_turn": {"cost_usd": 0.01, "is_error": false}}`: the `result` line, with a
-    ///   `total_cost_usd` and `modelUsage` that add up over turns.
+    /// - `{"end_turn": {"cost_usd": 0.01, "is_error": false, "results": 1}}`: the `result` line,
+    ///   with a `total_cost_usd` and `modelUsage` that add up over turns. `results` prints that
+    ///   many `result` lines (a run with a background task has several), each adding
+    ///   `cost_usd`, so their totals are cumulative.
     /// - `{"bash": {"command": "git push", "description": "...", "skip_hooks": false}}`: a
     ///   `Bash` tool call. Prints the `tool_use` line, calls the `PreToolUse` HTTP hook of
     ///   `--settings=<file>` (a `deny` prints the hook-denial `tool_result` of the recording
@@ -131,6 +139,18 @@ struct Scenario {
     ///   way), runs the command with `sh -c`, calls `PostToolUse` (exit code 0) or
     ///   `PostToolUseFailure` and prints the `tool_result`. `skip_hooks` runs the command
     ///   without calling any hook. A refused call is listed in the turn's `permission_denials`.
+    ///   `"rewrite": "<command>"` makes `PostToolUse` report that command in `tool_input` where
+    ///   `PreToolUse` saw `command` (a user hook's `updatedInput`); the command that runs stays
+    ///   `command`.
+    /// - `{"monitor": {"command": "echo hi", "description": "...", "skip_hooks": false,
+    ///   "rewrite": null}}`: a `Monitor` call (`"url"` instead of `"command"` watches nothing).
+    ///   The same hooks as `bash` (a settings matcher of `Bash|Monitor` selects it), then the
+    ///   background task lines of `mine_monitor.jsonl`.
+    /// - `{"agent": {"subagent_type": "name", "description": "...", "prompt": "...",
+    ///   "isolation": "worktree", "skip_hooks": false}}`: an `Agent` call through the
+    ///   `PreToolUse` hooks that select `Agent`. A `deny` prints the hook-denial `tool_result`
+    ///   (`PreToolUse:Agent hook error: ...`, `permission_denials` names it `Task`) and nothing
+    ///   starts; otherwise a foreground subagent starts and ends at once.
     /// - `{"exit": {"code": 1}}`: exit with that code at once.
     /// - `"hang"`: sleep until killed.
     ///
@@ -154,6 +174,10 @@ struct Scenario {
     mcp_token_override: Option<String>,
     /// Add this `Origin` header to every MCP request.
     mcp_origin: Option<String>,
+    /// Keys set on every `init` line, replacing the fake's own: `{"mcp_servers": [...]}` lists
+    /// servers (a name clash test), `tools`, `agents`, `skills`, `plugins` and
+    /// `slash_commands` fill what a launch that loads the user's configuration reports.
+    init_override: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -422,6 +446,7 @@ fn for_resume(stored: Scenario) -> Scenario {
         state_dir: stored.state_dir,
         mcp_token_override: stored.mcp_token_override,
         mcp_origin: stored.mcp_origin,
+        init_override: stored.init_override,
         ..Scenario::default()
     }
 }
@@ -628,7 +653,16 @@ fn build_session(
 
     let mut session = Session::new(session_id, model, cwd, inbox, mcp, totals, totals_file);
     session.hooks = hooks;
+    session.mine = loads_user_configuration(args);
+    session.init_override.clone_from(&scenario.init_override);
     Ok(session)
+}
+
+/// Whether the arguments are those of a launch that loads the user's configuration: its
+/// `--setting-sources` names `user` (an Isolated launch passes `project` only).
+fn loads_user_configuration(args: &[String]) -> bool {
+    flag_value(args, "--setting-sources")
+        .is_some_and(|sources| sources.split(',').any(|source| source == "user"))
 }
 
 fn write_line(out: &mut impl Write, line: &[u8]) -> io::Result<()> {

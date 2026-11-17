@@ -887,6 +887,8 @@ impl Orchestrator {
             },
             allowed_commands: input.allowed_commands,
             allow_git_remotes: input.allow_git_remotes,
+            workers_config: crate::adapter::ConfigSource::Isolated,
+            leader_config: None,
             created_at,
             leader: None,
         };

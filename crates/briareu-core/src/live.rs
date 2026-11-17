@@ -5,6 +5,14 @@
 //! the cost estimate, the last step and the denials. When `Completed` arrives, the provider's
 //! totals replace the estimates and the `*_final` flags are set.
 //!
+//! A worker run can print several `result` lines (a `Monitor` call or any background task the
+//! launch does not cover keeps the session going after the first). The totals of each are
+//! cumulative, so the **last** one replaces the earlier ones: it decides the cost, the usage and
+//! the classification of the run, and usage seen after a `result` is an estimate on top of it
+//! until the next one. A run that loads the user's configuration ([`ConfigSource::Mine`]) takes
+//! its final usage from the cumulative `session_usage` (`modelUsage`, subagents included) when
+//! the result has one, an Isolated run from `usage`.
+//!
 //! A leader process is different: it lives across many turns and its `result` lines carry
 //! session totals. [`LiveState::session`] keeps those as base totals (never summed across
 //! results or runs: the provider's totals are cumulative) and adds a live estimate for the turn
@@ -18,7 +26,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::event::{AgentEvent, ErrorCategory, PermissionDenial, RunResult, TokenUsage};
+use crate::adapter::ConfigSource;
+use crate::event::{
+    AgentEvent, ErrorCategory, LoadedConfig, PermissionDenial, RunResult, TokenUsage,
+};
 use crate::log::LastStep;
 use crate::pricing::{self, PriceTable};
 use crate::store::rows::WorkerPatch;
@@ -95,6 +106,10 @@ pub(crate) struct LiveState {
     completed: Option<RunResult>,
     /// `Some` for a leader (multi-turn) session.
     session: Option<Session>,
+    /// The run loads the user's configuration: its final usage is the result's `session_usage`.
+    mine: bool,
+    /// The newest `ConfigLoaded` report.
+    loaded: Option<LoadedConfig>,
     sent: Sent,
 }
 
@@ -104,6 +119,7 @@ struct Sent {
     model: Option<String>,
     view: Option<View>,
     last_step: Option<LastStep>,
+    loaded: Option<LoadedConfig>,
 }
 
 impl LiveState {
@@ -128,7 +144,27 @@ impl LiveState {
             denials: Vec::new(),
             completed: None,
             session: None,
+            mine: false,
+            loaded: None,
             sent: Sent::default(),
+        }
+    }
+
+    /// Which configuration the run loads decides where the final usage of a worker comes from
+    /// (see the module docs).
+    #[must_use]
+    pub(crate) fn with_config_source(mut self, source: ConfigSource) -> Self {
+        self.mine = source == ConfigSource::Mine;
+        self
+    }
+
+    /// The usage a `result` stands for: the cumulative `session_usage` for a Mine run, else its
+    /// own `usage`.
+    fn final_usage(&self, result: &RunResult) -> TokenUsage {
+        if self.mine {
+            result.session_usage.unwrap_or(result.usage)
+        } else {
+            result.usage
         }
     }
 
@@ -222,7 +258,12 @@ impl LiveState {
                 AgentEvent::Error { category, .. } => {
                     self.auth_failed |= *category == ErrorCategory::Authentication;
                 }
-                AgentEvent::ToolResult { .. } | AgentEvent::FileChanged { .. } => {}
+                // The subagent tags are wired by the frontend tasks; the row has no column.
+                AgentEvent::ToolResult { .. }
+                | AgentEvent::FileChanged { .. }
+                | AgentEvent::Subagent { .. } => {}
+                // A later report of the same run replaces the earlier one.
+                AgentEvent::ConfigLoaded { config } => self.loaded = Some(config.clone()),
             }
         }
 
@@ -236,6 +277,10 @@ impl LiveState {
         if self.model != self.sent.model {
             patch.model.clone_from(&self.model);
             self.sent.model.clone_from(&self.model);
+        }
+        if self.loaded != self.sent.loaded {
+            patch.loaded.clone_from(&self.loaded);
+            self.sent.loaded.clone_from(&self.loaded);
         }
         let view = self.view();
         let before = self.sent.view.as_ref();
@@ -301,6 +346,10 @@ impl LiveState {
     /// the totals become the new base and the per-message estimates start over.
     fn complete(&mut self, result: &RunResult) {
         self.completed = Some(result.clone());
+        // The result's totals are cumulative: what was estimated before it is inside them, and
+        // what comes after starts a new estimate.
+        self.usage_by_message.clear();
+        self.usage_unidentified = TokenUsage::default();
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -320,8 +369,6 @@ impl LiveState {
         session.cost_usd = result.cost_usd;
         session.cost_exact = result.cost_usd.is_some();
         session.in_turn = false;
-        self.usage_by_message.clear();
-        self.usage_unidentified = TokenUsage::default();
         // The result lists this turn's denials with their input; the live ones were only hints.
         self.denials.truncate(session.denials_settled);
         self.denials
@@ -332,8 +379,6 @@ impl LiveState {
     fn record_usage(&mut self, message_id: &Option<String>, usage: TokenUsage) {
         if let Some(session) = self.session.as_mut() {
             session.in_turn = true;
-        } else if self.completed.is_some() {
-            return;
         }
         match message_id {
             Some(id) => {
@@ -394,19 +439,32 @@ impl LiveState {
             return self.session_view(session);
         }
         match &self.completed {
-            Some(result) => View {
-                usage: result.usage,
+            Some(result) => {
+                let base = self.final_usage(result);
+                // Model calls after the last `result` (a background task kept the run going):
+                // an estimate on top of its totals until the next `result` replaces them.
+                let after = self.summed_usage();
+                let later = after != TokenUsage::default();
+                let usage = add_usage(base, after);
                 // The provider's cost when it reports one; otherwise the estimate from the
                 // final usage, which stays labeled as an estimate.
-                cost_usd: result.cost_usd.or_else(|| self.estimate(&result.usage)),
-                session_id: result
-                    .session_id
-                    .clone()
-                    .or_else(|| self.session_id.clone()),
-                denials: result.permission_denials.clone(),
-                usage_final: true,
-                cost_final: result.cost_usd.is_some(),
-            },
+                let cost_usd = match result.cost_usd {
+                    Some(cost) if later => Some(cost + self.estimate(&after).unwrap_or(0.0)),
+                    Some(cost) => Some(cost),
+                    None => self.estimate(&usage),
+                };
+                View {
+                    usage,
+                    cost_usd,
+                    session_id: result
+                        .session_id
+                        .clone()
+                        .or_else(|| self.session_id.clone()),
+                    denials: result.permission_denials.clone(),
+                    usage_final: !later,
+                    cost_final: result.cost_usd.is_some() && !later,
+                }
+            }
             None => {
                 let usage = self.summed_usage();
                 View {
@@ -434,7 +492,7 @@ fn add_usage(a: TokenUsage, b: TokenUsage) -> TokenUsage {
 
 fn last_step_of(event: &AgentEvent) -> Option<LastStep> {
     match event {
-        AgentEvent::Message { text } => Some(LastStep::Message {
+        AgentEvent::Message { text, .. } => Some(LastStep::Message {
             text: cut(text, LAST_STEP_MAX_CHARS),
         }),
         AgentEvent::Command { command, .. } => Some(LastStep::Command {
@@ -539,6 +597,33 @@ mod tests {
         assert_eq!(patch.session_id.as_deref(), Some("s1"));
         assert_eq!(patch.usage, None);
         assert!(live.session_started());
+    }
+
+    fn loaded(skill: &str) -> LoadedConfig {
+        LoadedConfig {
+            skills: vec![skill.into()],
+            ..LoadedConfig::default()
+        }
+    }
+
+    #[test]
+    fn config_loaded_patches_loaded_and_a_newer_report_replaces_it() {
+        let mut live = LiveState::new(None);
+        let report = |config: &LoadedConfig| AgentEvent::ConfigLoaded {
+            config: config.clone(),
+        };
+
+        let first = live.apply(&[started(None), report(&loaded("pdf"))]);
+        assert_eq!(first.loaded, Some(loaded("pdf")));
+
+        // The same report again tells the store nothing new.
+        assert_eq!(live.apply(&[report(&loaded("pdf"))]).loaded, None);
+
+        // A newer one replaces the whole value, also when it is empty.
+        let second = live.apply(&[report(&loaded("xlsx"))]);
+        assert_eq!(second.loaded, Some(loaded("xlsx")));
+        let empty = live.apply(&[report(&LoadedConfig::default())]);
+        assert_eq!(empty.loaded, Some(LoadedConfig::default()));
     }
 
     #[test]
@@ -650,13 +735,16 @@ mod tests {
         let mut live = LiveState::new(None);
 
         let message = live.apply(&[AgentEvent::Message {
+            parent_call_id: None,
             text: "hello".into(),
         }]);
         let command = live.apply(&[AgentEvent::Command {
+            parent_call_id: None,
             call_id: "c".into(),
             command: "cargo test".into(),
         }]);
         let tool = live.apply(&[AgentEvent::ToolCall {
+            parent_call_id: None,
             call_id: "t".into(),
             tool: "Write".into(),
             input: json!({ "file_path": "src/a.rs", "content": "x" }),
@@ -689,18 +777,22 @@ mod tests {
 
         let patch = live.apply(&[
             AgentEvent::Message {
+                parent_call_id: None,
                 text: "first".into(),
             },
             AgentEvent::ToolResult {
+                parent_call_id: None,
                 call_id: "t".into(),
                 is_error: false,
                 output: "ok".into(),
             },
             AgentEvent::Message {
+                parent_call_id: None,
                 text: "second".into(),
             },
         ]);
         let result_only = live.apply(&[AgentEvent::ToolResult {
+            parent_call_id: None,
             call_id: "t".into(),
             is_error: false,
             output: "ok".into(),
@@ -720,6 +812,7 @@ mod tests {
         let target = |input: Value| {
             let mut live = LiveState::new(None);
             let patch = live.apply(&[AgentEvent::ToolCall {
+                parent_call_id: None,
                 call_id: "t".into(),
                 tool: "Tool".into(),
                 input,
@@ -746,12 +839,17 @@ mod tests {
         let long = "é".repeat(300);
         let exact = "x".repeat(200);
 
-        let cut_message = live.apply(&[AgentEvent::Message { text: long }]);
+        let cut_message = live.apply(&[AgentEvent::Message {
+            parent_call_id: None,
+            text: long,
+        }]);
         let kept = live.apply(&[AgentEvent::Command {
+            parent_call_id: None,
             call_id: "c".into(),
             command: exact.clone(),
         }]);
         let cut_target = live.apply(&[AgentEvent::ToolCall {
+            parent_call_id: None,
             call_id: "t".into(),
             tool: "Read".into(),
             input: json!({ "file_path": "p".repeat(500) }),
@@ -817,11 +915,100 @@ mod tests {
         assert_eq!(denials[0].input, json!({ "command": "perl -e 1" }));
         assert!(live.completed().is_some());
         assert_eq!(live.final_patch().usage, Some(usage(100, 50)));
-        // A late usage line cannot undo the totals.
-        assert!(
-            live.apply(&[usage_event(Some("m9"), usage(1, 1))])
-                .is_empty()
-        );
+        // A line after the result (a background task kept the run going) is an estimate on top of
+        // the totals, never a step back from them.
+        let late = live.apply(&[usage_event(Some("m9"), usage(1, 1))]);
+        assert_eq!(late.usage, Some(usage(101, 51)));
+        assert_eq!(late.usage_final, Some(false));
+        assert_eq!(late.cost_final, Some(false));
+    }
+
+    fn cumulative(cost: f64, usage_now: TokenUsage, session: Option<TokenUsage>) -> RunResult {
+        RunResult {
+            cost_usd: Some(cost),
+            usage: usage_now,
+            session_usage: session,
+            permission_denials: Vec::new(),
+            ..result(Some(cost))
+        }
+    }
+
+    #[test]
+    fn the_last_of_several_results_replaces_the_earlier_one() {
+        let mut live = LiveState::with_prices(None, PRICES);
+        live.apply(&[started(Some("claude-test"))]);
+        live.apply(&[AgentEvent::Completed(cumulative(0.10, usage(10, 5), None))]);
+
+        let patch = live.apply(&[AgentEvent::Completed(cumulative(0.30, usage(40, 20), None))]);
+
+        assert_eq!(patch.usage, Some(usage(40, 20)));
+        assert_eq!(patch.cost_usd, Some(0.30));
+        assert_eq!(live.completed().and_then(|r| r.cost_usd), Some(0.30));
+        let last = live.final_patch();
+        assert_eq!(last.usage, Some(usage(40, 20)));
+        assert_eq!(last.usage_final, Some(true));
+        assert_eq!(last.cost_final, Some(true));
+    }
+
+    #[test]
+    fn usage_after_a_result_is_an_estimate_until_the_next_result() {
+        let mut live = LiveState::with_prices(None, PRICES);
+        live.apply(&[started(Some("claude-test"))]);
+        live.apply(&[AgentEvent::Completed(cumulative(0.10, usage(10, 5), None))]);
+
+        let after = live.apply(&[usage_event(Some("m2"), usage(1_000_000, 0))]);
+
+        assert_eq!(after.usage, Some(usage(1_000_010, 5)));
+        assert_eq!(after.usage_final, Some(false));
+        assert_eq!(after.cost_final, Some(false));
+        // The result's cost plus the estimate of the new call (1.0 USD per million input).
+        assert_eq!(after.cost_usd, Some(1.10));
+        let settled = live.apply(&[AgentEvent::Completed(cumulative(
+            1.20,
+            usage(1_000_020, 9),
+            None,
+        ))]);
+        assert_eq!(settled.usage, Some(usage(1_000_020, 9)));
+        assert_eq!(settled.usage_final, Some(true));
+        assert_eq!(settled.cost_usd, Some(1.20));
+        assert_eq!(settled.cost_final, Some(true));
+    }
+
+    #[test]
+    fn a_mine_run_takes_its_final_usage_from_the_session_usage_and_an_isolated_run_from_usage() {
+        let with_session =
+            || AgentEvent::Completed(cumulative(0.5, usage(10, 5), Some(usage(300, 90))));
+        let mut mine = LiveState::with_prices(None, PRICES).with_config_source(ConfigSource::Mine);
+        let mut isolated =
+            LiveState::with_prices(None, PRICES).with_config_source(ConfigSource::Isolated);
+
+        let mine_patch = mine.apply(&[with_session()]);
+        let isolated_patch = isolated.apply(&[with_session()]);
+
+        assert_eq!(mine_patch.usage, Some(usage(300, 90)));
+        assert_eq!(mine.final_patch().usage, Some(usage(300, 90)));
+        assert_eq!(isolated_patch.usage, Some(usage(10, 5)));
+        assert_eq!(isolated.final_patch().usage, Some(usage(10, 5)));
+        // Without a `session_usage` a Mine run falls back to the result's `usage`.
+        let mut bare = LiveState::with_prices(None, PRICES).with_config_source(ConfigSource::Mine);
+        let patch = bare.apply(&[AgentEvent::Completed(cumulative(0.5, usage(10, 5), None))]);
+        assert_eq!(patch.usage, Some(usage(10, 5)));
+    }
+
+    #[test]
+    fn the_estimate_after_a_mine_result_starts_from_its_session_usage() {
+        let mut live = LiveState::with_prices(None, PRICES).with_config_source(ConfigSource::Mine);
+        live.apply(&[started(Some("claude-test"))]);
+        live.apply(&[AgentEvent::Completed(cumulative(
+            0.5,
+            usage(10, 5),
+            Some(usage(300, 90)),
+        ))]);
+
+        let after = live.apply(&[usage_event(Some("m3"), usage(7, 1))]);
+
+        assert_eq!(after.usage, Some(usage(307, 91)));
+        assert_eq!(after.usage_final, Some(false));
     }
 
     #[test]

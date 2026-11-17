@@ -90,7 +90,7 @@ fn cut_body(body: &mut EntryBody) -> bool {
     let mut cut = false;
     match body {
         EntryBody::Agent { event } => match event {
-            AgentEvent::Message { text } => cut_str(text, &mut cut),
+            AgentEvent::Message { text, .. } => cut_str(text, &mut cut),
             AgentEvent::ToolCall { input, .. } => cut_json(input, &mut cut),
             AgentEvent::Command { command, .. } => cut_str(command, &mut cut),
             AgentEvent::ToolResult { output, .. } => cut_str(output, &mut cut),
@@ -99,6 +99,8 @@ fn cut_body(body: &mut EntryBody) -> bool {
             AgentEvent::Completed(result) => cut_result(result, &mut cut),
             AgentEvent::SessionStarted { .. }
             | AgentEvent::FileChanged { .. }
+            | AgentEvent::ConfigLoaded { .. }
+            | AgentEvent::Subagent { .. }
             | AgentEvent::Usage { .. } => {}
         },
         EntryBody::Runner { record } => match record {

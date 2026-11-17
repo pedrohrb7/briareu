@@ -1161,6 +1161,7 @@ mod tests {
                 leftover_commit: None,
                 result_commit: None,
                 result_uncommitted: false,
+                loaded: None,
             }
         };
         let done = worker(WorkerState::Succeeded, WorkerRole::Worker, true);

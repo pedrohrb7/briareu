@@ -46,6 +46,20 @@ pub enum AgentRole {
     Leader,
 }
 
+/// Which CLI configuration an agent loads: only what Briareu passes it (`Isolated`), or also the
+/// user's own skills, agents, MCP servers, plugins and settings (`Mine`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigSource {
+    /// The repository's own settings only; the user's configuration never loads.
+    #[default]
+    Isolated,
+    /// The user's configuration loads too. Only for adapters where
+    /// [`AgentAdapter::supports_user_config`] is true.
+    Mine,
+}
+
 /// How an agent process reaches Briareu's MCP server.
 #[derive(Clone, PartialEq, Eq)]
 pub struct McpAttachment {
@@ -162,6 +176,8 @@ pub struct LaunchRequest {
     pub sandbox: Option<SandboxSpec>,
     /// Environment variables for the process, on top of the inherited ones (`TMPDIR`, ...).
     pub env: Vec<(String, String)>,
+    /// Which CLI configuration the agent loads.
+    pub config_source: ConfigSource,
 }
 
 impl LaunchRequest {
@@ -180,6 +196,7 @@ impl LaunchRequest {
             guard: None,
             sandbox: None,
             env: Vec::new(),
+            config_source: ConfigSource::default(),
         }
     }
 
@@ -232,8 +249,24 @@ impl LaunchRequest {
         if self.role == AgentRole::Leader && !adapter.supports_leader() {
             return Err(LaunchError::LeaderUnsupported);
         }
+        if self.config_source == ConfigSource::Mine && !adapter.supports_user_config() {
+            return Err(LaunchError::UserConfigUnsupported);
+        }
         self.validate_guard()?;
+        self.validate_mine_leader_guard()?;
         self.validate_env()
+    }
+
+    /// A Mine leader carries the guard for its subagent gate (the `Agent` hook); an Isolated
+    /// leader has no use for one and is not checked.
+    fn validate_mine_leader_guard(&self) -> Result<(), LaunchError> {
+        if self.role != AgentRole::Leader || self.config_source != ConfigSource::Mine {
+            return Ok(());
+        }
+        match &self.guard {
+            Some(guard) => guard.validate(),
+            None => Err(LaunchError::LeaderWithoutGuard),
+        }
     }
 
     /// No code path launches a worker without the guard, or a bypass worker without the sandbox.
@@ -331,6 +364,10 @@ pub enum LaunchError {
     MultiTurnUnsupported,
     #[error("the adapter cannot run a leader")]
     LeaderUnsupported,
+    #[error("the adapter cannot load the user's configuration")]
+    UserConfigUnsupported,
+    #[error("a leader that loads the user's configuration needs the guard for its subagent gate")]
+    LeaderWithoutGuard,
     #[error("a worker needs the command guard to be launched")]
     WorkerWithoutGuard,
     #[error("a worker with bypassed permissions needs the sandbox to be launched")]
@@ -413,6 +450,10 @@ pub trait AgentAdapter: Send + Sync {
     fn minimum_version(&self) -> Option<&'static str> {
         None
     }
+    /// Whether the CLI can load the user's own configuration ([`ConfigSource::Mine`]).
+    fn supports_user_config(&self) -> bool {
+        false
+    }
     /// Whether the CLI can be a leader: MCP tools plus multi-turn input.
     fn supports_leader(&self) -> bool {
         false
@@ -448,4 +489,68 @@ pub enum ParseError {
         #[source]
         source: serde_json::Error,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Plain;
+
+    impl AgentAdapter for Plain {
+        fn provider(&self) -> Provider {
+            Provider::ClaudeCode
+        }
+        fn launch_spec(&self, _request: &LaunchRequest) -> Result<LaunchSpec, LaunchError> {
+            unreachable!("not launched in these tests")
+        }
+        fn parser(&self) -> Box<dyn StreamParser> {
+            unreachable!("not parsed in these tests")
+        }
+    }
+
+    fn guarded_worker() -> LaunchRequest {
+        let mut request = LaunchRequest::new("brief", "/tmp/wt");
+        request.guard = Some(GuardAttachment {
+            hook_url: "http://127.0.0.1:1/hooks".into(),
+            bearer_token: "tok".into(),
+            settings_path: PathBuf::from("/tmp/s.json"),
+            allow_remotes: false,
+        });
+        request
+    }
+
+    #[test]
+    fn the_config_source_defaults_to_isolated_and_serializes_in_snake_case() {
+        assert_eq!(ConfigSource::default(), ConfigSource::Isolated);
+        assert_eq!(
+            LaunchRequest::new("b", "/w").config_source,
+            ConfigSource::Isolated
+        );
+        assert_eq!(
+            serde_json::to_string(&ConfigSource::Mine).unwrap(),
+            "\"mine\""
+        );
+        assert_eq!(
+            serde_json::from_str::<ConfigSource>("\"isolated\"").unwrap(),
+            ConfigSource::Isolated
+        );
+    }
+
+    #[test]
+    fn mine_is_refused_on_an_adapter_without_user_config_support() {
+        let mut request = guarded_worker();
+        request.config_source = ConfigSource::Mine;
+
+        assert_eq!(
+            request.validate_for(&Plain),
+            Err(LaunchError::UserConfigUnsupported)
+        );
+    }
+
+    #[test]
+    fn isolated_is_untouched_by_the_support_flag() {
+        assert!(!Plain.supports_user_config());
+        assert_eq!(guarded_worker().validate_for(&Plain), Ok(()));
+    }
 }

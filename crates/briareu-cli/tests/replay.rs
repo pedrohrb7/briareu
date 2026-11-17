@@ -41,6 +41,7 @@ fn replay_prints_one_json_event_per_line() {
         kinds,
         [
             "session_started",
+            "config_loaded",
             "tool_call",
             "tool_result",
             "file_changed",

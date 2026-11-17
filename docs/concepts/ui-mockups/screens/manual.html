@@ -212,6 +212,78 @@
 <div class="q cap"><h2 class="heading">The header on the story's plain folder (manual)</h2><p class="t3">Manual orchestrations have no Activity view, so the base label carries the whole first commit line: as its tooltip and as screen-reader text (decided 2026-11-15, open question 9). The dotted underline tells the pointer user the label has more to say.</p></div>
 <div class="q cap strip"><header class="top"><div class="grow col" style="gap: 4px;"><div class="row" style="gap: 12px;"><h1 class="title ell">Rename the invoice fields</h1><span class="st run"><span class="dot run"></span>Running</span><span class="chip">manual</span></div><p class="meta"><span>main@1a2b3c4</span><span class="base-note" title="First commit 1a2b3c4 made at your request on main at 14:03: 128 files"><span aria-hidden="true">(your first commit, made with Briareu)</span><span class="sr">First commit 1a2b3c4 made at your request on main at 14:03: 128 files</span></span><span class="sep">&middot;</span><span>every worker starts from the base commit</span><span class="sep">&middot;</span><span>results reach your folder when you apply them</span></p></div><div class="tally"><span><b class="num">$0.00</b> spent</span><span><b class="num">0</b> tokens</span><button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button></div></header></div>
 <div class="q cap" style="padding-top: 4px; padding-bottom: 20px;"><div class="row" style="gap: 12px; align-items: flex-start; padding-left: 0;"><span class="label" style="padding-top: 6px;">On hover or focus</span><span class="tip" role="img" aria-label="Drawing of the tooltip">First commit 1a2b3c4 made at your request on main at 14:03: 128 files</span></div><p class="t3" style="margin-top: 8px;">A drawing of the browser tooltip (the label's <span class="mono">title</span>): the label itself is the dotted-underlined text above. A screen reader reads the same line instead of the visible words (visually hidden text), so it hears "main@1a2b3c4", then the whole line.</p></div>
+<div class="q cap"><h2 class="heading">Agent configuration: Mine for the workers (manual, 1440 by 900)</h2><p class="t3">The manual orchestration has one source, the workers': the notice reads "Workers: your configuration". m3 is a running worker with the <b>Loaded</b> section: no Briareu server is listed because manual workers have no Briareu tools in either source. In Events, a subagent that failed shows its message, and the tool calls it made carry the subagent tag.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="manual" data-workers="3" ></aside>
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Rename the config keys</h1>
+          <span class="st run"><span class="dot run"></span>Running</span><span class="chip">manual</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&middot;</span><span>every worker starts from the base commit</span><span class="sep">&middot;</span><span>results reach your folder when you apply them</span></p>
+      </div>
+      <div class="tally">
+        <span><b class="num">$0.83</b> spent</span>
+        <span><b class="num">566k</b> tokens</span>
+        <button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button>
+      </div>
+    </header>
+    <div class="hnotice"><div class="callout" role="status"><span class="dot wait"></span><div class="col" style="gap: 2px; min-width: 0;"><p class="ctitle">This orchestration loads your configuration</p><p class="ctext">Workers: your configuration</p></div></div></div>
+
+
+    <div class="inbox" style="flex-direction: row; align-items: center; padding: 10px 12px 10px 16px; margin-top: 4px;" aria-label="Needs you">
+      <span class="dot warn"></span>
+      <span class="grow ell t2"><span style="color: var(--text); font-weight: 500;">Config loader</span> was applied with conflict markers in <span class="mono">src/config/load.ts</span>. Resolve them in your editor.</span>
+      <button class="btn sm ghost" type="button">Undo last apply</button>
+      <button class="btn sm" type="button">Dismiss</button>
+    </div>
+
+    <div class="row" style="flex: 1; min-height: 0; align-items: stretch; gap: 0; margin-top: 8px;">
+      <div class="col grow">
+        <div class="views">
+          <button class="view" type="button" aria-pressed="true">Board</button>
+          <span class="grow"></span>
+          <span class="t3" style="font-size: 12px;">2 at a time &middot; 2 running &middot; 2 finished</span>
+        </div>
+        <div class="board" style="grid-template-columns: repeat(2, 220px);">
+          <section class="lane" aria-label="Running">
+            <h2 class="label" style="padding: 4px 2px;">Running <span class="num" style="margin-left: 4px;">2</span></h2>
+            <button class="card sel" type="button" aria-pressed="true" aria-label="m3 Docs examples, running">
+              <span class="row"><span class="dot run"></span><span class="grow ell" style="font-weight: 500;">Docs examples</span><span class="t3 mono">m3</span></span>
+              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>2m 50s</span><span>&middot;</span><span>$0.15</span></span>
+              <span class="st run mono ell">npm test</span>
+            </button>
+            <button class="card" type="button" aria-label="m4 Env variables, running">
+              <span class="row"><span class="dot run"></span><span class="grow ell" style="font-weight: 500;">Env variables</span><span class="t3 mono">m4</span></span>
+              <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>0m 50s</span><span>&middot;</span><span>$0.03</span></span>
+              <span class="st run mono ell">read .env.example</span>
+            </button>
+          </section>
+          <section class="lane" aria-label="Finished">
+            <h2 class="label" style="padding: 4px 2px;">Finished <span class="num" style="margin-left: 4px;">2</span></h2>
+            <div class="card has-act">
+              <button class="card-hit" type="button" aria-pressed="false" aria-label="m2 YAML fixtures, finished, not in your folder">
+                <span class="row"><span class="dot ok"></span><span class="grow ell" style="font-weight: 500;">YAML fixtures</span><span class="t3 mono">m2</span></span>
+                <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>5m 12s</span><span>&middot;</span><span>$0.27</span></span>
+                <span class="st ok">finished</span>
+              </button>
+              <div class="card-act"><button class="btn sm" type="button">Apply this result</button></div>
+            </div>
+            <button class="card" type="button" aria-label="m1 Config loader, finished, applied to your folder">
+              <span class="row"><span class="dot ok"></span><span class="grow ell" style="font-weight: 500;">Config loader</span><span class="t3 mono">m1</span></span>
+              <span class="node-sub num"><span class="mono">sonnet</span><span>&middot;</span><span>3m 12s</span><span>&middot;</span><span>$0.38</span></span>
+              <span class="st ok">finished <span class="row t2" style="gap: 4px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Applied</span></span>
+            </button>
+          </section>
+        </div>
+      </div>
+
+      <aside class="inspector" aria-labelledby="ins-ma"><div class="col sumcap"><div class="sumin" style="--sumscroll: 110px;"><div class="row"><span class="dot run"></span><h2 id="ins-ma" class="grow ell" style="font-size: 15px; font-weight: 600;">Docs examples</h2><span class="t3 mono">m3</span><button class="ib" type="button" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><span class="st run">running &middot; 2m 50s</span><dl class="kv"><dt>Model</dt><dd class="mono">claude-haiku-5-5</dd><dt>Attempt</dt><dd class="num">1</dd><dt>Started from</dt><dd><span class="mono">4f2a91c</span><span class="t3">the base commit</span></dd><dt>Branch</dt><dd><span class="mono ell">briareu/9e8d7c6b/rename-the-docs-examples</span><button class="ib" type="button" aria-label="Copy branch name" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd><dt>Worktree</dt><dd><span class="mono ell" title="~/.local/share/dev.briareu.desktop/worktrees/9e8d7c6b/rename-the-docs-examples">&hellip;/9e8d7c6b/rename-the-docs-examples</span><button class="ib" type="button" aria-label="Open folder" title="Open folder" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg></button></dd></dl><section class="loaded" aria-labelledby="ld-ma"><h3 class="label" id="ld-ma">Loaded</h3><div class="lgroup"><div class="lgroup-h"><span>Skills</span><span class="n">3</span></div><p class="lnames">deploy, review-pr, changelog</p></div><div class="lgroup"><div class="lgroup-h"><span>Agents</span><span class="n">2</span></div><p class="lnames">reviewer, db-expert</p></div><div class="lgroup"><div class="lgroup-h"><span>Plugins</span><span class="n">1</span></div><p class="lnames">bundled-skills <span class="lbuilt">built in</span></p></div><div class="lgroup"><div class="lgroup-h"><span>MCP servers</span><span class="n">4</span></div><div class="lsrv"><span class="dot ok"></span><span class="mono">github</span><span class="st ok">connected</span></div><div class="lsrv"><span class="dot wait"></span><span class="mono">postgres</span><span class="st wait">connecting when the agent started</span></div><div class="lsrv"><span class="dot warn"></span><span class="mono">linear</span><span class="st warn">needs sign-in</span></div><div class="lsrv"><span class="dot fail"></span><span class="mono">sentry</span><span class="st fail">failed</span></div></div></section></div></div><div class="tabs" role="tablist" aria-label="Worker details"><button class="tab" role="tab" aria-selected="true" type="button">Events</button><button class="tab" role="tab" aria-selected="false" type="button">Raw</button><button class="tab" role="tab" aria-selected="false" type="button">Files</button></div><div class="col" style="padding: 8px 0; gap: 2px;"><div class="ev"><span class="time">13:52:02</span><span class="qrow">Loaded 3 skills, 2 agents, 1 plugin and 4 MCP servers, 1 failed</span></div><div class="ev"><span class="time">13:52:05</span><span class="mono t2">grep -rn "db_url" docs/ README.md</span></div><div class="ev"><span class="time">13:52:40</span><span class="t2">Subagent <span class="mono">reviewer</span> started: Check the examples against the new key names</span></div><div class="ev"><span class="time">13:52:44</span><span class="col" style="gap: 2px;"><span class="stag"><span class="tag">subagent</span><span class="t3 mono">reviewer</span></span><span class="mono t2">read docs/config.md</span></span></div><div class="ev"><span class="time">13:53:10</span><span class="mono t2">github &middot; search_code</span></div><div class="ev"><span class="time">13:53:31</span><span class="t2">Subagent <span class="mono">reviewer</span> failed: the tool call was denied</span></div><div class="ev"><span class="time">13:54:20</span><span class="mono t2">npm test</span></div></div></aside>
+    </div>
+  </main>
+</div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
 </body>

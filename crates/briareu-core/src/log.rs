@@ -97,6 +97,8 @@ pub(crate) const fn agent_kind(event: &AgentEvent) -> &'static str {
         AgentEvent::Command { .. } => "command",
         AgentEvent::ToolResult { .. } => "tool_result",
         AgentEvent::FileChanged { .. } => "file_changed",
+        AgentEvent::ConfigLoaded { .. } => "config_loaded",
+        AgentEvent::Subagent { .. } => "subagent",
         AgentEvent::Usage { .. } => "usage",
         AgentEvent::PermissionDenied { .. } => "permission_denied",
         AgentEvent::Error { .. } => "error",
@@ -492,6 +494,11 @@ pub enum OrchestratorRecord {
         command: String,
         reach: GitReach,
         reason: String,
+        /// The refused command is not the one the PreToolUse hook judged: a hook of the user's
+        /// rewrote it and it already ran (rule 17). Absent from records written before, and
+        /// from the ones of a command refused before it ran.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rewritten: bool,
     },
     /// A command that reaches a remote ran because the orchestration allows it (rule 2b).
     GitRemoteCommand {
@@ -756,8 +763,12 @@ mod tests {
     #[test]
     fn kind_column_matches_the_serde_tag_for_agent_events() {
         let events = [
-            AgentEvent::Message { text: "hi".into() },
+            AgentEvent::Message {
+                parent_call_id: None,
+                text: "hi".into(),
+            },
             AgentEvent::Command {
+                parent_call_id: None,
                 call_id: "c".into(),
                 command: "ls".into(),
             },
@@ -781,7 +792,10 @@ mod tests {
     #[test]
     fn entry_body_is_tagged_by_source() {
         let body = EntryBody::Agent {
-            event: AgentEvent::Message { text: "hi".into() },
+            event: AgentEvent::Message {
+                parent_call_id: None,
+                text: "hi".into(),
+            },
         };
 
         assert_eq!(
@@ -845,6 +859,33 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&branch).unwrap(),
             json!({ "path": "a", "status": "deleted", "added": 0, "removed": 2 })
+        );
+    }
+
+    #[test]
+    fn a_refused_command_says_it_was_rewritten_only_when_it_was() {
+        let record = |rewritten| OrchestratorRecord::GitCommandRefused {
+            tool_use_id: "toolu_1".into(),
+            command: "git push origin main".into(),
+            reach: GitReach::Remote { op: "push".into() },
+            reason: "it reaches a remote".into(),
+            rewritten,
+        };
+
+        let plain = serde_json::to_value(record(false)).unwrap();
+        let rewritten = serde_json::to_value(record(true)).unwrap();
+
+        assert!(plain.get("rewritten").is_none(), "{plain}");
+        assert_eq!(rewritten["rewritten"], true);
+        assert_eq!(rewritten["kind"], "git_command_refused");
+        // A record written before the field existed reads as not rewritten.
+        assert_eq!(
+            serde_json::from_value::<OrchestratorRecord>(plain).unwrap(),
+            record(false)
+        );
+        assert_eq!(
+            serde_json::from_value::<OrchestratorRecord>(rewritten).unwrap(),
+            record(true)
         );
     }
 }

@@ -86,6 +86,84 @@
     </div>
   </main>
 </div>
+<div class="q cap"><h2 class="heading">Agent configuration: the list row of an orchestration that uses Mine</h2><p class="t3">Nothing changes on screen (the header notice carries the sentence in the orchestration itself), so the row carries <b>visually hidden text</b>, the same sentence as the notice, and a screen reader reads it after the title (rule 20). The frame below is Home with the two Recent rows that use Mine. What a screen reader hears:</p><div class="col" style="gap: 8px; margin-top: 10px; align-items: flex-start;"><span class="tip" role="img" aria-label="Drawing of the spoken row">Add a CSV export to the sales report, Leader: your configuration &middot; Workers: your configuration, question waiting, $0.43, started 13:20</span><span class="tip" role="img" aria-label="Drawing of the spoken row">Rename the config keys, manual, Workers: your configuration, running, $0.72, started 13:48</span></div><p class="t3" style="margin-top: 8px;">The hidden text is <span class="mono">.sr</span> inside the title cell, after the title and its chip. An Isolated orchestration has no hidden text.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="home" data-workers="3" ></aside>
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <h1 class="title">Home</h1>
+        <p class="meta"><span>2 orchestrations running</span><span class="sep">&middot;</span><span>1 needs you</span></p>
+      </div>
+    </header>
+
+    <div style="flex: 1; min-height: 0; overflow: hidden; padding: 8px 24px 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; align-content: start;">
+      <div class="col" style="gap: 28px; min-width: 0;">
+        <section class="col" style="gap: 8px;" aria-labelledby="need-h-m">
+          <h2 id="need-h-m" class="label" style="padding: 0 2px;">Needs you <span class="num" style="margin-left: 4px;">1</span></h2>
+          <div class="inbox" style="margin: 0;">
+            <div class="inbox-head">
+              <span class="dot wait"></span>
+              <span class="t2"><span style="color: var(--text); font-weight: 500;">Export button</span> asks, through the leader</span>
+              <span class="t3 ell">&middot; Add a CSV export to the sales report</span>
+              <span class="grow"></span>
+              <span class="t3" style="font-size: 12px; white-space: nowrap;">waiting 3 min</span>
+            </div>
+            <p class="quote">Should the export include archived sales? The report hides them unless "Show archived" is on.</p>
+            <div class="row"><a class="btn primary" href="running.html">Answer</a><a class="btn ghost" href="running.html">Open the orchestration</a></div>
+          </div>
+        </section>
+
+        <section class="col" style="gap: 10px;" aria-labelledby="start-h-m">
+          <h2 id="start-h-m" class="label" style="padding: 0 2px;">Start</h2>
+          <div class="row">
+            <a class="btn primary" href="new.html" style="height: 34px; padding: 0 16px;">New orchestration</a>
+            <a class="btn" href="new-manual.html" style="height: 34px; padding: 0 16px;">Write the subtasks myself</a>
+          </div>
+        </section>
+
+        <section class="col" aria-labelledby="recent-h-m">
+          <h2 id="recent-h-m" class="label" style="padding: 0 2px 6px;">Recent</h2>
+          <a class="hrow" href="running.html" style="grid-template-columns: minmax(0, 1fr) 150px 56px 84px;">
+            <span class="row"><span class="dot wait"></span><span class="ell" style="font-weight: 500;">Add a CSV export to the sales report</span><span class="sr">Leader: your configuration &middot; Workers: your configuration</span></span>
+            <span class="st wait">question waiting</span><span class="num t2" style="text-align: right;">$0.43</span><span class="t3" style="text-align: right;">started 13:20</span>
+          </a>
+          <a class="hrow" href="manual.html" style="grid-template-columns: minmax(0, 1fr) 150px 56px 84px;">
+            <span class="row"><span class="dot run"></span><span class="ell" style="font-weight: 500;">Rename the config keys</span><span class="chip">manual</span><span class="sr">Workers: your configuration</span></span>
+            <span class="st run">running</span><span class="num t2" style="text-align: right;">$0.72</span><span class="t3" style="text-align: right;">started 13:48</span>
+          </a>
+          <div class="hrow" style="grid-template-columns: minmax(0, 1fr) 150px 56px 84px;">
+            <span class="row"><span class="dot ok"></span><span class="ell" style="font-weight: 500;">Fix the flaky login test</span></span>
+            <span class="st ok">merged</span><span class="num t2" style="text-align: right;">$1.98</span><span class="t3" style="text-align: right;">yesterday</span>
+          </div>
+          <div class="hrow" style="grid-template-columns: minmax(0, 1fr) 150px 56px 84px;">
+            <span class="row"><span class="dot ok"></span><span class="ell" style="font-weight: 500;">Update the changelog script</span></span>
+            <span class="st ok">merged</span><span class="num t2" style="text-align: right;">$1.84</span><span class="t3" style="text-align: right;">4 days ago</span>
+          </div>
+          <div class="hrow" style="grid-template-columns: minmax(0, 1fr) 150px 56px 84px;">
+            <span class="row"><span class="dot ok"></span><span class="ell" style="font-weight: 500;">Migrate date helpers</span></span>
+            <span class="st ok">merged</span><span class="num t2" style="text-align: right;">$1.63</span><span class="t3" style="text-align: right;">6 days ago</span>
+          </div>
+        </section>
+      </div>
+
+      <div class="col" style="gap: 16px;">
+        <a class="panel panel-link" href="usage.html" aria-label="Usage, last 7 days. Open usage">
+          <span class="label">Last 7 days</span>
+          <span class="row" style="align-items: baseline; gap: 8px;"><span class="num" style="font-size: 22px; line-height: 30px; font-weight: 600;">$6.60</span><span class="t3">est.</span><span class="grow"></span><span class="t2 num">4.8M tokens</span></span>
+          <span class="bars" style="height: 44px; gap: 6px; padding-top: 4px;" aria-hidden="true"><span class="bar-col"><span class="bar" style="height:20px;"></span></span><span class="bar-col"><span class="bar" style="height:27px;"></span></span><span class="bar-col"><span class="bar" style="height:2px;"></span></span><span class="bar-col"><span class="bar" style="height:35px;"></span></span><span class="bar-col"><span class="bar" style="height:40px;"></span></span><span class="bar-col"><span class="bar" style="height:9px;"></span></span><span class="bar-col"><span class="bar now" style="height:28px;"></span></span></span>
+          <span class="link" style="font-size: 12px;">Open usage</span>
+        </a>
+        <a class="panel panel-link" href="integrations.html" aria-label="Agent CLIs. Open integrations">
+          <span class="label">Agent CLIs</span>
+          <span class="row"><span class="dot ok"></span><span class="grow">Claude Code</span><span class="mono t3">2.1.319</span></span>
+          <span class="row"><span class="dot idle"></span><span class="grow t2">Codex</span><span class="t3" style="font-size: 12px;">not installed</span></span>
+          <span class="link" style="font-size: 12px;">Integrations</span>
+        </a>
+      </div>
+    </div>
+  </main>
+</div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
 </body>

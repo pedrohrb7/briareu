@@ -39,6 +39,11 @@ impl Ids {
     pub fn tool_use(&mut self) -> String {
         format!("toolu_fake{:08}", self.bump())
     }
+
+    /// The id of a background task or subagent (`task_id`).
+    pub fn next_task(&mut self) -> String {
+        format!("{:08}", self.bump())
+    }
 }
 
 /// Session totals, cumulative over turns (and over `--resume` when the state is stored).
@@ -60,6 +65,9 @@ pub struct TurnSummary<'a> {
     pub denials: &'a [Value],
 }
 
+/// The `init` line. `mine` adds the lists a launch that loads the user's configuration reports
+/// (`agents`, `skills`, `plugins`, `slash_commands`), empty: a scenario's `init_override` fills
+/// them.
 pub fn init(
     ids: &mut Ids,
     session_id: &str,
@@ -67,6 +75,7 @@ pub fn init(
     model: &str,
     tools: &[String],
     server: Option<(&str, bool)>,
+    mine: bool,
 ) -> Value {
     let mcp_servers: Vec<Value> = server
         .map(|(name, connected)| {
@@ -78,7 +87,7 @@ pub fn init(
         })
         .into_iter()
         .collect();
-    json!({
+    let mut line = json!({
         "type": "system",
         "subtype": "init",
         "cwd": cwd,
@@ -92,7 +101,13 @@ pub fn init(
         "output_style": "default",
         "uuid": ids.uuid(),
         "original_cwd": cwd,
-    })
+    });
+    if mine {
+        for key in ["agents", "skills", "plugins", "slash_commands"] {
+            line[key] = json!([]);
+        }
+    }
+    line
 }
 
 fn assistant(ids: &mut Ids, session_id: &str, model: &str, block: Value) -> Value {
@@ -199,7 +214,19 @@ pub enum Decider {
 /// `onFailure: "block"`): no execution, `is_error`, and the content is a plain string
 /// `PreToolUse:Bash hook error: <reason>`.
 pub fn bash_refused(ids: &mut Ids, session_id: &str, tool_use_id: &str, reason: &str) -> Value {
-    let text = format!("PreToolUse:Bash hook error: {reason}");
+    tool_refused(ids, session_id, "Bash", tool_use_id, reason)
+}
+
+/// The same for any tool: `PreToolUse:<tool> hook error: <reason>` (recorded for `Bash` in
+/// `hook_denied.jsonl` and for `Agent` in `mine_agent_hook_deny.jsonl`).
+pub fn tool_refused(
+    ids: &mut Ids,
+    session_id: &str,
+    tool: &str,
+    tool_use_id: &str,
+    reason: &str,
+) -> Value {
+    let text = format!("PreToolUse:{tool} hook error: {reason}");
     json!({
         "type": "user",
         "message": { "role": "user", "content": [{
@@ -279,6 +306,187 @@ pub fn bash_result(
                 "reason_type": reason_type,
             },
         }],
+    })
+}
+
+/// A `system` line of a background task or its list, in the shapes recorded in
+/// `mine_monitor.jsonl` and `mine_worker_subagent_foreground.jsonl`.
+fn system(ids: &mut Ids, session_id: &str, subtype: &str, mut fields: Value) -> Value {
+    fields["type"] = json!("system");
+    fields["subtype"] = json!(subtype);
+    fields["uuid"] = json!(ids.uuid());
+    fields["session_id"] = json!(session_id);
+    fields
+}
+
+/// The task a `Monitor` call or a subagent starts, as `background_tasks_changed` lists it.
+pub fn background_task(task_id: &str, task_type: &str, description: &str) -> Value {
+    json!({
+        "task_id": task_id,
+        "run_id": format!("run-{task_id}"),
+        "task_type": task_type,
+        "description": description,
+    })
+}
+
+pub fn background_tasks_changed(ids: &mut Ids, session_id: &str, tasks: &[Value]) -> Value {
+    system(
+        ids,
+        session_id,
+        "background_tasks_changed",
+        json!({ "tasks": tasks }),
+    )
+}
+
+/// `task_started` of a `Monitor`'s `local_bash` task.
+pub fn monitor_task_started(
+    ids: &mut Ids,
+    session_id: &str,
+    task_id: &str,
+    tool_use_id: &str,
+    description: &str,
+) -> Value {
+    system(
+        ids,
+        session_id,
+        "task_started",
+        json!({
+            "task_id": task_id,
+            "run_id": format!("run-{task_id}"),
+            "tool_use_id": tool_use_id,
+            "description": description,
+            "is_backgrounded": true,
+            "task_type": "local_bash",
+        }),
+    )
+}
+
+/// `task_started` of a subagent (`local_agent`), in the foreground.
+pub fn subagent_task_started(
+    ids: &mut Ids,
+    session_id: &str,
+    task_id: &str,
+    tool_use_id: &str,
+    input: &Value,
+) -> Value {
+    system(
+        ids,
+        session_id,
+        "task_started",
+        json!({
+            "task_id": task_id,
+            "run_id": format!("run-{task_id}"),
+            "tool_use_id": tool_use_id,
+            "description": input["description"],
+            "subagent_type": input["subagent_type"],
+            "is_backgrounded": false,
+            "spawn_depth": 1,
+            "task_type": "local_agent",
+            "prompt": input["prompt"],
+        }),
+    )
+}
+
+pub fn task_updated_completed(ids: &mut Ids, session_id: &str, task_id: &str) -> Value {
+    system(
+        ids,
+        session_id,
+        "task_updated",
+        json!({
+            "task_id": task_id,
+            "run_id": format!("run-{task_id}"),
+            "patch": { "status": "completed", "end_time": 1_794_870_000_000_u64 },
+        }),
+    )
+}
+
+pub fn task_notification(
+    ids: &mut Ids,
+    session_id: &str,
+    task_id: &str,
+    tool_use_id: &str,
+    summary: &str,
+) -> Value {
+    system(
+        ids,
+        session_id,
+        "task_notification",
+        json!({
+            "task_id": task_id,
+            "run_id": format!("run-{task_id}"),
+            "tool_use_id": tool_use_id,
+            "status": "completed",
+            "output_file": format!("/tmp/fake-agent/tasks/{task_id}.output"),
+            "summary": summary,
+        }),
+    )
+}
+
+/// The `user` line that answers a started `Monitor`: the watch runs in the background.
+pub fn monitor_started(
+    ids: &mut Ids,
+    session_id: &str,
+    tool_use_id: &str,
+    task_id: &str,
+    timeout_ms: u64,
+) -> Value {
+    let text = format!(
+        "Monitor started (task {task_id}, expires in 1m unless the source ends first). You \
+         will be notified on each event."
+    );
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{
+            "tool_use_id": tool_use_id,
+            "type": "tool_result",
+            "content": text,
+        }] },
+        "parent_tool_use_id": null,
+        "session_id": session_id,
+        "uuid": ids.uuid(),
+        "timestamp": timestamp(),
+        "tool_use_result": { "taskId": task_id, "timeoutMs": timeout_ms, "persistent": false },
+        "tool_result_meta": [{
+            "id": tool_use_id,
+            "permission_decision": {
+                "decision": "accept",
+                "source": "config",
+                "reason_type": "mode",
+            },
+        }],
+    })
+}
+
+/// The `user` line that ends a foreground subagent call: the subagent's report as the call's
+/// result.
+pub fn subagent_result(
+    ids: &mut Ids,
+    session_id: &str,
+    tool_use_id: &str,
+    input: &Value,
+    task_id: &str,
+    report: &str,
+) -> Value {
+    let content = json!([{ "type": "text", "text": report }]);
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{
+            "tool_use_id": tool_use_id,
+            "type": "tool_result",
+            "content": content,
+        }] },
+        "parent_tool_use_id": null,
+        "session_id": session_id,
+        "uuid": ids.uuid(),
+        "timestamp": timestamp(),
+        "tool_use_result": {
+            "status": "completed",
+            "prompt": input["prompt"],
+            "agentId": task_id,
+            "agentType": input["subagent_type"],
+            "toolsUsed": [],
+            "content": content,
+        },
     })
 }
 

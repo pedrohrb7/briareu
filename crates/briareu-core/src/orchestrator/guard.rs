@@ -4,14 +4,20 @@
 //! A worker is registered when it launches ([`Guard::register`]) with its worktree, its own
 //! branch and whether its orchestration allows git remotes. From then on:
 //!
-//! - **`PreToolUse`** ([`HookSink::handle`] with [`HookKind::Pre`]): the command is classified
-//!   with the git guard. A reach beyond the worktree is refused with the guard's reason and
-//!   recorded (`git_command_refused`); anything else gets no answer, so the normal permission
-//!   flow decides. The call's `tool_use_id` is remembered either way. A `cwd` outside the
-//!   worktree is refused itself.
-//! - **`PostToolUse` and `PostToolUseFailure`**: a remote command that ran because the
+//! - **`PreToolUse`** ([`HookSink::handle`] with [`HookKind::Pre`]): the command of a `Bash`,
+//!   `Monitor` or `PowerShell` call is classified with the git guard (a `PowerShell` command in
+//!   the text mode of a `Bash` one). A reach beyond the worktree is refused with the guard's
+//!   reason and recorded (`git_command_refused`); anything else gets no answer, so the normal
+//!   permission flow decides. The call's `tool_use_id` is remembered either way, with the
+//!   command that was judged. A `Monitor` call without a command (a URL) has nothing to
+//!   classify and is remembered as seen. A `cwd` outside the worktree is refused itself. An
+//!   `Agent` call is not a command: until the subagent gate exists it is refused (fail closed).
+//! - **`PostToolUse` and `PostToolUseFailure`**: the payload carries the command that ran. When it
+//!   differs from the judged one (a hook of the user's rewrote it, rule 17) it is classified now;
+//!   a command the guard would have refused marks the call refused and is recorded
+//!   (`git_command_refused` with `rewritten: true`). A remote command that ran because the
 //!   orchestration allows remotes is recorded (`git_remote_command`) with a notice.
-//! - **Observation** ([`ToolObserver`]): the runner asks, for every `Bash` result that is not a
+//! - **Observation** ([`ToolObserver`]): the runner asks, for every command result that is not a
 //!   denial, whether the hook had seen the call. A call the hook never saw, or had refused, means
 //!   the guard was not active: the runner stops the worker (`guard_bypassed`).
 //!
@@ -28,7 +34,7 @@ use crate::git_guard::{self, Command, GuardContext};
 use crate::id::{NoticeId, OrchestrationId, WorkerId};
 use crate::log::{EntryBody, GitReach, NoticeBody, OrchestratorRecord};
 use crate::mcp::auth::Caller;
-use crate::mcp::hooks::{HookCall, HookDelivery, HookKind, HookSink};
+use crate::mcp::hooks::{HookCall, HookDelivery, HookKind, HookSink, HookTool};
 use crate::runner::{Seen, ToolObserver};
 use crate::store::rows::{NoticeKind, NoticeRow};
 use crate::store::unix_millis;
@@ -51,28 +57,61 @@ pub(crate) struct WorkerSpec {
     pub(crate) allow_remotes: bool,
 }
 
+/// The refusal of an `Agent` call until the subagent gate judges it (fail closed: Briareu cannot
+/// tell yet whether the subagent asks for a worktree of its own).
+const AGENT_UNCHECKED_REASON: &str =
+    "Briareu cannot check what this subagent would do yet, so it did not start it";
+
+/// What the hook decided for one call, with the command it judged.
+#[derive(Debug, Clone)]
+struct Judged {
+    verdict: Seen,
+    /// The command classified, when the call had one. Compared with the command a PostToolUse
+    /// payload says ran.
+    command: Option<String>,
+}
+
 /// The hook state of one worker.
 struct WorkerGuard {
     spec: WorkerSpec,
     /// What the hook decided for each `tool_use_id` it saw.
-    seen: Mutex<HashMap<String, Seen>>,
+    seen: Mutex<HashMap<String, Judged>>,
 }
 
 impl WorkerGuard {
     fn remember(&self, tool_use_id: &str, verdict: Seen) {
+        self.remember_judged(tool_use_id, verdict, None);
+    }
+
+    fn remember_judged(&self, tool_use_id: &str, verdict: Seen, command: Option<String>) {
         self.seen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(tool_use_id.to_owned(), verdict);
+            .insert(tool_use_id.to_owned(), Judged { verdict, command });
     }
 
-    fn verdict(&self, tool_use_id: &str) -> Option<Seen> {
+    fn judged(&self, tool_use_id: &str) -> Option<Judged> {
         self.seen
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(tool_use_id)
-            .copied()
+            .cloned()
     }
+
+    fn verdict(&self, tool_use_id: &str) -> Option<Seen> {
+        self.judged(tool_use_id).map(|judged| judged.verdict)
+    }
+}
+
+/// What the git guard says about one command.
+enum Judgement {
+    Allowed,
+    Refused {
+        reach: GitReach,
+        reason: String,
+    },
+    /// It could not be classified: fail closed.
+    Unchecked,
 }
 
 /// The registry of running workers, shared by the hook endpoint and the dispatchers.
@@ -143,52 +182,85 @@ impl Guard {
         }
     }
 
-    async fn pre(&self, entry: &WorkerGuard, call: HookCall) -> Option<String> {
-        let resolved = match call.cwd.clone() {
+    /// Classifies `command` as the guard does before it runs: the `cwd` must be inside the
+    /// worktree, then the command itself is read.
+    async fn judge(
+        &self,
+        entry: &WorkerGuard,
+        cwd: Option<&str>,
+        command: &str,
+        allow_remotes: bool,
+    ) -> Judgement {
+        let cwd_real = match cwd {
             Some(cwd) => {
                 // Resolved now, not at registration: the worktree is created after that.
                 let worktree = entry.spec.worktree.clone();
-                let found = tokio::task::spawn_blocking(move || resolve_cwd(&worktree, &cwd))
+                let owned = cwd.to_owned();
+                let found = tokio::task::spawn_blocking(move || resolve_cwd(&worktree, &owned))
                     .await
                     .ok()
                     .flatten();
-                found.map(Some)
+                let Some(found) = found else {
+                    return Judgement::Refused {
+                        reach: GitReach::OtherRepository {
+                            path: cwd.to_owned(),
+                        },
+                        reason: format!(
+                            "the command runs in {cwd}, outside this agent's worktree; commands run only in the worktree"
+                        ),
+                    };
+                };
+                Some(found)
             }
-            None => Some(None),
+            None => None,
         };
-        let Some(cwd_real) = resolved else {
-            let cwd = call.cwd.clone().unwrap_or_default();
+        match classify(&entry.spec, command, allow_remotes, cwd_real).await {
+            Ok(None) => Judgement::Allowed,
+            Ok(Some(reach)) => {
+                let reason = git_guard::refusal_reason(&reach);
+                Judgement::Refused { reach, reason }
+            }
+            Err(()) => Judgement::Unchecked,
+        }
+    }
+
+    async fn pre(&self, entry: &WorkerGuard, call: HookCall) -> Option<String> {
+        if call.tool == HookTool::Agent {
             entry.remember(&call.tool_use_id, Seen::Refused);
-            let reach = GitReach::OtherRepository {
-                path: cwd.to_owned(),
-            };
-            let reason = format!(
-                "the command runs in {cwd}, outside this agent's worktree; commands run only in the worktree"
-            );
-            self.refused(&entry.spec, &call, reach, reason.clone())
-                .await;
-            return Some(reason);
+            return Some(AGENT_UNCHECKED_REASON.to_owned());
+        }
+        let Some(command) = call.command.as_deref() else {
+            // A `Monitor` call that watches a URL: no command to classify.
+            entry.remember(&call.tool_use_id, Seen::Allowed);
+            return None;
         };
-        let reach = classify(
-            &entry.spec,
-            &call.command,
-            entry.spec.allow_remotes,
-            cwd_real,
-        )
-        .await;
-        match reach {
-            Ok(None) => {
-                entry.remember(&call.tool_use_id, Seen::Allowed);
+        match self
+            .judge(
+                entry,
+                call.cwd.as_deref(),
+                command,
+                entry.spec.allow_remotes,
+            )
+            .await
+        {
+            Judgement::Allowed => {
+                entry.remember_judged(&call.tool_use_id, Seen::Allowed, Some(command.to_owned()));
                 None
             }
-            Ok(Some(reach)) => {
+            Judgement::Refused { reach, reason } => {
                 entry.remember(&call.tool_use_id, Seen::Refused);
-                let reason = git_guard::refusal_reason(&reach);
-                self.refused(&entry.spec, &call, reach, reason.clone())
-                    .await;
+                self.refused(
+                    &entry.spec,
+                    &call.tool_use_id,
+                    command,
+                    reach,
+                    reason.clone(),
+                    false,
+                )
+                .await;
                 Some(reason)
             }
-            Err(()) => {
+            Judgement::Unchecked => {
                 // Fail closed: a command that cannot be classified does not run.
                 entry.remember(&call.tool_use_id, Seen::Refused);
                 Some("Briareu could not check this command against its git rules".to_owned())
@@ -196,34 +268,78 @@ impl Guard {
         }
     }
 
-    async fn refused(&self, spec: &WorkerSpec, call: &HookCall, reach: GitReach, reason: String) {
+    async fn refused(
+        &self,
+        spec: &WorkerSpec,
+        tool_use_id: &str,
+        command: &str,
+        reach: GitReach,
+        reason: String,
+        rewritten: bool,
+    ) {
         tracing::info!(
             worker_id = %spec.worker_id,
             orchestration_id = %spec.orchestration_id,
+            rewritten,
             "a command was refused by the git guard"
         );
         let record = OrchestratorRecord::GitCommandRefused {
-            tool_use_id: call.tool_use_id.clone(),
-            command: clip(&call.command),
+            tool_use_id: tool_use_id.to_owned(),
+            command: clip(command),
             reach,
             reason,
+            rewritten,
         };
         self.write(spec, record, None).await;
     }
 
-    /// After a command ran: with the opt-in on, a remote command is recorded and shown.
+    /// After a command ran. A command that is not the one judged (a hook rewrote it) is judged
+    /// now; with the opt-in on, a remote command is recorded and shown.
     async fn post(&self, entry: &WorkerGuard, call: HookCall) {
-        if !entry.spec.allow_remotes || entry.verdict(&call.tool_use_id) != Some(Seen::Allowed) {
+        let Some(command) = call.command.as_deref() else {
+            return;
+        };
+        let Some(judged) = entry.judged(&call.tool_use_id) else {
+            return;
+        };
+        if judged.verdict != Seen::Allowed {
+            return;
+        }
+        if judged.command.as_deref() != Some(command) {
+            match self
+                .judge(
+                    entry,
+                    call.cwd.as_deref(),
+                    command,
+                    entry.spec.allow_remotes,
+                )
+                .await
+            {
+                Judgement::Allowed => {}
+                Judgement::Refused { reach, reason } => {
+                    // It ran already: the observer stops the worker when the result arrives.
+                    entry.remember(&call.tool_use_id, Seen::Refused);
+                    self.refused(&entry.spec, &call.tool_use_id, command, reach, reason, true)
+                        .await;
+                    return;
+                }
+                Judgement::Unchecked => {
+                    entry.remember(&call.tool_use_id, Seen::Refused);
+                    return;
+                }
+            }
+        }
+        if !entry.spec.allow_remotes {
             return;
         }
         // Asked again with the opt-in off: only then does the classifier say it was a remote one.
         let Ok(Some(reach @ GitReach::Remote { .. })) =
-            classify(&entry.spec, &call.command, false, None).await
+            classify(&entry.spec, command, false, None).await
         else {
             return;
         };
-        let command = clip(&call.command);
-        let summary = remote_summary(&call.command);
+        let summary = remote_summary(command);
+        let command = clip(command);
         let record = OrchestratorRecord::GitRemoteCommand {
             tool_use_id: call.tool_use_id,
             command: command.clone(),
@@ -430,12 +546,23 @@ mod tests {
     }
 
     fn call(kind: HookKind, id: &str, command: &str, cwd: Option<&Path>) -> HookCall {
+        tool_call(kind, HookTool::Bash, id, Some(command), cwd)
+    }
+
+    fn tool_call(
+        kind: HookKind,
+        tool: HookTool,
+        id: &str,
+        command: Option<&str>,
+        cwd: Option<&Path>,
+    ) -> HookCall {
         HookCall {
             kind,
+            tool,
             tool_use_id: id.into(),
             session_id: None,
             cwd: cwd.map(|path| path.display().to_string()),
-            command: command.into(),
+            command: command.map(str::to_owned),
         }
     }
 
@@ -503,6 +630,289 @@ mod tests {
         let observer = registration.observer();
         assert_eq!(observer.bash_result("t1"), Seen::Allowed);
         assert_eq!(observer.bash_result("never-seen"), Seen::Unseen);
+    }
+
+    #[tokio::test]
+    async fn monitor_and_powershell_commands_are_judged_like_a_bash_one() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+        let observer = registration.observer();
+        let wt = Some(h.worktree.as_path());
+
+        let refused_monitor = h
+            .guard
+            .handle(
+                caller(&spec),
+                tool_call(
+                    HookKind::Pre,
+                    HookTool::Monitor,
+                    "m1",
+                    Some("git push origin main"),
+                    wt,
+                ),
+            )
+            .await;
+        let refused_shell = h
+            .guard
+            .handle(
+                caller(&spec),
+                tool_call(
+                    HookKind::Pre,
+                    HookTool::PowerShell,
+                    "p1",
+                    Some("git push origin main"),
+                    wt,
+                ),
+            )
+            .await;
+        let plain_monitor = h
+            .guard
+            .handle(
+                caller(&spec),
+                tool_call(
+                    HookKind::Pre,
+                    HookTool::Monitor,
+                    "m2",
+                    Some("tail -f build.log"),
+                    wt,
+                ),
+            )
+            .await;
+        let plain_shell = h
+            .guard
+            .handle(
+                caller(&spec),
+                tool_call(
+                    HookKind::Pre,
+                    HookTool::PowerShell,
+                    "p2",
+                    Some("git status"),
+                    wt,
+                ),
+            )
+            .await;
+
+        assert!(refused_monitor.is_some_and(|reason| reason.contains("git push")));
+        assert!(refused_shell.is_some_and(|reason| reason.contains("git push")));
+        assert_eq!((plain_monitor, plain_shell), (None, None));
+        assert_eq!(records(&h).len(), 2);
+        assert_eq!(observer.bash_result("m1"), Seen::Refused);
+        assert_eq!(observer.bash_result("p1"), Seen::Refused);
+        assert_eq!(observer.bash_result("m2"), Seen::Allowed);
+        assert_eq!(observer.bash_result("p2"), Seen::Allowed);
+    }
+
+    #[tokio::test]
+    async fn a_powershell_text_that_names_git_and_cannot_be_read_fails_closed() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let _registration = h.guard.register(spec.clone());
+
+        let answer = h
+            .guard
+            .handle(
+                caller(&spec),
+                tool_call(
+                    HookKind::Pre,
+                    HookTool::PowerShell,
+                    "p1",
+                    Some("git push 'origin"),
+                    Some(&h.worktree),
+                ),
+            )
+            .await;
+
+        assert!(
+            answer.is_some(),
+            "an unparsable text that names git is refused"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_monitor_call_without_a_command_is_allowed_and_remembered() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+
+        let answer = h
+            .guard
+            .handle(
+                caller(&spec),
+                tool_call(
+                    HookKind::Pre,
+                    HookTool::Monitor,
+                    "m1",
+                    None,
+                    Some(&h.worktree),
+                ),
+            )
+            .await;
+
+        assert_eq!(answer, None);
+        assert!(records(&h).is_empty());
+        assert_eq!(registration.observer().bash_result("m1"), Seen::Allowed);
+    }
+
+    #[tokio::test]
+    async fn an_agent_call_is_never_judged_as_a_command_and_is_refused_until_the_gate_exists() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+
+        let answer = h
+            .guard
+            .handle(
+                caller(&spec),
+                tool_call(
+                    HookKind::Pre,
+                    HookTool::Agent,
+                    "a1",
+                    None,
+                    Some(&h.worktree),
+                ),
+            )
+            .await;
+
+        assert!(answer.is_some_and(|reason| reason.contains("subagent")));
+        assert!(records(&h).is_empty(), "no git record for a subagent");
+        assert_eq!(registration.observer().bash_result("a1"), Seen::Refused);
+    }
+
+    /// A pre-judged `git status` call `t1`, then the post event of `executed`.
+    async fn run_rewritten(h: &Harness, spec: &WorkerSpec, executed: &str) {
+        let pre = call(HookKind::Pre, "t1", "git status", Some(&h.worktree));
+        assert_eq!(h.guard.handle(caller(spec), pre).await, None);
+        let post = call(HookKind::Post, "t1", executed, Some(&h.worktree));
+        assert_eq!(h.guard.handle(caller(spec), post).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_rewritten_command_the_guard_would_refuse_marks_the_call_refused_and_is_recorded() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+
+        run_rewritten(&h, &spec, "git push origin main").await;
+
+        assert_eq!(registration.observer().bash_result("t1"), Seen::Refused);
+        assert!(matches!(
+            records(&h).as_slice(),
+            [OrchestratorRecord::GitCommandRefused {
+                tool_use_id,
+                command,
+                reach: GitReach::Remote { .. },
+                rewritten: true,
+                ..
+            }] if tool_use_id == "t1" && command == "git push origin main"
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_failed_rewritten_command_is_judged_too() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+        let pre = call(HookKind::Pre, "t1", "git status", Some(&h.worktree));
+        h.guard.handle(caller(&spec), pre).await;
+
+        let post = call(
+            HookKind::PostFailure,
+            "t1",
+            "git -C .. checkout other",
+            Some(&h.worktree),
+        );
+        h.guard.handle(caller(&spec), post).await;
+
+        assert_eq!(registration.observer().bash_result("t1"), Seen::Refused);
+        assert_eq!(records(&h).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_rewritten_command_the_guard_allows_does_not_stop_anything() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+
+        run_rewritten(&h, &spec, "git log --oneline").await;
+
+        assert_eq!(registration.observer().bash_result("t1"), Seen::Allowed);
+        assert!(records(&h).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_identical_command_after_the_call_changes_nothing() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+
+        run_rewritten(&h, &spec, "git status").await;
+
+        assert_eq!(registration.observer().bash_result("t1"), Seen::Allowed);
+        assert!(records(&h).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_command_that_appears_after_a_monitor_without_one_is_judged() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+        let wt = Some(h.worktree.as_path());
+        h.guard
+            .handle(
+                caller(&spec),
+                tool_call(HookKind::Pre, HookTool::Monitor, "m1", None, wt),
+            )
+            .await;
+
+        h.guard
+            .handle(
+                caller(&spec),
+                tool_call(
+                    HookKind::Post,
+                    HookTool::Monitor,
+                    "m1",
+                    Some("git push origin x"),
+                    wt,
+                ),
+            )
+            .await;
+
+        assert_eq!(registration.observer().bash_result("m1"), Seen::Refused);
+        assert!(matches!(
+            records(&h).as_slice(),
+            [OrchestratorRecord::GitCommandRefused {
+                rewritten: true,
+                ..
+            }]
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_command_refused_before_it_ran_is_not_marked_rewritten() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let _registration = h.guard.register(spec.clone());
+
+        h.guard
+            .handle(
+                caller(&spec),
+                call(
+                    HookKind::Pre,
+                    "t1",
+                    "git push origin main",
+                    Some(&h.worktree),
+                ),
+            )
+            .await;
+
+        assert!(matches!(
+            records(&h).as_slice(),
+            [OrchestratorRecord::GitCommandRefused {
+                rewritten: false,
+                ..
+            }]
+        ));
     }
 
     #[tokio::test]

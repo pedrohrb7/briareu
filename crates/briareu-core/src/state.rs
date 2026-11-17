@@ -53,6 +53,9 @@ text_enum! {
         SandboxUnavailable => "sandbox_unavailable",
         /// The agent CLI is older than the version the guard needs.
         CliTooOld => "cli_too_old",
+        /// The user's configuration reaches an MCP server that is not Briareu's under the name
+        /// Briareu's own server uses (agent configuration rule 2).
+        ConfigConflict => "config_conflict",
     }
 }
 
@@ -821,6 +824,32 @@ mod tests {
             assert_eq!(WorkerFailureReason::parse(reason.as_str()), Some(reason));
             assert!(failure_hints(reason, false).is_empty());
         }
+    }
+
+    #[test]
+    fn config_conflict_is_a_failure_reason_with_its_wire_name_and_no_hint() {
+        let reason = WorkerFailureReason::ConfigConflict;
+
+        assert_eq!(reason.as_str(), "config_conflict");
+        assert_eq!(WorkerFailureReason::parse("config_conflict"), Some(reason));
+        assert_eq!(serde_json::to_value(reason).unwrap(), "config_conflict");
+        assert_eq!(
+            serde_json::from_str::<StateReason>("\"config_conflict\"").unwrap(),
+            StateReason::Failure(reason)
+        );
+        assert!(failure_hints(reason, false).is_empty());
+    }
+
+    #[test]
+    fn the_last_result_of_a_run_with_several_decides_how_it_ended() {
+        // The caller hands over the last `Completed` (`LiveState` replaces the earlier ones).
+        let ok = classify_exit(None, CLEAN, Some(&result(false, Some("done"))), true);
+        let failed = classify_exit(None, CLEAN, Some(&result(true, Some("late failure"))), true);
+
+        assert_eq!((ok.state, ok.reason), (Succeeded, None));
+        assert_eq!(failed.state, Failed);
+        assert_eq!(failed.reason, reason(WorkerFailureReason::ResultError));
+        assert_eq!(failed.message.as_deref(), Some("late failure"));
     }
 
     #[test]

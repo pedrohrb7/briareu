@@ -58,6 +58,10 @@ const MIGRATIONS: &[M<'static>] = &[
     // orchestration created on the folder afterwards. One new table, no down migration: the
     // backup taken before it (`.bak-v6`) is the way back.
     M::up(include_str!("migrations/0007_first_commits.sql")),
+    // How much of the user's own CLI configuration each orchestration's agents load, what a
+    // worker reported loading, and the defaults for new orchestrations. Added columns and one
+    // new table, no down migration: the backup taken before it (`.bak-v7`) is the way back.
+    M::up(include_str!("migrations/0008_agent_configuration.sql")),
 ];
 
 /// Tuning knobs of the store. The defaults are the ones of spec 4.1 and 4.2; tests shrink them.

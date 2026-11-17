@@ -15,7 +15,7 @@ use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use super::auth::{Caller, RunToken};
-use super::hooks::{HookCall, HookDelivery, HookKind, HookSink};
+use super::hooks::{HookCall, HookDelivery, HookKind, HookSink, HookTool};
 use super::tools::{ToolRefused, ToolRequest};
 use super::{Delivery, McpConfig, McpServer, NoConductor, ToolCall, ToolSink};
 use crate::adapter::AgentAdapter;
@@ -106,7 +106,11 @@ impl StubHooks {
 
 impl HookSink for StubHooks {
     fn handle(&self, caller: Caller, call: HookCall) -> HookDelivery<'_> {
-        let refuse = call.kind == HookKind::Pre && call.command.contains("deny");
+        let refuse = call.kind == HookKind::Pre
+            && call
+                .command
+                .as_deref()
+                .is_some_and(|command| command.contains("deny"));
         self.calls.lock().unwrap().push((caller, call));
         Box::pin(async move { refuse.then(|| "not here".to_owned()) })
     }
@@ -1229,6 +1233,79 @@ async fn post_hooks_are_observed_and_never_answered_with_a_decision() {
 
     let kinds: Vec<HookKind> = fixture.hooks.calls().iter().map(|(_, c)| c.kind).collect();
     assert_eq!(kinds, [HookKind::Post, HookKind::PostFailure]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn monitor_powershell_and_agent_payloads_reach_the_sink_as_their_own_tool() {
+    let fixture = Fixture::start(Mode::Reply(json!({}))).await;
+    let (_, token) = fixture.worker();
+    let auth = bearer(&token);
+    let (addr, host) = (fixture.server.addr(), fixture.host());
+    let send = |path: &'static str, input: Value, tool: &'static str, event: &'static str| {
+        let body = json!({ "session_id": "s", "cwd": "/w", "hook_event_name": event,
+            "tool_name": tool, "tool_input": input, "tool_use_id": format!("t-{tool}") })
+        .to_string();
+        let request = hook_post(&host, path, &[("Authorization", &auth)], &body);
+        async move { exchange(addr, &request).await }
+    };
+
+    let pre = "/hooks/pre-tool-use";
+    let post = "/hooks/post-tool-use";
+    let denied = send(
+        pre,
+        json!({ "command": "git push deny" }),
+        "Monitor",
+        "PreToolUse",
+    )
+    .await;
+    let url = send(
+        pre,
+        json!({ "url": "http://localhost:3000" }),
+        "Monitor",
+        "PreToolUse",
+    )
+    .await;
+    let shell = send(
+        pre,
+        json!({ "command": "git status" }),
+        "PowerShell",
+        "PreToolUse",
+    )
+    .await;
+    let agent = send(pre, json!({ "subagent_type": "x" }), "Agent", "PreToolUse").await;
+    let agent_post = send(post, json!({}), "Agent", "PostToolUse").await;
+    let monitor_post = send(post, json!({ "command": "ls" }), "Monitor", "PostToolUse").await;
+
+    assert!(denied.body.contains("not here"), "{:?}", denied.body);
+    for response in [&url, &shell, &agent, &agent_post, &monitor_post] {
+        assert_eq!(response.status, 200);
+        assert!(response.body.trim().is_empty(), "{:?}", response.body);
+    }
+    let seen: Vec<(HookKind, HookTool, Option<String>)> = fixture
+        .hooks
+        .calls()
+        .into_iter()
+        .map(|(_, call)| (call.kind, call.tool, call.command))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                HookKind::Pre,
+                HookTool::Monitor,
+                Some("git push deny".into())
+            ),
+            (HookKind::Pre, HookTool::Monitor, None),
+            (
+                HookKind::Pre,
+                HookTool::PowerShell,
+                Some("git status".into())
+            ),
+            (HookKind::Pre, HookTool::Agent, None),
+            (HookKind::Post, HookTool::Monitor, Some("ls".into())),
+        ],
+        "an Agent payload on the post route is not delivered"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

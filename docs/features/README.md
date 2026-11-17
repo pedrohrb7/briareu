@@ -25,6 +25,6 @@ One folder per feature or technical change, named `<slug>/` (kebab-case, no date
 | [Rename to Briareu](briareu-rename/) | Implemented | Implemented | 2026-11-09 |
 | [Briareu brand and themes](briareu-theme/) | Implemented | Implemented | 2026-11-09 |
 | [Apply the work to my folder](apply-to-my-folder/) | Implemented | Implemented | 2026-11-16 |
-| [Agent configuration](agent-configuration/) | Approved | - | 2026-11-16 |
+| [Agent configuration](agent-configuration/) | Approved | In progress | 2026-11-16 |
 | [Protection settings](protection-settings/) | Approved | - | 2026-11-16 |
 | [Leader with editing tools](leader-editing/) | Approved | - | 2026-11-16 |

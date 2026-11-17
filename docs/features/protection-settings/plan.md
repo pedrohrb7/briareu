@@ -94,6 +94,7 @@ Agent configuration keeps all of this fixed. This plan turns it into settings.
     - **Off** (default) for every agent.
     - **On**: agents get them, and the form warns that what they start is not on the board, Cancel and quitting Briareu do not stop it, and its cost is not counted. Each call that starts such work is marked in the agent's events.
     - Subagents (the Agent tool) are not orchestration tools: they follow [Agent configuration](../agent-configuration/plan.md), rules 12 and 13.
+    - With **On**, subagents defined with `isolation: worktree` are allowed; Agent configuration refuses them (its rule 13a). The CLI then creates their worktree and branch inside the user's main checkout (`.claude/worktrees/agent-<id>`, branch `worktree-agent-<id>`, verified with 2.1.326), and the form's warning says so.
 11. **Permission prompts**: **Deny and list** is the only value in this plan. Anything that would ask is denied at once and listed, never silently approved, never a prompt that waits. Advanced shows it read-only and names **Ask in Briareu** as coming later. Skipping prompts is the permission mode's bypass value, not a value of this setting.
 
 ### With Mine
@@ -195,5 +196,5 @@ Decided by the user on 2026-11-16:
 
 - How the sandbox follows a bypass mode that comes from the user's settings (rule 7): known before the agent starts, or from its `init` line.
 - Which Claude Code tools make up "the CLI's own orchestration tools" in the installed version (recorded today: `EnterWorktree`, `CronCreate`, `Workflow`, `SendMessage` and background agents), and what the write block removes on its own when the sandbox is on.
-- What a subagent with `isolation: worktree` does when the orchestration tools are on, and how a worktree the CLI creates inside the agent's folder can be told apart from the agent's changes.
+- How a worktree the CLI creates can be told apart from the agent's changes. Answered for subagents with `isolation: worktree` on 2026-11-16 (`agent-cli-contracts.md`, "Agent configuration: Mine", item 7): the CLI puts it inside the user's main checkout, not the agent's folder.
 - That with the guard off and no guard hooks installed, the tripwire and the repository check behave as rules 4 and 5 say, on a real run.

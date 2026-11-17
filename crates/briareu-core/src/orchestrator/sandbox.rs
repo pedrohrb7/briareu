@@ -424,7 +424,9 @@ impl Drop for WorkerTmp {
 
 /// Creates the private temporary folder of `worker` (blocking). A sandboxed worker's path is
 /// checked against [`tmpdir_limit`] and falls back to the other roots when it does not fit; a
-/// worker without the sandbox always uses the configured root.
+/// worker without the sandbox always uses the configured root. `sandboxed` is true for a worker
+/// that may run in Claude Code's sandbox: one launched with Briareu's own, and any worker that
+/// loads the user's configuration (Mine), whose settings can enable it.
 pub(crate) fn prepare_worker_tmp(
     settings: &TempSettings,
     orchestration: &OrchestrationId,

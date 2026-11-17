@@ -1882,3 +1882,572 @@ fn a_replay_without_settings_or_hooks_is_untouched() {
     assert_eq!(plain.stdout, recorded);
     assert_eq!(off.stdout, recorded);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Mine: arguments, `init` lists, `monitor` and `agent` steps, rewrites, several `result` lines.
+// ---------------------------------------------------------------------------------------------
+
+/// The arguments a Mine worker launch passes (the parts the fake agent looks at or echoes).
+fn mine_args() -> Vec<String> {
+    [
+        "--setting-sources=user,project,local",
+        "--tools=Bash,Read,Monitor,Agent",
+        "--disallowedTools=mcp__briareu__propose_plan",
+        "--permission-mode=acceptEdits",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect()
+}
+
+/// Hook settings whose three hooks share `matcher`.
+fn matcher_settings(base_url: &str, matcher: &str) -> Value {
+    let mut settings = hook_settings(base_url, "block");
+    for event in ["PreToolUse", "PostToolUse", "PostToolUseFailure"] {
+        settings["hooks"][event][0]["matcher"] = json!(matcher);
+    }
+    settings
+}
+
+/// Runs `scenario` with `settings` as `--settings=<file>` (written in `dir`) and `args`.
+fn run_steps(dir: &Path, settings: &Value, args: &[String], scenario: &Value) -> Output {
+    let path = dir.join("settings.json");
+    std::fs::write(&path, settings.to_string()).unwrap();
+    let mut all = vec![format!("--settings={}", path.display())];
+    all.extend_from_slice(args);
+    run_stream(&[user_line(&brief(scenario))], &all, &[])
+}
+
+/// The `subtype` of a `system` line, else its `type`.
+fn subtype_or_type(line: &Value) -> &str {
+    match line["type"].as_str().unwrap() {
+        "system" => line["subtype"].as_str().unwrap(),
+        other => other,
+    }
+}
+
+#[test]
+fn a_mine_launch_echoes_its_arguments_and_reports_the_configuration_lists() {
+    let scenario = json!({ "echo_invocation": true, "steps": [{ "say": { "text": "hi" } }] });
+
+    let output = run_stream(&[user_line(&brief(&scenario))], &mine_args(), &[]);
+
+    assert!(output.status.success(), "{output:?}");
+    let invocation = stderr_prefixed(&output, "fake-agent-invocation ");
+    let echoed = invocation[0]["args"].as_array().unwrap();
+    for arg in mine_args() {
+        assert!(echoed.contains(&json!(arg)), "{arg} echoed: {echoed:?}");
+    }
+    let init = &json_lines(&output.stdout)[0];
+    for key in ["agents", "skills", "plugins", "slash_commands"] {
+        assert_eq!(init[key], json!([]), "{key}");
+    }
+}
+
+#[test]
+fn an_isolated_launch_has_no_configuration_lists_in_init() {
+    let scenario = json!({ "steps": [{ "say": { "text": "hi" } }] });
+
+    let output = run_stream(
+        &[user_line(&brief(&scenario))],
+        &["--setting-sources=project".to_owned()],
+        &[],
+    );
+
+    let init = &json_lines(&output.stdout)[0];
+    for key in ["agents", "skills", "plugins", "slash_commands"] {
+        assert!(init.get(key).is_none(), "{key}");
+    }
+}
+
+#[test]
+fn init_override_sets_keys_of_every_init_line() {
+    let servers = json!([
+        { "name": "briareu", "status": "connected", "source": "dynamic" },
+        { "name": "briareu", "status": "connected", "source": "user" },
+    ]);
+    let scenario = json!({
+        "init_override": {
+            "mcp_servers": servers,
+            "agents": ["Explore", "user-agent"],
+            "tools": ["Task", "Bash"],
+        },
+        "steps": [
+            { "say": { "text": "one" } },
+            { "end_turn": {} },
+            { "wait": { "contains": "again" } },
+            { "end_turn": {} },
+        ],
+    });
+    let messages = [user_line(&brief(&scenario)), user_line("again")];
+
+    let output = run_stream(&messages, &mine_args(), &[]);
+
+    assert!(output.status.success(), "{output:?}");
+    let inits: Vec<Value> = json_lines(&output.stdout)
+        .into_iter()
+        .filter(|line| line["subtype"] == "init")
+        .collect();
+    assert_eq!(inits.len(), 2);
+    for init in &inits {
+        assert_eq!(init["mcp_servers"], servers);
+        assert_eq!(init["agents"], json!(["Explore", "user-agent"]));
+        assert_eq!(init["tools"], json!(["Task", "Bash"]));
+        assert_eq!(init["skills"], json!([]), "what is not overridden stays");
+    }
+}
+
+#[test]
+fn an_init_override_that_is_not_an_object_is_not_a_scenario() {
+    let scenario = json!({ "init_override": ["not", "an", "object"] });
+    let dir = tempfile::tempdir().unwrap();
+
+    let output = spawn(&scenario, dir.path(), &[])
+        .wait_with_output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}
+
+#[test]
+fn a_monitor_step_runs_through_the_hooks_of_a_bash_or_monitor_matcher() {
+    let stub = HookStub::start(Answer::empty());
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("watched");
+    let scenario = json!({ "steps": [
+        { "monitor": {
+            "command": format!("touch {}; echo MON-LINE", mark.display()),
+            "description": "Watch it",
+        } },
+        { "end_turn": {} },
+    ] });
+
+    let output = run_steps(
+        dir.path(),
+        &matcher_settings(&stub.base_url(), "Bash|Monitor"),
+        &mine_args(),
+        &scenario,
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(mark.exists(), "the watched command ran");
+    let lines = json_lines(&output.stdout);
+    let subtypes: Vec<&str> = lines.iter().map(subtype_or_type).collect();
+    assert_eq!(
+        subtypes,
+        [
+            "init",
+            "assistant",
+            "background_tasks_changed",
+            "task_started",
+            "user",
+            "task_updated",
+            "task_notification",
+            "background_tasks_changed",
+            "result",
+        ]
+    );
+    let call = &lines[1]["message"]["content"][0];
+    assert_eq!(call["name"], "Monitor");
+    assert_eq!(call["input"]["description"], "Watch it");
+    assert_eq!(call["input"]["timeout_ms"], 60_000);
+    let task_id = lines[3]["task_id"].as_str().unwrap();
+    assert_eq!(lines[3]["task_type"], "local_bash");
+    assert_eq!(lines[3]["tool_use_id"], call["id"]);
+    assert_eq!(lines[2]["tasks"][0]["task_id"], task_id);
+    assert_eq!(lines[7]["tasks"], json!([]));
+    assert_eq!(lines[4]["tool_use_result"]["taskId"], task_id);
+
+    assert_eq!(stub.paths(), ["/pre-tool-use", "/post-tool-use"]);
+    let hits = stub.hits();
+    for hit in &hits {
+        assert_eq!(hit.body["tool_name"], "Monitor");
+        assert_eq!(hit.body["tool_use_id"], call["id"]);
+    }
+    assert_eq!(
+        hits[0].body["tool_input"]["command"],
+        call["input"]["command"]
+    );
+    assert_eq!(hits[1].body["tool_response"]["stdout"], "MON-LINE");
+}
+
+#[test]
+fn a_bash_only_matcher_does_not_hook_a_monitor_step() {
+    let stub = HookStub::start(Answer::deny("never asked"));
+    let dir = tempfile::tempdir().unwrap();
+    let scenario = json!({ "steps": [
+        { "monitor": { "command": "true", "description": "Watch" } },
+        { "end_turn": {} },
+    ] });
+
+    let output = run_steps(
+        dir.path(),
+        &matcher_settings(&stub.base_url(), "Bash"),
+        &mine_args(),
+        &scenario,
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(stub.paths().is_empty(), "{:?}", stub.paths());
+    assert_eq!(json_lines(&output.stdout)[3]["subtype"], "task_started");
+}
+
+#[test]
+fn a_denied_monitor_starts_no_task_and_is_listed_as_denied() {
+    let stub = HookStub::start(Answer::deny("no push"));
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("ran");
+    let scenario = json!({ "steps": [
+        { "monitor": { "command": format!("touch {}", mark.display()), "description": "W" } },
+        { "end_turn": {} },
+    ] });
+
+    let output = run_steps(
+        dir.path(),
+        &matcher_settings(&stub.base_url(), "Bash|Monitor"),
+        &mine_args(),
+        &scenario,
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(!mark.exists());
+    let lines = json_lines(&output.stdout);
+    assert_eq!(kinds(&lines), ["init", "tool_use", "tool_result", "result"]);
+    assert_eq!(
+        lines[2]["message"]["content"][0]["content"],
+        "PreToolUse:Monitor hook error: no push"
+    );
+    assert_eq!(lines[3]["permission_denials"][0]["tool_name"], "Monitor");
+    assert_eq!(stub.paths(), ["/pre-tool-use"]);
+}
+
+#[test]
+fn a_monitor_step_needs_exactly_one_of_command_and_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let hooks = matcher_settings("http://127.0.0.1:9", "Monitor");
+    let url = json!({ "steps": [
+        { "monitor": { "url": "http://localhost:3000/events", "skip_hooks": true } },
+        { "end_turn": {} },
+    ] });
+    let output = run_steps(dir.path(), &hooks, &mine_args(), &url);
+    assert!(output.status.success(), "{output:?}");
+    let lines = json_lines(&output.stdout);
+    let input = &lines[1]["message"]["content"][0]["input"];
+    assert_eq!(input["url"], "http://localhost:3000/events");
+    assert!(input.get("command").is_none());
+
+    for step in [json!({}), json!({ "command": "true", "url": "http://x/" })] {
+        let scenario = json!({ "steps": [{ "monitor": step }] });
+        let output = run_steps(dir.path(), &hooks, &mine_args(), &scenario);
+        assert_eq!(output.status.code(), Some(3), "{output:?}");
+    }
+}
+
+#[test]
+fn a_rewrite_posts_a_different_command_than_pre_tool_use_saw() {
+    let stub = HookStub::start(Answer::empty());
+    let dir = tempfile::tempdir().unwrap();
+    let mark = dir.path().join("original-ran");
+    let command = format!("touch {}", mark.display());
+    let scenario = json!({ "steps": [
+        { "bash": { "command": command, "rewrite": "git push origin main" } },
+        { "monitor": { "command": "true", "rewrite": "git push", "description": "W" } },
+        { "end_turn": {} },
+    ] });
+
+    let output = run_steps(
+        dir.path(),
+        &matcher_settings(&stub.base_url(), "Bash|Monitor"),
+        &mine_args(),
+        &scenario,
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(mark.exists(), "the command that runs is the original");
+    assert_eq!(
+        stub.paths(),
+        [
+            "/pre-tool-use",
+            "/post-tool-use",
+            "/pre-tool-use",
+            "/post-tool-use"
+        ]
+    );
+    let hits = stub.hits();
+    assert_eq!(hits[0].body["tool_input"]["command"], command);
+    assert_eq!(
+        hits[1].body["tool_input"]["command"],
+        "git push origin main"
+    );
+    assert_eq!(hits[2].body["tool_input"]["command"], "true");
+    assert_eq!(hits[3].body["tool_input"]["command"], "git push");
+    assert_eq!(hits[1].body["tool_use_id"], hits[0].body["tool_use_id"]);
+}
+
+#[test]
+fn an_agent_step_calls_the_agent_hook_and_a_deny_spawns_nothing() {
+    let stub = HookStub::start(Answer::deny("Briareu refused the subagent (probe)."));
+    let dir = tempfile::tempdir().unwrap();
+    let scenario = json!({ "steps": [
+        { "agent": {
+            "subagent_type": "wt-agent",
+            "description": "probe",
+            "prompt": "say hi",
+            "isolation": "worktree",
+        } },
+        { "say": { "text": "went on" } },
+        { "end_turn": {} },
+    ] });
+
+    let output = run_steps(
+        dir.path(),
+        &matcher_settings(&stub.base_url(), "Agent"),
+        &mine_args(),
+        &scenario,
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let lines = json_lines(&output.stdout);
+    assert_eq!(
+        kinds(&lines),
+        ["init", "tool_use", "tool_result", "text", "result"]
+    );
+    let call = &lines[1]["message"]["content"][0];
+    assert_eq!(call["name"], "Agent");
+    assert_eq!(call["input"]["subagent_type"], "wt-agent");
+    assert_eq!(call["input"]["isolation"], "worktree");
+    let block = &lines[2]["message"]["content"][0];
+    assert_eq!(
+        block["content"],
+        "PreToolUse:Agent hook error: Briareu refused the subagent (probe)."
+    );
+    assert_eq!(block["is_error"], true);
+    assert_eq!(
+        lines[2]["tool_result_meta"][0]["permission_decision"]["source"],
+        "hook"
+    );
+    // The denial is attributed to the call, named `Task` like the recording.
+    let denial = &lines[4]["permission_denials"][0];
+    assert_eq!(denial["tool_name"], "Task");
+    assert_eq!(denial["tool_use_id"], call["id"]);
+    assert_eq!(denial["tool_input"]["subagent_type"], "wt-agent");
+
+    assert_eq!(stub.paths(), ["/pre-tool-use"]);
+    let pre = &stub.hits()[0].body;
+    assert_eq!(pre["tool_name"], "Agent");
+    assert_eq!(pre["tool_input"]["subagent_type"], "wt-agent");
+    assert_eq!(pre["tool_input"]["isolation"], "worktree");
+    assert_eq!(pre["tool_input"]["prompt"], "say hi");
+    assert!(pre.get("agent_id").is_none());
+}
+
+#[test]
+fn an_allowed_agent_step_runs_a_foreground_subagent_without_isolation_in_the_input() {
+    let stub = HookStub::start(Answer::empty());
+    let dir = tempfile::tempdir().unwrap();
+    let scenario = json!({ "steps": [
+        { "agent": { "subagent_type": "user-agent", "description": "d", "prompt": "p" } },
+        { "end_turn": {} },
+    ] });
+
+    let output = run_steps(
+        dir.path(),
+        &matcher_settings(&stub.base_url(), "Agent"),
+        &mine_args(),
+        &scenario,
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let lines = json_lines(&output.stdout);
+    let subtypes: Vec<&str> = lines.iter().map(subtype_or_type).collect();
+    assert_eq!(
+        subtypes,
+        [
+            "init",
+            "assistant",
+            "task_started",
+            "task_updated",
+            "user",
+            "result"
+        ]
+    );
+    let call = &lines[1]["message"]["content"][0];
+    assert!(call["input"].get("isolation").is_none());
+    assert_eq!(lines[2]["task_type"], "local_agent");
+    assert_eq!(lines[2]["subagent_type"], "user-agent");
+    assert_eq!(lines[2]["tool_use_id"], call["id"]);
+    assert_eq!(lines[2]["is_backgrounded"], false);
+    assert_eq!(lines[3]["patch"]["status"], "completed");
+    assert_eq!(lines[4]["message"]["content"][0]["tool_use_id"], call["id"]);
+    assert_eq!(lines[5]["permission_denials"], json!([]));
+    assert_eq!(stub.paths(), ["/pre-tool-use", "/post-tool-use"]);
+    assert_eq!(stub.hits()[1].body["tool_name"], "Agent");
+}
+
+#[test]
+fn skip_hooks_and_a_missing_settings_file_let_an_agent_step_through() {
+    let stub = HookStub::start(Answer::deny("never asked"));
+    let dir = tempfile::tempdir().unwrap();
+    let scenario = json!({ "steps": [
+        { "agent": { "subagent_type": "x", "skip_hooks": true } },
+        { "end_turn": {} },
+    ] });
+    let output = run_steps(
+        dir.path(),
+        &matcher_settings(&stub.base_url(), "Agent"),
+        &mine_args(),
+        &scenario,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(stub.paths().is_empty());
+    assert_eq!(json_lines(&output.stdout)[2]["subtype"], "task_started");
+
+    let output = run_stream(&[user_line(&brief(&scenario))], &mine_args(), &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(json_lines(&output.stdout)[2]["subtype"], "task_started");
+}
+
+#[test]
+fn results_prints_several_result_lines_with_cumulative_totals() {
+    let scenario = json!({ "steps": [
+        { "say": { "text": "waiting for the watch" } },
+        { "end_turn": { "cost_usd": 0.25, "results": 3 } },
+    ] });
+
+    let output = run_stream(&[user_line(&brief(&scenario))], &mine_args(), &[]);
+
+    assert!(output.status.success(), "{output:?}");
+    let lines = json_lines(&output.stdout);
+    assert_eq!(
+        kinds(&lines),
+        ["init", "text", "result", "result", "result"]
+    );
+    let costs: Vec<f64> = lines[2..]
+        .iter()
+        .map(|line| line["total_cost_usd"].as_f64().unwrap())
+        .collect();
+    assert_eq!(costs, [0.25, 0.5, 0.75]);
+    let outputs: Vec<u64> = lines[2..]
+        .iter()
+        .map(|line| {
+            line["modelUsage"]["claude-fake-1"]["outputTokens"]
+                .as_u64()
+                .unwrap()
+        })
+        .collect();
+    assert!(
+        outputs.windows(2).all(|pair| pair[0] < pair[1]),
+        "{outputs:?}"
+    );
+    assert_eq!(lines[4]["modelUsage"]["claude-fake-1"]["costUSD"], 0.75);
+    let indexes: Vec<u64> = lines[2..]
+        .iter()
+        .map(|line| line["result_index"].as_u64().unwrap())
+        .collect();
+    assert_eq!(indexes, [0, 1, 2]);
+}
+
+#[test]
+fn a_turn_end_with_results_zero_prints_one_line() {
+    let scenario = json!({ "steps": [{ "end_turn": { "results": 0 } }] });
+
+    let output = run_stream(&[user_line(&brief(&scenario))], &[], &[]);
+
+    assert_eq!(kinds(&json_lines(&output.stdout)), ["init", "result"]);
+}
+
+#[test]
+fn a_replayed_monitor_call_runs_the_hooks_of_a_bash_or_monitor_matcher() {
+    let stub = HookStub::start(Answer::empty());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(
+        &path,
+        matcher_settings(&stub.base_url(), "Bash|Monitor").to_string(),
+    )
+    .unwrap();
+    let arg = format!("--settings={}", path.display());
+
+    let output = spawn(
+        &json!({ "fixture": fixture("mine_monitor.jsonl") }),
+        dir.path(),
+        &[&arg],
+    )
+    .wait_with_output()
+    .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        output.stdout,
+        std::fs::read(fixture("mine_monitor.jsonl")).unwrap()
+    );
+    assert_eq!(stub.paths(), ["/pre-tool-use", "/post-tool-use"]);
+    let hits = stub.hits();
+    assert_eq!(hits[0].body["tool_name"], "Monitor");
+    assert_eq!(
+        hits[0].body["tool_input"]["command"],
+        "echo MON-LINE-1; echo MON-LINE-2"
+    );
+    assert_eq!(hits[1].body["tool_use_id"], hits[0].body["tool_use_id"]);
+}
+
+#[test]
+fn a_replayed_agent_call_gets_the_recorded_agent_denial_in_place_of_its_result() {
+    let stub = HookStub::start(Answer::deny("Briareu refused the subagent (probe)."));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(
+        &path,
+        matcher_settings(&stub.base_url(), "Agent").to_string(),
+    )
+    .unwrap();
+    let arg = format!("--settings={}", path.display());
+
+    let output = spawn(
+        &json!({ "fixture": fixture("mine_worker_subagent_foreground.jsonl") }),
+        dir.path(),
+        &[&arg],
+    )
+    .wait_with_output()
+    .unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    let lines = json_lines(&output.stdout);
+    let denial = lines
+        .iter()
+        .find(|line| {
+            line["message"]["content"][0]["content"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("PreToolUse:Agent"))
+        })
+        .expect("a denial line");
+    assert_eq!(
+        denial["message"]["content"][0]["content"],
+        "PreToolUse:Agent hook error: Briareu refused the subagent (probe)."
+    );
+    assert_eq!(
+        denial["tool_result_meta"][0]["permission_decision"]["decision"],
+        "reject"
+    );
+    let hits = stub.hits();
+    assert_eq!(hits.len(), 1, "only the Agent call was hooked");
+    assert_eq!(hits[0].body["tool_name"], "Agent");
+    assert_eq!(hits[0].body["tool_input"]["subagent_type"], "user-agent");
+}
+
+#[test]
+fn the_new_steps_reject_unknown_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    for step in [
+        json!({ "monitor": { "command": "true", "cmd": "x" } }),
+        json!({ "agent": { "subagent_type": "x", "type": "y" } }),
+        json!({ "agent": {} }),
+        json!({ "end_turn": { "result": 2 } }),
+    ] {
+        let scenario = json!({ "steps": [step] });
+        let output = spawn(&scenario, dir.path(), &[])
+            .wait_with_output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{step}: {output:?}");
+    }
+}

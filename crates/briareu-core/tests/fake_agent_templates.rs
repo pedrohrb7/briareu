@@ -14,7 +14,7 @@ use std::thread;
 
 use briareu_core::adapter::AgentAdapter;
 use briareu_core::adapter::claude_code::ClaudeCodeAdapter;
-use briareu_core::event::{AgentEvent, TokenUsage};
+use briareu_core::event::{AgentEvent, RunResult, SubagentStatus, TokenUsage};
 use serde_json::{Value, json};
 use support::fake_agent::{claude_fixture, fake_agent};
 
@@ -271,7 +271,12 @@ fn the_real_parser_reads_the_fake_agents_lines_like_a_recording() {
     let events: Vec<AgentEvent> = lines
         .iter()
         .flat_map(|line| parser.parse_line(line).expect("line parses"))
-        .filter(|event| !matches!(event, AgentEvent::Usage { .. }))
+        .filter(|event| {
+            !matches!(
+                event,
+                AgentEvent::Usage { .. } | AgentEvent::ConfigLoaded { .. }
+            )
+        })
         .collect();
 
     let AgentEvent::SessionStarted {
@@ -285,14 +290,14 @@ fn the_real_parser_reads_the_fake_agents_lines_like_a_recording() {
     assert!(tools.contains(&"mcp__briareu__propose_plan".to_owned()));
 
     assert!(
-        matches!(&events[1], AgentEvent::Message { text } if text == "Reading the repository.")
+        matches!(&events[1], AgentEvent::Message { text, .. } if text == "Reading the repository.")
     );
     let AgentEvent::ToolCall { call_id, tool, .. } = &events[2] else {
         panic!("a tool call: {events:?}");
     };
     assert_eq!(tool, "mcp__briareu__get_status");
     assert!(
-        matches!(&events[3], AgentEvent::ToolResult { call_id: id, is_error: false, output }
+        matches!(&events[3], AgentEvent::ToolResult { call_id: id, is_error: false, output, .. }
             if id == call_id && output.contains("planning")),
         "{events:?}"
     );
@@ -555,17 +560,25 @@ fn the_real_parser_reads_a_hook_denial_and_a_hooked_success_like_the_recordings(
         lines
             .iter()
             .flat_map(|line| parser.parse_line(line).expect("line parses"))
-            .filter(|event| !matches!(event, AgentEvent::Usage { .. }))
+            .filter(|event| {
+                !matches!(
+                    event,
+                    AgentEvent::Usage { .. } | AgentEvent::ConfigLoaded { .. }
+                )
+            })
             .collect()
     };
 
     let denied = events(&denied);
-    let AgentEvent::Command { call_id, command } = &denied[1] else {
+    let AgentEvent::Command {
+        call_id, command, ..
+    } = &denied[1]
+    else {
         panic!("a Bash command: {denied:?}");
     };
     assert_eq!(command, "git push");
     assert!(
-        matches!(&denied[2], AgentEvent::ToolResult { call_id: id, is_error: true, output }
+        matches!(&denied[2], AgentEvent::ToolResult { call_id: id, is_error: true, output, .. }
             if id == call_id && output.contains("PreToolUse:Bash hook error: no push")),
         "{denied:?}"
     );
@@ -583,4 +596,345 @@ fn the_real_parser_reads_a_hook_denial_and_a_hooked_success_like_the_recordings(
             if output == "ok"),
         "{allowed:?}"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mine lines (configuration lists, `Monitor`, subagents) against the recordings of tasks 1 and 17.
+// ---------------------------------------------------------------------------------------------
+
+/// Runs a scenario of the Mine worker's launch (`--setting-sources` naming `project`) with the
+/// hooks of `matcher` pointing at `base`, and returns the printed lines.
+fn run_mine(dir: &Path, base: &str, matcher: &str, scenario: &Value) -> Vec<Value> {
+    let hook = |route: &str| {
+        json!([{ "matcher": matcher, "hooks": [{
+            "type": "http",
+            "url": format!("{base}/{route}"),
+            "headers": { "Authorization": "Bearer t" },
+            "timeout": 5,
+            "onFailure": "block",
+        }] }])
+    };
+    let settings = dir.join("settings.json");
+    fs::write(
+        &settings,
+        json!({ "disableAllHooks": false, "hooks": {
+            "PreToolUse": hook("pre-tool-use"),
+            "PostToolUse": hook("post-tool-use"),
+            "PostToolUseFailure": hook("post-tool-use-failure"),
+        } })
+        .to_string(),
+    )
+    .unwrap();
+    let brief = format!("Goal.\n```fake-agent-scenario\n{scenario}\n```\n");
+    let message = json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{ "type": "text", "text": brief }] },
+    });
+    let mut child = Command::new(fake_agent())
+        .arg("--input-format=stream-json")
+        .arg("--setting-sources=user,project,local")
+        .arg(format!("--settings={}", settings.display()))
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the fake agent starts");
+    writeln!(child.stdin.take().unwrap(), "{message}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+/// The recorded lines of `names` that `wanted` accepts.
+fn recorded_where(names: &[&str], wanted: impl Fn(&Value) -> bool) -> Vec<Value> {
+    let found: Vec<Value> = recorded_lines(names).into_iter().filter(wanted).collect();
+    assert!(!found.is_empty(), "no such recorded line in {names:?}");
+    found
+}
+
+/// The fake's line is covered by at least one of the recorded lines (every key exists with the
+/// same JSON type).
+fn assert_covered(fake: &Value, recorded: &[Value], label: &str) {
+    let covered = recorded.iter().any(|recorded| {
+        std::panic::catch_unwind(|| assert_shape_covered(fake, recorded, label)).is_ok()
+    });
+    if !covered {
+        assert_shape_covered(fake, &recorded[0], label);
+    }
+}
+
+fn is_system(line: &Value, subtype: &str) -> bool {
+    line["type"] == "system" && line["subtype"] == subtype
+}
+
+#[test]
+fn the_mine_init_and_monitor_lines_have_the_shapes_of_the_recordings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, server) = hook_server(2, "");
+    let scenario = json!({ "steps": [
+        { "monitor": { "command": "echo MON-LINE", "description": "Echo a line" } },
+        { "say": { "text": "Watching." } },
+        { "end_turn": { "cost_usd": 0.004, "results": 2 } },
+    ] });
+
+    let lines = run_mine(dir.path(), &base, "Bash|Monitor", &scenario);
+    server.join().unwrap();
+
+    let init = recorded_where(&["mine_worker_init.jsonl"], |line| is_system(line, "init"));
+    assert_covered(&lines[0], &init, "mine init");
+    // The configuration lists are lists in the recording too (the fake's are empty).
+    for key in ["agents", "skills", "plugins", "slash_commands"] {
+        assert_eq!(lines[0][key], json!([]), "{key}");
+        assert!(init[0][key].is_array(), "{key} is a list in the recording");
+    }
+
+    let monitor = ["mine_monitor.jsonl"];
+    let call = recorded_where(&monitor, |line| {
+        line["type"] == "assistant" && line["message"]["content"][0]["name"] == "Monitor"
+    });
+    assert_covered(&lines[1], &call, "Monitor tool_use");
+    for (index, subtype) in [
+        (2, "background_tasks_changed"),
+        (3, "task_started"),
+        (5, "task_updated"),
+        (6, "task_notification"),
+        (7, "background_tasks_changed"),
+    ] {
+        let recorded = recorded_where(&monitor, |line| is_system(line, subtype));
+        assert_covered(&lines[index], &recorded, subtype);
+    }
+    assert_eq!(lines[3]["task_type"], "local_bash");
+    let started = recorded_where(&monitor, |line| {
+        line["tool_use_result"]["taskId"].is_string()
+    });
+    assert_covered(&lines[4], &started, "Monitor started result");
+    let results = recorded_where(&monitor, |line| line["type"] == "result");
+    let fake_results: Vec<&Value> = lines.iter().filter(|l| l["type"] == "result").collect();
+    assert_eq!(fake_results.len(), 2, "two result lines like the recording");
+    assert_eq!(results.len(), 2);
+    for result in fake_results {
+        assert_covered(result, &results, "result");
+    }
+}
+
+#[test]
+fn the_subagent_lines_have_the_shapes_of_the_recordings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, server) = hook_server(2, "");
+    let scenario = json!({ "steps": [
+        { "agent": { "subagent_type": "user-agent", "description": "Run checks", "prompt": "p" } },
+        { "end_turn": {} },
+    ] });
+
+    let lines = run_mine(dir.path(), &base, "Agent", &scenario);
+    server.join().unwrap();
+
+    let names = ["mine_worker_subagent_foreground.jsonl"];
+    let call = recorded_where(&names, |line| {
+        line["type"] == "assistant" && line["message"]["content"][0]["name"] == "Agent"
+    });
+    assert_covered(&lines[1], &call, "Agent tool_use");
+    let started = recorded_where(&names, |line| is_system(line, "task_started"));
+    assert_covered(&lines[2], &started, "task_started");
+    let updated = recorded_where(&names, |line| is_system(line, "task_updated"));
+    assert_covered(&lines[3], &updated, "task_updated");
+    let finished = recorded_where(&names, |line| {
+        line["parent_tool_use_id"].is_null() && line["tool_use_result"]["status"] == "completed"
+    });
+    assert_covered(&lines[4], &finished, "subagent result");
+}
+
+#[test]
+fn a_denied_agent_call_reads_like_the_recorded_denial() {
+    let dir = tempfile::tempdir().unwrap();
+    let deny = json!({ "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "Briareu refused the subagent (probe).",
+    } })
+    .to_string();
+    let (base, server) = hook_server(1, &deny);
+    let scenario = json!({ "steps": [
+        { "agent": { "subagent_type": "wt-agent", "description": "probe", "prompt": "say hi" } },
+        { "end_turn": {} },
+    ] });
+
+    let lines = run_mine(dir.path(), &base, "Agent", &scenario);
+    server.join().unwrap();
+
+    let names = ["mine_agent_hook_deny.jsonl"];
+    assert_eq!(lines.len(), 4, "init, call, denial, result: {lines:?}");
+    let recorded = recorded_where(&names, |line| {
+        line["tool_result_meta"][0]["permission_decision"]["decision"] == "reject"
+    });
+    assert_covered(&lines[2], &recorded, "Agent denial");
+    assert_eq!(
+        lines[2]["message"]["content"][0]["content"],
+        recorded[0]["message"]["content"][0]["content"]
+    );
+    assert_eq!(
+        lines[2]["tool_result_meta"][0]["non_execution_kind"],
+        recorded[0]["tool_result_meta"][0]["non_execution_kind"]
+    );
+    let ended = recorded_where(&names, |line| line["type"] == "result");
+    assert_covered(&lines[3], &ended, "denied result");
+    assert_eq!(
+        lines[3]["permission_denials"][0]["tool_name"],
+        ended[0]["permission_denials"][0]["tool_name"],
+        "the denied subagent call is named Task"
+    );
+}
+
+/// What the parser makes of the printed lines.
+fn parsed(lines: &[Value]) -> Vec<AgentEvent> {
+    let mut parser = ClaudeCodeAdapter::new().parser();
+    lines
+        .iter()
+        .flat_map(|line| parser.parse_line(&line.to_string()).expect("line parses"))
+        .collect()
+}
+
+#[test]
+fn the_real_parser_reads_the_fake_agents_mine_lines_like_the_recordings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (base, server) = hook_server(4, "");
+    let scenario = json!({
+        "init_override": {
+            "agents": ["Explore", "user-agent"],
+            "skills": ["user-skill"],
+            "plugins": [{ "name": "plug-u", "path": "/p/plug-u", "source": "plug-u@mkt" }],
+            "mcp_servers": [{ "name": "briareu", "status": "connected", "source": "dynamic" }],
+        },
+        "steps": [
+            { "monitor": { "command": "echo hi", "description": "Echo" } },
+            { "agent": { "subagent_type": "user-agent", "description": "Run checks", "prompt": "p" } },
+            { "end_turn": { "cost_usd": 0.002, "results": 2 } },
+        ],
+    });
+
+    let lines = run_mine(dir.path(), &base, "Monitor|Agent", &scenario);
+    server.join().unwrap();
+    let events = parsed(&lines);
+
+    let config = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::ConfigLoaded { config } => Some(config),
+            _ => None,
+        })
+        .expect("a configuration report");
+    assert_eq!(config.agents, ["Explore", "user-agent"]);
+    assert_eq!(config.skills, ["user-skill"]);
+    assert_eq!(config.plugins[0].name, "plug-u");
+    assert_eq!(config.plugins[0].path.as_deref(), Some("/p/plug-u"));
+    assert_eq!(config.mcp_servers[0].name, "briareu");
+
+    assert!(
+        events.iter().any(|event| matches!(event,
+            AgentEvent::Command { command, .. } if command == "echo hi")),
+        "Monitor with a command is a Command: {events:?}"
+    );
+    let agent_call = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::ToolCall { call_id, tool, .. } if tool == "Agent" => Some(call_id),
+            _ => None,
+        })
+        .expect("the Agent call");
+    let statuses: Vec<SubagentStatus> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Subagent {
+                call_id, status, ..
+            } if call_id == agent_call => Some(*status),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        statuses,
+        [SubagentStatus::Started, SubagentStatus::Finished]
+    );
+    let completed: Vec<&RunResult> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentEvent::Completed(result) => Some(result),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(completed.len(), 2, "each result line is a Completed");
+    assert_eq!(completed[0].cost_usd, Some(0.002));
+    assert_eq!(
+        completed[1].cost_usd,
+        Some(0.004),
+        "the totals are cumulative"
+    );
+}
+
+#[test]
+fn the_real_parser_reads_a_denied_agent_call_as_a_denial_of_that_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let deny = json!({ "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "no worktree subagents",
+    } })
+    .to_string();
+    let (base, server) = hook_server(1, &deny);
+    let scenario = json!({ "steps": [
+        { "agent": {
+            "subagent_type": "wt-agent",
+            "description": "probe",
+            "prompt": "p",
+            "isolation": "worktree",
+        } },
+        { "end_turn": {} },
+    ] });
+
+    let lines = run_mine(dir.path(), &base, "Agent", &scenario);
+    server.join().unwrap();
+    let events = parsed(&lines);
+
+    let call_id = events
+        .iter()
+        .find_map(|event| match event {
+            AgentEvent::ToolCall { call_id, tool, .. } if tool == "Agent" => Some(call_id),
+            _ => None,
+        })
+        .expect("the Agent call");
+    assert!(
+        events.iter().any(|event| matches!(event,
+            AgentEvent::ToolResult { call_id: id, is_error: true, output, .. }
+                if id == call_id && output.contains("PreToolUse:Agent hook error"))),
+        "{events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(event,
+            AgentEvent::PermissionDenied { call_id: Some(id), tool, .. }
+                if id == call_id && tool == "Agent")),
+        "{events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Subagent { .. })),
+        "a denied call starts no subagent: {events:?}"
+    );
+}
+
+#[test]
+fn the_mine_recordings_the_fake_is_compared_with_still_exist() {
+    for name in [
+        "mine_worker_init.jsonl",
+        "mine_monitor.jsonl",
+        "mine_worker_subagent_foreground.jsonl",
+        "mine_agent_hook_deny.jsonl",
+    ] {
+        let text = fs::read_to_string(claude_fixture(name)).unwrap();
+        assert!(text.lines().count() > 3, "{name}");
+    }
 }

@@ -13,6 +13,13 @@
 //!   details. For `Write` and `Edit` it has `filePath`, and `Write` adds `type`: `create` or
 //!   `update`. Their `tool_result_meta` entries carry the permission decision per call; a
 //!   `reject` is a denied call.
+//! - `init` also lists what the session loaded (`skills`, `agents`, `plugins`, `mcp_servers`);
+//!   it becomes `ConfigLoaded` right after `SessionStarted`. A multi-turn session prints one
+//!   `init` per turn, so the newest report holds the settled MCP states.
+//! - Lines of a subagent carry `parent_tool_use_id`, the id of the `Agent` call that spawned
+//!   it (`init` lists that tool as `Task`, the `tool_use` block names it `Agent`).
+//!   `system/task_started` and `system/task_updated` for a `local_agent` task become
+//!   `Subagent`; `task_progress`, `task_notification` and `background_tasks_changed` are ignored.
 //! - `result` closes the run. Its `is_error` is authoritative: a failed run can still report
 //!   `subtype: "success"`. Its `permission_denials` lists every denied call with its input.
 //! - Any other line type (for example `rate_limit_event` or `tool_progress`) is ignored.
@@ -27,11 +34,12 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::{
-    AgentAdapter, AgentRole, GuardAttachment, LaunchError, LaunchRequest, LaunchSpec,
+    AgentAdapter, AgentRole, ConfigSource, GuardAttachment, LaunchError, LaunchRequest, LaunchSpec,
     McpAttachment, ParseError, PermissionMode, Provider, SandboxSpec, StreamParser,
 };
 use crate::event::{
-    AgentEvent, ErrorCategory, FileChange, PermissionDenial, RunResult, TokenUsage,
+    AgentEvent, ErrorCategory, FileChange, LoadedConfig, LoadedMcpServer, LoadedPlugin, McpOrigin,
+    McpState, PermissionDenial, RunResult, SubagentStatus, TokenUsage,
 };
 
 /// Tools a worker gets. Without an explicit list Claude Code also exposes orchestration tools
@@ -46,6 +54,143 @@ const FILE_WRITING_TOOLS: &[&str] = &["Write", "Edit", "MultiEdit", "NotebookEdi
 pub const LEADER_TOOLS: &[&str] = &["Read", "Glob", "Grep"];
 
 const SHELL_TOOL: &str = "Bash";
+
+/// The tool groups of a Mine launch, classified against Claude Code 2.1.326 (the 31 tools its
+/// `-p` mode offers, see `docs/concepts/agent-cli-contracts.md`). A tool is an orchestration tool
+/// when it starts, schedules, messages or stops work outside the agent's own session; a command
+/// or edit tool when it changes files or runs a program. `--tools` ignores unknown names, so the
+/// groups keep names this CLI or platform does not offer, and a tool a newer CLI adds is not
+/// offered until it is classified here (fail closed).
+///
+/// Read-only base of every Mine agent.
+pub const BASE_TOOLS: &[&str] = &["Read", "Glob", "Grep"];
+
+/// Tools that change files or run a program. Workers get them; the leader never does and they are
+/// denied by rule for it. `PowerShell` is listed on every platform (an unknown name is ignored).
+pub const COMMAND_AND_EDIT_TOOLS: &[&str] = &[
+    "Bash",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "Monitor",
+    "PowerShell",
+];
+
+/// Tools every Mine agent gets: skills, web, task lists, notifications, the subagent tool.
+pub const MINE_TOOLS: &[&str] = &[
+    "Agent",
+    "Skill",
+    "ToolSearch",
+    "WaitForMcpServers",
+    "ListMcpResourcesTool",
+    "ReadMcpResourceTool",
+    "WebFetch",
+    "WebSearch",
+    "LSP",
+    "TodoWrite",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskUpdate",
+    "EnterPlanMode",
+    "ExitPlanMode",
+    "EndConversation",
+    "PushNotification",
+    "SendUserFile",
+    "Artifact",
+    "SendFeedback",
+    "ShareOnboardingGuide",
+    "ReportFindings",
+    "DesignSync",
+    // `AskUserQuestion` is not offered in `-p` (task 1, item 8): it stays here, ignored, and the
+    // re-verification list checks it is still absent.
+    "AskUserQuestion",
+];
+
+/// Tools that start, schedule, message or stop work outside the agent's own session. Never
+/// offered and denied by rule, for workers and the leader.
+pub const ORCHESTRATION_TOOLS: &[&str] = &[
+    "EnterWorktree",
+    "ExitWorktree",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "ScheduleWakeup",
+    "RemoteTrigger",
+    "SendMessage",
+    "ListAgents",
+    "TaskStop",
+    "Workflow",
+];
+
+/// Tools that wait for a person's answer in a headless run. Empty: `AskUserQuestion` is not
+/// offered in `-p`. If a newer CLI offers it and it waits, it moves here (never offered, denied).
+pub const NEEDS_A_PERSON_TOOLS: &[&str] = &[];
+
+/// The CLI's built-in agents (`init` lists them even in an isolated session), as recorded in
+/// Claude Code 2.1.326. The subagent gate allows these names without a definition file.
+pub const BUILTIN_AGENTS: &[&str] = &[
+    "claude",
+    "Explore",
+    "general-purpose",
+    "Plan",
+    "statusline-setup",
+];
+
+/// The hook matcher of a Mine worker's command tools.
+const MINE_COMMAND_MATCHER: &str = "Bash|Monitor|PowerShell";
+
+/// The hook matcher of the subagent tool (the subagent gate).
+const SUBAGENT_MATCHER: &str = "Agent";
+
+/// Set on every Mine launch, in the process environment and the settings file's `env` block: a
+/// background subagent would outlive its turn's `result` in multi-turn input.
+const BACKGROUND_TASKS_ENV: (&str, &str) = ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
+
+/// The hosts of Briareu's local hook server, kept reachable when a user's sandbox is on.
+const HOOK_HOSTS: &[&str] = &["127.0.0.1", "localhost"];
+
+/// The `--tools` list of a Mine agent: the groups it gets, deduplicated, in a fixed order.
+pub fn mine_tools(role: AgentRole) -> Vec<&'static str> {
+    let mut groups: Vec<&[&str]> = vec![BASE_TOOLS];
+    if role == AgentRole::Worker {
+        groups.push(COMMAND_AND_EDIT_TOOLS);
+    }
+    groups.push(MINE_TOOLS);
+    dedup_groups(&groups)
+}
+
+/// The tools a Mine agent is denied by rule: the groups it does not get.
+pub fn mine_disallowed_tools(role: AgentRole) -> Vec<&'static str> {
+    disallowed_from(role, NEEDS_A_PERSON_TOOLS)
+}
+
+fn disallowed_from(role: AgentRole, needs_a_person: &'static [&'static str]) -> Vec<&'static str> {
+    let mut groups: Vec<&[&str]> = Vec::new();
+    if role == AgentRole::Leader {
+        groups.push(COMMAND_AND_EDIT_TOOLS);
+    }
+    groups.push(ORCHESTRATION_TOOLS);
+    groups.push(needs_a_person);
+    dedup_groups(&groups)
+}
+
+fn dedup_groups(groups: &[&[&'static str]]) -> Vec<&'static str> {
+    let mut tools: Vec<&'static str> = Vec::new();
+    for tool in groups.iter().flat_map(|group| group.iter().copied()) {
+        if !tools.contains(&tool) {
+            tools.push(tool);
+        }
+    }
+    tools
+}
+
+/// Other tools that run a command line. A call to one of them with a `command` input is a
+/// [`AgentEvent::Command`], so the stream watch and the observer cover it like `Bash`.
+const COMMAND_TOOLS: &[&str] = &["Monitor", "PowerShell"];
+
+/// Names the subagent call goes by: `init` lists `Task`, the `tool_use` block says `Agent`.
+pub const SUBAGENT_TOOLS: &[&str] = &["Agent", "Task"];
 
 /// The oldest Claude Code the guard relies on: `permissions.blockWritesOutsideWorkingDirectories`
 /// arrived in 2.1.314 (changelog; 2.1.323 and 2.1.325 verified, see
@@ -105,7 +250,14 @@ impl AgentAdapter for ClaudeCodeAdapter {
         request.validate_for(self)?;
 
         let leader = request.role == AgentRole::Leader;
-        let tools = if leader { LEADER_TOOLS } else { WORKER_TOOLS };
+        let mine = request.config_source == ConfigSource::Mine;
+        let tools = if mine {
+            mine_tools(request.role).join(",")
+        } else if leader {
+            LEADER_TOOLS.join(",")
+        } else {
+            WORKER_TOOLS.join(",")
+        };
         // A leader has no edit tool, so the mode grants nothing; it is fixed to `acceptEdits`
         // whatever the orchestration chose (bypass is already rejected by validation).
         let permission_mode = if leader {
@@ -120,16 +272,24 @@ impl AgentAdapter for ClaudeCodeAdapter {
             "--print".to_owned(),
             "--output-format=stream-json".to_owned(),
             "--verbose".to_owned(),
+        ];
+        if mine {
+            // The user's own settings, skills, agents, plugins and MCP servers load too; the
+            // main checkout's `settings.local.json` loads whatever this says.
+            args.push("--setting-sources=user,project,local".to_owned());
+        } else {
             // Only the repository's own settings: the user's global hooks, plugins and MCP
             // servers must not run inside agents.
-            "--setting-sources=project".to_owned(),
-            "--strict-mcp-config".to_owned(),
+            args.push("--setting-sources=project".to_owned());
+            args.push("--strict-mcp-config".to_owned());
+        }
+        args.extend([
             // Nobody answers permission prompts yet, so anything that would prompt is denied
             // (and reported in the result) instead of blocking the run.
             "--permission-prompts=none".to_owned(),
-            format!("--tools={}", tools.join(",")),
+            format!("--tools={tools}"),
             format!("--permission-mode={}", permission_mode_arg(permission_mode)),
-        ];
+        ]);
         if request.multi_turn {
             args.push("--input-format=stream-json".to_owned());
         }
@@ -158,14 +318,32 @@ impl AgentAdapter for ClaudeCodeAdapter {
         if let Some(mcp) = &request.mcp {
             args.push(format!("--mcp-config={}", mcp.config_path.display()));
         }
-        // The command guard: settings file (hooks, write block, sandbox) and deny rules, all on
-        // the command line, which ranks above the user's own settings (spec 7.4). A leader has
-        // no shell and takes none.
-        if !leader && let Some(guard) = &request.guard {
-            args.push(format!("--settings={}", guard.settings_path.display()));
-            for rule in deny_rules(guard.allow_remotes) {
-                args.push(format!("--disallowedTools={rule}"));
+        // A tool outside the agent's groups stays out even when a subagent or a plugin names it.
+        if mine {
+            for tool in mine_disallowed_tools(request.role) {
+                args.push(format!("--disallowedTools={tool}"));
             }
+        }
+        // The command guard: settings file (hooks, write block, sandbox) and deny rules, all on
+        // the command line, which ranks above the user's own settings (spec 7.4). An Isolated
+        // leader has no shell and takes none; a Mine leader takes the settings file for its
+        // `Agent` hook, with no git rules (it has no shell).
+        if let Some(guard) = &request.guard
+            && (!leader || mine)
+        {
+            args.push(format!("--settings={}", guard.settings_path.display()));
+            if !leader {
+                for rule in deny_rules(guard.allow_remotes) {
+                    args.push(format!("--disallowedTools={rule}"));
+                }
+            }
+        }
+
+        let mut env = request.env.clone();
+        if mine {
+            let (name, value) = BACKGROUND_TASKS_ENV;
+            env.retain(|(key, _)| key != name);
+            env.push((name.to_owned(), value.to_owned()));
         }
 
         let stdin = if request.multi_turn {
@@ -181,20 +359,26 @@ impl AgentAdapter for ClaudeCodeAdapter {
             working_dir: request.working_dir.clone(),
             stdin,
             keep_stdin_open: request.multi_turn,
-            env: request.env.clone(),
+            env,
         })
     }
 
     fn settings_file(&self, request: &LaunchRequest) -> Option<String> {
-        if request.role == AgentRole::Leader {
-            return None;
-        }
+        let mine = request.config_source == ConfigSource::Mine;
         let guard = request.guard.as_ref()?;
-        let sandbox = (request.permission_mode == PermissionMode::BypassPermissions)
-            .then_some(request.sandbox.as_ref())
-            .flatten();
+        let value = if request.role == AgentRole::Leader {
+            if !mine {
+                return None;
+            }
+            leader_settings(guard)
+        } else {
+            let sandbox = (request.permission_mode == PermissionMode::BypassPermissions)
+                .then_some(request.sandbox.as_ref())
+                .flatten();
+            settings(guard, sandbox, mine)
+        };
         // A serialized `Value` always succeeds.
-        serde_json::to_string(&settings(guard, sandbox)).ok()
+        serde_json::to_string(&value).ok()
     }
 
     fn minimum_version(&self) -> Option<&'static str> {
@@ -231,6 +415,10 @@ impl AgentAdapter for ClaudeCodeAdapter {
         true
     }
 
+    fn supports_user_config(&self) -> bool {
+        true
+    }
+
     fn parser(&self) -> Box<dyn StreamParser> {
         Box::new(ClaudeCodeParser::default())
     }
@@ -249,13 +437,16 @@ fn deny_rules(allow_remotes: bool) -> Vec<String> {
 /// The settings file of a guarded worker: the hooks, the write block and, with `sandbox`, the
 /// OS sandbox of a worker that skips permission prompts.
 ///
-/// No `allowedDomains`, `strictAllowlist` or `allowManagedDomainsOnly`: in bypass the sandbox's
-/// proxy lets unlisted hosts through without asking, so installs and `curl` work (spec 8.1).
-fn settings(guard: &GuardAttachment, sandbox: Option<&SandboxSpec>) -> Value {
+/// No `strictAllowlist` or `allowManagedDomainsOnly`: in bypass the sandbox's proxy lets unlisted
+/// hosts through without asking, so installs and `curl` work (spec 8.1). A `mine` worker (it loads
+/// the user's configuration) also gets the matcher of every command tool, the `Agent` gate, the
+/// background-task variable in `env` (it beats the user's own settings) and the hook host in
+/// `sandbox.network.allowedDomains`, so a user's `sandbox.enabled: true` cannot block the hooks.
+fn settings(guard: &GuardAttachment, sandbox: Option<&SandboxSpec>, mine: bool) -> Value {
     let base = guard.hook_url.trim_end_matches('/');
-    let hook = |route: &str, on_failure: &str| {
-        serde_json::json!([{
-            "matcher": SHELL_TOOL,
+    let entry = |matcher: &str, route: &str, on_failure: &str| {
+        serde_json::json!({
+            "matcher": matcher,
             "hooks": [{
                 "type": "http",
                 "url": format!("{base}/{route}"),
@@ -263,7 +454,15 @@ fn settings(guard: &GuardAttachment, sandbox: Option<&SandboxSpec>) -> Value {
                 "timeout": HOOK_TIMEOUT_SECS,
                 "onFailure": on_failure,
             }],
-        }])
+        })
+    };
+    let command_matcher = if mine {
+        MINE_COMMAND_MATCHER
+    } else {
+        SHELL_TOOL
+    };
+    let hook = |route: &str, on_failure: &str| {
+        serde_json::json!([entry(command_matcher, route, on_failure)])
     };
     let mut settings = serde_json::json!({
         "disableAllHooks": false,
@@ -277,6 +476,13 @@ fn settings(guard: &GuardAttachment, sandbox: Option<&SandboxSpec>) -> Value {
         },
         "permissions": { "blockWritesOutsideWorkingDirectories": true },
     });
+    if mine {
+        settings["hooks"]["PreToolUse"]
+            .as_array_mut()
+            .expect("PreToolUse is an array")
+            .push(entry(SUBAGENT_MATCHER, "pre-tool-use", "block"));
+        settings["env"] = background_env();
+    }
     if let Some(sandbox) = sandbox {
         let paths = |paths: &[std::path::PathBuf]| {
             paths
@@ -308,7 +514,38 @@ fn settings(guard: &GuardAttachment, sandbox: Option<&SandboxSpec>) -> Value {
         }
         settings["sandbox"] = block;
     }
+    if mine {
+        // Listing the hook host does not narrow a bypass worker's network (task 17, item 5).
+        settings["sandbox"]["network"] = serde_json::json!({ "allowedDomains": HOOK_HOSTS });
+    }
     settings
+}
+
+/// The settings file of a Mine leader: only the `Agent` gate, the background-task variable and
+/// no other hook, write block or sandbox (it has no command or edit tool).
+fn leader_settings(guard: &GuardAttachment) -> Value {
+    let base = guard.hook_url.trim_end_matches('/');
+    serde_json::json!({
+        "disableAllHooks": false,
+        "hooks": {
+            "PreToolUse": [{
+                "matcher": SUBAGENT_MATCHER,
+                "hooks": [{
+                    "type": "http",
+                    "url": format!("{base}/pre-tool-use"),
+                    "headers": { "Authorization": format!("Bearer {}", guard.bearer_token) },
+                    "timeout": HOOK_TIMEOUT_SECS,
+                    "onFailure": "block",
+                }],
+            }],
+        },
+        "env": background_env(),
+    })
+}
+
+fn background_env() -> Value {
+    let (name, value) = BACKGROUND_TASKS_ENV;
+    serde_json::json!({ name: value })
 }
 
 fn permission_mode_arg(mode: PermissionMode) -> &'static str {
@@ -327,19 +564,25 @@ pub struct ClaudeCodeParser {
     calls: HashMap<String, CallInfo>,
     /// Call ids the last parsed line reported as rejected before running.
     pre_execution_blocks: Vec<String>,
+    /// Subagent task id to the id of the `Agent` call that spawned it.
+    subagent_tasks: HashMap<String, String>,
 }
 
 #[derive(Debug)]
 struct CallInfo {
     tool: String,
     summary: String,
+    /// The call's input, kept for subagent calls so `task_started` can fall back on it.
+    input: Option<Value>,
 }
 
 /// What a call targets, for people: the command for the shell tool, the path for file tools,
 /// otherwise the tool name.
 fn call_summary(tool: &str, input: &Value) -> String {
-    let field = if tool == SHELL_TOOL {
+    let field = if tool == SHELL_TOOL || COMMAND_TOOLS.contains(&tool) {
         input.get("command")
+    } else if SUBAGENT_TOOLS.contains(&tool) {
+        input.get("description")
     } else {
         ["file_path", "notebook_path", "path"]
             .iter()
@@ -378,6 +621,14 @@ impl StreamParser for ClaudeCodeParser {
                 let user: UserLine = decode("user", value)?;
                 Ok(self.on_user(user))
             }
+            ("system", "task_started") => {
+                let task: TaskStartedLine = decode("system/task_started", value)?;
+                Ok(self.on_task_started(task))
+            }
+            ("system", "task_updated") => {
+                let task: TaskUpdatedLine = decode("system/task_updated", value)?;
+                Ok(self.on_task_updated(task))
+            }
             ("result", _) => {
                 let result: ResultLine = decode("result", value)?;
                 Ok(vec![AgentEvent::Completed(result.into())])
@@ -390,11 +641,87 @@ impl StreamParser for ClaudeCodeParser {
 impl ClaudeCodeParser {
     fn on_init(&mut self, init: InitLine) -> Vec<AgentEvent> {
         self.cwd = init.cwd;
-        vec![AgentEvent::SessionStarted {
-            session_id: init.session_id,
-            model: init.model,
-            tools: init.tools,
-            cli_version: init.claude_code_version,
+        let config = LoadedConfig {
+            skills: init.skills,
+            agents: init.agents,
+            plugins: init.plugins.into_iter().map(LoadedPlugin::from).collect(),
+            mcp_servers: init
+                .mcp_servers
+                .into_iter()
+                .map(LoadedMcpServer::from)
+                .collect(),
+        };
+        vec![
+            AgentEvent::SessionStarted {
+                session_id: init.session_id,
+                model: init.model,
+                tools: init.tools,
+                cli_version: init.claude_code_version,
+            },
+            AgentEvent::ConfigLoaded { config },
+        ]
+    }
+
+    fn on_task_started(&mut self, task: TaskStartedLine) -> Vec<AgentEvent> {
+        let Some(call_id) = task.tool_use_id else {
+            return Vec::new();
+        };
+        let is_subagent = match task.task_type.as_deref() {
+            Some(kind) => kind == "local_agent",
+            None => {
+                task.subagent_type.is_some()
+                    || self
+                        .calls
+                        .get(&call_id)
+                        .is_some_and(|call| SUBAGENT_TOOLS.contains(&call.tool.as_str()))
+            }
+        };
+        if !is_subagent {
+            return Vec::new();
+        }
+        let recorded = self
+            .calls
+            .get(&call_id)
+            .and_then(|call| call.input.as_ref());
+        let from_call = |key: &str| {
+            recorded
+                .and_then(|input| input.get(key))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+        let agent = task.subagent_type.or_else(|| from_call("subagent_type"));
+        let description = task.description.or_else(|| from_call("description"));
+        self.subagent_tasks.insert(task.task_id, call_id.clone());
+        vec![AgentEvent::Subagent {
+            call_id,
+            agent,
+            description,
+            status: SubagentStatus::Started,
+            message: None,
+        }]
+    }
+
+    fn on_task_updated(&mut self, task: TaskUpdatedLine) -> Vec<AgentEvent> {
+        let Some(call_id) = self.subagent_tasks.get(&task.task_id).cloned().or_else(|| {
+            task.tool_use_id.filter(|id| {
+                self.calls
+                    .get(id)
+                    .is_some_and(|call| SUBAGENT_TOOLS.contains(&call.tool.as_str()))
+            })
+        }) else {
+            return Vec::new();
+        };
+        let status = match task.patch.status.as_deref() {
+            Some("completed") => SubagentStatus::Finished,
+            Some("failed" | "killed" | "cancelled") => SubagentStatus::Failed,
+            _ => return Vec::new(),
+        };
+        vec![AgentEvent::Subagent {
+            call_id,
+            agent: None,
+            description: None,
+            status,
+            message: task.patch.error,
         }]
     }
 
@@ -414,29 +741,36 @@ impl ClaudeCodeParser {
             return vec![AgentEvent::Error { message, category }];
         }
 
+        let parent_call_id = line.parent_tool_use_id;
         let mut events = Vec::new();
         for block in message.content {
             match block {
                 AssistantBlock::Text { text } if !text.trim().is_empty() => {
-                    events.push(AgentEvent::Message { text });
+                    events.push(AgentEvent::Message {
+                        text,
+                        parent_call_id: parent_call_id.clone(),
+                    });
                 }
                 AssistantBlock::ToolUse { id, name, input } => {
                     let summary = call_summary(&name, &input);
-                    if name == SHELL_TOOL {
-                        let command = input
-                            .get("command")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
+                    let command = input.get("command").and_then(Value::as_str);
+                    let is_command = name == SHELL_TOOL
+                        || (COMMAND_TOOLS.contains(&name.as_str()) && command.is_some());
+                    let kept_input = SUBAGENT_TOOLS
+                        .contains(&name.as_str())
+                        .then(|| input.clone());
+                    if is_command {
                         events.push(AgentEvent::Command {
                             call_id: id.clone(),
-                            command,
+                            command: command.unwrap_or_default().to_owned(),
+                            parent_call_id: parent_call_id.clone(),
                         });
                     } else {
                         events.push(AgentEvent::ToolCall {
                             call_id: id.clone(),
                             tool: name.clone(),
                             input,
+                            parent_call_id: parent_call_id.clone(),
                         });
                     }
                     self.calls.insert(
@@ -444,6 +778,7 @@ impl ClaudeCodeParser {
                         CallInfo {
                             tool: name,
                             summary,
+                            input: kept_input,
                         },
                     );
                 }
@@ -477,8 +812,11 @@ impl ClaudeCodeParser {
 
         // `tool_use_result` belongs to the whole line, so it can only be attributed when the
         // line holds exactly one tool result.
+        let parent_call_id = line.parent_tool_use_id;
         let file_change = match (results.as_slice(), &line.tool_use_result) {
-            ([(call_id, false, _)], Some(details)) => self.file_change(call_id, details),
+            ([(call_id, false, _)], Some(details)) => {
+                self.file_change(call_id, details, parent_call_id.clone())
+            }
             _ => None,
         };
         let rejected: Vec<&str> = line
@@ -508,6 +846,7 @@ impl ClaudeCodeParser {
                 call_id,
                 is_error,
                 output: flatten_text(&content),
+                parent_call_id: parent_call_id.clone(),
             });
             events.extend(denial);
         }
@@ -527,7 +866,12 @@ impl ClaudeCodeParser {
         }
     }
 
-    fn file_change(&self, call_id: &str, details: &Value) -> Option<AgentEvent> {
+    fn file_change(
+        &self,
+        call_id: &str,
+        details: &Value,
+        parent_call_id: Option<String>,
+    ) -> Option<AgentEvent> {
         let tool = &self.calls.get(call_id)?.tool;
         if !FILE_WRITING_TOOLS.contains(&tool.as_str()) {
             return None;
@@ -540,6 +884,7 @@ impl ClaudeCodeParser {
         Some(AgentEvent::FileChanged {
             path: self.relative_to_cwd(path),
             change,
+            parent_call_id,
         })
     }
 
@@ -642,6 +987,100 @@ struct InitLine {
     tools: Vec<String>,
     claude_code_version: Option<String>,
     cwd: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    skills: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    agents: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    plugins: Vec<WirePlugin>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    mcp_servers: Vec<WireMcpServer>,
+}
+
+#[derive(Deserialize)]
+struct WirePlugin {
+    #[serde(default, deserialize_with = "null_as_default")]
+    name: String,
+    path: Option<String>,
+    source: Option<String>,
+}
+
+impl From<WirePlugin> for LoadedPlugin {
+    fn from(wire: WirePlugin) -> Self {
+        let builtin = wire
+            .source
+            .as_deref()
+            .is_some_and(|source| source.ends_with("@builtin"))
+            || wire.path.as_deref() == Some("builtin");
+        Self {
+            name: wire.name,
+            builtin,
+            path: wire.path.filter(|_| !builtin),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct WireMcpServer {
+    #[serde(default, deserialize_with = "null_as_default")]
+    name: String,
+    source: Option<String>,
+    status: Option<String>,
+}
+
+impl From<WireMcpServer> for LoadedMcpServer {
+    fn from(wire: WireMcpServer) -> Self {
+        let origin = match wire.source.as_deref().unwrap_or_default() {
+            "dynamic" => McpOrigin::Launch,
+            "user" => McpOrigin::User,
+            "project" => McpOrigin::Project,
+            "local" => McpOrigin::Local,
+            "claudeai" => McpOrigin::Account,
+            source if source == "plugin" || source.starts_with("plugin:") => McpOrigin::Plugin,
+            source if source.starts_with("managed") || source.starts_with("enterprise") => {
+                McpOrigin::Managed
+            }
+            _ => McpOrigin::Other,
+        };
+        let status = wire.status.unwrap_or_default();
+        let state = match status.as_str() {
+            "connected" => McpState::Connected,
+            "pending" => McpState::Pending,
+            "needs-auth" => McpState::NeedsAuth,
+            "failed" => McpState::Failed,
+            "disabled" => McpState::Disabled,
+            _ => McpState::Other,
+        };
+        Self {
+            name: wire.name,
+            origin,
+            state,
+            status,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct TaskStartedLine {
+    task_id: String,
+    tool_use_id: Option<String>,
+    task_type: Option<String>,
+    subagent_type: Option<String>,
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TaskUpdatedLine {
+    task_id: String,
+    tool_use_id: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    patch: TaskPatch,
+}
+
+#[derive(Deserialize, Default)]
+struct TaskPatch {
+    status: Option<String>,
+    error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -650,6 +1089,7 @@ struct AssistantLine {
     #[serde(default, deserialize_with = "null_as_default")]
     is_api_error_message: bool,
     error: Option<String>,
+    parent_tool_use_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -682,6 +1122,7 @@ struct UserLine {
     tool_use_result: Option<Value>,
     #[serde(default, deserialize_with = "null_as_default")]
     tool_result_meta: Vec<ToolResultMeta>,
+    parent_tool_use_id: Option<String>,
 }
 
 /// Per-call metadata on `user` lines, including the permission decision for that call.
@@ -800,6 +1241,14 @@ struct WireDenial {
 impl From<WireDenial> for PermissionDenial {
     fn from(wire: WireDenial) -> Self {
         let tool = wire.tool_name.unwrap_or_else(|| "unknown".to_owned());
+        // `permission_denials` names the subagent call `Task` (the `init` name) while its
+        // `tool_use` block, the hook and the live denial say `Agent`; `tool_use_id` is the
+        // Agent call's id either way. One name keeps the live and the final lists equal.
+        let tool = if SUBAGENT_TOOLS.contains(&tool.as_str()) {
+            SUBAGENT_TOOLS[0].to_owned()
+        } else {
+            tool
+        };
         Self {
             summary: call_summary(&tool, &wire.tool_input),
             call_id: wire.tool_use_id,
@@ -1217,6 +1666,7 @@ mod tests {
                 call_id: "t1".into(),
                 is_error: true,
                 output: "String not found".into(),
+                parent_call_id: None,
             }]
         );
     }
@@ -1900,5 +2350,705 @@ mod tests {
     #[test]
     fn the_guard_debug_output_hides_the_token() {
         assert!(!format!("{:?}", guard()).contains("hook-secret"));
+    }
+
+    const INIT: &str = r#"{"type":"system","subtype":"init","session_id":"s1","model":"m","tools":["Task","Bash"],"claude_code_version":"2.1.326","cwd":"/w","skills":["a","p:b"],"agents":["Explore"],"plugins":[{"name":"mkt","path":"/m/mkt","source":"mkt@probe-mkt"},{"name":"acct","path":"/m/acct","source":"acct@synced"},{"name":"cc-plugin-x","path":"builtin","source":"cc-plugin-x@builtin"},{"name":"odd","path":"/m/odd","source":"odd@builtin"}],"mcp_servers":[{"name":"briareu","status":"connected","source":"dynamic"},{"name":"u","status":"needs-auth","source":"user"},{"name":"p","status":"pending","source":"project"},{"name":"l","status":"failed","source":"local"},{"name":"plugin:mkt:s","status":"disabled","source":"plugin"},{"name":"claude.ai C","status":"connected","source":"claudeai"},{"name":"m","status":"connected","source":"managed"},{"name":"o","status":"reauthorizing","source":"somewhere"}]}"#;
+
+    fn loaded(events: &[AgentEvent]) -> &LoadedConfig {
+        let Some(AgentEvent::ConfigLoaded { config }) = events.get(1) else {
+            panic!("ConfigLoaded right after SessionStarted: {events:?}");
+        };
+        config
+    }
+
+    #[test]
+    fn init_yields_the_session_then_what_it_loaded() {
+        let events = parse(&mut ClaudeCodeParser::default(), INIT);
+
+        assert_eq!(events.len(), 2);
+        assert!(
+            matches!(&events[0], AgentEvent::SessionStarted { session_id, .. } if session_id == "s1")
+        );
+        let config = loaded(&events);
+        assert_eq!(config.skills, ["a", "p:b"]);
+        assert_eq!(config.agents, ["Explore"]);
+        let origins: Vec<_> = config
+            .mcp_servers
+            .iter()
+            .map(|s| (s.origin, s.state))
+            .collect();
+        assert_eq!(
+            origins,
+            [
+                (McpOrigin::Launch, McpState::Connected),
+                (McpOrigin::User, McpState::NeedsAuth),
+                (McpOrigin::Project, McpState::Pending),
+                (McpOrigin::Local, McpState::Failed),
+                (McpOrigin::Plugin, McpState::Disabled),
+                (McpOrigin::Account, McpState::Connected),
+                (McpOrigin::Managed, McpState::Connected),
+                (McpOrigin::Other, McpState::Other),
+            ]
+        );
+        assert_eq!(config.mcp_servers[7].status, "reauthorizing");
+        assert_eq!(config.mcp_servers[1].status, "needs-auth");
+    }
+
+    #[test]
+    fn plugins_are_builtin_by_source_or_path_and_keep_their_path_otherwise() {
+        let events = parse(&mut ClaudeCodeParser::default(), INIT);
+
+        let plugins: Vec<_> = loaded(&events)
+            .plugins
+            .iter()
+            .map(|p| (p.name.as_str(), p.builtin, p.path.as_deref()))
+            .collect();
+        assert_eq!(
+            plugins,
+            [
+                ("mkt", false, Some("/m/mkt")),
+                ("acct", false, Some("/m/acct")),
+                ("cc-plugin-x", true, None),
+                ("odd", true, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_and_null_lists_are_empty_in_the_loaded_config() {
+        let mut parser = ClaudeCodeParser::default();
+        let bare = parse(
+            &mut parser,
+            r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
+        );
+        let nulls = parse(
+            &mut parser,
+            r#"{"type":"system","subtype":"init","session_id":"s1","skills":null,"agents":null,"plugins":null,"mcp_servers":null}"#,
+        );
+
+        assert_eq!(loaded(&bare), &LoadedConfig::default());
+        assert_eq!(loaded(&nulls), &LoadedConfig::default());
+    }
+
+    #[test]
+    fn every_init_of_a_multi_turn_session_reports_its_own_config() {
+        let mut parser = ClaudeCodeParser::default();
+        let first = parse(
+            &mut parser,
+            r#"{"type":"system","subtype":"init","session_id":"s1","mcp_servers":[{"name":"c","status":"pending","source":"claudeai"}]}"#,
+        );
+        let second = parse(
+            &mut parser,
+            r#"{"type":"system","subtype":"init","session_id":"s1","mcp_servers":[{"name":"c","status":"connected","source":"claudeai"}]}"#,
+        );
+
+        assert_eq!(loaded(&first).mcp_servers[0].state, McpState::Pending);
+        assert_eq!(loaded(&second).mcp_servers[0].state, McpState::Connected);
+    }
+
+    const STARTED: &str = r#"{"type":"system","subtype":"task_started","task_id":"k1","tool_use_id":"t1","description":"Look around","subagent_type":"user-agent","task_type":"local_agent"}"#;
+
+    #[test]
+    fn a_started_subagent_task_yields_subagent_started() {
+        let events = parse(&mut ClaudeCodeParser::default(), STARTED);
+
+        assert_eq!(
+            events,
+            [AgentEvent::Subagent {
+                call_id: "t1".into(),
+                agent: Some("user-agent".into()),
+                description: Some("Look around".into()),
+                status: SubagentStatus::Started,
+                message: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn task_updated_maps_the_patch_status_through_the_task_id() {
+        let mut parser = ClaudeCodeParser::default();
+        parse(&mut parser, STARTED);
+
+        let finished = parse(
+            &mut parser,
+            r#"{"type":"system","subtype":"task_updated","task_id":"k1","patch":{"status":"completed","end_time":1}}"#,
+        );
+        let failed = parse(
+            &mut parser,
+            r#"{"type":"system","subtype":"task_updated","task_id":"k1","patch":{"status":"failed","error":"boom"}}"#,
+        );
+        let other = parse(
+            &mut parser,
+            r#"{"type":"system","subtype":"task_updated","task_id":"k1","patch":{"is_backgrounded":false}}"#,
+        );
+
+        assert!(matches!(
+            finished.as_slice(),
+            [AgentEvent::Subagent { call_id, status: SubagentStatus::Finished, message: None, .. }]
+                if call_id == "t1"
+        ));
+        assert!(matches!(
+            failed.as_slice(),
+            [AgentEvent::Subagent { status: SubagentStatus::Failed, message: Some(m), .. }]
+                if m == "boom"
+        ));
+        assert!(other.is_empty());
+    }
+
+    #[test]
+    fn a_subagent_start_falls_back_on_the_agent_call_input() {
+        let mut parser = ClaudeCodeParser::default();
+        parse(
+            &mut parser,
+            r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Task","input":{"subagent_type":"explorer","description":"d"}}]}}"#,
+        );
+
+        let events = parse(
+            &mut parser,
+            r#"{"type":"system","subtype":"task_started","task_id":"k1","tool_use_id":"t1"}"#,
+        );
+
+        assert!(matches!(
+            events.as_slice(),
+            [AgentEvent::Subagent { agent: Some(a), description: Some(d), .. }]
+                if a == "explorer" && d == "d"
+        ));
+    }
+
+    #[test]
+    fn tasks_that_are_not_subagents_and_the_other_task_lines_yield_nothing() {
+        let mut parser = ClaudeCodeParser::default();
+        let lines = [
+            r#"{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"t2","task_type":"local_bash","description":"x"}"#,
+            r#"{"type":"system","subtype":"task_updated","task_id":"b1","patch":{"status":"completed"}}"#,
+            r#"{"type":"system","subtype":"task_progress","task_id":"k1","tool_use_id":"t1","description":"x"}"#,
+            r#"{"type":"system","subtype":"task_notification","task_id":"k1","status":"completed","summary":"s"}"#,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#,
+        ];
+
+        for line in lines {
+            assert!(parse(&mut parser, line).is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    fn parent_tool_use_id_becomes_parent_call_id_on_each_event_kind() {
+        let mut parser = ClaudeCodeParser::default();
+        parse(
+            &mut parser,
+            r#"{"type":"system","subtype":"init","session_id":"s1","cwd":"/w"}"#,
+        );
+
+        let assistant = parse(
+            &mut parser,
+            r#"{"type":"assistant","parent_tool_use_id":"p1","message":{"id":"m1","content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"c1","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","id":"c2","name":"Write","input":{"file_path":"/w/a"}}]}}"#,
+        );
+        let user = parse(
+            &mut parser,
+            r#"{"type":"user","parent_tool_use_id":"p1","message":{"content":[{"type":"tool_result","tool_use_id":"c2","content":"ok"}]},"tool_use_result":{"filePath":"/w/a","type":"create"}}"#,
+        );
+
+        let parents: Vec<_> = assistant
+            .iter()
+            .chain(&user)
+            .map(|event| match event {
+                AgentEvent::Message { parent_call_id, .. }
+                | AgentEvent::Command { parent_call_id, .. }
+                | AgentEvent::ToolCall { parent_call_id, .. }
+                | AgentEvent::ToolResult { parent_call_id, .. }
+                | AgentEvent::FileChanged { parent_call_id, .. } => parent_call_id.as_deref(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(parents, [Some("p1"); 5]);
+    }
+
+    #[test]
+    fn events_of_the_agent_itself_have_no_parent() {
+        let mut parser = ClaudeCodeParser::default();
+
+        let events = parse(
+            &mut parser,
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"c1","name":"Read","input":{}}]}}"#,
+        );
+
+        assert!(events.iter().all(|event| {
+            serde_json::to_value(event)
+                .unwrap()
+                .get("parent_call_id")
+                .is_none()
+        }));
+    }
+
+    #[test]
+    fn the_subagent_call_is_a_tool_call_under_either_name() {
+        for name in SUBAGENT_TOOLS {
+            let events = parse(
+                &mut ClaudeCodeParser::default(),
+                &format!(
+                    r#"{{"type":"assistant","message":{{"id":"m","content":[{{"type":"tool_use","id":"t1","name":"{name}","input":{{"prompt":"p"}}}}]}}}}"#
+                ),
+            );
+
+            assert!(
+                matches!(&events[0], AgentEvent::ToolCall { tool, .. } if tool == name),
+                "{events:?}"
+            );
+        }
+        assert_eq!(SUBAGENT_TOOLS, ["Agent", "Task"]);
+    }
+
+    #[test]
+    fn monitor_and_powershell_with_a_command_are_commands_and_otherwise_tool_calls() {
+        let mut parser = ClaudeCodeParser::default();
+        let calls = parse(
+            &mut parser,
+            r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"m1","name":"Monitor","input":{"command":"tail -f x","description":"d"}},{"type":"tool_use","id":"m2","name":"Monitor","input":{"url":"ws://x"}},{"type":"tool_use","id":"p1","name":"PowerShell","input":{"command":"Get-Date"}},{"type":"tool_use","id":"p2","name":"PowerShell","input":{}}]}}"#,
+        );
+
+        assert!(
+            matches!(&calls[0], AgentEvent::Command { call_id, command, .. } if call_id == "m1" && command == "tail -f x")
+        );
+        assert!(matches!(&calls[1], AgentEvent::ToolCall { tool, .. } if tool == "Monitor"));
+        assert!(matches!(&calls[2], AgentEvent::Command { command, .. } if command == "Get-Date"));
+        assert!(matches!(&calls[3], AgentEvent::ToolCall { tool, .. } if tool == "PowerShell"));
+    }
+
+    #[test]
+    fn call_summary_reads_the_command_of_the_three_command_tools() {
+        let input = serde_json::json!({ "command": "x --y" });
+
+        for tool in ["Bash", "Monitor", "PowerShell"] {
+            assert_eq!(call_summary(tool, &input), "x --y");
+        }
+        assert_eq!(call_summary("Read", &input), "Read");
+        let agent = serde_json::json!({ "description": "probe", "prompt": "p" });
+        assert_eq!(call_summary("Agent", &agent), "probe");
+        assert_eq!(call_summary("Task", &agent), "probe");
+    }
+
+    #[test]
+    fn every_result_line_yields_a_completed() {
+        let mut parser = ClaudeCodeParser::default();
+        let line = |cost: f64| {
+            format!(
+                r#"{{"type":"result","subtype":"success","is_error":false,"result":"r","session_id":"s1","total_cost_usd":{cost},"usage":{{}}}}"#
+            )
+        };
+
+        let first = parse(&mut parser, &line(0.1));
+        let second = parse(&mut parser, &line(0.3));
+
+        let cost = |events: &[AgentEvent]| match events {
+            [AgentEvent::Completed(result)] => result.cost_usd,
+            other => panic!("one Completed: {other:?}"),
+        };
+        assert_eq!(cost(&first), Some(0.1));
+        assert_eq!(cost(&second), Some(0.3));
+    }
+
+    #[test]
+    fn a_task_denial_is_attributed_to_the_agent_call_like_the_live_one() {
+        let mut parser = ClaudeCodeParser::default();
+        parse(
+            &mut parser,
+            r#"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"probe","subagent_type":"x"}}]}}"#,
+        );
+        let live = parse(
+            &mut parser,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"refused"}]},"tool_result_meta":[{"id":"t1","permission_decision":{"decision":"reject"}}]}"#,
+        );
+        let end = parse(
+            &mut parser,
+            r#"{"type":"result","subtype":"success","is_error":false,"permission_denials":[{"tool_name":"Task","tool_use_id":"t1","tool_input":{"description":"probe","subagent_type":"x"}}]}"#,
+        );
+
+        let AgentEvent::PermissionDenied {
+            call_id,
+            tool,
+            summary,
+        } = &live[1]
+        else {
+            panic!("{live:?}");
+        };
+        let AgentEvent::Completed(result) = &end[0] else {
+            panic!("{end:?}");
+        };
+        let denial = &result.permission_denials[0];
+        assert_eq!(denial.call_id.as_deref(), Some("t1"));
+        assert_eq!(call_id.as_deref(), denial.call_id.as_deref());
+        assert_eq!(
+            (tool.as_str(), summary.as_str()),
+            (denial.tool.as_str(), denial.summary.as_str())
+        );
+        assert_eq!(denial.tool, "Agent");
+        assert!(
+            !live
+                .iter()
+                .any(|event| matches!(event, AgentEvent::Subagent { .. }))
+        );
+    }
+
+    // ---- Mine launch -------------------------------------------------------------------------
+
+    fn mine(mut request: LaunchRequest) -> LaunchRequest {
+        request.config_source = ConfigSource::Mine;
+        request
+    }
+
+    fn mine_leader() -> LaunchRequest {
+        let mut request = mine(leader_request());
+        request.guard = Some(guard());
+        request
+    }
+
+    fn denied_tools(spec: &LaunchSpec) -> Vec<&str> {
+        spec.args
+            .iter()
+            .filter_map(|arg| arg.strip_prefix("--disallowedTools="))
+            .collect()
+    }
+
+    fn tools_arg(spec: &LaunchSpec) -> Vec<&str> {
+        spec.args
+            .iter()
+            .find_map(|arg| arg.strip_prefix("--tools="))
+            .expect("a --tools argument")
+            .split(',')
+            .collect()
+    }
+
+    #[test]
+    fn a_mine_worker_loads_user_project_and_local_settings_and_the_users_mcp_servers() {
+        let mut request = mine(worker("Add a test", "/tmp/wt-m"));
+        request.mcp = Some(mcp());
+
+        let spec = launch(&request);
+
+        assert!(
+            spec.args
+                .contains(&"--setting-sources=user,project,local".to_owned())
+        );
+        assert!(!spec.args.contains(&"--setting-sources=project".to_owned()));
+        assert!(!spec.args.contains(&"--strict-mcp-config".to_owned()));
+        assert!(!spec.args.iter().any(|arg| arg == "--forward-subagent-text"));
+        // Briareu's server is still attached and allowed.
+        assert!(spec.args.contains(&"--mcp-config=/tmp/mcp.json".to_owned()));
+        assert!(
+            spec.args
+                .contains(&"--allowedTools=mcp__briareu".to_owned())
+        );
+        assert!(spec.args.contains(&"--permission-prompts=none".to_owned()));
+        assert!(
+            spec.args
+                .contains(&"--permission-mode=acceptEdits".to_owned())
+        );
+        assert!(
+            spec.args
+                .contains(&"--settings=/data/run/w-1.settings.json".to_owned())
+        );
+        assert_eq!(spec.stdin.as_deref(), Some("Add a test"));
+    }
+
+    #[test]
+    fn a_mine_worker_gets_mine_tools_and_denies_each_orchestration_tool_and_the_git_rules() {
+        let spec = launch(&mine(worker("brief", "/tmp/wt-m")));
+
+        assert_eq!(tools_arg(&spec), mine_tools(AgentRole::Worker));
+        let denied = denied_tools(&spec);
+        let expected: Vec<String> = ORCHESTRATION_TOOLS
+            .iter()
+            .map(|tool| (*tool).to_owned())
+            .chain(deny_rules(false))
+            .collect();
+        assert_eq!(denied, expected);
+        for tool in ["Bash", "Edit", "Write", "Monitor", "Agent", "Skill"] {
+            assert!(tools_arg(&spec).contains(&tool), "{tool}");
+        }
+        for tool in ORCHESTRATION_TOOLS {
+            assert!(!tools_arg(&spec).contains(tool), "{tool}");
+        }
+        // `PowerShell` is listed on every platform.
+        assert!(tools_arg(&spec).contains(&"PowerShell"));
+    }
+
+    #[test]
+    fn a_mine_worker_with_remotes_allowed_drops_only_the_remote_git_rules() {
+        let mut request = mine(worker("brief", "/tmp/wt-m"));
+        request.guard.as_mut().unwrap().allow_remotes = true;
+
+        let denied = denied_tools(&launch(&request)).join("|");
+
+        assert!(!denied.contains("git push"));
+        assert!(denied.contains("git worktree"));
+        assert!(denied.contains("Workflow"));
+    }
+
+    #[test]
+    fn a_mine_leader_has_no_command_or_edit_tool_and_each_is_denied_with_the_orchestration_tools() {
+        let spec = launch(&mine_leader());
+
+        let tools = tools_arg(&spec);
+        assert_eq!(tools, mine_tools(AgentRole::Leader));
+        for tool in COMMAND_AND_EDIT_TOOLS {
+            assert!(!tools.contains(tool), "{tool} offered");
+        }
+        assert!(tools.contains(&"Agent"));
+        let expected: Vec<&str> = COMMAND_AND_EDIT_TOOLS
+            .iter()
+            .chain(ORCHESTRATION_TOOLS)
+            .copied()
+            .collect();
+        assert_eq!(
+            denied_tools(&spec),
+            expected,
+            "no git rules: it has no shell"
+        );
+        assert!(
+            spec.args
+                .contains(&"--permission-mode=acceptEdits".to_owned())
+        );
+        assert!(
+            spec.args
+                .contains(&"--settings=/data/run/w-1.settings.json".to_owned())
+        );
+        assert!(
+            spec.args
+                .contains(&"--setting-sources=user,project,local".to_owned())
+        );
+        assert!(!spec.args.contains(&"--strict-mcp-config".to_owned()));
+        assert!(
+            spec.args
+                .contains(&"--allowedTools=mcp__briareu".to_owned())
+        );
+        assert!(spec.args.contains(&"--input-format=stream-json".to_owned()));
+        assert!(
+            !spec
+                .args
+                .iter()
+                .any(|a| a.starts_with("--allowedTools=Bash"))
+        );
+    }
+
+    #[test]
+    fn a_mine_leader_without_the_guard_is_refused_and_an_isolated_one_never_needs_it() {
+        let adapter = ClaudeCodeAdapter::new();
+
+        assert_eq!(
+            adapter.launch_spec(&mine(leader_request())),
+            Err(LaunchError::LeaderWithoutGuard)
+        );
+        let mut broken = mine_leader();
+        broken.guard.as_mut().unwrap().bearer_token = " ".into();
+        assert_eq!(
+            adapter.launch_spec(&broken),
+            Err(LaunchError::Empty {
+                field: "guard.bearer_token"
+            })
+        );
+        assert!(adapter.launch_spec(&leader_request()).is_ok());
+    }
+
+    #[test]
+    fn every_mine_launch_sets_the_background_variable_and_keeps_the_callers_env() {
+        let mut request = mine(worker("brief", "/tmp/wt-m"));
+        request.env = vec![
+            ("TMPDIR".into(), "/tmp/x".into()),
+            ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".into(), "0".into()),
+        ];
+        let want = (
+            "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS".to_owned(),
+            "1".to_owned(),
+        );
+
+        let worker_env = launch(&request).env;
+        let leader_env = launch(&mine_leader()).env;
+
+        assert_eq!(
+            worker_env,
+            [("TMPDIR".to_owned(), "/tmp/x".to_owned()), want.clone()]
+        );
+        assert_eq!(leader_env, [want]);
+        assert!(launch(&worker("b", "/tmp/w")).env.is_empty());
+        assert!(launch(&leader_request()).env.is_empty());
+    }
+
+    #[test]
+    fn a_mine_worker_settings_file_adds_the_agent_gate_the_env_and_the_hook_host() {
+        let value = settings_of(&mine(worker("brief", "/tmp/wt-m")));
+
+        let url = "http://127.0.0.1:4711/hooks/pre-tool-use";
+        let pre = value["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 2);
+        assert_eq!(pre[0]["matcher"], "Bash|Monitor|PowerShell");
+        assert_eq!(pre[1]["matcher"], "Agent");
+        assert_eq!(pre[1]["hooks"][0]["url"], url);
+        assert_eq!(pre[1]["hooks"][0]["onFailure"], "block");
+        assert_eq!(
+            pre[1]["hooks"][0]["headers"]["Authorization"],
+            "Bearer hook-secret"
+        );
+        for event in ["PostToolUse", "PostToolUseFailure"] {
+            let entries = value["hooks"][event].as_array().unwrap();
+            assert_eq!(entries.len(), 1, "{event}");
+            assert_eq!(entries[0]["matcher"], "Bash|Monitor|PowerShell", "{event}");
+        }
+        assert_eq!(
+            value["env"],
+            serde_json::json!({"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"})
+        );
+        // An acceptEdits worker has no sandbox of its own: only the network block is added.
+        assert_eq!(
+            value["sandbox"],
+            serde_json::json!({"network": {"allowedDomains": ["127.0.0.1", "localhost"]}})
+        );
+        assert_eq!(
+            value["permissions"]["blockWritesOutsideWorkingDirectories"],
+            true
+        );
+        assert_eq!(value["disableAllHooks"], false);
+    }
+
+    #[test]
+    fn a_mine_bypass_worker_merges_the_hook_host_into_its_sandbox_block() {
+        let value = settings_of(&mine(bypass_request()));
+
+        assert_eq!(value["sandbox"]["enabled"], true);
+        assert_eq!(value["sandbox"]["failIfUnavailable"], true);
+        assert_eq!(
+            value["sandbox"]["network"]["allowedDomains"],
+            serde_json::json!(["127.0.0.1", "localhost"])
+        );
+        assert_eq!(
+            value["sandbox"]["filesystem"]["allowWrite"],
+            serde_json::json!(["/home/u/.npm"])
+        );
+    }
+
+    #[test]
+    fn a_mine_leader_settings_file_has_only_the_agent_gate_and_the_env() {
+        let value = settings_of(&mine_leader());
+
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "disableAllHooks": false,
+                "hooks": {
+                    "PreToolUse": [{
+                        "matcher": "Agent",
+                        "hooks": [{
+                            "type": "http",
+                            "url": "http://127.0.0.1:4711/hooks/pre-tool-use",
+                            "headers": { "Authorization": "Bearer hook-secret" },
+                            "timeout": 10,
+                            "onFailure": "block",
+                        }],
+                    }],
+                },
+                "env": { "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1" },
+            })
+        );
+    }
+
+    #[test]
+    fn isolated_settings_have_no_env_network_block_or_agent_entry() {
+        for request in [worker("b", "/tmp/w"), bypass_request()] {
+            let value = settings_of(&request);
+
+            assert!(value.get("env").is_none());
+            assert!(value["sandbox"].get("network").is_none());
+            let pre = value["hooks"]["PreToolUse"].as_array().unwrap();
+            assert_eq!(pre.len(), 1);
+            assert_eq!(pre[0]["matcher"], "Bash");
+        }
+        assert!(
+            ClaudeCodeAdapter::new()
+                .settings_file(&leader_request())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_tool_groups_are_disjoint() {
+        let groups: [(&str, &[&str]); 5] = [
+            ("BASE_TOOLS", BASE_TOOLS),
+            ("COMMAND_AND_EDIT_TOOLS", COMMAND_AND_EDIT_TOOLS),
+            ("MINE_TOOLS", MINE_TOOLS),
+            ("ORCHESTRATION_TOOLS", ORCHESTRATION_TOOLS),
+            ("NEEDS_A_PERSON_TOOLS", NEEDS_A_PERSON_TOOLS),
+        ];
+        let mut seen: HashMap<&str, &str> = HashMap::new();
+        for (group, tools) in groups {
+            for tool in tools {
+                if let Some(other) = seen.insert(tool, group) {
+                    panic!("{tool} is in {other} and {group}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_subagent_tool_is_in_mine_tools_and_ask_user_question_waits_for_nobody() {
+        assert!(MINE_TOOLS.contains(&"Agent"));
+        assert!(MINE_TOOLS.contains(&"AskUserQuestion"));
+        assert!(NEEDS_A_PERSON_TOOLS.is_empty());
+        for role in [AgentRole::Worker, AgentRole::Leader] {
+            assert!(!mine_disallowed_tools(role).contains(&"AskUserQuestion"));
+        }
+    }
+
+    #[test]
+    fn a_needs_a_person_tool_is_left_out_of_the_lists_and_denied_for_both_roles() {
+        // The shipped group is empty: the wiring is exercised with a test-only one.
+        for role in [AgentRole::Worker, AgentRole::Leader] {
+            let denied = disallowed_from(role, &["WaitingTool"]);
+
+            assert!(denied.contains(&"WaitingTool"), "{role:?}");
+            assert!(!mine_tools(role).contains(&"WaitingTool"));
+        }
+    }
+
+    #[test]
+    fn mine_tools_are_deduplicated_in_a_fixed_order_per_role() {
+        let worker = mine_tools(AgentRole::Worker);
+        let leader = mine_tools(AgentRole::Leader);
+
+        assert_eq!(&worker[..3], ["Read", "Glob", "Grep"]);
+        assert_eq!(&worker[3..9], COMMAND_AND_EDIT_TOOLS);
+        assert_eq!(&leader[..3], BASE_TOOLS);
+        assert_eq!(&leader[3..], MINE_TOOLS);
+        let mut unique = worker.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), worker.len());
+    }
+
+    #[test]
+    fn the_isolated_launch_never_names_a_mine_tool_or_a_tool_deny_rule() {
+        let worker_spec = launch(&worker("b", "/tmp/w"));
+        let leader_spec = launch(&leader_request());
+
+        assert_eq!(tools_arg(&worker_spec), WORKER_TOOLS);
+        assert_eq!(tools_arg(&leader_spec), LEADER_TOOLS);
+        assert!(
+            denied_tools(&worker_spec)
+                .iter()
+                .all(|rule| rule.starts_with("Bash(git "))
+        );
+        assert!(denied_tools(&leader_spec).is_empty());
+    }
+
+    #[test]
+    fn the_builtin_agents_are_the_five_recorded_ones() {
+        assert_eq!(
+            BUILTIN_AGENTS,
+            [
+                "claude",
+                "Explore",
+                "general-purpose",
+                "Plan",
+                "statusline-setup"
+            ]
+        );
     }
 }
