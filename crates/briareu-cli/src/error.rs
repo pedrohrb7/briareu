@@ -163,6 +163,15 @@ fn report_api(error: &ApiError) {
     }
 }
 
+/// A field name as the report shows it: the configuration fields name their option too.
+fn field_label(field: &str) -> String {
+    match field {
+        "workers_config" => "workers_config (--workers-config)".to_owned(),
+        "leader_config" => "leader_config (--leader-config)".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
 /// An `ApiError` as the lines of a report: the message, the invalid fields, and what the
 /// error's details and code add (dirty paths, what a refused apply says, the way out).
 /// Unescaped: the caller prints them through `terminal_safe`.
@@ -174,7 +183,7 @@ pub fn api_lines(error: &ApiError) -> Vec<String> {
                 error
                     .fields
                     .iter()
-                    .map(|field| format!("  {}: {}", field.field, field.message)),
+                    .map(|field| format!("  {}: {}", field_label(&field.field), field.message)),
             );
             lines
         }

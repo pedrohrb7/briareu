@@ -10,16 +10,17 @@ use serde_json::Value;
 use super::first_commit::FirstCommitBrief;
 use super::types::{
     AcceptedView, ApplyBrief, ApplyStatus, ApplyView, Cancellation, CheckCommandView, CheckView,
-    ConflictView, ExitView, LeaderAction, LeaderBrief, LeaderMessageView, LogEntryView,
-    MergeRecord, NeedsUser, NoticeView, OrchestrationDetail, OrchestrationStage,
+    ConfigSources, ConflictView, ExitView, LeaderAction, LeaderBrief, LeaderMessageView,
+    LogEntryView, MergeRecord, NeedsUser, NoticeView, OrchestrationDetail, OrchestrationStage,
     OrchestrationState, OrchestrationSummary, PlanSubtaskView, PlanVersionView, QuestionAsker,
     QuestionView, RawLineView, ReviewSummaryView, SubtaskLink, SubtaskStatus, SubtaskView,
     TaskView, Totals, Waiting, WorkerCounts, WorkerView,
 };
+use crate::adapter::ConfigSource;
 use crate::event::{AgentEvent, RunResult, TokenUsage};
 use crate::id::{ApplyId, OrchestrationId, TaskId};
 use crate::log::FileOutcome;
-use crate::log::{EntryBody, LogEntry, OrchestratorRecord, RunnerRecord};
+use crate::log::{EntryBody, LogEntry, OrchestratorRecord, RunnerRecord, WorkerHint};
 use crate::orchestrator::apply::{latest_applied, pending_subtasks, pending_workers, undo_blocker};
 use crate::orchestrator::{CheckCommandResult, CleanupReport, PlanBody, SummaryBody};
 use crate::orchestrator::{plan_diff, repo_present_blocking};
@@ -199,6 +200,39 @@ fn task_view(task: &TaskRow) -> TaskView {
     }
 }
 
+/// The configuration source of one role of an orchestration (rule 18); the leader of a manual
+/// orchestration has none and cannot exist.
+pub(crate) fn source_of(row: &OrchestrationRow, role: WorkerRole) -> ConfigSource {
+    match role {
+        WorkerRole::Leader => row.leader_config.unwrap_or_default(),
+        WorkerRole::Worker => row.workers_config,
+    }
+}
+
+/// The hints a worker view shows: the stored ones, then the two that only an agent that loaded
+/// the user's configuration gets, computed here (no column).
+fn hints_of(worker: &WorkerRow, source: ConfigSource) -> Vec<WorkerHint> {
+    let mut hints = worker.hints.clone();
+    if source != ConfigSource::Mine {
+        return hints;
+    }
+    // Cancelling is the user's own act, not a failure of the configuration.
+    if worker.state == WorkerState::Failed {
+        hints.push(WorkerHint::UsedYourConfiguration);
+    }
+    let prefix = format!("mcp__{}__", crate::mcp::SERVER_NAME);
+    let mut denied: Vec<&str> = Vec::new();
+    for denial in &worker.denials {
+        if denial.tool.starts_with(&prefix) && !denied.contains(&denial.tool.as_str()) {
+            denied.push(&denial.tool);
+            hints.push(WorkerHint::BriareuToolDenied {
+                tool: denial.tool.clone(),
+            });
+        }
+    }
+    hints
+}
+
 /// The view of a worker row, the leader's included. A leader row can be started again, and the
 /// writer cannot clear `ended_at` or `failure`, so they are read only while the leader has no
 /// process (spec 5.6).
@@ -209,6 +243,7 @@ pub(crate) fn worker_view(
     applies: &[ApplyRow],
 ) -> WorkerView {
     let leader = worker.role == WorkerRole::Leader;
+    let source = orchestration.map_or(ConfigSource::Isolated, |row| source_of(row, worker.role));
     let ended = !leader || !worker.state.is_active();
     let exit = (ended && (worker.exit_code.is_some() || worker.exit_signal.is_some())).then_some(
         ExitView {
@@ -236,7 +271,9 @@ pub(crate) fn worker_view(
         model: worker.model.clone(),
         state: worker.state,
         failure: if ended { worker.failure.clone() } else { None },
-        hints: worker.hints.clone(),
+        hints: hints_of(worker, source),
+        config_source: source,
+        loaded: worker.loaded.clone(),
         branch: worker.branch.clone(),
         worktree_path: worker.worktree_path.clone(),
         pid: worker.pid,
@@ -456,6 +493,10 @@ impl Rows {
                 OrchestrationState::Finished
             } else {
                 OrchestrationState::Running
+            },
+            config: ConfigSources {
+                leader: row.leader_config,
+                workers: row.workers_config,
             },
             permission_mode: row.permission_mode,
             allowed_commands: row.allowed_commands.clone(),

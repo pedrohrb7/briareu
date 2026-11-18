@@ -111,3 +111,32 @@ describe("OrchestrationList", () => {
     expect(screen.getByRole("button", { name: /Alpha/ })).not.toHaveAttribute("aria-current");
   });
 });
+
+describe("OrchestrationList, agent configuration", () => {
+  it("says for assistive technology which roles load the user's configuration, and nothing for isolated", async () => {
+    const transport = new FakeTransport().on("list_orchestrations", {
+      cursor: 4,
+      items: [
+        summary("a", { goal: "Alpha", created_at: 4, mode: "leader", stage: "running", config: { leader: "mine", workers: "isolated" } }),
+        summary("b", { goal: "Beta", created_at: 3, mode: "leader", stage: "running", config: { leader: "isolated", workers: "mine" } }),
+        summary("c", { goal: "Gamma", created_at: 2, mode: "leader", stage: "running", config: { leader: "mine", workers: "mine" } }),
+        summary("d", { goal: "Delta", created_at: 1, config: { leader: null, workers: "mine" } }),
+        summary("e", { goal: "Epsilon", created_at: 0, config: { leader: null, workers: "isolated" } }),
+      ],
+    });
+    renderWithStore(<OrchestrationList />, transport);
+
+    expect(await screen.findByRole("button", { name: /Alpha/ })).toHaveAccessibleName(
+      "Alpha Status: running. Leader: your configuration \u00b7 Workers: isolated",
+    );
+    expect(screen.getByRole("button", { name: /Beta/ })).toHaveAccessibleName("Beta Status: running. Leader: isolated \u00b7 Workers: your configuration");
+    expect(screen.getByRole("button", { name: /Gamma/ })).toHaveAccessibleName(
+      "Gamma Status: running. Leader: your configuration \u00b7 Workers: your configuration",
+    );
+    expect(screen.getByRole("button", { name: /Delta/ })).toHaveAccessibleName("Delta Status: running. Workers: your configuration");
+    expect(screen.getByRole("button", { name: /Epsilon/ })).toHaveAccessibleName("Epsilon Status: running.");
+    // Nothing changes on screen: the sentence is visually hidden.
+    expect(screen.getByText("Workers: your configuration")).toHaveClass("visually-hidden");
+  });
+});
+

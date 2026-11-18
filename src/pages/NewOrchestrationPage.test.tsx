@@ -312,6 +312,8 @@ describe("NewOrchestrationPage: the leader", () => {
         bypass_permissions: true,
         allow_git_remotes: false,
         confirm_dirty: false,
+        leader_config: "isolated",
+        workers_config: "isolated",
       },
     });
     expect(transport.callsTo("create_orchestration")).toHaveLength(0);
@@ -638,6 +640,7 @@ describe("NewOrchestrationPage: manual", () => {
         bypass_permissions: true,
         allow_git_remotes: false,
         confirm_dirty: false,
+        workers_config: "isolated",
       },
     });
     expect(transport.callsTo("create_leader_orchestration")).toHaveLength(0);
@@ -1068,5 +1071,186 @@ describe("NewOrchestrationPage: a refusal from the core at submit", () => {
     await fillLeader(user);
     await user.click(start());
     expect(await screen.findByText("repo_no_commits")).toBeInTheDocument();
+  });
+});
+
+describe("NewOrchestrationPage: agent configuration", () => {
+  const TITLE = "Your whole configuration loads with the same permissions as your terminal";
+  const mineInfo = (overrides: Partial<AppInfo> = {}) =>
+    appInfo({ agent_defaults: { leader: "mine", workers: "mine" }, ...overrides });
+  const radio = (group: string, name: string) => within(screen.getByRole("radiogroup", { name: group })).getByRole("radio", { name });
+
+  it("shows the Isolated default with no warning once the app info lands", async () => {
+    await setup();
+    expect(radio("Agent configuration", "Isolated")).toHaveAttribute("aria-checked", "true");
+    expect(radio("Agent configuration", "Mine")).toHaveAttribute("aria-checked", "false");
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+  });
+
+  it("shows Isolated, disabled, until the app info lands", () => {
+    const transport = readyTransport().on("app_info", () => new Promise(() => undefined));
+    renderWithStore(<NewOrchestrationPage preflightDelayMs={0} />, transport);
+    expect(radio("Agent configuration", "Isolated")).toHaveAttribute("aria-checked", "true");
+    expect(radio("Agent configuration", "Isolated")).toBeDisabled();
+    expect(radio("Agent configuration", "Mine")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Choose separately" })).not.toBeInTheDocument();
+  });
+
+  it("starts from the Settings default", async () => {
+    await setup({ info: mineInfo() });
+    expect(radio("Agent configuration", "Mine")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText(TITLE)).toBeInTheDocument();
+  });
+
+  it("shows the warning when Mine is chosen, keeps focus on the control and sends both sources", async () => {
+    const transport = prepare({}).on("create_leader_orchestration", detail("o9"));
+    const { user } = renderWithStore(<NewOrchestrationPage preflightDelayMs={0} />, transport);
+    await screen.findAllByRole("option");
+    await fillLeader(user);
+    await user.click(radio("Agent configuration", "Mine"));
+
+    expect(screen.getByText(TITLE).closest('[role="status"]')).not.toBeNull();
+    expect(radio("Agent configuration", "Mine")).toHaveFocus();
+    await user.click(start());
+    await waitFor(() => {
+      expect(transport.callsTo("create_leader_orchestration")).toHaveLength(1);
+    });
+    expect(transport.callsTo("create_leader_orchestration")[0]).toMatchObject({
+      params: { leader_config: "mine", workers_config: "mine" },
+    });
+  });
+
+  it("names the files the repository check found and the refused subagents", async () => {
+    const repository: RepoPreflight = {
+      ...cleanRepository,
+      user_config: {
+        left_out: ["CLAUDE.local.md", ".claude/skills/deploy/SKILL.md"],
+        left_out_more: 3,
+        local_settings_load: false,
+        isolated_agents: ["db-expert"],
+        isolated_agents_more: 0,
+      },
+    };
+    const { user } = await setup({ info: mineInfo(), repository });
+    // Before the folder is checked the generic sentences stand.
+    expect(screen.getByText(/Files you have not committed/)).toBeInTheDocument();
+    await fillLeader(user);
+    expect(await screen.findByText("CLAUDE.local.md")).toBeInTheDocument();
+    expect(screen.getByText(".claude/skills/deploy/SKILL.md")).toBeInTheDocument();
+    expect(screen.getByText("and 3 more")).toBeInTheDocument();
+    expect(screen.getByText("db-expert")).toBeInTheDocument();
+    expect(screen.getByText(/Here Claude Code keeps local settings/)).toBeInTheDocument();
+  });
+
+  it("changes what Briareu still refuses with the git remotes switch", async () => {
+    const { user } = await setup({ info: mineInfo() });
+    expect(screen.getByText(/reach beyond an agent's folder/)).toBeInTheDocument();
+    await user.click(screen.getByRole("switch", { name: "Let agents use git remotes" }));
+    expect(screen.getByText(/aimed at another folder or branch/)).toBeInTheDocument();
+  });
+
+  it("splits into Leader and Workers rows and joins again by keyboard, taking the leader's value", async () => {
+    const { user } = await setup({ info: mineInfo({ agent_defaults: { leader: "mine", workers: "isolated" } }) });
+    // The defaults differ, so the form starts split.
+    expect(radio("Leader", "Mine")).toHaveAttribute("aria-checked", "true");
+    expect(radio("Workers", "Isolated")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText(TITLE)).toBeInTheDocument();
+
+    await user.click(radio("Workers", "Isolated"));
+    await user.keyboard("{ArrowRight}");
+    expect(radio("Workers", "Mine")).toHaveAttribute("aria-checked", "true");
+    expect(radio("Leader", "Mine")).toHaveAttribute("aria-checked", "true");
+
+    await user.click(radio("Leader", "Mine"));
+    await user.keyboard("{ArrowLeft}");
+    expect(radio("Leader", "Isolated")).toHaveAttribute("aria-checked", "true");
+    expect(radio("Workers", "Mine")).toHaveAttribute("aria-checked", "true");
+
+    screen.getByRole("button", { name: "Use one for both" }).focus();
+    await user.keyboard("{Enter}");
+    expect(radio("Agent configuration", "Isolated")).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+
+    screen.getByRole("button", { name: "Choose separately" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("radiogroup", { name: "Leader" })).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Workers" })).toBeInTheDocument();
+  });
+
+  it("forces a leader whose CLI cannot load Mine to Isolated, with the reason", async () => {
+    const info = mineInfo({
+      leaders: [
+        { provider: "claude_code", label: "Claude Code", installed: true, supports_tools: true },
+        { provider: "codex", label: "Codex", installed: true, supports_tools: true },
+      ],
+    });
+    const transport = prepare({ info }).on("create_leader_orchestration", detail("o9"));
+    const { user } = renderWithStore(<NewOrchestrationPage preflightDelayMs={0} />, transport);
+    await screen.findAllByRole("option");
+    await user.selectOptions(screen.getByLabelText("Leader"), "codex");
+
+    expect(radio("Leader", "Isolated")).toHaveAttribute("aria-checked", "true");
+    expect(radio("Leader", "Mine")).toBeDisabled();
+    expect(screen.getByText("Codex cannot load your configuration yet, so this role runs isolated.")).toBeInTheDocument();
+    await user.click(radio("Leader", "Mine"));
+    expect(radio("Leader", "Isolated")).toHaveAttribute("aria-checked", "true");
+    // The workers are Mine, so the warning stays.
+    expect(radio("Workers", "Mine")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText(TITLE)).toBeInTheDocument();
+
+    await fillLeader(user);
+    await user.click(start());
+    await waitFor(() => {
+      expect(transport.callsTo("create_leader_orchestration")).toHaveLength(1);
+    });
+    expect(transport.callsTo("create_leader_orchestration")[0]).toMatchObject({
+      params: { leader_config: "isolated", workers_config: "mine" },
+    });
+  });
+
+  it("shows the core's field error under the control", async () => {
+    const transport = readyTransport().on("create_leader_orchestration", () => {
+      throw new ApiCallError({
+        code: "invalid_input",
+        message: "invalid input",
+        fields: [{ field: "workers_config", message: "is not supported" }],
+        details: null,
+      });
+    });
+    const { user } = await setup({ transport });
+    await fillLeader(user);
+    await user.click(start());
+    const error = await screen.findByText("Agent configuration is not supported");
+    expect(error).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Agent configuration" })).toHaveAttribute(
+      "aria-describedby",
+      expect.stringContaining(error.closest("p")?.id ?? "x"),
+    );
+  });
+
+  describe("manual", () => {
+    it("has one control for the workers, with no split", async () => {
+      const transport = prepare({ info: mineInfo() }).on("create_orchestration", detail("o9"));
+      const { user } = renderWithStore(<NewOrchestrationPage preflightDelayMs={0} />, transport);
+      await screen.findAllByRole("option");
+      await user.click(screen.getByRole("button", { name: /^Me/ }));
+      expect(screen.queryByRole("button", { name: "Choose separately" })).not.toBeInTheDocument();
+      expect(radio("Agent configuration", "Mine")).toHaveAttribute("aria-checked", "true");
+      expect(screen.getByText(TITLE)).toBeInTheDocument();
+
+      await fillValid(user);
+      await user.click(start());
+      await waitFor(() => {
+        expect(transport.callsTo("create_orchestration")).toHaveLength(1);
+      });
+      expect(transport.callsTo("create_orchestration")[0]).toMatchObject({ params: { workers_config: "mine" } });
+      expect(transport.callsTo("create_orchestration")[0]).not.toMatchObject({ params: { leader_config: expect.anything() as unknown } });
+    });
+
+    it("shows no warning when only the leader default is Mine", async () => {
+      await setupManual({ info: mineInfo({ agent_defaults: { leader: "mine", workers: "isolated" } }) });
+      expect(radio("Agent configuration", "Isolated")).toHaveAttribute("aria-checked", "true");
+      expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+    });
   });
 });

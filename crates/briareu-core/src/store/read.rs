@@ -1077,13 +1077,6 @@ pub(crate) fn preference(conn: &Connection, key: &str) -> rusqlite::Result<Optio
 
 /// The defaults for new orchestrations. A missing or unreadable value is Isolated for both
 /// (rule 5's first default): a bad preference never blocks creating an orchestration.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the orchestrator and the API read it (tasks 8 and 9)"
-    )
-)]
 pub(crate) fn agent_defaults(conn: &Connection) -> rusqlite::Result<AgentDefaults> {
     Ok(preference(conn, AGENT_DEFAULTS_KEY)?
         .and_then(|text| serde_json::from_str(&text).ok())

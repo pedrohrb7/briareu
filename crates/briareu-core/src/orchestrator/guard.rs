@@ -11,7 +11,9 @@
 //!   permission flow decides. The call's `tool_use_id` is remembered either way, with the
 //!   command that was judged. A `Monitor` call without a command (a URL) has nothing to
 //!   classify and is remembered as seen. A `cwd` outside the worktree is refused itself. An
-//!   `Agent` call is not a command: until the subagent gate exists it is refused (fail closed).
+//!   `Agent` call is not a command: it goes to the subagent gate (`agent_defs`), which refuses a
+//!   subagent that asks for its own worktree, or that it cannot look up, and records it
+//!   (`subagent_refused`).
 //! - **`PostToolUse` and `PostToolUseFailure`**: the payload carries the command that ran. When it
 //!   differs from the judged one (a hook of the user's rewrote it, rule 17) it is classified now;
 //!   a command the guard would have refused marks the call refused and is recorded
@@ -30,9 +32,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::{mpsc, oneshot};
 
+use super::agent_defs::{AgentDefs, Folders, Verdict};
+use crate::event::{LoadedConfig, LoadedPlugin};
 use crate::git_guard::{self, Command, GuardContext};
 use crate::id::{NoticeId, OrchestrationId, WorkerId};
-use crate::log::{EntryBody, GitReach, NoticeBody, OrchestratorRecord};
+use crate::log::{EntryBody, GitReach, NoticeBody, OrchestratorRecord, SubagentRefusal};
 use crate::mcp::auth::Caller;
 use crate::mcp::hooks::{HookCall, HookDelivery, HookKind, HookSink, HookTool};
 use crate::runner::{Seen, ToolObserver};
@@ -51,16 +55,17 @@ pub(crate) struct WorkerSpec {
     pub(crate) worker_id: WorkerId,
     /// The worker's worktree (absolute): the only folder its git commands may work in.
     pub(crate) worktree: PathBuf,
+    /// The orchestration's repository root, as Briareu stored it: where the untracked project
+    /// agents live. Never derived from the worktree, which the worker can write.
+    pub(crate) repo_root: PathBuf,
     /// The worker's own branch.
     pub(crate) branch: String,
     /// The orchestration lets agents use git remotes.
     pub(crate) allow_remotes: bool,
 }
 
-/// The refusal of an `Agent` call until the subagent gate judges it (fail closed: Briareu cannot
-/// tell yet whether the subagent asks for a worktree of its own).
-const AGENT_UNCHECKED_REASON: &str =
-    "Briareu cannot check what this subagent would do yet, so it did not start it";
+/// The agent the CLI runs when an `Agent` call names none.
+const DEFAULT_AGENT: &str = "general-purpose";
 
 /// What the hook decided for one call, with the command it judged.
 #[derive(Debug, Clone)]
@@ -76,6 +81,10 @@ struct WorkerGuard {
     spec: WorkerSpec,
     /// What the hook decided for each `tool_use_id` it saw.
     seen: Mutex<HashMap<String, Judged>>,
+    /// The subagent definitions read so far, cached by path and modification time.
+    defs: Arc<AgentDefs>,
+    /// The plugins of the newest `ConfigLoaded` the session reported.
+    plugins: Mutex<Vec<LoadedPlugin>>,
 }
 
 impl WorkerGuard {
@@ -118,14 +127,27 @@ enum Judgement {
 pub(crate) struct Guard {
     tx: mpsc::Sender<WriteMsg>,
     workers: Mutex<HashMap<WorkerId, Arc<WorkerGuard>>>,
+    /// The user's Claude Code folder, whose `agents/` holds the user's subagents; `None` reads
+    /// none (those agents are then unknown and refused).
+    claude_config_dir: Option<PathBuf>,
 }
 
 impl Guard {
-    pub(crate) fn new(tx: mpsc::Sender<WriteMsg>) -> Arc<Self> {
+    pub(crate) fn new(tx: mpsc::Sender<WriteMsg>, claude_config_dir: Option<PathBuf>) -> Arc<Self> {
         Arc::new(Self {
             tx,
             workers: Mutex::default(),
+            claude_config_dir,
         })
+    }
+
+    /// Whether `worker` has a registration (tests).
+    #[cfg(test)]
+    pub(crate) fn is_registered(&self, worker: WorkerId) -> bool {
+        self.workers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&worker)
     }
 
     /// Registers a worker for the length of its run; dropping the [`Registration`] removes it.
@@ -133,6 +155,8 @@ impl Guard {
         let entry = Arc::new(WorkerGuard {
             spec,
             seen: Mutex::default(),
+            defs: Arc::default(),
+            plugins: Mutex::default(),
         });
         self.workers
             .lock()
@@ -226,8 +250,7 @@ impl Guard {
 
     async fn pre(&self, entry: &WorkerGuard, call: HookCall) -> Option<String> {
         if call.tool == HookTool::Agent {
-            entry.remember(&call.tool_use_id, Seen::Refused);
-            return Some(AGENT_UNCHECKED_REASON.to_owned());
+            return self.agent(entry, call).await;
         }
         let Some(command) = call.command.as_deref() else {
             // A `Monitor` call that watches a URL: no command to classify.
@@ -266,6 +289,67 @@ impl Guard {
                 Some("Briareu could not check this command against its git rules".to_owned())
             }
         }
+    }
+
+    /// The subagent gate: refuses a call that asks for its own worktree, whose definition does, or
+    /// whose definition cannot be found (fail closed).
+    async fn agent(&self, entry: &WorkerGuard, call: HookCall) -> Option<String> {
+        let ask = call.agent.unwrap_or_default();
+        let name = ask
+            .subagent_type
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| DEFAULT_AGENT.to_owned());
+        let refusal = if ask.isolation.as_deref() == Some("worktree") {
+            Some(SubagentRefusal::Worktree)
+        } else {
+            let folders = Folders {
+                worktree: entry.spec.worktree.clone(),
+                repo_root: entry.spec.repo_root.clone(),
+                claude_config_dir: self.claude_config_dir.clone(),
+                plugins: entry
+                    .plugins
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone(),
+            };
+            let (defs, looked_up) = (Arc::clone(&entry.defs), name.clone());
+            match tokio::task::spawn_blocking(move || defs.judge(&folders, &looked_up)).await {
+                Ok(Verdict::Allowed) => None,
+                Ok(Verdict::Worktree) => Some(SubagentRefusal::Worktree),
+                Ok(Verdict::Unknown) => Some(SubagentRefusal::UnknownDefinition),
+                Err(error) => {
+                    tracing::error!(%error, "the subagent lookup task failed");
+                    Some(SubagentRefusal::UnknownDefinition)
+                }
+            }
+        };
+        let Some(refusal) = refusal else {
+            entry.remember(&call.tool_use_id, Seen::Allowed);
+            return None;
+        };
+        entry.remember(&call.tool_use_id, Seen::Refused);
+        tracing::info!(
+            worker_id = %entry.spec.worker_id,
+            orchestration_id = %entry.spec.orchestration_id,
+            reason = ?refusal,
+            "a subagent was refused"
+        );
+        let shown = clip_name(&name);
+        let reason = match refusal {
+            SubagentRefusal::Worktree => format!(
+                "Briareu refused the subagent `{shown}`: it asks for its own worktree, which this orchestration does not allow."
+            ),
+            SubagentRefusal::UnknownDefinition => {
+                format!("Briareu refused the subagent `{shown}`: it could not read its definition.")
+            }
+        };
+        let record = OrchestratorRecord::SubagentRefused {
+            tool_use_id: call.tool_use_id,
+            agent: shown,
+            reason: refusal,
+        };
+        self.write(&entry.spec, record, None).await;
+        Some(reason)
     }
 
     async fn refused(
@@ -415,6 +499,14 @@ impl ToolObserver for Observer {
     fn bash_result(&self, call_id: &str) -> Seen {
         self.0.verdict(call_id).unwrap_or(Seen::Unseen)
     }
+
+    fn config_loaded(&self, config: &LoadedConfig) {
+        *self
+            .0
+            .plugins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = config.plugins.clone();
+    }
 }
 
 /// Classifies Bash text on the blocking pool (it reads the repository's alias config and looks at
@@ -470,6 +562,19 @@ fn clip(command: &str) -> String {
     format!("{}...", &command[..end])
 }
 
+/// An agent name, cut to 200 bytes on a character boundary.
+fn clip_name(name: &str) -> String {
+    const MAX: usize = 200;
+    if name.len() <= MAX {
+        return name.to_owned();
+    }
+    let mut end = MAX;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &name[..end])
+}
+
 /// "pushed `<refspec>` to `<remote>`" for a plain `git push <remote> <refspec>`, else "ran `<the
 /// command>`" (rule 2d). The UI puts the subtask's name in front.
 fn remote_summary(command: &str) -> String {
@@ -500,6 +605,8 @@ mod tests {
         written: Arc<Mutex<Vec<ChangeSet>>>,
         _dir: tempfile::TempDir,
         worktree: PathBuf,
+        /// The user's Claude Code folder the guard reads agents from.
+        config: PathBuf,
     }
 
     /// A guard whose store channel is answered by a task that keeps the change sets.
@@ -521,7 +628,8 @@ mod tests {
         let worktree = dir.path().join("wt");
         std::fs::create_dir(&worktree).unwrap();
         Harness {
-            guard: Guard::new(tx),
+            guard: Guard::new(tx, Some(dir.path().join("claude-config"))),
+            config: dir.path().join("claude-config"),
             written,
             worktree: worktree.canonicalize().unwrap(),
             _dir: dir,
@@ -533,6 +641,7 @@ mod tests {
             orchestration_id: OrchestrationId::new(),
             worker_id: WorkerId::new(),
             worktree: h.worktree.clone(),
+            repo_root: h.worktree.clone(),
             branch: "briareu/aaaaaaaa/s1-1".into(),
             allow_remotes,
         }
@@ -563,6 +672,7 @@ mod tests {
             session_id: None,
             cwd: cwd.map(|path| path.display().to_string()),
             command: command.map(str::to_owned),
+            agent: (tool == HookTool::Agent).then(crate::mcp::hooks::AgentCall::default),
         }
     }
 
@@ -754,29 +864,185 @@ mod tests {
         assert_eq!(registration.observer().bash_result("m1"), Seen::Allowed);
     }
 
-    #[tokio::test]
-    async fn an_agent_call_is_never_judged_as_a_command_and_is_refused_until_the_gate_exists() {
+    fn agent_call(id: &str, name: Option<&str>, isolation: Option<&str>) -> HookCall {
+        let mut call = tool_call(HookKind::Pre, HookTool::Agent, id, None, None);
+        call.agent = Some(crate::mcp::hooks::AgentCall {
+            subagent_type: name.map(str::to_owned),
+            isolation: isolation.map(str::to_owned),
+        });
+        call
+    }
+
+    fn definition(dir: &Path, rel: &str, name: &str, isolation: bool) {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let isolation = if isolation {
+            "isolation: worktree\n"
+        } else {
+            ""
+        };
+        std::fs::write(path, format!("---\nname: {name}\n{isolation}---\nbody\n")).unwrap();
+    }
+
+    fn agent_harness() -> (Harness, PathBuf) {
         let h = harness();
+        let config = h.config.clone();
+        (h, config)
+    }
+
+    async fn ask(h: &Harness, spec: &WorkerSpec, call: HookCall) -> Option<String> {
+        h.guard.handle(caller(spec), call).await
+    }
+
+    #[tokio::test]
+    async fn an_agent_whose_definition_asks_for_a_worktree_is_denied_and_recorded() {
+        let (h, config) = agent_harness();
         let spec = spec(&h, false);
         let registration = h.guard.register(spec.clone());
+        definition(&h.worktree, ".claude/agents/tracked.md", "tracked", true);
+        definition(&config, "agents/user.md", "user", true);
 
-        let answer = h
+        for (id, name) in [("a1", "tracked"), ("a2", "user")] {
+            let reason = ask(&h, &spec, agent_call(id, Some(name), None))
+                .await
+                .expect("denied");
+            assert_eq!(
+                reason,
+                format!(
+                    "Briareu refused the subagent `{name}`: it asks for its own worktree, which this orchestration does not allow."
+                )
+            );
+        }
+        assert!(matches!(
+            records(&h).as_slice(),
+            [
+                OrchestratorRecord::SubagentRefused { tool_use_id, agent, reason: SubagentRefusal::Worktree },
+                OrchestratorRecord::SubagentRefused { .. },
+            ] if tool_use_id == "a1" && agent == "tracked"
+        ));
+        assert_eq!(registration.observer().bash_result("a1"), Seen::Refused);
+    }
+
+    #[tokio::test]
+    async fn a_call_that_passes_isolation_worktree_is_denied_even_for_a_plain_agent() {
+        let (h, _config) = agent_harness();
+        let spec = spec(&h, false);
+        let _registration = h.guard.register(spec.clone());
+
+        let reason = ask(
+            &h,
+            &spec,
+            agent_call("a1", Some("Explore"), Some("worktree")),
+        )
+        .await;
+
+        assert!(reason.is_some_and(|reason| reason.contains("its own worktree")));
+        assert!(matches!(
+            records(&h).as_slice(),
+            [OrchestratorRecord::SubagentRefused {
+                reason: SubagentRefusal::Worktree,
+                ..
+            }]
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_unknown_name_is_denied_as_unknown_and_builtin_and_plain_agents_are_allowed() {
+        let (h, config) = agent_harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+        definition(&config, "agents/calm.md", "calm", false);
+
+        let unknown = ask(&h, &spec, agent_call("a1", Some("ghost"), None)).await;
+        assert!(
+            unknown.is_some_and(|reason| reason.ends_with("it could not read its definition."))
+        );
+        assert!(matches!(
+            records(&h).as_slice(),
+            [OrchestratorRecord::SubagentRefused {
+                reason: SubagentRefusal::UnknownDefinition,
+                ..
+            }]
+        ));
+        for (id, name) in [("a2", Some("Explore")), ("a3", Some("calm")), ("a4", None)] {
+            assert_eq!(
+                ask(&h, &spec, agent_call(id, name, None)).await,
+                None,
+                "{id}"
+            );
+        }
+        assert_eq!(records(&h).len(), 1, "an allowed call writes nothing");
+        assert_eq!(registration.observer().bash_result("a3"), Seen::Allowed);
+    }
+
+    #[tokio::test]
+    async fn a_plugin_agent_is_found_through_the_config_the_observer_was_handed() {
+        let (h, _config) = agent_harness();
+        let spec = spec(&h, false);
+        let registration = h.guard.register(spec.clone());
+        let plugin = h._dir.path().join("plugin");
+        definition(&plugin, "agents/slow.md", "slow", true);
+        definition(&plugin, "agents/fast.md", "fast", false);
+
+        // Before the session reported its plugins, nothing is found.
+        let before = ask(&h, &spec, agent_call("a1", Some("tools:fast"), None)).await;
+        assert!(before.is_some_and(|reason| reason.ends_with("it could not read its definition.")));
+
+        registration.observer().config_loaded(&LoadedConfig {
+            plugins: vec![LoadedPlugin {
+                name: "tools".into(),
+                builtin: false,
+                path: Some(plugin.display().to_string()),
+            }],
+            ..LoadedConfig::default()
+        });
+        assert_eq!(
+            ask(&h, &spec, agent_call("a2", Some("tools:fast"), None)).await,
+            None
+        );
+        let slow = ask(&h, &spec, agent_call("a3", Some("tools:slow"), None)).await;
+        assert!(slow.is_some_and(|reason| reason.contains("its own worktree")));
+    }
+
+    #[tokio::test]
+    async fn the_leaders_agent_hook_is_answered_through_the_leaders_token() {
+        let (h, config) = agent_harness();
+        let spec = spec(&h, false);
+        let _registration = h.guard.register(spec.clone());
+        definition(&config, "agents/slow.md", "slow", true);
+        let leader = Caller::Leader {
+            orchestration_id: spec.orchestration_id,
+            worker_id: spec.worker_id,
+            run: 1,
+        };
+
+        let denied = h
             .guard
-            .handle(
-                caller(&spec),
-                tool_call(
-                    HookKind::Pre,
-                    HookTool::Agent,
-                    "a1",
-                    None,
-                    Some(&h.worktree),
-                ),
-            )
+            .handle(leader, agent_call("a1", Some("slow"), None))
             .await;
 
-        assert!(answer.is_some_and(|reason| reason.contains("subagent")));
-        assert!(records(&h).is_empty(), "no git record for a subagent");
-        assert_eq!(registration.observer().bash_result("a1"), Seen::Refused);
+        assert!(denied.is_some_and(|reason| reason.contains("its own worktree")));
+        assert_eq!(records(&h).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_subagents_own_command_call_is_judged_as_before() {
+        let h = harness();
+        let spec = spec(&h, false);
+        let _registration = h.guard.register(spec.clone());
+        // The payload of a subagent's Bash carries `agent_id` and `agent_type`; they are not parsed.
+        let refused = ask(
+            &h,
+            &spec,
+            call(
+                HookKind::Pre,
+                "t1",
+                "git push origin main",
+                Some(&h.worktree),
+            ),
+        )
+        .await;
+        assert!(refused.is_some_and(|reason| reason.contains("git push")));
     }
 
     /// A pre-judged `git status` call `t1`, then the post event of `executed`.

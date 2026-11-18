@@ -23,7 +23,7 @@ export function EventStream({ worker }: { worker: WorkerView }) {
   const store = useAppStoreApi();
   const log = useAppStore((state) => state.logs.get(worker.id));
   const [full, setFull] = useState<FullTarget | null>(null);
-  const rows = useMemo(() => buildEventRows(log?.entries ?? []), [log?.entries]);
+  const rows = useMemo(() => buildEventRows(log?.entries ?? [], worker.config_source), [log?.entries, worker.config_source]);
 
   const showFull = useCallback((entry: LogEntryView) => {
     setFull({ kind: "entry", entry });

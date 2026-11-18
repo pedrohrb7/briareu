@@ -2,7 +2,10 @@
 // pure functions around it: building the request, and wording the field errors for people.
 // Validation itself is `validation.ts`; the core validates again and has the last word.
 
+import type { AgentDefaults } from "../bindings/AgentDefaults";
 import type { ApiError } from "../bindings/ApiError";
+import type { AppInfo } from "../bindings/AppInfo";
+import type { ConfigSource } from "../bindings/ConfigSource";
 import type { FieldError } from "../bindings/FieldError";
 import type { LeaderChoice } from "../bindings/LeaderChoice";
 import type { LeaderOption } from "../bindings/LeaderOption";
@@ -12,6 +15,32 @@ import type { NewOrchestration } from "../bindings/NewOrchestration";
 
 /** Who splits the work: a leader agent (the default) or the user, who writes the subtasks. */
 export type Mode = "leader" | "manual";
+
+/** The CLI the workers run on (v1: Claude Code); the leader's is the one the user picks. */
+export const WORKER_PROVIDER = "claude_code";
+
+/**
+ * The agent configuration the form holds, per role. While `separate` is false one value sets both
+ * roles (the two stay equal); manual mode has no leader and keeps only `workers`.
+ */
+export interface ConfigChoice {
+  leader: ConfigSource;
+  workers: ConfigSource;
+  separate: boolean;
+}
+
+/** The source a role really runs with, and whether the form had to force it to Isolated. */
+export interface EffectiveSource {
+  source: ConfigSource;
+  /** The role's CLI cannot load the user's configuration, so Isolated is forced (rule 6). */
+  forcedIsolated: boolean;
+}
+
+export interface EffectiveSources {
+  /** `null` in manual mode, which has no leader. */
+  leader: EffectiveSource | null;
+  workers: EffectiveSource;
+}
 
 export interface DraftTask {
   /** Identity of the row while the user edits and reorders; never sent. */
@@ -46,6 +75,9 @@ export interface FormState {
   bypassPermissions: boolean;
   /** Agents may use git remotes in this orchestration (rule 2c); off by default. */
   allowGitRemotes: boolean;
+  config: ConfigChoice;
+  /** The config came from the Settings defaults or from the user; later defaults never overwrite it. */
+  configSeeded: boolean;
   /** Field errors the core returned for the last submit, by field path. Cleared as fields change. */
   serverErrors: ReadonlyMap<string, string>;
   /** A repository refusal the core returned for the last submit. */
@@ -73,13 +105,27 @@ export type FormAction =
   | { type: "command_removed"; index: number }
   | { type: "bypass"; value: boolean }
   | { type: "git_remotes"; value: boolean }
+  /** The app info landed: start the configuration from its defaults, unless it is already set. */
+  | { type: "agent_defaults"; defaults: AgentDefaults }
+  /** The user picked a source; `both` is the joined control. */
+  | { type: "config_source"; role: "leader" | "workers" | "both"; value: ConfigSource }
+  | { type: "config_split" }
+  | { type: "config_join" }
   | { type: "server_rejected"; fields: readonly FieldError[]; repoRefusal: ApiError | null };
 
 function newTask(key: number): DraftTask {
   return { key, title: "", brief: "", titleTouched: false, briefTouched: false };
 }
 
-export function initialForm(limits: Limits): FormState {
+/** The configuration a form starts with: the defaults (joined when equal), else Isolated. */
+function configFrom(defaults: AgentDefaults | null): ConfigChoice {
+  if (defaults === null) {
+    return { leader: "isolated", workers: "isolated", separate: false };
+  }
+  return { ...defaults, separate: defaults.leader !== defaults.workers };
+}
+
+export function initialForm(limits: Limits, defaults: AgentDefaults | null = null): FormState {
   return {
     mode: "leader",
     goal: "",
@@ -97,6 +143,8 @@ export function initialForm(limits: Limits): FormState {
     allowedCommands: [],
     bypassPermissions: false,
     allowGitRemotes: false,
+    config: configFrom(defaults),
+    configSeeded: defaults !== null,
     serverErrors: new Map(),
     repoRefusal: null,
   };
@@ -202,6 +250,27 @@ export function formReducer(state: FormState, action: FormAction): FormState {
       return { ...state, bypassPermissions: action.value };
     case "git_remotes":
       return { ...state, allowGitRemotes: action.value };
+    case "agent_defaults":
+      return state.configSeeded ? state : { ...state, config: configFrom(action.defaults), configSeeded: true };
+    case "config_source": {
+      const { leader, workers, separate } = state.config;
+      const config: ConfigChoice =
+        action.role === "both" || !separate
+          ? { leader: action.value, workers: action.value, separate }
+          : action.role === "leader"
+            ? { leader: action.value, workers, separate }
+            : { leader, workers: action.value, separate };
+      return { ...state, config, configSeeded: true };
+    }
+    case "config_split":
+      return { ...state, config: { ...state.config, separate: true }, configSeeded: true };
+    case "config_join":
+      // Joining takes the leader's value for both roles.
+      return {
+        ...state,
+        config: { leader: state.config.leader, workers: state.config.leader, separate: false },
+        configSeeded: true,
+      };
     case "server_rejected":
       return {
         ...state,
@@ -211,8 +280,46 @@ export function formReducer(state: FormState, action: FormAction): FormState {
   }
 }
 
+/** Whether the CLI of `provider` can load the user's configuration; `null` while the app info loads. */
+function supportsMine(appInfo: AppInfo | null, provider: string): boolean | null {
+  if (appInfo === null) {
+    return null;
+  }
+  return appInfo.user_config.find((entry) => entry.provider === provider)?.supported ?? false;
+}
+
+function effective(source: ConfigSource, supported: boolean | null): EffectiveSource {
+  if (supported === null) {
+    // The capabilities are not known yet: nothing is sent as Mine.
+    return { source: "isolated", forcedIsolated: false };
+  }
+  return supported ? { source, forcedIsolated: false } : { source: "isolated", forcedIsolated: true };
+}
+
+/**
+ * The sources the request carries (pure): the form's choice per role, forced to Isolated for a
+ * role whose CLI cannot load the user's configuration. Manual mode has no leader.
+ */
+export function effectiveSources(
+  state: FormState,
+  appInfo: AppInfo | null,
+  leaderProvider: string,
+): EffectiveSources {
+  return {
+    leader:
+      state.mode === "manual"
+        ? null
+        : effective(state.config.leader, supportsMine(appInfo, leaderProvider)),
+    workers: effective(state.config.workers, supportsMine(appInfo, WORKER_PROVIDER)),
+  };
+}
+
 /** The manual request for the core. Text is trimmed where the core compares trimmed (rule 5). */
-export function toNewOrchestration(state: FormState, confirmDirty: boolean): NewOrchestration {
+export function toNewOrchestration(
+  state: FormState,
+  confirmDirty: boolean,
+  appInfo: AppInfo | null,
+): NewOrchestration {
   const concurrency = state.concurrency.trim();
   const model = state.model.trim();
   return {
@@ -225,6 +332,7 @@ export function toNewOrchestration(state: FormState, confirmDirty: boolean): New
     bypass_permissions: state.bypassPermissions,
     allow_git_remotes: state.allowGitRemotes,
     confirm_dirty: confirmDirty,
+    workers_config: effectiveSources({ ...state, mode: "manual" }, appInfo, "").workers.source,
   };
 }
 
@@ -255,9 +363,11 @@ export function toNewLeaderOrchestration(
   state: FormState,
   leader: LeaderChoice,
   confirmDirty: boolean,
+  appInfo: AppInfo | null,
 ): NewLeaderOrchestration {
   const concurrency = state.concurrency.trim();
   const model = leader.model?.trim() ?? "";
+  const sources = effectiveSources({ ...state, mode: "leader" }, appInfo, leader.provider);
   return {
     goal: state.goal.trim(),
     repo_path: state.repoPath.trim(),
@@ -267,5 +377,7 @@ export function toNewLeaderOrchestration(
     bypass_permissions: state.bypassPermissions,
     allow_git_remotes: state.allowGitRemotes,
     confirm_dirty: confirmDirty,
+    leader_config: sources.leader?.source ?? "isolated",
+    workers_config: sources.workers.source,
   };
 }

@@ -81,3 +81,125 @@ Spec approved by the user on 2026-11-16 ("pode implementar"); plan Approved 2026
 - **Docs pending:** spec Design 4: `rewritten` omitted when false; the leader is also watched for `config_conflict`; the interim Agent denial until task 18. `src/bindings/OrchestratorRecord.ts` and `WorkerFailureReason.ts` rewritten by the export tests (task 9 commits).
 
 ## Paused 2026-11-16 by the user, after task 6's gate. Next: task 8, then 18, 9, 10, 11, 12 to 15, 16.
+
+## Run 2026-11-18 (resumed)
+
+### Task 8 - Orchestrator: sources stored and launched, defaults, what Mine leaves out (done)
+- **Files:** `orchestrator/{mod.rs,validate.rs,dispatch.rs,tests.rs}`, `orchestrator/leader/{create.rs,dispatch.rs,session.rs,tests.rs}`, `orchestrator/leader/tests/config.rs` (new), `git.rs`, `tests/git_contracts.rs` (fact 30).
+- **Standing-policy compile fixes:** `api/mod.rs` (create_leader_orchestration literal: `leader_config` and `workers_config` = Isolated until task 9 wires the input), `tests/api_support/mod.rs`, `tests/api_validation.rs` (`workers_config` = Isolated).
+- **Decisions:**
+  - `validate()` takes `&dyn AgentAdapter`; the refusal is a field error "<CLI> cannot load your configuration yet; this role runs isolated." on `workers_config` or `leader_config`.
+  - Every launch site reads the stored source: manual worker (dispatch.rs), leader workers first run, rerun and replan (leader/dispatch.rs), leader first run, restart and resume (leader/session.rs).
+  - A Mine leader gets a `GuardAttachment` built in leader/session.rs (settings at `<data>/run/<leader id>-<run>.settings.json`). Task 18 still registers the leader with the guard so the Agent hook answers through its token.
+  - `Orchestrator::agent_defaults`/`set_agent_defaults` take and return the pub(crate) store `AgentDefaults`; task 9 wraps it. They keep `cfg_attr(not(test), expect(dead_code))`, as do `WriteMsg::SetPreference` and `read::agent_defaults`: task 9 removes all four markers.
+  - `RepoPreflight.user_config: UserConfigNotes {left_out, left_out_more, local_settings_load}`, `LEFT_OUT_MAX = 20`; `isolated_agents` is task 18; task 9 maps it to the API.
+  - `left_out`: one `git ls-files --others -z` with glob pathspecs (`**/CLAUDE.md`, `**/CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/rules/**`, `.claude/{skills,agents,commands}/**`); a kind folder's matches count only when git tracks files in it; above-repo folders follow, absolute, nearest first, skipping ancestors of `<data_dir>/worktrees`. `.claude/settings.local.json` is never listed.
+  - Owner check: the process uid is taken as the owner of the data directory (std has no uid call, unsafe is forbidden); an unreadable owner counts as the user's own. Home folder from `OrchestratorConfig.home_dir` (None reads `std::env::home_dir()`), canonicalized.
+- **Assumptions:** foreign-owner `local_settings_load` covered by unit tests only; `.claude/CLAUDE.md` and `rules/**` matched at the repository root only.
+- **Gate:** fmt, clippy, core/cli/fake-agent tests pass (1240 core lib tests).
+- **Docs pending:** spec Design 6 field names as implemented; the uid-from-data-dir decision and `OrchestratorConfig.home_dir`; Testing: `git_contracts.rs` fact 30. `src/bindings/NewOrchestration.ts` rewritten by the export tests.
+
+### Task 18 - Subagents with their own worktree: definition lookup, Agent hook, leader gate, preflight list (done)
+- **Files:** `orchestrator/agent_defs.rs` (new), `orchestrator/{guard.rs,mod.rs,tests.rs}`, `orchestrator/leader/session.rs`, `orchestrator/leader/tests/config.rs`, `mcp/hooks.rs`, `runner.rs`, `runner/tests.rs`, `log.rs`, `api/mod.rs` (`CoreConfig.claude_config_dir`), `tests/api_support/mod.rs`, `briareu-cli/src/session.rs`, `briareu-cli/tests/cli_support/mod.rs`, `src-tauri/src/lib.rs`.
+- **Standing-policy compile fix:** `briareu-cli/src/entry.rs`, an arm for `R::SubagentRefused` with the agent name as the summary (task 10 owns the final CLI text).
+- **Decisions:**
+  - The interim deny of every Agent call is gone; the guard's real gate refuses `isolation: worktree` definitions and unknown names, and writes `OrchestratorRecord::SubagentRefused { agent, reason: SubagentRefusal (worktree | unknown_definition) }`.
+  - `Guard::new(tx, claude_config_dir)`. The main checkout for project agents is derived from the worktree's `.git` file and `commondir` (`WorkerSpec` has no repo root); an unrecognized layout means unknown, refused.
+  - A missing `subagent_type` is `general-purpose`. The lookup fails closed at its 512-file or depth bound. A plugin with a non-absolute `path` is not read; `builtin` plugins never.
+  - The Mine leader registers with the guard under its own worker id with the orchestration worktree and branch; its registration drops with its token. The leader runs through `run_worker_with` only when registered (Mine).
+  - `StreamWatch.config_observer` hands each `ConfigLoaded` to the guard, leader included.
+  - `UserConfigNotes.isolated_agents` and `isolated_agents_more`, read from `<repo_root>/.claude/agents` and the user folder.
+  - `CLAUDE_CONFIG_DIR` read only by the CLI and the desktop app (else `<home>/.claude`); test helpers use a temporary folder; CLI `bare()` sets the env var.
+- **Fixed during the task:** task 8's test passed `claude_code/` twice to `claude_fixture`; now `quick("mine_worker_init.jsonl")` and the test asserts each worker ends `Succeeded`.
+- **Assumptions:** unterminated frontmatter read to the end of the file; subfolders of a plugin's `agents/` keyed like top-level files (not recorded from the real CLI).
+- **Gate:** fmt, clippy, core/cli/fake-agent tests pass (1268 core lib tests); `briareu-desktop` test `the_claude_folder_is_the_variable_else_the_home_folder` passes.
+- **Docs pending:** spec Design 4 (Guard::new, main checkout derivation, default `subagent_type`, relative plugin paths); Design 6 field names; `CLAUDE_CONFIG_DIR` handling in CLI/desktop and test helpers. Bindings `OrchestratorRecord.ts`, `SubagentRefusal.ts` rewritten by the export tests.
+
+### Task 9 - API, views, hints, bindings (done)
+- **Files:** `api/{types.rs,mod.rs,dispatch.rs,views.rs}`, `log.rs`, `tests/api_agent_config.rs` (new, 11 tests), `tests/api_support/mod.rs`, `src/bindings/**` (regenerated by `export_bindings`).
+- **Pre-approved marker deletions:** the four `cfg_attr(not(test), expect(dead_code))` lines in `orchestrator/mod.rs` (2), `store/writer.rs`, `store/read.rs`.
+- **Standing-policy compile fixes:** `briareu-cli/src/format.rs` neutral arm (empty string) for the two new `WorkerHint` variants (task 10 writes the texts); `briareu-cli/src/progress.rs` test fixtures gain `"config": {"leader": null, "workers": "isolated"}` and `"config_source": "isolated"` (quality-fixer, 1 fix round).
+- **Decisions:**
+  - API types: `AgentDefaults`, `UserConfigSupport`, `ConfigSources` (`leader: Option<ConfigSource>`, `workers`), `UserConfigNotes`; `AppInfo.agent_defaults/user_config`, `RepoPreflight.user_config`, `OrchestrationSummary.config`, `WorkerView.config_source/loaded`, `NewLeaderOrchestration.leader_config/workers_config`. `set_agent_defaults` is the 31st method. The api module re-exports `ConfigSource` and `SubagentRefusal`.
+  - A source left out of the input is Isolated (serde default); the core never applies the Settings default (spec Design 6, rule 19).
+  - `app_info.user_config` is built from a local `ClaudeCodeAdapter::with_program(..).supports_user_config()` per provider of `orchestrator.agents()` (a cleaner `Orchestrator::agents()` accessor would need orchestrator/mod.rs).
+  - Hints computed in `views::hints_of`, appended after the stored ones: `WorkerHint::UsedYourConfiguration` when a Mine worker is Failed; `WorkerHint::BriareuToolDenied { tool }` once per distinct denied `mcp__briareu__*` tool, Mine only. `worker_view` without an orchestration row uses Isolated.
+- **Typecheck errors left for tasks 12 to 15:**
+  - Task 12: `newOrchestrationForm.ts:218`, `:261` (workers_config/leader_config); `src/test/fixtures.ts:59` (summary config), `:99` (worker config_source, loaded), `:361` (AppInfo agent_defaults, user_config); `src/test/render.tsx:16` (preflight user_config); `appStore.test.ts:285`, `:288`, `:322`, `appStore.leader.test.ts:371`, `validation.test.ts:21`.
+  - Task 15: `components/worker/messages.ts:40` (config_conflict failure text), `:96`; `components/worker/entryDisplay.ts:109` (new event kinds).
+- **Gate:** fmt, clippy, core/cli/fake-agent tests pass (1272 core lib tests); `src/bindings/` unchanged by a fresh export run.
+- **Docs pending:** spec Design 7 (31st method, field names as implemented); Design 6/7 left-out default Isolated and `user_config` from the adapter.
+
+### Task 10 - Headless CLI (done)
+- **Files (all `crates/briareu-cli`):** `src/{format.rs,render.rs,entry.rs,progress.rs,main.rs,error.rs}`, `src/leader/model.rs`, `src/commands/{mod.rs,run.rs,lead.rs,log.rs,show.rs}`, `tests/config.rs` (new, 8 tests), `tests/lead.rs`.
+- **Decisions:**
+  - `run --workers-config`, `lead --leader-config --workers-config` (`ConfigArg`); an option replaces the file's value either way; left out is Isolated. Field errors name their option (`workers_config (--workers-config)`).
+  - `show`: `Config:` after `Permissions:` ("Leader: your configuration · Workers: isolated", middle dot from the spec); each worker block (leader included) has a `loaded:` block (Isolated: "nothing from your configuration"; Mine with no report: "not reported"); names through `terminal_safe`. `show` reads Mine agents' logs (500-entry pages) for `SubagentRefused` records, since `detail.notices` has no such kind; Isolated agents are not read.
+  - `briareu log`: real `config_loaded` and `subagent` lines; subagent events tagged `[subagent <name>]` via a per-run call-id map (falls back to the call id); `subagent_refused` prints "refused subagent <name>: it asks for its own worktree" / "...: its definition could not be read".
+  - Live lines for a refused subagent in `run` ("[slug] refused subagent ...") and `lead` ("<ref or the leader>: refused subagent ...").
+  - `config_conflict` advice and the two Mine hint texts name the CLI options (`--workers-config` / `--leader-config isolated`); the spec gives only the UI texts (assumption).
+- **Gate:** fmt, clippy, briareu-cli tests pass.
+- **Manual check:** with real Claude Code, `briareu lead --leader-config mine --workers-config mine`, then `show` and `log`: the Config line, the loaded block and the subagent lines read well (covered by task 11).
+- **Docs pending:** CLI docs for `run`/`lead` fields and options; `show` Config, loaded and refused lines; `log` subagent tag.
+
+### Task 12 - Frontend store, form state and fixtures (done)
+- **Files:** `src/lib/{newOrchestrationForm.ts,newOrchestrationForm.test.ts,appStore.ts,appStore.test.ts}`, `src/test/fixtures.ts`. Approved by the user outside the Files (neutral test values): `src/test/render.tsx`, `src/lib/appStore.leader.test.ts`, `src/lib/validation.test.ts`. The user extended the standing policy to the frontend: neutral values in test literals and fixtures only, each logged.
+- **Decisions:**
+  - `appStore.setAgentDefaults(defaults)` calls `set_agent_defaults` and stores the result in `appInfo.agent_defaults`; rejects on failure and leaves the state. `transport.ts`, `bridge.ts`, `fakeTransport.ts` unchanged (generic over the method).
+  - `FormState.config` and `configSeeded`; actions `agent_defaults`, `config_source` (role `leader` | `workers` | `both`), `config_split`, `config_join`. `initialForm(limits, defaults?)`; the `agent_defaults` action seeds once; any user config action sets `configSeeded`, so later defaults never overwrite it. Defaults that differ start with `separate = true`; joining takes the leader's value.
+  - `effectiveSources(form, appInfo, leaderProvider)` is pure: `{leader | null, workers}`, each `{source, forcedIsolated}`. appInfo null: isolated, not forced. Unsupported provider: isolated, forced. Manual mode: leader null, input carries only `workers_config`.
+  - `toNewOrchestration` and `toNewLeaderOrchestration` take a required `appInfo: AppInfo | null` last argument. `WORKER_PROVIDER = 'claude_code'` exported (workers always run on Claude Code in v1).
+- **Gate:** lint passes; store and form-lib tests pass. Left for task 13: `NewOrchestrationPage.tsx:121`, `:123`, `:187` call the old arity, so 81 `NewOrchestrationPage.test.tsx` tests fail at runtime (`supportsMine` reads `appInfo.user_config` of undefined) and `App.test.tsx` fails (to be rechecked after task 13). Left for task 15: `components/worker/messages.ts:40`, `:96`, `entryDisplay.ts:109`.
+
+### Task 14 - Settings: Agents section (implemented; gate with tasks 13 and 15)
+- **Files:** `src/components/settings/{AgentDefaults.tsx,AgentDefaults.module.css,AgentDefaults.test.tsx,messages.ts}` (new except messages.ts), `src/pages/{SettingsPage.tsx,SettingsPage.test.tsx}`.
+- **Decisions:** `AgentDefaults` renders its own section (h2 included) after Appearance; each row is a `ui/Segmented` Isolated/Mine and shows the choice at once with a per-role pending value; each save sends both roles; on failure the row goes back to `appInfo.agent_defaults` and a toast says "Could not save the default. Try again."; while `appInfo` is null the section shows "Loading the defaults." (role=status), an addition the spec does not describe.
+- **Manual checks:** the Agents section in both themes against `settings.html`; save at once with no Save button and persistence across reopen; keyboard arrows on the segmented control; failure revert and toast; widths 360 to 390px and the 960px window.
+- **Task 14 gate:** passed with tasks 13 and 15 (lint, typecheck, all frontend tests, check:tokens).
+
+### Task 13 - New orchestration: Configuration control and Mine warning (done)
+- **Files:** `src/components/new-orchestration/{ConfigurationField.tsx,ConfigurationField.module.css,ConfigurationField.test.tsx,MineWarning.tsx,MineWarning.module.css,MineWarning.test.tsx,messages.ts,messages.test.ts}`, `src/pages/{NewOrchestrationPage.tsx,NewOrchestrationPage.test.tsx}`. Approved by the user: `src/ui/{Segmented.tsx,Segmented.module.css,Segmented.test.tsx}` gain a per-option `disabled` (native disabled button with role=radio; roving arrows and Home/End over enabled options only; `--opacity-disabled`, not-allowed cursor), replacing an aria-disabled effect in ConfigurationField.
+- **Decisions:** placement after Leader/Parallel (leader form) and after Model/Parallel/commands (manual form); Leader and Workers rows show when split or a role is forced; the link reads "Use one for both" / "Choose separately", hidden when forced, loading or manual; the warning shows when any effective source is Mine (manual: workers only), inside an always-mounted `role="status"` with the list `aria-live="off"`; loading wraps the control in a disabled fieldset; core field errors on `leader_config`/`workers_config` show under the control or the row; item 8 uses `user_config` only when the preflight is ok; item 9 only when ok and `local_settings_load` false. `App.test.tsx` fixed by passing `appInfo`.
+- **Assumptions:** name column `max-content` instead of the prototype's fixed 64px (no new token); spacing uses the forms' own gaps.
+- **Manual checks:** both forms in both themes against `new.html` and `new-manual.html`; Mine warning items (5, 11, 12 changed after the prototype); untracked files and refused subagents listed; git remotes switch toggles item 7; split and join by keyboard; forced role (needs a second leader CLI such as Codex); loading state; field error; narrow window; the real WebKit window (rows use `display: contents` in a grid).
+
+### Task 15 - Orchestration view: header notice, list row, Loaded, events, hints (done)
+- **Files:** `src/components/orchestrations/{messages.ts,OrchestrationRow.tsx,OrchestrationList.test.tsx}`, `src/components/board/{messages.ts,OrchestrationHeader.tsx,OrchestrationHeader.test.tsx}`, `src/components/worker/{messages.ts,LoadedSection.tsx,LoadedSection.module.css,LoadedSection.test.tsx,WorkerPanel.tsx,WorkerPanel.test.tsx,entryDisplay.ts,entryDisplay.test.ts,eventRows.ts,eventRows.test.ts,EventRow.tsx,EventRow.module.css,EventStream.test.tsx}`. Approved by the user: `src/components/worker/EventStream.tsx` (passes `worker.config_source` to `buildEventRows`).
+- **Decisions:** `configSentence` in orchestrations/messages.ts used by the header notice and the hidden row text; Loaded: Isolated always "Nothing from your configuration", Mine without a report "Shown when the agent starts" until it ends then "Not reported", empty report "The agent reported nothing loaded"; Briareu's own server (named briareu, origin launch) labelled "Briareu" and listed last; MCP servers never cut, the other groups cut at 8 with Show all/fewer (LinkButton, aria-expanded); `buildEventRows(entries, config = 'mine')` drops `config_loaded` for Isolated; subagent tag from the subagent event else the Agent call's `subagent_type`; MCP tool rows read "server · tool"; refused subagents in the denied tone; new Mine denial sentences; `config_conflict` failure text copied from states.html.
+- **Assumptions:** the `briareu_tool_denied` hint draws the tool as plain text inside the sentence (prototype uses mono).
+- **Manual checks:** header notice sentences in both themes at 1440 and 960; Loaded section states and Show all by keyboard; Events tab rows (Loaded, subagent, tag, MCP, refused) at 960; failure states from states.html; an Isolated worker's Events tab has no Loaded row.
+- **Gate (13 to 15):** lint, typecheck, all frontend tests and check:tokens pass.
+
+### Task 11 - Real-run check (headless, real Claude Code) (done; step 6 moved to task 19)
+- **Files:** `docs/concepts/agent-cli-contracts.md` (section "Agent configuration: real-run check").
+- **Run:** Claude Code 2.1.327, haiku for every agent, `target/debug/briareu`, probe `CLAUDE_CONFIG_DIR`, repositories, `--data-dir` and `BRIAREU_TMP_ROOT` under the scratchpad. Cost about USD 0.077 (cap 1.50).
+- **Results:** steps 1 to 5 and 7 to 9 pass. Step 5: Briareu's server always wins and `config_conflict` stays a backstop (a manual Mine worker has no Briareu server; a Mine leader ran with `briareu (launch, connected)`). Step 3: `restart` is refused while the leader is dormant; a `changes` request revives it. Step 8 printed three `result` lines; last Completed wins and the cost is the last cumulative.
+- **Finding (step 6):** a user deny of `mcp__briareu` hides Briareu's tools (`init.tools` lacks them while the server is `connected`) and produces no `permission_denials`, so the leader went dormant in planning with no explanation. The user chose to fail at init like `config_conflict`, for Isolated and Mine (Isolated still loads committed project settings). Spec addendum 2026-11-18 (specker): reason `briareu_tools_hidden`, tasks 19 (backend) and 20 (inspector text); task 16 now depends on 19 and 20.
+- **Notes:** account-level plugins reach the probe config through the credentials symlink, so the `loaded:` counts vary between runs. The probe's `user-srv` serves tools named like Briareu's; remove it for any run that tests Briareu tool denial.
+- **Other decisions this round (user):** `src/components/worker/EventStream.tsx` approved for task 15; per-option `disabled` added to `src/ui/Segmented` for task 13.
+
+### Task 19 - Hidden Briareu tools: fail at init (done)
+- **Files:** `crates/briareu-core/src/{state.rs,adapter/mod.rs,adapter/claude_code.rs,runner.rs,runner/tests.rs,orchestrator/leader/prompts.rs}`, `crates/briareu-cli/src/format.rs`, `crates/briareu-cli/tests/lead.rs`, `src/bindings/WorkerFailureReason.ts` (export_bindings), `docs/concepts/agent-cli-contracts.md`.
+- **Decisions:** `StreamWatch` keeps the newest `SessionStarted.tools`; on the first `ConfigLoaded` listing Briareu's server as Launch and Connected it compares the role's expected names (`AgentAdapter::mcp_tool_name`, default None; Claude Code `mcp__<server>__<tool>`): the leader expects 9 tools, a leader-mode worker `ask_leader`. A missing name stops the agent with `WorkerFailureReason::BriareuToolsHidden` and a Mine or Isolated message naming the tools, plus a warn log. `config_conflict` is checked first and wins. A pending server, a manual worker and an adapter without `mcp_tool_name` are never judged. Two existing runner tests now set the worker's tool names in `init_override.tools`. `show` prints "failed - briareu_tools_hidden: <message>"; the live line is "failed (briareu_tools_hidden: ...)". A failed Mine agent also gets `used_your_configuration`; no `briareu_tool_denied` hint is added.
+- **Real run (step 6):** Claude Code 2.1.327, haiku, USD 0.0028. Mine leader with deny `mcp__briareu`: failed at init, cost 0, `show` lists the nine tools with the advice; deny `mcp__briareu__propose_plan`: names only that tool; Isolated leader + Mine workers with deny: the worker failed naming `mcp__briareu__ask_leader`. Isolated message covered by unit tests and the fake agent only.
+- **Gate:** fmt, clippy, core/cli/fake-agent tests pass.
+
+### Task 20 - Hidden Briareu tools: failure text in the inspector (done)
+- **Files:** `src/components/worker/messages.ts` (`FAILURE_TEXT.briareu_tools_hidden`), `src/components/worker/WorkerPanel.test.tsx` (Mine leader with the hint, Isolated without).
+- **Checks:** WorkerPanel tests, tsc and eslint on the files pass; the full frontend gate runs in verification.
+
+### Review (code-reviewer + security-reviewer, two rounds)
+- **Round 1 findings fixed (backend-rust):**
+  1. Hook gate fail-open on `Task`: `Agent` and `Task` (Pre) map to `HookTool::Agent`; matcher `Agent|Task` in both settings files; an unknown tool with `subagent_type` is judged as Agent.
+  2. Definition folders chosen from worker-writable files: `WorkerSpec.repo_root` from the stored repo path (dispatch.rs, leader/dispatch.rs, leader/session.rs, guard.rs); both the worktree's and the repo root's `.claude/agents` always read; any isolating or unreadable definition of the name wins.
+  3. Frontmatter (user's decision: fail closed, no dependency): an `isolation` key is refused unless its value is a certain plain or simple-quoted non-`worktree` scalar; symlinked subfolders followed with a canonical visited set.
+  4. Tripwire: Agent/Task calls the hook never answered Allowed stop a Mine run (workers and the Mine leader) as `guard_bypassed` (record tool `Agent`).
+  5. Sandbox (user's decision: probe first): `allowedDomains` accepts `host:port`, so Mine settings emit only the hook URL's authority (loopback fallback if unreadable); no Mine warning item needed.
+  6. Tool-search deferral verified not to hide Briareu's tools (200 MCP tools; fixture `mine_tool_search_deferred_init.jsonl`).
+  7. Ignored instruction files count only at the root and under `.claude/` (two ls-files calls); notes best-effort (`notes_or_empty`).
+  8. A relative `CLAUDE_CONFIG_DIR` is refused in the CLI (`CliError::Input`) and at desktop startup, like `BRIAREU_TMP_ROOT`.
+  9. `briareu log` omits `config_loaded` for Isolated agents (`--json` keeps the entry); new `Briareu::get_worker` (Rust only, no wire method).
+- **Round 2 findings fixed:** A. an isolating, unreadable or cut-off definition whose name is not a certain scalar answers to every name (built-ins included); every `name:` key counts. B. folder cap 256 and entry cap 8192 per root (hit = truncated = fail closed). C. a file cut at 64 KiB before the closing `---` isolates. D. an Agent/Task call with an error result the hook never saw is not a bypass. E. a non-string `subagent_type` or `isolation` is refused. F. the ignored-files query only gets the root and `.claude/` pathspecs. G. `headless.rs` counts log headers as entries minus omitted `config_loaded`.
+- **Probes:** USD 0.04 (haiku, scratchpad config).
+- **Not fixed (logged for backlog):** `claude_config_dir` duplicated between `crates/briareu-cli/src/session.rs` and `src-tauri/src/lib.rs` (refactor, low priority).
+- **Open questions left for the user/docs:** whether Claude Code reads untracked agents from the common dir's main checkout when the registered repo is itself a linked worktree; `get_worker` stays Rust-only.

@@ -2,8 +2,10 @@
 import type { ApplyId } from "./ApplyId";
 import type { Cancellation } from "./Cancellation";
 import type { ChangedFile } from "./ChangedFile";
+import type { ConfigSource } from "./ConfigSource";
 import type { ExitView } from "./ExitView";
 import type { LastStep } from "./LastStep";
+import type { LoadedConfig } from "./LoadedConfig";
 import type { OrchestrationId } from "./OrchestrationId";
 import type { PermissionDenial } from "./PermissionDenial";
 import type { TaskId } from "./TaskId";
@@ -34,7 +36,20 @@ title: string, provider: string,
 /**
  * From the session when known, else the requested one.
  */
-model: string | null, state: WorkerState, failure: WorkerFailure | null, hints: Array<WorkerHint>, branch: string, 
+model: string | null, state: WorkerState, failure: WorkerFailure | null, 
+/**
+ * The stored hints, then the two computed from the configuration source (see
+ * [`WorkerHint::UsedYourConfiguration`] and [`WorkerHint::BriareuToolDenied`]).
+ */
+hints: Array<WorkerHint>, 
+/**
+ * The source of this worker's role: the leader's for the leader, else the workers'.
+ */
+config_source: ConfigSource, 
+/**
+ * What the agent reported loading (the newest report); `None` until it reports one.
+ */
+loaded: LoadedConfig | null, branch: string, 
 /**
  * Host-local.
  */

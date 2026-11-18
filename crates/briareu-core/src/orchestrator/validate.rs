@@ -4,13 +4,17 @@
 use std::collections::HashMap;
 
 use super::{FieldError, Limits, NewOrchestration};
-use crate::adapter::{LaunchError, LaunchRequest};
+use crate::adapter::{AgentAdapter, ConfigSource, LaunchError, LaunchRequest, Provider};
 
 /// Every problem with `input`, in field order. Empty when the input is acceptable.
 ///
 /// Repository checks (does the path exist, is it a git repository) are not part of this: they
 /// need git and run after validation succeeded.
-pub(crate) fn validate(input: &NewOrchestration, limits: &Limits) -> Vec<FieldError> {
+pub(crate) fn validate(
+    input: &NewOrchestration,
+    limits: &Limits,
+    adapter: &dyn AgentAdapter,
+) -> Vec<FieldError> {
     let mut errors = Errors::default();
 
     errors.check_text("goal", &input.goal, limits.goal_max);
@@ -73,7 +77,27 @@ pub(crate) fn validate(input: &NewOrchestration, limits: &Limits) -> Vec<FieldEr
     }
 
     errors.check_allowed_commands(&input.allowed_commands, limits);
+    errors.check_source("workers_config", input.workers_config, adapter);
     errors.0
+}
+
+/// The refusal of Mine for a CLI that cannot load the user's configuration (rule 6), as a
+/// field error on `field`.
+pub(super) fn source_error(
+    field: &str,
+    source: ConfigSource,
+    adapter: &dyn AgentAdapter,
+) -> Option<FieldError> {
+    if source != ConfigSource::Mine || adapter.supports_user_config() {
+        return None;
+    }
+    let cli = match adapter.provider() {
+        Provider::ClaudeCode => "Claude Code",
+    };
+    Some(FieldError {
+        field: field.to_owned(),
+        message: format!("{cli} cannot load your configuration yet; this role runs isolated."),
+    })
 }
 
 #[derive(Default)]
@@ -85,6 +109,10 @@ impl Errors {
             field: field.into(),
             message: message.into(),
         });
+    }
+
+    fn check_source(&mut self, field: &str, source: ConfigSource, adapter: &dyn AgentAdapter) {
+        self.0.extend(source_error(field, source, adapter));
     }
 
     /// Non-empty after trimming and at most `max` characters.

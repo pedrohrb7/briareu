@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ApiError } from "../../bindings/ApiError";
 import type { FirstCommitOffer } from "../../bindings/FirstCommitOffer";
-import { describeError, describeRefusal, firstCommitMade, sandboxReason } from "./messages";
+import { andMore, configUnsupported, describeError, describeRefusal, firstCommitMade, sandboxReason } from "./messages";
 
 describe("wording", () => {
   it("puts the field in front of the core's message and numbers subtasks from 1", () => {
@@ -15,6 +15,8 @@ describe("wording", () => {
     );
     expect(describeError("tasks", "needs at least one task")).toBe("Add at least one subtask.");
     expect(describeError("allowed_commands[0]", "is listed more than once")).toBe("Command is listed more than once");
+    expect(describeError("leader_config", "is not supported")).toBe("Agent configuration is not supported");
+    expect(describeError("workers_config", "is not supported", "manual")).toBe("Agent configuration is not supported");
   });
 
   it("explains each repository refusal", () => {
@@ -80,5 +82,16 @@ describe("wording", () => {
     expect(sandboxReason({ kind: "missing", packages: ["bwrap"] })?.advice).toBe(
       "Linux only. Install bubblewrap, then open this form again.",
     );
+  });
+});
+
+describe("agent configuration wording", () => {
+  it("names the CLI that cannot load the user's configuration, in one sentence", () => {
+    expect(configUnsupported("Codex")).toBe("Codex cannot load your configuration yet, so this role runs isolated.");
+  });
+
+  it("counts the names beyond a list with the number formatted", () => {
+    expect(andMore(3)).toBe("and 3 more");
+    expect(andMore(1200)).toBe("and 1,200 more");
   });
 });

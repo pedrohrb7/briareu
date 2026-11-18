@@ -1,6 +1,7 @@
 // The one external store of the UI (spec 9.3): snapshots plus the subscription stream, read
 // through useSyncExternalStore. It talks to the core only through the injected Transport.
 
+import type { AgentDefaults } from "../bindings/AgentDefaults";
 import type { AnswerQuestionParams } from "../bindings/AnswerQuestionParams";
 import type { ApprovePlanParams } from "../bindings/ApprovePlanParams";
 import type { ApplyOutcome } from "../bindings/ApplyOutcome";
@@ -109,6 +110,12 @@ export interface AppStore {
    * "Check again" of a leader that was not found. Rejects with an `ApiCallError`.
    */
   refreshAppInfo(): Promise<void>;
+  /**
+   * Stores the Settings defaults of the agent configuration and puts the stored value in
+   * `appInfo.agent_defaults` (the one place they are read). Rejects with an `ApiCallError` and
+   * leaves the state as it was. Without app info yet, the state is left alone.
+   */
+  setAgentDefaults(defaults: AgentDefaults): Promise<AgentDefaults>;
   pickDirectory(): Promise<string | null>;
   /** Opens a worker's worktree (or the orchestration's own) in the file manager. Never rejects. */
   openWorktree(orchestrationId: OrchestrationId, workerId?: WorkerId): Promise<OpenFolderResult>;
@@ -640,6 +647,13 @@ export function createAppStore(transport: Transport, options: StoreOptions = {})
     async refreshAppInfo() {
       const appInfo = await transport.call({ method: "app_info" });
       set({ ...state, appInfo });
+    },
+    async setAgentDefaults(defaults) {
+      const stored = await transport.call({ method: "set_agent_defaults", params: defaults });
+      if (state.appInfo !== null) {
+        set({ ...state, appInfo: { ...state.appInfo, agent_defaults: stored } });
+      }
+      return stored;
     },
     pickDirectory: () => transport.pickDirectory(),
     openWorktree: (orchestrationId, workerId) => transport.openWorktree(orchestrationId, workerId),

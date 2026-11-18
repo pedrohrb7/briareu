@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use briareu_core::api::{Briareu, EntryScope, NewOrchestration, StreamMessage, SubscribeRequest};
 
-use super::{print_json, print_lines};
+use super::{ConfigArg, print_json, print_lines};
 use crate::error::{CliError, is_closed_pipe, notice};
 use crate::format;
 use crate::progress::Progress;
@@ -19,6 +19,8 @@ pub struct RunArgs {
     pub yes: bool,
     /// Agents may use git remotes (`allow_git_remotes`).
     pub allow_git_remotes: bool,
+    /// Overrides the file's `workers_config` when given.
+    pub workers_config: Option<ConfigArg>,
     /// One `StreamMessage` per line on stdout, nothing else.
     pub json: bool,
     pub data_dir: PathBuf,
@@ -29,6 +31,9 @@ pub async fn execute(args: RunArgs) -> Result<(), CliError> {
     let mut input = read_input(&args.file).await?;
     input.confirm_dirty |= args.yes;
     input.allow_git_remotes |= args.allow_git_remotes;
+    if let Some(source) = args.workers_config {
+        input.workers_config = source.into();
+    }
 
     // Handlers first: a signal that arrives while the core opens still ends the run cleanly.
     let mut interrupt = Interrupt::install()

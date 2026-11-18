@@ -580,6 +580,29 @@ fn every_mine_recording_parses_and_each_init_is_followed_by_its_config_report() 
     }
 }
 
+/// Claude Code 2.1.327: 200 MCP tools of one user server pushed the tool descriptions past the
+/// auto tool-search threshold (the run cost a seventh of the control with deferral off), and the
+/// `init` line still listed every MCP tool, Briareu's included. The hidden-tools check
+/// (`briareu_tools_hidden`) reads `init.tools`, so deferral cannot make it fire.
+#[test]
+fn a_session_with_many_mcp_tools_still_lists_briareus_in_init() {
+    let events = replay("mine_tool_search_deferred_init.jsonl");
+
+    let Some(AgentEvent::SessionStarted { tools, .. }) = events.first() else {
+        panic!("expected SessionStarted first");
+    };
+    assert!(tools.contains(&"mcp__briareu__get_status".to_owned()));
+    assert!(tools.contains(&"mcp__briareu__propose_plan".to_owned()));
+    assert!(tools.contains(&"ToolSearch".to_owned()));
+    assert_eq!(
+        tools
+            .iter()
+            .filter(|tool| tool.starts_with("mcp__bulk__"))
+            .count(),
+        200
+    );
+}
+
 #[test]
 fn the_mine_worker_init_reports_each_server_with_its_origin_and_state() {
     let events = replay("mine_worker_init.jsonl");

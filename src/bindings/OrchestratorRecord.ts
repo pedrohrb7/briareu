@@ -12,6 +12,7 @@ import type { PlannedFile } from "./PlannedFile";
 import type { QuestionId } from "./QuestionId";
 import type { RefChange } from "./RefChange";
 import type { RollbackReason } from "./RollbackReason";
+import type { SubagentRefusal } from "./SubagentRefusal";
 import type { SummaryId } from "./SummaryId";
 import type { UndoLeft } from "./UndoLeft";
 import type { JsonValue } from "./serde_json/JsonValue";
@@ -55,4 +56,8 @@ subtask_refs: Array<string>, } | { "kind": "apply_rolled_back", apply_id: ApplyI
  * rewrote it and it already ran (rule 17). Absent from records written before, and
  * from the ones of a command refused before it ran.
  */
-rewritten?: boolean, } | { "kind": "git_remote_command", tool_use_id: string, command: string, reach: GitReach, summary: string, } | { "kind": "guard_bypassed", tool_use_id: string, tool: string, } | { "kind": "repository_changed", refs: Array<RefChange>, head: HeadChange | null, } | { "kind": "repository_unchecked", reason: string, };
+rewritten?: boolean, } | { "kind": "git_remote_command", tool_use_id: string, command: string, reach: GitReach, summary: string, } | { "kind": "guard_bypassed", tool_use_id: string, tool: string, } | { "kind": "subagent_refused", tool_use_id: string, 
+/**
+ * The `subagent_type` of the call, cut to a sensible length.
+ */
+agent: string, reason: SubagentRefusal, } | { "kind": "repository_changed", refs: Array<RefChange>, head: HeadChange | null, } | { "kind": "repository_unchecked", reason: string, };

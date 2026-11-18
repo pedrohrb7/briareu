@@ -8,8 +8,9 @@ import type { LogEntryView } from "../../bindings/LogEntryView";
 import type { OrchestratorRecord } from "../../bindings/OrchestratorRecord";
 import type { RunnerRecord } from "../../bindings/RunnerRecord";
 import type { WorkerFailureReason } from "../../bindings/WorkerFailureReason";
-import { formatDuration, formatNumber, formatPlural, formatTokens, formatUsd } from "../../lib/format";
+import { formatDuration, formatNumber, formatPlural, formatTokens, formatUsd, oneLine } from "../../lib/format";
 import { headChangeLine, refChangeLine } from "../apply/messages";
+import { visibleText } from "../diff/diffModel";
 import * as m from "./messages";
 
 export type RowTone = "default" | "muted" | "stderr" | "warning" | "error" | "denied" | "info";
@@ -22,6 +23,8 @@ export interface EntryDisplay {
   /** One line next to the label. */
   headline: string | null;
   headlineMono: boolean;
+  /** A part of the headline drawn in monospace (a subagent's name); `null` when the headline has none. */
+  mark: string | null;
   /** Longer content under the headline; collapsed in the stream, complete in the dialog. */
   body: string | null;
   bodyMono: boolean;
@@ -30,7 +33,7 @@ export interface EntryDisplay {
 function display(
   label: string,
   tone: RowTone,
-  parts: Partial<Pick<EntryDisplay, "word" | "headline" | "headlineMono" | "body" | "bodyMono">> = {},
+  parts: Partial<Pick<EntryDisplay, "word" | "headline" | "headlineMono" | "mark" | "body" | "bodyMono">> = {},
 ): EntryDisplay {
   return {
     label,
@@ -38,10 +41,14 @@ function display(
     tone,
     headline: parts.headline ?? null,
     headlineMono: parts.headlineMono ?? false,
+    mark: parts.mark ?? null,
     body: parts.body ?? null,
     bodyMono: parts.bodyMono ?? false,
   };
 }
+
+/** A subagent's description or failure is cut to one line this long in its row. */
+const SUBAGENT_TEXT_MAX = 200;
 
 const TARGET_KEYS = ["file_path", "path", "notebook_path", "pattern", "command", "url", "query", "description"] as const;
 
@@ -60,9 +67,17 @@ export function toolTarget(input: unknown): { key: string; value: string } | nul
   return null;
 }
 
+const MCP_TOOL = /^mcp__(.+?)__(.+)$/;
+
+/** An MCP tool's server and tool ("mcp__github__list_issues"); `null` for any other tool. */
+function mcpParts(tool: string): { server: string; tool: string } | null {
+  const match = MCP_TOOL.exec(tool);
+  return match?.[1] === undefined || match[2] === undefined ? null : { server: match[1], tool: match[2] };
+}
+
 /** A tool's name as the stream says it: an MCP tool without its server prefix ("mcp__briareu__ask_leader"). */
 function toolName(tool: string): string {
-  return tool.replace(/^mcp__.+?__/, "");
+  return mcpParts(tool)?.tool ?? tool;
 }
 
 const SEARCH_TOOLS = new Set(["grep", "glob"]);
@@ -91,14 +106,16 @@ function toolCall(event: Extract<AgentEvent, { kind: "tool_call" }>): EntryDispl
       body: typeof question === "string" ? question : JSON.stringify(event.input, null, 2),
     });
   }
-  const search = SEARCH_TOOLS.has(name.toLowerCase()) ? searchHeadline(event.input) : null;
+  const mcp = mcpParts(event.tool);
+  const search = mcp === null && SEARCH_TOOLS.has(name.toLowerCase()) ? searchHeadline(event.input) : null;
   const target = toolTarget(event.input);
   const keys = typeof event.input === "object" && event.input !== null ? Object.keys(event.input) : [];
   const json = JSON.stringify(event.input, null, 2);
   // A call whose whole input is its target needs no JSON under the headline.
   const onlyTarget = search !== null ? keys.every((key) => key === "pattern" || key === "path") : target !== null && keys.length === 1;
   return display(name, "default", {
-    word: name.toLowerCase(),
+    // An MCP tool reads "server · tool" (rule 22); the tool's own name keeps its case.
+    word: mcp === null ? name.toLowerCase() : `${visibleText(mcp.server)} \u00b7 ${visibleText(mcp.tool)}`,
     headline: search ?? target?.value ?? null,
     headlineMono: true,
     body: onlyTarget || json === "{}" ? null : json,
@@ -148,6 +165,17 @@ function agent(event: AgentEvent): EntryDisplay {
             ? (["Model unavailable", "model unavailable"] as const)
             : (["Provider error", "provider error"] as const);
       return display(label, "error", { word, body: event.message });
+    }
+    case "config_loaded":
+      return display("Loaded", "muted", { headline: m.configLoaded(event.config) });
+    case "subagent": {
+      const name = event.agent === null ? null : visibleText(event.agent);
+      const description = event.description === null ? null : visibleText(oneLine(event.description, SUBAGENT_TEXT_MAX));
+      const message = event.message === null ? null : visibleText(oneLine(event.message, SUBAGENT_TEXT_MAX));
+      return display("Subagent", "default", {
+        headline: m.subagentLine(event.status, name, description, message),
+        ...(name === null ? {} : { mark: name }),
+      });
     }
     case "completed": {
       const facts = [
@@ -262,6 +290,10 @@ function orchestrator(record: OrchestratorRecord): EntryDisplay {
     }
     case "repository_unchecked":
       return display("Repository", "warning", { headline: m.REPOSITORY_UNCHECKED, body: record.reason });
+    case "subagent_refused": {
+      const name = visibleText(record.agent);
+      return display("Subagent", "denied", { headline: m.subagentRefused(name, record.reason), mark: name });
+    }
     default:
       return display("Orchestrator", "muted", { headline: record.kind.replaceAll("_", " ") });
   }

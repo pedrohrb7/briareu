@@ -8,6 +8,7 @@ import {
   SETTINGS_TITLE,
   THEME_LABEL,
 } from "../components/settings/messages";
+import { AgentDefaults } from "../components/settings/AgentDefaults";
 import { ThemePicker } from "../components/settings/ThemePicker";
 import { useAppearance } from "../hooks/useAppearance";
 import { MODES } from "../lib/appearance";
@@ -18,7 +19,7 @@ import styles from "./SettingsPage.module.css";
 const MODE_OPTIONS = MODES.map((mode) => ({ value: mode, label: MODE_TEXT[mode] }));
 
 /**
- * Settings (theme plan rules 21 to 24): Appearance for now, as the prototype's settings rows.
+ * Settings (theme plan rules 21 to 24): Appearance and the Agents defaults, as the prototype's settings rows.
  * Every choice applies and is kept at once, so there is no Save button.
  */
 export function SettingsPage() {
@@ -60,6 +61,7 @@ export function SettingsPage() {
             </div>
           </div>
         </section>
+        <AgentDefaults />
       </div>
     </div>
   );

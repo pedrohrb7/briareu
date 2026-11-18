@@ -34,3 +34,13 @@
   background: var(--color-surface-strong);
   color: var(--color-text-primary);
 }
+
+/* A disabled option: the design system's disabled look, 45% opacity and a not-allowed cursor. */
+.segment:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+.segment:disabled:hover {
+  color: var(--color-text-secondary);
+}

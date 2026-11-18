@@ -1,5 +1,7 @@
 //! One log entry as text, in full: the CLI never prints a cut value.
 
+use std::collections::HashMap;
+
 use briareu_core::api::{EntryBody, LogEntryView, OrchestratorRecord, RunnerRecord};
 use briareu_core::event::{AgentEvent, FileChange, RunResult, SubagentStatus};
 
@@ -9,9 +11,71 @@ use crate::format::{self, terminal_safe};
 /// Continuation lines are indented under the header.
 const INDENT: &str = "        ";
 
-/// `seq  time  source/kind  summary`, then the long text (if any) indented below.
-pub fn render(entry: &LogEntryView) -> String {
-    let (kind, summary, body) = describe(&entry.body);
+/// The agent each `Agent` call started, learned from the `subagent` events seen so far, so an
+/// event a subagent produced can say whose it is.
+#[derive(Default)]
+pub struct Subagents(HashMap<String, String>);
+
+impl Subagents {
+    fn learn(&mut self, body: &EntryBody) {
+        if let EntryBody::Agent {
+            event:
+                AgentEvent::Subagent {
+                    call_id,
+                    agent: Some(agent),
+                    ..
+                },
+        } = body
+        {
+            self.0.insert(call_id.clone(), agent.clone());
+        }
+    }
+
+    /// `[subagent name]`, the name falling back to the call id while it is not known.
+    fn tag(&self, call_id: &str) -> String {
+        let name = self.0.get(call_id).map_or(call_id, String::as_str);
+        format!("[subagent {}]", terminal_safe(name))
+    }
+}
+
+/// The `Agent` call of the subagent that produced an event, when it came from one.
+fn parent_of(event: &AgentEvent) -> Option<&str> {
+    match event {
+        AgentEvent::Message { parent_call_id, .. }
+        | AgentEvent::ToolCall { parent_call_id, .. }
+        | AgentEvent::Command { parent_call_id, .. }
+        | AgentEvent::ToolResult { parent_call_id, .. }
+        | AgentEvent::FileChanged { parent_call_id, .. } => parent_call_id.as_deref(),
+        _ => None,
+    }
+}
+
+/// The entry is the session's report of what it loaded.
+pub fn is_config_loaded(entry: &LogEntryView) -> bool {
+    matches!(
+        &entry.body,
+        EntryBody::Agent {
+            event: AgentEvent::ConfigLoaded { .. }
+        }
+    )
+}
+
+/// `seq  time  source/kind  summary`, then the long text (if any) indented below. Events a
+/// subagent produced start with `[subagent <name>]`; `subagents` carries the names across the
+/// entries of one log, in order.
+pub fn render_with(entry: &LogEntryView, subagents: &mut Subagents) -> String {
+    subagents.learn(&entry.body);
+    let (kind, mut summary, body) = describe(&entry.body, subagents);
+    if let EntryBody::Agent { event } = &entry.body
+        && let Some(parent) = parent_of(event)
+    {
+        let tag = subagents.tag(parent);
+        summary = if summary.is_empty() {
+            tag
+        } else {
+            format!("{tag} {summary}")
+        };
+    }
     let mut out = format!("{:>5}  {}  {kind}", entry.seq, format::clock(entry.ts),);
     if !summary.is_empty() {
         out.push_str("  ");
@@ -26,10 +90,10 @@ pub fn render(entry: &LogEntryView) -> String {
 }
 
 /// The label, a one-line summary and a multi-line body (empty when there is none).
-fn describe(body: &EntryBody) -> (String, String, String) {
+fn describe(body: &EntryBody, subagents: &Subagents) -> (String, String, String) {
     match body {
         EntryBody::Agent { event } => {
-            let (kind, summary, text) = agent(event);
+            let (kind, summary, text) = agent(event, subagents);
             (format!("agent/{kind}"), summary, text)
         }
         EntryBody::Runner { record } => {
@@ -330,6 +394,11 @@ fn orchestrator(record: &OrchestratorRecord) -> (&'static str, String, String) {
             format!("{} ran unseen by the guard", terminal_safe(tool)),
             String::new(),
         ),
+        R::SubagentRefused { agent, reason, .. } => (
+            "subagent_refused",
+            format::subagent_refused(agent, *reason),
+            String::new(),
+        ),
         // The copy of Design 8.2; the log is one worker's, so the subject is "the worker".
         R::RepositoryChanged { refs, head } => (
             "repository_changed",
@@ -359,7 +428,7 @@ fn feedback_record(
     }
 }
 
-fn agent(event: &AgentEvent) -> (&'static str, String, String) {
+fn agent(event: &AgentEvent, subagents: &Subagents) -> (&'static str, String, String) {
     match event {
         AgentEvent::SessionStarted {
             session_id,
@@ -431,34 +500,42 @@ fn agent(event: &AgentEvent) -> (&'static str, String, String) {
             let (summary, body) = inline_or_body(String::new(), message);
             ("error", summary, body)
         }
-        // Provisional lines; the headless output of these events is refined with the CLI task.
         AgentEvent::ConfigLoaded { config } => (
             "config_loaded",
-            format!(
-                "{} skills, {} agents, {} plugins, {} mcp servers",
-                config.skills.len(),
-                config.agents.len(),
-                config.plugins.len(),
-                config.mcp_servers.len()
-            ),
+            format::loaded_counts(config),
             String::new(),
         ),
         AgentEvent::Subagent {
             call_id,
             agent,
+            description,
             status,
             message,
-            ..
         } => {
             let status = match status {
                 SubagentStatus::Started => "started",
                 SubagentStatus::Finished => "finished",
                 SubagentStatus::Failed => "failed",
             };
-            let summary = format!("{} ({call_id}) {status}", agent.as_deref().unwrap_or("-"));
+            let mut summary = format!(
+                "{} {status} ({call_id})",
+                terminal_safe(
+                    agent
+                        .as_deref()
+                        .or_else(|| subagents.0.get(call_id).map(String::as_str))
+                        .unwrap_or("-")
+                )
+            );
+            if let Some(description) = description {
+                summary.push_str(&format!(
+                    " {}",
+                    terminal_safe(&format::one_line(description, 100))
+                ));
+            }
             match message {
                 Some(message) => {
-                    let (summary, body) = inline_or_body(format!("{summary}:"), message);
+                    let (summary, body) =
+                        inline_or_body(format!("{summary}:"), &terminal_safe(message));
                     ("subagent", summary, body)
                 }
                 None => ("subagent", summary, String::new()),
@@ -565,6 +642,10 @@ fn runner(record: &RunnerRecord) -> (&'static str, String, String) {
 mod tests {
     use super::*;
 
+    fn render_with_new(entry: &LogEntryView) -> String {
+        render_with(entry, &mut Subagents::default())
+    }
+
     fn entry(body: EntryBody) -> LogEntryView {
         let id = "6f1d2c3b-0000-4000-8000-000000000001";
         LogEntryView {
@@ -580,8 +661,82 @@ mod tests {
     }
 
     #[test]
+    fn a_subagents_events_carry_its_name_and_a_finish_without_one_is_named_by_its_call() {
+        let mut names = Subagents::default();
+        let started = AgentEvent::Subagent {
+            call_id: "t1".into(),
+            agent: Some("rev\u{1b}iewer".into()),
+            description: Some("Check it".into()),
+            status: SubagentStatus::Started,
+            message: None,
+        };
+        let finished = AgentEvent::Subagent {
+            call_id: "t1".into(),
+            agent: None,
+            description: None,
+            status: SubagentStatus::Finished,
+            message: None,
+        };
+        let inside = AgentEvent::Command {
+            call_id: "c1".into(),
+            command: "ls".into(),
+            parent_call_id: Some("t1".into()),
+        };
+        let unknown = AgentEvent::Message {
+            text: "hi".into(),
+            parent_call_id: Some("t9".into()),
+        };
+        let mut lines = Vec::new();
+        for event in [started, inside, finished, unknown] {
+            lines.push(render_with(&entry(EntryBody::Agent { event }), &mut names));
+        }
+
+        assert_eq!(
+            lines[0],
+            "    7  21:30:05.123  agent/subagent  rev\\u{1b}iewer started (t1) Check it"
+        );
+        assert_eq!(
+            lines[1],
+            "    7  21:30:05.123  agent/command  [subagent rev\\u{1b}iewer] (c1) $ ls"
+        );
+        assert_eq!(
+            lines[2],
+            "    7  21:30:05.123  agent/subagent  rev\\u{1b}iewer finished (t1)"
+        );
+        assert_eq!(
+            lines[3],
+            "    7  21:30:05.123  agent/message  [subagent t9] hi"
+        );
+    }
+
+    #[test]
+    fn a_config_report_and_a_refusal_read_in_words() {
+        let loaded = render_with_new(&entry(EntryBody::Agent {
+            event: AgentEvent::ConfigLoaded {
+                config: Default::default(),
+            },
+        }));
+        let refused = render_with_new(&entry(EntryBody::Orchestrator {
+            record: OrchestratorRecord::SubagentRefused {
+                tool_use_id: "t1".into(),
+                agent: "x\u{1b}y".into(),
+                reason: briareu_core::api::SubagentRefusal::UnknownDefinition,
+            },
+        }));
+
+        assert_eq!(
+            loaded,
+            "    7  21:30:05.123  agent/config_loaded  0 skills, 0 agents, 0 plugins, 0 MCP servers"
+        );
+        assert_eq!(
+            refused,
+            "    7  21:30:05.123  orchestrator/subagent_refused  refused subagent x\\u{1b}y: its definition could not be read"
+        );
+    }
+
+    #[test]
     fn a_short_message_stays_on_the_header_line() {
-        let text = render(&entry(EntryBody::Agent {
+        let text = render_with_new(&entry(EntryBody::Agent {
             event: AgentEvent::Message {
                 text: "hello".into(),
                 parent_call_id: None,
@@ -595,7 +750,7 @@ mod tests {
     fn the_repository_records_use_the_copy_with_escaped_ref_names() {
         use briareu_core::api::{HeadChange, RefChange, RefChangeKind};
 
-        let changed = render(&entry(EntryBody::Orchestrator {
+        let changed = render_with_new(&entry(EntryBody::Orchestrator {
             record: OrchestratorRecord::RepositoryChanged {
                 refs: vec![
                     RefChange {
@@ -617,7 +772,7 @@ mod tests {
                 }),
             },
         }));
-        let unchecked = render(&entry(EntryBody::Orchestrator {
+        let unchecked = render_with_new(&entry(EntryBody::Orchestrator {
             record: OrchestratorRecord::RepositoryUnchecked {
                 reason: "git timed out".into(),
             },
@@ -642,7 +797,7 @@ mod tests {
             .map(|n| format!("line {n}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let text = render(&entry(EntryBody::Agent {
+        let text = render_with_new(&entry(EntryBody::Agent {
             event: AgentEvent::ToolResult {
                 call_id: "c1".into(),
                 is_error: false,

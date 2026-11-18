@@ -12,7 +12,27 @@ pub mod show;
 
 use std::io::{self, Write};
 
+use briareu_core::api::ConfigSource;
+use clap::ValueEnum;
 use serde::Serialize;
+
+/// The value of `--workers-config` and `--leader-config`: which configuration a role loads.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum ConfigArg {
+    /// The repository's own settings only.
+    Isolated,
+    /// The user's Claude Code configuration, as in their terminal.
+    Mine,
+}
+
+impl From<ConfigArg> for ConfigSource {
+    fn from(arg: ConfigArg) -> Self {
+        match arg {
+            ConfigArg::Isolated => Self::Isolated,
+            ConfigArg::Mine => Self::Mine,
+        }
+    }
+}
 
 /// Prints human-readable lines on stdout, with control characters escaped (see
 /// [`crate::format::terminal_safe`]); every human output of the commands goes through here.

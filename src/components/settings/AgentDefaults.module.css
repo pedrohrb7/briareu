@@ -1,0 +1,41 @@
+/* settings.html: .pane-sec, .group, .srow. The same rows as the page's Appearance group. */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.sectionLabel {
+  padding: 0 var(--space-0);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+
+.row + .row,
+.row + .note {
+  border-top: var(--border-width) solid var(--color-border-subtle);
+}
+
+.name {
+  min-width: 0;
+  font-weight: var(--weight-medium);
+}
+
+.note {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--color-text-secondary);
+}

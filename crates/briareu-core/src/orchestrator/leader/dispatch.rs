@@ -326,6 +326,7 @@ impl Conductor {
             orchestration_id: self.id,
             worker_id,
             worktree: worktree.clone(),
+            repo_root: PathBuf::from(&orchestration.repo_path),
             branch: branch.clone(),
             allow_remotes: orchestration.allow_git_remotes,
         });
@@ -347,6 +348,8 @@ impl Conductor {
         let check_inner = Arc::clone(&self.inner);
 
         let mut request = LaunchRequest::new(brief, &worktree);
+        // The source stored at creation, never the current default (rule 18).
+        request.config_source = orchestration.workers_config;
         request.model = model;
         request.permission_mode = match orchestration.permission_mode {
             PermissionMode::AcceptEdits => adapter::PermissionMode::AcceptEdits,

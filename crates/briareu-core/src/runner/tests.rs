@@ -3213,6 +3213,41 @@ impl ToolObserver for Always {
     }
 }
 
+/// An observer that keeps every `ConfigLoaded` the runner hands over.
+#[derive(Default)]
+struct Configs(Mutex<Vec<crate::event::LoadedConfig>>);
+
+impl ToolObserver for Configs {
+    fn bash_result(&self, _call_id: &str) -> Seen {
+        Seen::Allowed
+    }
+
+    fn config_loaded(&self, config: &crate::event::LoadedConfig) {
+        self.0.lock().unwrap().push(config.clone());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_config_loaded_of_the_stream_is_handed_to_the_observer() {
+    let fx = Fixture::new().await;
+    let configs = Arc::new(Configs::default());
+    let extras = RunExtras {
+        observer: Some(Arc::clone(&configs) as Arc<dyn ToolObserver>),
+        snapshot_path: None,
+    };
+    let scenario = json!({ "fixture": claude_fixture("mine_worker_init.jsonl") });
+
+    let run = fx.run_guarded(scenario, extras).await;
+
+    assert!(run.spawned);
+    let seen = configs.0.lock().unwrap();
+    assert!(!seen.is_empty(), "the init line's lists reach the observer");
+    assert!(
+        seen.iter().any(|config| !config.agents.is_empty()),
+        "{seen:?}"
+    );
+}
+
 fn plain_bash() -> Value {
     json!({ "steps": [
         { "bash": { "command": "echo hi", "description": "say hi", "skip_hooks": true } },
@@ -3644,7 +3679,10 @@ async fn a_second_config_report_is_not_checked_again() {
         { "say": { "text": "one" } }, end_turn(),
         { "say": { "text": "two" } }, end_turn(),
     ]});
-    scenario["init_override"] = json!({ "mcp_servers": [briareu_server("dynamic")] });
+    scenario["init_override"] = json!({
+        "mcp_servers": [briareu_server("dynamic")],
+        "tools": briareu_tool_names(crate::mcp::auth::CallerRole::Worker),
+    });
 
     let run = fx
         .run_request(fx.mine_request(&scenario, true), RunExtras::default())
@@ -3698,6 +3736,203 @@ async fn an_isolated_leader_is_never_checked_for_a_name_clash() {
     let outcome = leader.finish().await;
 
     assert_ne!(outcome.reason, failure(WorkerFailureReason::ConfigConflict));
+}
+
+// ---- Briareu's tools hidden by a deny rule ---------------------------------------------------
+
+/// The names the CLI lists for Briareu's tools of one role.
+fn briareu_tool_names(role: crate::mcp::auth::CallerRole) -> Vec<String> {
+    crate::mcp::tools::tools_for(role)
+        .iter()
+        .map(|tool| format!("mcp__briareu__{}", tool.name))
+        .collect()
+}
+
+/// An `init_override` with Briareu's server in `status` and exactly `tools` in the tool list.
+fn tools_init(status: &str, source: &str, tools: &[String]) -> Value {
+    json!({
+        "tools": tools,
+        "mcp_servers": [{ "name": "briareu", "status": status, "source": source }],
+    })
+}
+
+async fn run_leader_with_tools(source: ConfigSource, init: Value) -> WorkerOutcome {
+    let fx = Fixture::new_leader().await;
+    let mut request = fx.leader_request(&says_then_hangs(Some(init)));
+    request.config_source = source;
+    if source == ConfigSource::Mine {
+        request.guard = Some(fx.guard());
+    }
+    fx.start_leader_with(request, None).finish().await
+}
+
+fn assert_hidden(outcome: &WorkerOutcome, hidden: &[&str], present: &[&str]) -> String {
+    assert_eq!(outcome.state, WorkerState::Failed, "{outcome:?}");
+    assert_eq!(
+        outcome.reason,
+        failure(WorkerFailureReason::BriareuToolsHidden),
+        "{outcome:?}"
+    );
+    let message = outcome.message.clone().expect("a message");
+    for name in hidden {
+        assert!(message.contains(&format!("`{name}`")), "{name}: {message}");
+    }
+    for name in present {
+        assert!(!message.contains(name), "{name}: {message}");
+    }
+    message
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_leader_with_every_briareu_tool_hidden_fails_at_init() {
+    let init = tools_init("connected", "dynamic", &["Read".to_owned()]);
+
+    let outcome = run_leader_with_tools(ConfigSource::Mine, init).await;
+
+    let all = briareu_tool_names(crate::mcp::auth::CallerRole::Leader);
+    assert_eq!(all.len(), 9);
+    let names: Vec<&str> = all.iter().map(String::as_str).collect();
+    let message = assert_hidden(&outcome, &names, &[]);
+    assert!(
+        message.starts_with("Your configuration hides Briareu's tools from this agent:"),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "Allow `mcp__briareu` in your settings, or start a new orchestration with Isolated."
+        ),
+        "{message}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_leader_missing_only_propose_plan_names_only_that_tool() {
+    let tools: Vec<String> = briareu_tool_names(crate::mcp::auth::CallerRole::Leader)
+        .into_iter()
+        .filter(|name| name != "mcp__briareu__propose_plan")
+        .collect();
+
+    let outcome = run_leader_with_tools(
+        ConfigSource::Mine,
+        tools_init("connected", "dynamic", &tools),
+    )
+    .await;
+
+    assert_hidden(
+        &outcome,
+        &["mcp__briareu__propose_plan"],
+        &["mcp__briareu__get_status"],
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_isolated_leader_with_a_hidden_tool_gets_the_isolated_message() {
+    let tools: Vec<String> = briareu_tool_names(crate::mcp::auth::CallerRole::Leader)
+        .into_iter()
+        .filter(|name| name != "mcp__briareu__propose_plan")
+        .collect();
+
+    let outcome = run_leader_with_tools(
+        ConfigSource::Isolated,
+        tools_init("connected", "dynamic", &tools),
+    )
+    .await;
+
+    let message = assert_hidden(&outcome, &["mcp__briareu__propose_plan"], &[]);
+    assert!(
+        message.starts_with("The settings this agent loads hide Briareu's tools from it:")
+            && message.contains(".claude/settings.json"),
+        "{message}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leader_mode_worker_without_ask_leader_fails_at_init() {
+    for source in [ConfigSource::Mine, ConfigSource::Isolated] {
+        let fx = Fixture::new().await;
+        let mut request = fx.mine_request(
+            &says_then_hangs(Some(tools_init("connected", "dynamic", &[]))),
+            true,
+        );
+        request.config_source = source;
+
+        let run = fx.run_request(request, RunExtras::default()).await;
+
+        assert_hidden(&run.outcome, &["mcp__briareu__ask_leader"], &[]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_with_every_briareu_tool_present_and_extra_tools_runs() {
+    let fx = Fixture::new().await;
+    let mut tools = briareu_tool_names(crate::mcp::auth::CallerRole::Worker);
+    tools.extend(["Read".to_owned(), "mcp__user-srv__extra".to_owned()]);
+    let mut scenario = json!({ "steps": [{ "say": { "text": "hello" } }, end_turn()] });
+    scenario["init_override"] = tools_init("connected", "dynamic", &tools);
+
+    let run = fx
+        .run_request(fx.mine_request(&scenario, true), RunExtras::default())
+        .await;
+
+    assert_eq!(
+        run.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        run.outcome
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_briareu_server_that_is_not_connected_is_not_judged_and_a_manual_worker_is_never_checked()
+{
+    // Pending: its tools are missing for another reason.
+    let fx = Fixture::new().await;
+    let mut scenario = json!({ "steps": [{ "say": { "text": "hello" } }, end_turn()] });
+    scenario["init_override"] = tools_init("pending", "dynamic", &[]);
+    let pending = fx
+        .run_request(fx.mine_request(&scenario, true), RunExtras::default())
+        .await;
+    assert_eq!(
+        pending.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        pending.outcome
+    );
+
+    // A manual worker has no attachment: no `mcp__` tool is expected.
+    let fx = Fixture::new().await;
+    let mut scenario = json!({ "steps": [{ "say": { "text": "hello" } }, end_turn()] });
+    scenario["init_override"] = tools_init("connected", "dynamic", &[]);
+    let manual = fx
+        .run_request(fx.mine_request(&scenario, false), RunExtras::default())
+        .await;
+    assert_eq!(
+        manual.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        manual.outcome
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_clash_is_reported_as_config_conflict_not_as_hidden_tools() {
+    let fx = Fixture::new().await;
+
+    let run = fx
+        .run_request(
+            fx.mine_request(
+                &says_then_hangs(Some(tools_init("connected", "user", &[]))),
+                true,
+            ),
+            RunExtras::default(),
+        )
+        .await;
+
+    assert_eq!(run.outcome.state, WorkerState::Failed, "{:?}", run.outcome);
+    assert_eq!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::ConfigConflict)
+    );
 }
 
 // ---- several `result` lines in one run ---------------------------------------------------------
@@ -3855,6 +4090,7 @@ async fn the_runner_hands_each_config_report_to_the_observer() {
     ]});
     scenario["init_override"] = json!({
         "mcp_servers": [briareu_server("dynamic")],
+        "tools": briareu_tool_names(crate::mcp::auth::CallerRole::Worker),
         "skills": ["review"],
     });
     let observer = FirstThenUnseen::new();
@@ -3876,6 +4112,147 @@ async fn the_runner_hands_each_config_report_to_the_observer() {
     let configs = observer.configs.lock().unwrap().clone();
     assert_eq!(configs.len(), 2, "one per `init` line");
     assert!(configs.iter().all(|config| config.skills == ["review"]));
+}
+
+// ---- a subagent call the Agent hook did not answer ---------------------------------------------
+
+fn agent_step(skip_hooks: bool) -> Value {
+    json!({ "agent": { "subagent_type": "general-purpose", "description": "d", "prompt": "p",
+        "skip_hooks": skip_hooks } })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_worker_whose_agent_hook_did_not_fire_is_stopped_as_guard_bypassed() {
+    let fx = Fixture::new().await;
+    let scenario = json!({ "steps": [agent_step(true), "hang"] });
+
+    let run = fx
+        .run_request(fx.mine_request(&scenario, true), guarded(Seen::Unseen))
+        .await;
+
+    assert_eq!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::GuardBypassed),
+        "{:?}",
+        run.outcome
+    );
+    let records = fx.guard_bypassed_records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].1, "Agent");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_worker_whose_agent_call_the_hook_allowed_goes_on() {
+    let fx = Fixture::new().await;
+    let scenario = json!({ "steps": [agent_step(true), { "end_turn": {} }] });
+
+    let run = fx
+        .run_request(fx.mine_request(&scenario, true), guarded(Seen::Allowed))
+        .await;
+
+    assert_eq!(
+        run.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        run.outcome
+    );
+    assert!(fx.guard_bypassed_records().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_isolated_worker_is_not_judged_on_subagent_calls() {
+    let fx = Fixture::new().await;
+    let scenario = json!({ "steps": [agent_step(true), { "end_turn": {} }] });
+    let mut request = fx.mine_request(&scenario, true);
+    request.config_source = ConfigSource::Isolated;
+
+    let run = fx.run_request(request, guarded(Seen::Unseen)).await;
+
+    assert_eq!(
+        run.outcome.state,
+        WorkerState::Succeeded,
+        "{:?}",
+        run.outcome
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mine_leader_whose_agent_hook_did_not_fire_is_stopped_as_guard_bypassed() {
+    let fx = Fixture::new_leader().await;
+    let scenario = json!({ "steps": [agent_step(true), "hang"] });
+    let mut request = fx.leader_request(&scenario);
+    request.config_source = ConfigSource::Mine;
+    request.guard = Some(fx.guard());
+    let (_input, rx) = mpsc::channel(16);
+    let (signals_tx, _signals) = mpsc::unbounded_channel();
+    let mut context = fx.context_with(&fake_agent().to_string_lossy(), request, fast());
+    context.leader = Some(LeaderLink {
+        input: rx,
+        signals: signals_tx,
+        prior: None,
+    });
+
+    let run = tokio::time::timeout(
+        WAIT,
+        run_worker_with(context, StopSignal::new(), guarded(Seen::Unseen)),
+    )
+    .await
+    .expect("the run ends");
+
+    assert_eq!(
+        run.outcome.reason,
+        failure(WorkerFailureReason::GuardBypassed),
+        "{:?}",
+        run.outcome
+    );
+}
+
+fn agent_watch(seen: Seen) -> (StreamWatch, Arc<SelfStop>) {
+    let stop = Arc::new(SelfStop::default());
+    let watch = StreamWatch {
+        stop: Arc::clone(&stop),
+        floor: None,
+        sandbox_tmpdir: None,
+        shell_calls: Default::default(),
+        agent_calls: Default::default(),
+        agent_observer: Some(Arc::new(Always(seen))),
+        observer: None,
+        config_observer: None,
+        briareu_server: None,
+        config_checked: false,
+        briareu_tools: None,
+        tools_seen: Vec::new(),
+        tools_judged: false,
+    };
+    (watch, stop)
+}
+
+fn agent_call_and_result(is_error: bool) -> Vec<AgentEvent> {
+    vec![
+        AgentEvent::ToolCall {
+            call_id: "t1".into(),
+            tool: "Agent".into(),
+            input: json!({}),
+            parent_call_id: None,
+        },
+        AgentEvent::ToolResult {
+            call_id: "t1".into(),
+            is_error,
+            output: "InputValidationError".into(),
+            parent_call_id: None,
+        },
+    ]
+}
+
+#[test]
+fn an_error_result_of_an_agent_call_the_hook_never_saw_is_not_a_bypass() {
+    let (mut watch, stop) = agent_watch(Seen::Unseen);
+    watch.inspect(&agent_call_and_result(true), &[]);
+    assert!(stop.failure().is_none());
+
+    let (mut watch, stop) = agent_watch(Seen::Unseen);
+    watch.inspect(&agent_call_and_result(false), &[]);
+    assert!(stop.failure().is_some(), "a result that is not an error is");
 }
 
 // ---- a Mine worker and the sandbox's temporary folder ------------------------------------------

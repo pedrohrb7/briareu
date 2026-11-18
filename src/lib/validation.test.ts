@@ -26,6 +26,7 @@ const valid: NewOrchestration = {
   bypass_permissions: false,
   allow_git_remotes: false,
   confirm_dirty: false,
+  workers_config: "isolated",
 };
 const check = (patch: Partial<NewOrchestration>, limits = DEFAULT_LIMITS) =>
   validateNewOrchestration({ ...valid, ...patch }, limits);

@@ -1016,3 +1016,73 @@ fn show_toplevel_from_a_subfolder_of_an_unborn_repository_names_the_parent() {
         expected
     );
 }
+
+// Fact 30 (agent configuration, what Mine leaves out): `git ls-files --others -z -- <glob
+// pathspecs>` lists the untracked and the ignored files that match, at any depth for `**/`
+// (the root included), and nothing tracked; without `--others` it lists the tracked matches.
+#[test]
+fn ls_files_others_with_glob_pathspecs_lists_untracked_and_ignored_matches_and_nothing_tracked() {
+    git_version();
+    let repo = temp_repo();
+    repo.write(".gitignore", b"CLAUDE.local.md\n");
+    repo.write("CLAUDE.md", b"tracked root\n");
+    repo.write("kept/CLAUDE.md", b"tracked deep\n");
+    repo.write(".claude/skills/tracked/SKILL.md", b"tracked skill\n");
+    repo.commit_all("tracked instructions");
+
+    repo.write("CLAUDE.local.md", b"ignored\n");
+    repo.write("sub/deeper/CLAUDE.md", b"untracked deep\n");
+    repo.write(".claude/CLAUDE.md", b"untracked claude folder\n");
+    repo.write(".claude/rules/style.md", b"rule\n");
+    repo.write(".claude/skills/mine/SKILL.md", b"untracked skill\n");
+    repo.write(".claude/settings.local.json", b"{}\n");
+    repo.write("notes/README.md", b"not an instruction file\n");
+
+    let specs = [
+        ":(glob)**/CLAUDE.md",
+        ":(glob)**/CLAUDE.local.md",
+        ":(glob).claude/CLAUDE.md",
+        ":(glob).claude/rules/**",
+        ":(glob).claude/skills/**",
+    ];
+    let mut args = vec!["ls-files", "--others", "-z", "--"];
+    args.extend(specs);
+    let out = git_output(repo.path(), &args, None);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let mut others: Vec<String> = fields(&stdout(&out))
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    others.sort();
+    assert_eq!(
+        others,
+        [
+            ".claude/CLAUDE.md",
+            ".claude/rules/style.md",
+            ".claude/skills/mine/SKILL.md",
+            "CLAUDE.local.md",
+            "sub/deeper/CLAUDE.md",
+        ],
+        "untracked and ignored matches only; settings.local.json matches no pathspec"
+    );
+
+    let mut args = vec!["ls-files", "-z", "--"];
+    args.extend(&specs[..1]);
+    args.push(":(glob).claude/skills/**");
+    let out = git_output(repo.path(), &args, None);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let mut tracked: Vec<String> = fields(&stdout(&out))
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    tracked.sort();
+    assert_eq!(
+        tracked,
+        [
+            ".claude/skills/tracked/SKILL.md",
+            "CLAUDE.md",
+            "kept/CLAUDE.md"
+        ],
+        "`**/` also matches the root"
+    );
+}

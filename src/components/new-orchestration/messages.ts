@@ -17,6 +17,7 @@ const FIELD_LABELS: readonly (readonly [RegExp, string])[] = [
   [/^leader\.provider$/, "Leader"],
   [/^allowed_commands\[\d+\]$/, "Command"],
   [/^allowed_commands$/, "Allowlist"],
+  [/^(leader|workers)_config$/, "Agent configuration"],
 ];
 
 /**
@@ -150,3 +151,46 @@ export function sandboxReason(sandbox: SandboxSupport): { reason: string; advice
     }
   }
 }
+
+// --- Agent configuration (rules 5, 6, 10, 16 and 17 of the agent configuration plan) ---
+
+export const CONFIG_LABEL = "Agent configuration";
+export const CONFIG_ISOLATED = "Isolated";
+export const CONFIG_MINE = "Mine";
+export const CONFIG_ISOLATED_HINT = "Only the repository's own settings. Nothing from your Claude Code configuration.";
+export const CONFIG_MINE_HINT =
+  "Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.";
+export const CONFIG_LEADER_ROLE = "Leader";
+export const CONFIG_WORKERS_ROLE = "Workers";
+export const CONFIG_SPLIT = "Choose separately";
+export const CONFIG_JOIN = "Use one for both";
+/** `{cli}` is the label of the CLI that cannot load Mine. */
+export const configUnsupported = (cli: string): string =>
+  `${cli} cannot load your configuration yet, so this role runs isolated.`;
+
+export const MINE_TITLE = "Your whole configuration loads with the same permissions as your terminal";
+export const MINE_PERMISSION_RULES =
+  "Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.";
+export const MINE_HOOKS =
+  "Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.";
+export const MINE_SANDBOX = "Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.";
+export const MINE_MEMORY = "Every agent reads and writes your auto memory for this repository, shared with your own sessions.";
+export const MINE_MCP =
+  "Your MCP servers, your account's claude.ai connectors included, start in every agent and run as your user, outside the sandbox, like your hooks and plugins. Agents can call a server's tools only where your own permission rules allow them; other calls are refused and listed.";
+export const MINE_PERMISSION_MODE = "A permission mode in your settings does not apply: Briareu sets it for this orchestration.";
+export const MINE_REFUSALS =
+  "Briareu still refuses git commands that reach beyond an agent's folder, and keeps file edits inside each copy; your settings cannot lift that.";
+export const MINE_REFUSALS_REMOTES =
+  "Briareu still refuses git commands aimed at another folder or branch, and keeps file edits inside each copy; your settings cannot lift that.";
+export const MINE_LEFT_OUT = "These files are not in the agents' copies, so they do not load:";
+export const MINE_LEFT_OUT_GENERIC =
+  "Files you have not committed, and CLAUDE.md files above this folder, are not in the agents' copies, so they do not load.";
+/** `{count}` more names beyond the ones listed. */
+export const andMore = (count: number): string => `and ${formatNumber(count)} more`;
+export const MINE_LOCAL_SETTINGS =
+  "Here Claude Code keeps local settings with each copy, so your .claude/settings.local.json does not load.";
+export const MINE_CONTEXT = "Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.";
+export const MINE_HOOK_REWRITE =
+  "A hook of yours that rewrites a git command is caught after the command runs once, and the agent is stopped.";
+export const MINE_SUBAGENTS = "These subagents ask for their own worktree, so Briareu refuses them in this orchestration:";
+export const MINE_PLUGIN_AGENTS = "Plugin agents that ask for one are refused the same way.";

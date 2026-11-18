@@ -154,3 +154,35 @@ describe("OrchestrationHeader", () => {
     });
   });
 });
+
+describe("OrchestrationHeader, agent configuration", () => {
+  const sentences: [string, Partial<OrchestrationSummary>][] = [
+    ["Leader: your configuration \u00b7 Workers: isolated", { ...leader, config: { leader: "mine", workers: "isolated" } }],
+    ["Leader: isolated \u00b7 Workers: your configuration", { ...leader, config: { leader: "isolated", workers: "mine" } }],
+    ["Leader: your configuration \u00b7 Workers: your configuration", { ...leader, config: { leader: "mine", workers: "mine" } }],
+    ["Workers: your configuration", { config: { leader: null, workers: "mine" } }],
+  ];
+
+  it.each(sentences)("says %s in a notice when a role loads the user's configuration", (sentence, overrides) => {
+    header(overrides);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("This orchestration loads your configuration");
+    expect(notice).toHaveTextContent(sentence);
+  });
+
+  it("shows no notice when every role is isolated, in either mode", () => {
+    const { unmount } = header({ ...leader, config: { leader: "isolated", workers: "isolated" } });
+    expect(screen.queryByText("This orchestration loads your configuration")).toBeNull();
+    unmount();
+    header({ config: { leader: null, workers: "isolated" } });
+    expect(screen.queryByText("This orchestration loads your configuration")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows it beside the bypass notice", () => {
+    header({ permission_mode: "bypass_permissions", config: { leader: null, workers: "mine" } });
+    expect(screen.getByText("Bypass permissions is on")).toBeInTheDocument();
+    expect(screen.getByText("This orchestration loads your configuration")).toBeInTheDocument();
+  });
+});
+

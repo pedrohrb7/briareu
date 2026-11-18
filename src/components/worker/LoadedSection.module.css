@@ -1,0 +1,98 @@
+/* The prototype's .loaded: the inspector's section after the facts, above the tabs. */
+.loaded {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2h);
+  min-width: 0;
+}
+
+.loaded > h3 {
+  margin: 0;
+}
+
+.none {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1h);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+  font-weight: var(--weight-medium);
+}
+
+.count {
+  color: var(--color-text-tertiary);
+  font-weight: var(--weight-regular);
+}
+
+.names {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-md);
+  line-height: var(--leading-mono-md);
+  overflow-wrap: anywhere;
+}
+
+/* "built in" is a fact about the plugin, said in the UI face. */
+.note {
+  color: var(--color-text-tertiary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+}
+
+.toggle {
+  align-self: flex-start;
+}
+
+.servers {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.server {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: calc(var(--leading-sm) + var(--space-1));
+  min-width: 0;
+  font-size: var(--text-xs);
+}
+
+.serverName {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--text-mono-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The state sits at the end of the line; the name gives way first. */
+.serverState {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.serversNote {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  line-height: var(--leading-sm);
+}

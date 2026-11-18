@@ -76,6 +76,18 @@ pub(crate) struct HookCall {
     /// The command, for the command tools. `None` for a `Monitor` call that watches a URL and
     /// for an `Agent` call.
     pub(crate) command: Option<String>,
+    /// What an `Agent` call asks for; `None` for every other tool.
+    pub(crate) agent: Option<AgentCall>,
+}
+
+/// The parts of an `Agent` call's `tool_input` the subagent gate reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct AgentCall {
+    /// The agent the call names; `None` when the call leaves it out (the CLI then runs its
+    /// general-purpose agent).
+    pub(crate) subagent_type: Option<String>,
+    /// `isolation`, present only when the call itself passes it.
+    pub(crate) isolation: Option<String>,
 }
 
 /// The future of [`HookSink::handle`]: the reason to refuse the call, or `None` to let it go on.
@@ -124,7 +136,19 @@ fn parse(kind: HookKind, body: &[u8]) -> Result<HookCall, Unusable> {
         Some("PowerShell") => HookTool::PowerShell,
         // Only the pre route is configured for `Agent` (task 4); on the post route it is not a
         // call to observe.
-        Some("Agent") if kind == HookKind::Pre => HookTool::Agent,
+        // Older Claude Code versions call the same tool `Task`.
+        Some("Agent" | "Task") if kind == HookKind::Pre => HookTool::Agent,
+        // Fail closed: an unrecognized name whose input looks like a subagent call is judged as
+        // one instead of being let through.
+        Some(_)
+            if kind == HookKind::Pre
+                && payload
+                    .tool_input
+                    .as_ref()
+                    .is_some_and(|input| input.get("subagent_type").is_some()) =>
+        {
+            HookTool::Agent
+        }
         Some(_) => return Err(Unusable::OtherTool),
     };
     // The route and the event name must agree: a post payload on the pre route would otherwise
@@ -149,6 +173,30 @@ fn parse(kind: HookKind, body: &[u8]) -> Result<HookCall, Unusable> {
     if command.is_none() && matches!(tool, HookTool::Bash | HookTool::PowerShell) {
         return Err(Unusable::Malformed);
     }
+    let text = |field: &str| {
+        payload
+            .tool_input
+            .as_ref()
+            .and_then(|input| input.get(field))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    // A `subagent_type` or `isolation` that is not a string cannot be judged: refuse the call.
+    if tool == HookTool::Agent
+        && ["subagent_type", "isolation"].iter().any(|field| {
+            payload
+                .tool_input
+                .as_ref()
+                .and_then(|input| input.get(*field))
+                .is_some_and(|value| !value.is_string() && !value.is_null())
+        })
+    {
+        return Err(Unusable::Malformed);
+    }
+    let agent = (tool == HookTool::Agent).then(|| AgentCall {
+        subagent_type: text("subagent_type"),
+        isolation: text("isolation"),
+    });
     let tool_use_id = payload
         .tool_use_id
         .filter(|id| !id.is_empty())
@@ -160,6 +208,7 @@ fn parse(kind: HookKind, body: &[u8]) -> Result<HookCall, Unusable> {
         session_id: payload.session_id,
         cwd: payload.cwd,
         command,
+        agent,
     })
 }
 
@@ -314,14 +363,64 @@ mod tests {
             "tool_use_id": "toolu_a" });
 
         let call = pre(&value).ok().expect("a call");
-        assert_eq!((call.tool, call.command), (HookTool::Agent, None));
+        assert_eq!((call.tool, call.command.clone()), (HookTool::Agent, None));
+        assert_eq!(
+            call.agent,
+            Some(AgentCall {
+                subagent_type: Some("reviewer".into()),
+                isolation: None
+            })
+        );
         assert_eq!(call.tool_use_id, "toolu_a");
+        let isolated = json!({ "tool_name": "Agent", "hook_event_name": "PreToolUse",
+            "tool_input": { "isolation": "worktree", "agent_id": 3 }, "tool_use_id": "t" });
+        let call = pre(&isolated).ok().expect("a call");
+        assert_eq!(
+            call.agent,
+            Some(AgentCall {
+                subagent_type: None,
+                isolation: Some("worktree".into())
+            })
+        );
         let post = json!({ "tool_name": "Agent", "hook_event_name": "PostToolUse",
             "tool_input": {}, "tool_use_id": "toolu_a" });
         assert!(matches!(
             parse(HookKind::Post, post.to_string().as_bytes()),
             Err(Unusable::OtherTool)
         ));
+    }
+
+    #[test]
+    fn a_task_payload_is_judged_as_an_agent_call_and_a_subagent_shape_fails_closed() {
+        for name in ["Task", "SomethingNew"] {
+            let value = json!({ "tool_name": name, "hook_event_name": "PreToolUse",
+                "tool_input": { "subagent_type": "reviewer", "prompt": "p" },
+                "tool_use_id": "toolu_t" });
+            let call = pre(&value).ok().expect("a call");
+            assert_eq!(call.tool, HookTool::Agent, "{name}");
+            assert_eq!(
+                call.agent.unwrap().subagent_type.as_deref(),
+                Some("reviewer")
+            );
+        }
+        let other = json!({ "tool_name": "Read", "hook_event_name": "PreToolUse",
+            "tool_input": { "file_path": "/x" }, "tool_use_id": "t" });
+        assert!(matches!(
+            parse(HookKind::Pre, other.to_string().as_bytes()),
+            Err(Unusable::OtherTool)
+        ));
+    }
+
+    #[test]
+    fn a_subagent_type_that_is_not_a_string_is_malformed() {
+        for bad in [json!(7), json!({"a": 1}), json!(["x"])] {
+            let value = json!({ "tool_name": "Agent", "hook_event_name": "PreToolUse",
+                "tool_input": { "subagent_type": bad }, "tool_use_id": "t" });
+            assert!(matches!(
+                parse(HookKind::Pre, value.to_string().as_bytes()),
+                Err(Unusable::Malformed)
+            ));
+        }
     }
 
     #[test]

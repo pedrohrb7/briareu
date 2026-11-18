@@ -29,3 +29,4 @@ Confirmed bugs that need fixing, one file per bug.
 | [A standalone sleep rejected by Claude Code stops the worker as guard_bypassed](2026-11-16-standalone-sleep-stops-worker-as-guard-bypassed.md) | high | Fixed (2026-11-16) |
 | [The orchestration temp folder is left behind after a worker fails with cli_too_old](2026-11-16-orchestration-temp-owner-left-after-cli-too-old.md) | low | Open |
 | [The running mockup declares the id dvh1 twice](2026-11-16-running-mockup-duplicate-id-dvh1.md) | low | Open |
+| [A runner test for a background child failed once under load](2026-11-18-background-child-runner-test-flaky-under-load.md) | low | Open |

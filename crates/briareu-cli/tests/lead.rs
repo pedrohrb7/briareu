@@ -1247,6 +1247,103 @@ fn a_closed_stdin_leaves_the_orchestration_waiting_and_resumable() {
     assert_eq!(resume.wait_exit(), 0, "{}", resume.dump());
 }
 
+/// Starts `lead` with the options, lets the plan wait and ends the process (a closed stdin).
+fn lead_waiting(env: &Env, extra: &Value, args: &[&str]) -> briareu_core::api::OrchestrationDetail {
+    let scenario = leader(vec![
+        propose(&json!([model_sub()])),
+        end_turn(),
+        wait_for("never"),
+    ]);
+    let file = env.lead_file(&scenario, extra);
+    let mut lead = env.lead(&file, args);
+    lead.close_stdin();
+    lead.expect("Needs you: plan v1");
+    assert_eq!(lead.wait_exit(), 0, "{}", lead.dump());
+    env.only_orchestration()
+}
+
+#[test]
+fn the_sources_default_to_isolated_and_come_from_the_file_or_the_options() {
+    use briareu_core::adapter::ConfigSource::{Isolated, Mine};
+
+    let env = Env::new();
+    let by_default = lead_waiting(&env, &json!({}), &[]);
+    assert_eq!(by_default.summary.config.leader, Some(Isolated));
+    assert_eq!(by_default.summary.config.workers, Isolated);
+    let shown = output(env.briareu(&["show", &by_default.summary.short_id]));
+    assert!(
+        text(&shown.stdout).contains("Config:      Leader: isolated \u{b7} Workers: isolated\n"),
+        "{}",
+        text(&shown.stdout)
+    );
+
+    let env = Env::new();
+    let by_file = lead_waiting(
+        &env,
+        &json!({ "leader_config": "mine", "workers_config": "mine" }),
+        &[],
+    );
+    assert_eq!(by_file.summary.config.leader, Some(Mine));
+    assert_eq!(by_file.summary.config.workers, Mine);
+    let shown = output(env.briareu(&["show", &by_file.summary.short_id]));
+    assert!(
+        text(&shown.stdout).contains(
+            "Config:      Leader: your configuration \u{b7} Workers: your configuration\n"
+        ),
+        "{}",
+        text(&shown.stdout)
+    );
+
+    // An option beats the file, turning a source on or off.
+    let env = Env::new();
+    let by_option = lead_waiting(
+        &env,
+        &json!({ "leader_config": "mine", "workers_config": "isolated" }),
+        &["--leader-config", "isolated", "--workers-config", "mine"],
+    );
+    assert_eq!(by_option.summary.config.leader, Some(Isolated));
+    assert_eq!(by_option.summary.config.workers, Mine);
+    // The leader row says its own source.
+    let leader_row = by_option
+        .workers
+        .iter()
+        .find(|worker| worker.role == WorkerRole::Leader)
+        .expect("the leader row");
+    assert_eq!(leader_row.config_source, Isolated);
+}
+
+#[test]
+fn a_leader_whose_briareu_tools_are_hidden_fails_at_init_and_show_says_so() {
+    let env = Env::new();
+    let mut scenario = leader(vec![end_turn(), wait_for("never")]);
+    scenario["init_override"] = json!({ "tools": ["Read", "Glob"] });
+    let file = env.lead_file(&scenario, &json!({ "leader_config": "mine" }));
+    let mut lead = env.lead(&file, &[]);
+    lead.close_stdin();
+    lead.wait_exit();
+
+    let id = env.only_orchestration().summary.short_id;
+    let shown = text(&output(env.briareu(&["show", &id])).stdout);
+
+    assert!(
+        shown.contains("failed - briareu_tools_hidden: "),
+        "{shown}\n{}",
+        lead.dump()
+    );
+    assert!(
+        shown.contains(
+            "Your configuration hides Briareu's tools from this agent: `mcp__briareu__get_status`"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "a deny rule in the settings this agent loads hides Briareu's tools named above"
+        ),
+        "{shown}"
+    );
+}
+
 // ---- Ctrl-C and resume -------------------------------------------------------------------------
 
 #[test]

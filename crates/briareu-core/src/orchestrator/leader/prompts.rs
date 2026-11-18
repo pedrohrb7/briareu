@@ -954,6 +954,9 @@ fn failure_text(reason: WorkerFailureReason) -> &'static str {
         WorkerFailureReason::ConfigConflict => {
             "the configuration it loads has an MCP server named like Briareu's own"
         }
+        WorkerFailureReason::BriareuToolsHidden => {
+            "the settings it loads hide Briareu's tools from it, so it was stopped before it started"
+        }
     }
 }
 
@@ -1013,6 +1016,14 @@ mod tests {
             allowed_commands: allowed,
             tasks_max: 50,
         }
+    }
+
+    #[test]
+    fn a_worker_whose_briareu_tools_were_hidden_has_its_own_failure_text() {
+        assert!(
+            failure_text(WorkerFailureReason::BriareuToolsHidden)
+                .contains("hide Briareu's tools from it")
+        );
     }
 
     #[test]

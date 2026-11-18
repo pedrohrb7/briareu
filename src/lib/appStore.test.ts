@@ -5,6 +5,7 @@ import type { FirstCommitOutcome } from "../bindings/FirstCommitOutcome";
 import type { FirstCommitPreview } from "../bindings/FirstCommitPreview";
 import { FakeTransport } from "../test/fakeTransport";
 import {
+  appInfo,
   applyConflict,
   applyPreview,
   applyView,
@@ -282,7 +283,7 @@ describe("actions", () => {
       workers: [worker("w7", "o7", { state: "queued", last_event_id: 40 })],
     }));
     transport.on("cancel_worker", worker("w7", "o7", { state: "cancelled", last_event_id: 45 }));
-    transport.on("preflight_repository", { repo_root: "/r", head_commit: "abc", head_ref: "main", dirty_count: 0, dirty_paths: [] });
+    transport.on("preflight_repository", { repo_root: "/r", head_commit: "abc", head_ref: "main", dirty_count: 0, dirty_paths: [], user_config: { left_out: [], left_out_more: 0, local_settings_load: false, isolated_agents: [], isolated_agents_more: 0 } });
     transport.directory = "/picked";
 
     const detail = await store.createOrchestration({
@@ -293,6 +294,7 @@ describe("actions", () => {
       bypass_permissions: false,
       allow_git_remotes: false,
       confirm_dirty: false,
+      workers_config: "isolated",
     });
     expect(detail.summary.id).toBe("o7");
     expect(store.getState().workers.get("w7")?.state).toBe("queued");
@@ -319,10 +321,48 @@ describe("actions", () => {
     const { store, transport } = setup();
     transport.fail("create_orchestration", { code: "invalid_input", fields: [{ field: "goal", message: "must not be empty" }] });
     const error = await store
-      .createOrchestration({ goal: "", repo_path: "/r", tasks: [], allowed_commands: [], bypass_permissions: false, allow_git_remotes: false, confirm_dirty: false })
+      .createOrchestration({ goal: "", repo_path: "/r", tasks: [], allowed_commands: [], bypass_permissions: false, allow_git_remotes: false, confirm_dirty: false, workers_config: "isolated" })
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiCallError);
     expect((error as ApiCallError).error.fields[0]?.field).toBe("goal");
+  });
+});
+
+describe("agent defaults", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("stores them and puts the stored value in appInfo", async () => {
+    const { store, transport } = setup();
+    transport.on("app_info", appInfo()).on("set_agent_defaults", (request) => request.params);
+    await connected(store, transport);
+    await settle();
+    expect(store.getState().appInfo?.agent_defaults).toEqual({ leader: "isolated", workers: "isolated" });
+
+    const stored = await store.setAgentDefaults({ leader: "isolated", workers: "mine" });
+    expect(stored).toEqual({ leader: "isolated", workers: "mine" });
+    expect(store.getState().appInfo?.agent_defaults).toEqual({ leader: "isolated", workers: "mine" });
+    expect(transport.callsTo("set_agent_defaults")[0]).toEqual({
+      method: "set_agent_defaults",
+      params: { leader: "isolated", workers: "mine" },
+    });
+  });
+
+  it("leaves appInfo as it was when the core refuses, and surfaces the error", async () => {
+    const { store, transport } = setup();
+    transport.on("app_info", appInfo());
+    transport.fail("set_agent_defaults", { code: "internal" });
+    await connected(store, transport);
+    await settle();
+    const before = store.getState().appInfo;
+
+    const error = await store.setAgentDefaults({ leader: "mine", workers: "mine" }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiCallError);
+    expect(store.getState().appInfo).toBe(before);
   });
 });
 

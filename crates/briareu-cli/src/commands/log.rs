@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use briareu_core::api::{Briareu, WorkerId};
+use briareu_core::api::{Briareu, ConfigSource, WorkerId};
 
 use super::{print_json, print_lines};
 use crate::entry;
@@ -30,6 +30,10 @@ pub async fn execute(data_dir: &Path, worker: &str, raw: bool, json: bool) -> Re
 
 async fn print_entries(core: &Briareu, worker: WorkerId, json: bool) -> Result<(), CliError> {
     let mut after_seq = 0;
+    let mut subagents = entry::Subagents::default();
+    // An Isolated agent's `config_loaded` lists the CLI's own built-in items, not the user's
+    // (agent configuration rule 21): the text log omits it, as the UI does.
+    let isolated = core.get_worker(worker).await?.config_source == ConfigSource::Isolated;
     loop {
         let page = core.get_worker_log(worker, after_seq, PAGE).await?;
         for entry in page.entries {
@@ -41,8 +45,10 @@ async fn print_entries(core: &Briareu, worker: WorkerId, json: bool) -> Result<(
             };
             if json {
                 print_json(&entry)?;
+            } else if isolated && entry::is_config_loaded(&entry) {
+                continue;
             } else {
-                print_lines(&[entry::render(&entry)])?;
+                print_lines(&[entry::render_with(&entry, &mut subagents)])?;
             }
         }
         after_seq = page.last_seq;

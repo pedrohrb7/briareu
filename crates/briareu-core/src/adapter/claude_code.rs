@@ -141,14 +141,35 @@ pub const BUILTIN_AGENTS: &[&str] = &[
 const MINE_COMMAND_MATCHER: &str = "Bash|Monitor|PowerShell";
 
 /// The hook matcher of the subagent tool (the subagent gate).
-const SUBAGENT_MATCHER: &str = "Agent";
+const SUBAGENT_MATCHER: &str = "Agent|Task";
 
 /// Set on every Mine launch, in the process environment and the settings file's `env` block: a
 /// background subagent would outlive its turn's `result` in multi-turn input.
 const BACKGROUND_TASKS_ENV: (&str, &str) = ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
 
-/// The hosts of Briareu's local hook server, kept reachable when a user's sandbox is on.
-const HOOK_HOSTS: &[&str] = &["127.0.0.1", "localhost"];
+/// The loopback hosts kept reachable when the hook endpoint cannot be read from its URL.
+const LOOPBACK_HOSTS: &[&str] = &["127.0.0.1", "localhost"];
+
+/// The `sandbox.network.allowedDomains` entries that keep Briareu's hook server reachable when a
+/// user's sandbox is on: only its `host:port` (the CLI narrows a user sandbox to that one
+/// loopback port, probed on 2.1.327), so no other local service becomes reachable from the
+/// worker's commands. A URL whose authority cannot be read falls back to the two loopback hosts.
+fn hook_domains(hook_url: &str) -> Vec<String> {
+    let authority = hook_url
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .filter(|authority| {
+            !authority.is_empty() && !authority.contains('@') && !authority.contains(' ')
+        });
+    match authority {
+        Some(authority) => vec![authority.to_owned()],
+        None => LOOPBACK_HOSTS
+            .iter()
+            .map(|host| (*host).to_owned())
+            .collect(),
+    }
+}
 
 /// The `--tools` list of a Mine agent: the groups it gets, deduplicated, in a fixed order.
 pub fn mine_tools(role: AgentRole) -> Vec<&'static str> {
@@ -411,6 +432,10 @@ impl AgentAdapter for ClaudeCodeAdapter {
         serde_json::to_string(&config).ok()
     }
 
+    fn mcp_tool_name(&self, server: &str, tool: &str) -> Option<String> {
+        Some(format!("mcp__{server}__{tool}"))
+    }
+
     fn supports_leader(&self) -> bool {
         true
     }
@@ -515,8 +540,11 @@ fn settings(guard: &GuardAttachment, sandbox: Option<&SandboxSpec>, mine: bool) 
         settings["sandbox"] = block;
     }
     if mine {
-        // Listing the hook host does not narrow a bypass worker's network (task 17, item 5).
-        settings["sandbox"]["network"] = serde_json::json!({ "allowedDomains": HOOK_HOSTS });
+        // Only the hook endpoint's `host:port`: a user's sandbox then reaches nothing else on
+        // loopback. It does not narrow Briareu's own bypass sandbox, where the proxy lets unlisted
+        // hosts through (task 17, item 5; the round-two probe, item 5).
+        settings["sandbox"]["network"] =
+            serde_json::json!({ "allowedDomains": hook_domains(&guard.hook_url) });
     }
     settings
 }
@@ -1316,6 +1344,14 @@ mod tests {
 
     fn parse(parser: &mut ClaudeCodeParser, line: &str) -> Vec<AgentEvent> {
         parser.parse_line(line).expect("line parses")
+    }
+
+    #[test]
+    fn claude_code_names_mcp_tools_by_server_and_tool() {
+        assert_eq!(
+            ClaudeCodeAdapter::default().mcp_tool_name("briareu", "propose_plan"),
+            Some("mcp__briareu__propose_plan".to_owned())
+        );
     }
 
     fn mcp() -> McpAttachment {
@@ -2881,7 +2917,7 @@ mod tests {
         let pre = value["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 2);
         assert_eq!(pre[0]["matcher"], "Bash|Monitor|PowerShell");
-        assert_eq!(pre[1]["matcher"], "Agent");
+        assert_eq!(pre[1]["matcher"], "Agent|Task");
         assert_eq!(pre[1]["hooks"][0]["url"], url);
         assert_eq!(pre[1]["hooks"][0]["onFailure"], "block");
         assert_eq!(
@@ -2900,13 +2936,26 @@ mod tests {
         // An acceptEdits worker has no sandbox of its own: only the network block is added.
         assert_eq!(
             value["sandbox"],
-            serde_json::json!({"network": {"allowedDomains": ["127.0.0.1", "localhost"]}})
+            serde_json::json!({"network": {"allowedDomains": ["127.0.0.1:4711"]}})
         );
         assert_eq!(
             value["permissions"]["blockWritesOutsideWorkingDirectories"],
             true
         );
         assert_eq!(value["disableAllHooks"], false);
+    }
+
+    #[test]
+    fn only_the_hook_endpoint_is_listed_and_an_unreadable_url_falls_back_to_loopback() {
+        assert_eq!(
+            hook_domains("http://127.0.0.1:4711/hooks"),
+            ["127.0.0.1:4711"]
+        );
+        assert_eq!(hook_domains("http://localhost:9/"), ["localhost:9"]);
+        assert_eq!(hook_domains("http://[::1]:80/h"), ["[::1]:80"]);
+        for bad in ["", "no-scheme", "http:///x", "http://u:p@h:1/x"] {
+            assert_eq!(hook_domains(bad), ["127.0.0.1", "localhost"], "{bad}");
+        }
     }
 
     #[test]
@@ -2917,7 +2966,7 @@ mod tests {
         assert_eq!(value["sandbox"]["failIfUnavailable"], true);
         assert_eq!(
             value["sandbox"]["network"]["allowedDomains"],
-            serde_json::json!(["127.0.0.1", "localhost"])
+            serde_json::json!(["127.0.0.1:4711"])
         );
         assert_eq!(
             value["sandbox"]["filesystem"]["allowWrite"],
@@ -2935,7 +2984,7 @@ mod tests {
                 "disableAllHooks": false,
                 "hooks": {
                     "PreToolUse": [{
-                        "matcher": "Agent",
+                        "matcher": "Agent|Task",
                         "hooks": [{
                             "type": "http",
                             "url": "http://127.0.0.1:4711/hooks/pre-tool-use",

@@ -85,4 +85,58 @@ describe("Segmented", () => {
     expect(radio("Small")).toHaveAttribute("aria-checked", "true");
     expect(radio("Medium")).toHaveAttribute("aria-checked", "false");
   });
+
+  describe("with a disabled option", () => {
+    function WithDisabled({ onChange = () => undefined }: { onChange?: (value: Size) => void }) {
+      const [value, setValue] = useState<Size>("small");
+      return (
+        <Segmented
+          labelledBy="x"
+          value={value}
+          onChange={(next) => {
+            setValue(next);
+            onChange(next);
+          }}
+          options={[
+            { value: "small", label: "Small" },
+            { value: "medium", label: "Medium", disabled: true },
+            { value: "large", label: "Large" },
+          ]}
+        />
+      );
+    }
+
+    it("exposes it as disabled and unchecked, and ignores a click", async () => {
+      const user = userEvent.setup();
+      const changes: Size[] = [];
+      render(<WithDisabled onChange={(value) => changes.push(value)} />);
+      expect(radio("Medium")).toBeDisabled();
+      expect(radio("Medium")).toHaveAttribute("aria-checked", "false");
+      await user.click(radio("Medium"));
+      expect(changes).toEqual([]);
+    });
+
+    it("is skipped by the arrows, which wrap over the enabled options", async () => {
+      const user = userEvent.setup();
+      render(<WithDisabled />);
+      await user.tab();
+      await user.keyboard("{ArrowRight}");
+      expect(radio("Large")).toHaveFocus();
+      expect(radio("Large")).toHaveAttribute("aria-checked", "true");
+      await user.keyboard("{ArrowRight}");
+      expect(radio("Small")).toHaveAttribute("aria-checked", "true");
+      await user.keyboard("{ArrowLeft}");
+      expect(radio("Large")).toHaveAttribute("aria-checked", "true");
+    });
+
+    it("leaves Home and End on the nearest enabled option", async () => {
+      const user = userEvent.setup();
+      render(<WithDisabled />);
+      await user.tab();
+      await user.keyboard("{End}");
+      expect(radio("Large")).toHaveAttribute("aria-checked", "true");
+      await user.keyboard("{Home}");
+      expect(radio("Small")).toHaveAttribute("aria-checked", "true");
+    });
+  });
 });

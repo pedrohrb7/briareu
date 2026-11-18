@@ -127,13 +127,6 @@ pub(crate) enum WriteMsg {
     /// Store a user preference (`value` is JSON text), replacing the one under `key`. Like a
     /// first commit it has no log entry: it belongs to no orchestration or worker, and no
     /// client subscribes to it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the API stores the defaults (task 9); the store tests send it until then"
-        )
-    )]
     SetPreference {
         key: String,
         value: String,

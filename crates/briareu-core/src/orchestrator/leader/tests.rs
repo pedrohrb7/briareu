@@ -147,6 +147,8 @@ impl Harness {
             bypass_permissions: false,
             allow_git_remotes: false,
             confirm_dirty: false,
+            leader_config: crate::adapter::ConfigSource::Isolated,
+            workers_config: crate::adapter::ConfigSource::Isolated,
         };
         tweak(&mut input);
         self.orch()
@@ -419,6 +421,8 @@ async fn creation_validates_input_and_the_leader_provider() {
         bypass_permissions: false,
         allow_git_remotes: false,
         confirm_dirty: false,
+        leader_config: crate::adapter::ConfigSource::Isolated,
+        workers_config: crate::adapter::ConfigSource::Isolated,
     };
 
     let empty_goal = h
@@ -1391,6 +1395,7 @@ async fn commands_for_unknown_or_manual_orchestrations_are_refused() {
             bypass_permissions: false,
             allow_git_remotes: false,
             confirm_dirty: false,
+            workers_config: crate::adapter::ConfigSource::Isolated,
         })
         .await
         .expect("manual orchestration");
@@ -1405,6 +1410,7 @@ async fn commands_for_unknown_or_manual_orchestrations_are_refused() {
     h.finish().await;
 }
 
+mod config;
 mod review;
 mod workers;
 
@@ -1529,6 +1535,8 @@ async fn a_leader_orchestration_stores_the_remotes_opt_in_and_refuses_bypass_wit
             bypass_permissions: true,
             allow_git_remotes: false,
             confirm_dirty: false,
+            leader_config: crate::adapter::ConfigSource::Isolated,
+            workers_config: crate::adapter::ConfigSource::Isolated,
         })
         .await
         .expect_err("refused");
@@ -1576,6 +1584,8 @@ async fn a_leader_orchestration_claims_the_first_commit_note_and_the_next_does_n
         bypass_permissions: false,
         allow_git_remotes: false,
         confirm_dirty: false,
+        leader_config: crate::adapter::ConfigSource::Isolated,
+        workers_config: crate::adapter::ConfigSource::Isolated,
     };
 
     // Before the first commit the creation is refused with the offer.

@@ -12,8 +12,9 @@ use ts_rs::TS;
 
 use super::diff::{ConflictResolution, MarkersConfirmation};
 use super::first_commit::FirstCommitBrief;
+use crate::adapter::ConfigSource;
 use crate::apply as engine;
-use crate::event::TokenUsage;
+use crate::event::{LoadedConfig, TokenUsage};
 use crate::id::{
     ApplyId, CheckId, InboxId, NoticeId, OrchestrationId, QuestionId, SummaryId, TaskId, WorkerId,
 };
@@ -25,6 +26,7 @@ use crate::orchestrator::apply::{ApplyPreviewData, Blocker};
 use crate::orchestrator::sandbox;
 use crate::orchestrator::{CleanupReport, Limits, PlanDiff, PlanInput, SummaryBody};
 use crate::state::{CancelledBy, WorkerRole, WorkerState};
+use crate::store::rows::AgentDefaults as StoredAgentDefaults;
 use crate::store::rows::{
     ApplyMode, ApplySource, ApplyState, CheckState, NoticeKind, OrchestrationMode, Party,
     PermissionMode, PlanStatus, QuestionState, SummaryState, WorkerFailure,
@@ -46,6 +48,56 @@ pub struct AppInfo {
     /// The leader of the newest leader orchestration, to prefill the form (rule 3); `None`
     /// before the first one.
     pub last_leader: Option<LeaderChoice>,
+    /// The sources new orchestrations start with, per role (Settings, Agents); Isolated for
+    /// both until the user stores a choice.
+    pub agent_defaults: AgentDefaults,
+    /// Whether each known provider can load the user's configuration (rule 6), one entry per
+    /// provider of `leaders`.
+    pub user_config: Vec<UserConfigSupport>,
+}
+
+/// The configuration a new orchestration starts with, per role (agent configuration rule 5).
+/// Only a preference: an orchestration keeps the sources it was created with (rule 18).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AgentDefaults {
+    pub leader: ConfigSource,
+    pub workers: ConfigSource,
+}
+
+impl From<StoredAgentDefaults> for AgentDefaults {
+    fn from(stored: StoredAgentDefaults) -> Self {
+        Self {
+            leader: stored.leader,
+            workers: stored.workers,
+        }
+    }
+}
+
+impl From<AgentDefaults> for StoredAgentDefaults {
+    fn from(defaults: AgentDefaults) -> Self {
+        Self {
+            leader: defaults.leader,
+            workers: defaults.workers,
+        }
+    }
+}
+
+/// Whether one agent CLI can load the user's configuration (`ConfigSource::Mine`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UserConfigSupport {
+    pub provider: String,
+    pub supported: bool,
+}
+
+/// The configuration source of each role of an orchestration, fixed at creation (rule 18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ConfigSources {
+    /// `None` in manual mode, which has no leader.
+    pub leader: Option<ConfigSource>,
+    pub workers: ConfigSource,
 }
 
 /// One agent CLI the user may pick as leader.
@@ -97,6 +149,12 @@ pub struct NewLeaderOrchestration {
     /// Agents may use git remotes in this orchestration (rule 2c); off by default.
     #[serde(default)]
     pub allow_git_remotes: bool,
+    /// Whether the leader loads the user's configuration; Isolated when left out (rule 19).
+    #[serde(default)]
+    pub leader_config: ConfigSource,
+    /// Whether the workers load it; Isolated when left out (rule 19).
+    #[serde(default)]
+    pub workers_config: ConfigSource,
 }
 
 /// The machine the core runs on. All paths are on that machine.
@@ -164,6 +222,38 @@ pub struct RepoPreflight {
     pub dirty_count: usize,
     /// The first 50 of them.
     pub dirty_paths: Vec<String>,
+    /// What an agent that loads the user's configuration would not read here.
+    pub user_config: UserConfigNotes,
+}
+
+/// What Mine leaves out for one repository: the facts behind the Mine warning (rule 10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct UserConfigNotes {
+    /// Instruction files git does not track that the worktrees lack, relative to the
+    /// repository root (absolute above it); the first 20.
+    pub left_out: Vec<String>,
+    /// How many more there are beyond `left_out`.
+    pub left_out_more: usize,
+    /// Whether the repository's `.claude/settings.local.json` loads.
+    pub local_settings_load: bool,
+    /// The user and project agents whose definition asks for its own worktree, which an
+    /// orchestration refuses.
+    pub isolated_agents: Vec<String>,
+    /// How many more there are beyond `isolated_agents`.
+    pub isolated_agents_more: usize,
+}
+
+impl From<crate::orchestrator::UserConfigNotes> for UserConfigNotes {
+    fn from(notes: crate::orchestrator::UserConfigNotes) -> Self {
+        Self {
+            left_out: notes.left_out,
+            left_out_more: notes.left_out_more,
+            local_settings_load: notes.local_settings_load,
+            isolated_agents: notes.isolated_agents,
+            isolated_agents_more: notes.isolated_agents_more,
+        }
+    }
 }
 
 // ---- summaries and details --------------------------------------------------------------------
@@ -281,6 +371,8 @@ pub struct OrchestrationSummary {
     pub allow_git_remotes: bool,
     /// What Apply to my folder has to offer and what it did last.
     pub apply: ApplyStatus,
+    /// The configuration each role loads, fixed at creation.
+    pub config: ConfigSources,
     /// What the clean-up after the approval did; `None` until it ended (rule 35).
     pub cleanup: Option<CleanupReport>,
     /// The first commit Briareu made at the user's request that this orchestration shows (rule
@@ -408,7 +500,13 @@ pub struct WorkerView {
     pub model: Option<String>,
     pub state: WorkerState,
     pub failure: Option<WorkerFailure>,
+    /// The stored hints, then the two computed from the configuration source (see
+    /// [`WorkerHint::UsedYourConfiguration`] and [`WorkerHint::BriareuToolDenied`]).
     pub hints: Vec<WorkerHint>,
+    /// The source of this worker's role: the leader's for the leader, else the workers'.
+    pub config_source: ConfigSource,
+    /// What the agent reported loading (the newest report); `None` until it reports one.
+    pub loaded: Option<LoadedConfig>,
     pub branch: String,
     /// Host-local.
     pub worktree_path: String,

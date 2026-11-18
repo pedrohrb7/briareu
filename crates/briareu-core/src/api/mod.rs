@@ -40,6 +40,9 @@ pub use self::first_commit::{
 };
 pub use self::subscription::Subscription;
 pub use self::types::*;
+use crate::adapter::AgentAdapter;
+pub use crate::adapter::ConfigSource;
+use crate::adapter::claude_code::ClaudeCodeAdapter;
 pub use crate::diff::{
     CodeChange, CodeDiff, CodeDiffBody, CodeHunk, CodeLine, CodeLineKind, CodeVersion,
     CodeVersionKind, DiffUnavailableReason, FolderRef, LineEnding, ModeChange, TooLargeReason,
@@ -51,8 +54,8 @@ pub use crate::id::{
 pub use crate::log::{
     AppliedFile, AppliedSubtask, ApplyChange, BranchFile, ChangedFile, ChangedFileStatus,
     EntryBody, FileOutcome, GitReach, HeadChange, LastStep, OrchestratorRecord, PlannedFile,
-    RefChange, RefChangeKind, RollbackReason, RollbackReport, RunnerRecord, UndoLeft,
-    UndoLeftReason, UndoReport, WorkerHint,
+    RefChange, RefChangeKind, RollbackReason, RollbackReport, RunnerRecord, SubagentRefusal,
+    UndoLeft, UndoLeftReason, UndoReport, WorkerHint,
 };
 use crate::orchestrator::apply::ApplyResult;
 use crate::orchestrator::first_commit::MakeFirstCommit;
@@ -107,6 +110,10 @@ pub struct CoreConfig {
     /// `<home>/.config/briareu/tmp`. The core never reads the environment: the CLI and the
     /// desktop app read `BRIAREU_TMP_ROOT` and set this.
     pub temp_root: PathBuf,
+    /// The user's Claude Code folder, whose `agents/` holds the user's subagents: the CLI and the
+    /// desktop app set it from `CLAUDE_CONFIG_DIR`, else `<home>/.claude`; the core never reads
+    /// the environment. `None` reads no user agents, so the guard refuses them as unknown.
+    pub claude_config_dir: Option<PathBuf>,
 }
 
 impl CoreConfig {
@@ -124,6 +131,7 @@ impl CoreConfig {
             broadcast_capacity: orchestrator.store.broadcast_capacity,
             watcher_interval: orchestrator.watcher_interval,
             temp_root: orchestrator.temp_root,
+            claude_config_dir: orchestrator.claude_config_dir,
         }
     }
 
@@ -141,6 +149,7 @@ impl CoreConfig {
         };
         config.watcher_interval = self.watcher_interval;
         config.temp_root.clone_from(&self.temp_root);
+        config.claude_config_dir.clone_from(&self.claude_config_dir);
         config
     }
 }
@@ -218,6 +227,23 @@ impl Briareu {
             .await
             .map_err(error::from_orchestrator)?
             .map(|(provider, model)| LeaderChoice { provider, model });
+        let agent_defaults = self
+            .orchestrator
+            .agent_defaults()
+            .await
+            .map_err(error::from_orchestrator)?
+            .into();
+        // The one adapter the core runs (see `Orchestrator::open`) answers for every provider.
+        let adapter = ClaudeCodeAdapter::with_program(self.agent_program.clone());
+        let user_config = self
+            .orchestrator
+            .agents()
+            .into_iter()
+            .map(|(provider, _)| UserConfigSupport {
+                provider: provider.to_owned(),
+                supported: adapter.supports_user_config(),
+            })
+            .collect();
         let leaders = self
             .orchestrator
             .agents()
@@ -246,7 +272,25 @@ impl Briareu {
             },
             leaders,
             last_leader,
+            agent_defaults,
+            user_config,
         })
+    }
+
+    /// Stores the configuration sources new orchestrations start with and returns them. Only a
+    /// preference: orchestrations already created keep theirs (rule 18). Writes no stream
+    /// message.
+    ///
+    /// Errors: `internal`.
+    pub async fn set_agent_defaults(
+        &self,
+        defaults: AgentDefaults,
+    ) -> Result<AgentDefaults, ApiError> {
+        self.orchestrator
+            .set_agent_defaults(defaults.into())
+            .await
+            .map(Into::into)
+            .map_err(error::from_orchestrator)
     }
 
     /// Checks a repository the way [`Briareu::create_orchestration`] will (rules 2 and 4).
@@ -265,6 +309,7 @@ impl Briareu {
             head_ref: preflight.head_ref,
             dirty_count: preflight.dirty_count,
             dirty_paths: preflight.dirty_paths,
+            user_config: preflight.user_config.into(),
         })
     }
 
@@ -432,6 +477,23 @@ impl Briareu {
             })
     }
 
+    /// One worker's view (a leader's included): `not_found` for an unknown id.
+    pub async fn get_worker(&self, worker_id: WorkerId) -> Result<WorkerView, ApiError> {
+        let found = self
+            .orchestrator
+            .read(move |conn| {
+                let Some(row) = read::worker(conn, worker_id)? else {
+                    return Ok(None);
+                };
+                Ok(views::Reader::default()
+                    .worker_views(conn, std::slice::from_ref(&row))?
+                    .pop())
+            })
+            .await
+            .map_err(error::from_orchestrator)?;
+        found.ok_or_else(|| worker_not_found(worker_id))
+    }
+
     /// Cancels a worker (rule 17). A queued worker never starts. `conflict` for a worker that
     /// already ended, `not_found` for an unknown one.
     pub async fn cancel_worker(&self, worker_id: WorkerId) -> Result<WorkerView, ApiError> {
@@ -486,6 +548,8 @@ impl Briareu {
                 bypass_permissions: input.bypass_permissions,
                 confirm_dirty: input.confirm_dirty,
                 allow_git_remotes: input.allow_git_remotes,
+                leader_config: input.leader_config,
+                workers_config: input.workers_config,
             })
             .await
             .map_err(error::from_orchestrator)?;

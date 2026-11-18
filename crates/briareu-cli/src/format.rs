@@ -4,10 +4,10 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use briareu_core::api::{
-    LastStep, OrchestrationState, Totals, WorkerCounts, WorkerFailure, WorkerFailureReason,
-    WorkerHint,
+    ConfigSource, ConfigSources, LastStep, OrchestrationState, SubagentRefusal, Totals,
+    WorkerCounts, WorkerFailure, WorkerFailureReason, WorkerHint,
 };
-use briareu_core::event::TokenUsage;
+use briareu_core::event::{LoadedConfig, McpOrigin, McpState, TokenUsage};
 
 /// The first line of `text`, cut to `max` characters (`...` marks a cut).
 pub fn one_line(text: &str, max: usize) -> String {
@@ -164,6 +164,12 @@ pub const fn failure_advice(failure: &WorkerFailure) -> Option<&'static str> {
             "skipping permission prompts needs Claude Code's sandbox (bubblewrap and socat on Linux); install it, or run again without bypass_permissions",
         ),
         WorkerFailureReason::CliTooOld => Some("update the agent CLI (Claude Code) and run again"),
+        WorkerFailureReason::ConfigConflict => Some(
+            "your configuration has an MCP server named briareu; rename it, or start a new orchestration with --workers-config isolated (--leader-config isolated for the leader)",
+        ),
+        WorkerFailureReason::BriareuToolsHidden => Some(
+            "a deny rule in the settings this agent loads hides Briareu's tools named above; allow mcp__briareu in your settings (or remove the rule from the repository's .claude/settings.json), or, if it loaded your configuration, start a new orchestration with --workers-config isolated (--leader-config isolated for the leader)",
+        ),
         _ => None,
     }
 }
@@ -178,7 +184,162 @@ pub fn hint(hint: &WorkerHint) -> String {
         WorkerHint::MayStillBeRunning { pid } => {
             format!("process {pid} may still be running; check it by hand")
         }
+        WorkerHint::UsedYourConfiguration => "this agent loaded your configuration; a new orchestration with --workers-config isolated (--leader-config isolated for the leader) starts without it".to_owned(),
+        WorkerHint::BriareuToolDenied { tool } => format!(
+            "your configuration denies Briareu's tool `{}`, so this agent cannot do its job; allow `mcp__briareu` in your settings, or start a new orchestration with isolated configuration",
+            terminal_safe(tool)
+        ),
     }
+}
+
+/// How a role's source reads: `isolated` or `your configuration`.
+pub const fn config_source(source: ConfigSource) -> &'static str {
+    match source {
+        ConfigSource::Isolated => "isolated",
+        ConfigSource::Mine => "your configuration",
+    }
+}
+
+/// The value of `show`'s `Config:` line: `Leader: your configuration · Workers: isolated`
+/// (`Workers: ...` alone in manual mode, which has no leader).
+pub fn config_sources(config: &ConfigSources) -> String {
+    let workers = format!("Workers: {}", config_source(config.workers));
+    match config.leader {
+        Some(leader) => format!("Leader: {} · {workers}", config_source(leader)),
+        None => workers,
+    }
+}
+
+/// `1 skill`, `2 skills`.
+fn counted(count: usize, singular: &str, plural: &str) -> String {
+    format!("{count} {}", if count == 1 { singular } else { plural })
+}
+
+/// The MCP servers that did not connect, named: `name (failed)`.
+fn broken_servers(config: &LoadedConfig) -> Vec<String> {
+    config
+        .mcp_servers
+        .iter()
+        .filter(|server| matches!(server.state, McpState::Failed | McpState::NeedsAuth))
+        .map(|server| {
+            format!(
+                "{} ({})",
+                terminal_safe(&server.name),
+                mcp_state(server.state, &server.status)
+            )
+        })
+        .collect()
+}
+
+/// What a session loaded, counted, with the servers that failed named:
+/// `3 skills, 1 agent, 2 plugins, 2 MCP servers; not connected: db (failed)`.
+pub fn loaded_counts(config: &LoadedConfig) -> String {
+    let mut text = format!(
+        "{}, {}, {}, {}",
+        counted(config.skills.len(), "skill", "skills"),
+        counted(config.agents.len(), "agent", "agents"),
+        counted(config.plugins.len(), "plugin", "plugins"),
+        counted(config.mcp_servers.len(), "MCP server", "MCP servers"),
+    );
+    let broken = broken_servers(config);
+    if !broken.is_empty() {
+        text.push_str(&format!("; not connected: {}", broken.join(", ")));
+    }
+    text
+}
+
+fn mcp_state(state: McpState, status: &str) -> String {
+    match state {
+        McpState::Connected => "connected".to_owned(),
+        McpState::Pending => "pending".to_owned(),
+        McpState::NeedsAuth => "needs auth".to_owned(),
+        McpState::Failed => "failed".to_owned(),
+        McpState::Disabled => "disabled".to_owned(),
+        McpState::Other => terminal_safe(status).into_owned(),
+    }
+}
+
+const fn mcp_origin(origin: McpOrigin) -> &'static str {
+    match origin {
+        McpOrigin::Launch => "launch",
+        McpOrigin::User => "user",
+        McpOrigin::Project => "project",
+        McpOrigin::Local => "local",
+        McpOrigin::Plugin => "plugin",
+        McpOrigin::Account => "account",
+        McpOrigin::Managed => "managed",
+        McpOrigin::Other => "other",
+    }
+}
+
+/// The `loaded:` block of one agent in `show`, at the indent of the worker block. Names come
+/// from the user's configuration and pass through `terminal_safe` (the caller's `print_lines`
+/// escapes anything left).
+pub fn loaded_lines(source: ConfigSource, loaded: Option<&LoadedConfig>) -> Vec<String> {
+    const LABEL: &str = "  loaded:    ";
+    const MORE: &str = "             ";
+    let (ConfigSource::Mine, Some(config)) = (source, loaded) else {
+        let text = match source {
+            ConfigSource::Isolated => "nothing from your configuration",
+            ConfigSource::Mine => "not reported",
+        };
+        return vec![format!("{LABEL}{text}")];
+    };
+    let mut lines = vec![format!("{LABEL}{}", loaded_counts(config))];
+    let mut group = |name: &str, names: Vec<String>| {
+        if !names.is_empty() {
+            lines.push(format!("{MORE}{name}: {}", names.join(", ")));
+        }
+    };
+    let safe = |names: &[String]| {
+        names
+            .iter()
+            .map(|n| terminal_safe(n).into_owned())
+            .collect()
+    };
+    group("skills", safe(&config.skills));
+    group("agents", safe(&config.agents));
+    group(
+        "plugins",
+        config
+            .plugins
+            .iter()
+            .map(|plugin| {
+                let name = terminal_safe(&plugin.name);
+                if plugin.builtin {
+                    format!("{name} (built in)")
+                } else {
+                    name.into_owned()
+                }
+            })
+            .collect(),
+    );
+    group(
+        "MCP servers",
+        config
+            .mcp_servers
+            .iter()
+            .map(|server| {
+                format!(
+                    "{} ({}, {})",
+                    terminal_safe(&server.name),
+                    mcp_origin(server.origin),
+                    mcp_state(server.state, &server.status)
+                )
+            })
+            .collect(),
+    );
+    lines
+}
+
+/// What the guard recorded when it refused a subagent: `refused subagent x: it asks for its
+/// own worktree`.
+pub fn subagent_refused(agent: &str, reason: SubagentRefusal) -> String {
+    let why = match reason {
+        SubagentRefusal::Worktree => "it asks for its own worktree",
+        SubagentRefusal::UnknownDefinition => "its definition could not be read",
+    };
+    format!("refused subagent {}: {why}", terminal_safe(agent))
 }
 
 /// What a worker did last, on one line.
@@ -355,6 +516,51 @@ mod tests {
             failure_advice(&failure(WorkerFailureReason::SandboxUnavailable))
                 .is_some_and(|text| text.contains("bubblewrap and socat"))
         );
+    }
+
+    #[test]
+    fn the_config_conflict_failure_and_the_two_hints_have_their_texts() {
+        let conflict = WorkerFailure {
+            reason: WorkerFailureReason::ConfigConflict,
+            message: None,
+        };
+        assert!(failure_advice(&conflict).is_some_and(
+            |text| text.contains("named briareu") && text.contains("--workers-config isolated")
+        ));
+        let hidden = WorkerFailure {
+            reason: WorkerFailureReason::BriareuToolsHidden,
+            message: None,
+        };
+        assert!(
+            failure_advice(&hidden).is_some_and(|text| text.contains("allow mcp__briareu")
+                && text.contains("--leader-config isolated"))
+        );
+        assert!(hint(&WorkerHint::UsedYourConfiguration).contains("loaded your configuration"));
+        let denied = hint(&WorkerHint::BriareuToolDenied {
+            tool: "mcp__briareu__x\u{1b}".into(),
+        });
+        assert!(
+            denied.contains("`mcp__briareu__x\\u{1b}`") && denied.contains("allow `mcp__briareu`"),
+            "{denied}"
+        );
+    }
+
+    #[test]
+    fn the_config_line_names_each_role() {
+        use briareu_core::api::ConfigSource::{Isolated, Mine};
+        let both = ConfigSources {
+            leader: Some(Mine),
+            workers: Isolated,
+        };
+        assert_eq!(
+            config_sources(&both),
+            "Leader: your configuration · Workers: isolated"
+        );
+        let manual = ConfigSources {
+            leader: None,
+            workers: Mine,
+        };
+        assert_eq!(config_sources(&manual), "Workers: your configuration");
     }
 
     #[test]

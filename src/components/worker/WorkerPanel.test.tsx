@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { LoadedConfig } from "../../bindings/LoadedConfig";
 import type { WorkerView } from "../../bindings/WorkerView";
 import type { NeedsYouItem } from "../../lib/needsYou";
 import { applyView, batch, entry, question, rawLine, worker } from "../../test/fixtures";
@@ -434,5 +435,98 @@ describe("WorkerPanel Apply this result (rules 18 and 19)", () => {
     expect(screen.getByRole("button", { name: "Apply this result" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Back to files" }));
     expect(screen.getByRole("listbox", { name: "Changed files" })).toBeInTheDocument();
+  });
+});
+
+describe("WorkerPanel, agent configuration", () => {
+  const report: LoadedConfig = {
+    skills: ["deploy"],
+    agents: ["reviewer"],
+    plugins: [{ name: "bundled-skills", builtin: true, path: null }],
+    mcp_servers: [{ name: "github", origin: "user", state: "connected", status: "connected" }],
+  };
+  const denial = { call_id: "c", tool: "Bash", summary: "psql -c 'select 1'", input: {} };
+
+  it("has the Loaded section after the facts, for the leader's panel too", async () => {
+    await panel({ config_source: "mine", loaded: report });
+    const loaded = screen.getByRole("region", { name: "Loaded" });
+    expect(within(loaded).getByText("deploy")).toBeInTheDocument();
+    expect(within(loaded).getByText("github")).toBeInTheDocument();
+    const facts = screen.getByText("Provider").closest("dl");
+    expect(facts?.compareDocumentPosition(loaded) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("says nothing from the configuration for an Isolated worker, and waits for a Mine worker that has not started", async () => {
+    const { unmount } = await panel({ config_source: "isolated" });
+    expect(screen.getByText("Nothing from your configuration")).toBeInTheDocument();
+    unmount();
+    await panel({ config_source: "mine", state: "queued", started_at: null });
+    expect(screen.getByText("Shown when the agent starts")).toBeInTheDocument();
+  });
+
+  it("says Not reported for a Mine worker that failed before it reported, with the conflict text and the hint", async () => {
+    await panel({
+      config_source: "mine",
+      state: "failed",
+      ended_at: 5_000,
+      failure: { reason: "config_conflict", message: "Your configuration has an MCP server named briareu." },
+      hints: [{ kind: "used_your_configuration" }],
+    });
+    expect(screen.getByText("Not reported")).toBeInTheDocument();
+    expect(screen.getByText("Your configuration clashes with the MCP server Briareu attaches, so the agent was stopped before it ran.")).toBeInTheDocument();
+    expect(screen.getByText("Your configuration has an MCP server named briareu.")).toBeInTheDocument();
+    expect(screen.getByText("This agent loaded your configuration. A new orchestration with Isolated starts without it.")).toBeInTheDocument();
+  });
+
+  it("shows the hidden-tools failure for a Mine leader with the core's message and the hint, and no hint for an Isolated agent", async () => {
+    const hiddenText = "A deny rule in the settings this agent loads hides Briareu's tools from it, so it was stopped before it ran.";
+    const failure = { reason: "briareu_tools_hidden" as const, message: "Your settings hide mcp__briareu__propose_plan from this agent." };
+    const { unmount } = await panel({
+      config_source: "mine",
+      state: "failed",
+      ended_at: 5_000,
+      failure,
+      hints: [{ kind: "used_your_configuration" }],
+    });
+    expect(screen.getByText(hiddenText)).toBeInTheDocument();
+    expect(screen.getByText(failure.message)).toBeInTheDocument();
+    expect(screen.getByText("This agent loaded your configuration. A new orchestration with Isolated starts without it.")).toBeInTheDocument();
+    unmount();
+    await panel({ config_source: "isolated", state: "failed", ended_at: 5_000, failure, hints: [] });
+    expect(screen.getByText(hiddenText)).toBeInTheDocument();
+    expect(screen.queryByText(/This agent loaded your configuration/)).not.toBeInTheDocument();
+  });
+
+  it("shows the hint that the user's rules deny a Briareu tool, one per tool", async () => {
+    await panel({
+      config_source: "mine",
+      state: "running",
+      hints: [
+        { kind: "briareu_tool_denied", tool: "mcp__briareu__propose_plan" },
+        { kind: "briareu_tool_denied", tool: "mcp__briareu__ask_leader" },
+      ],
+    });
+    expect(
+      screen.getByText(
+        "Your configuration denies Briareu's tool mcp__briareu__propose_plan, so this agent cannot do its job. Allow mcp__briareu in your settings or use Isolated for a new orchestration.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Briareu's tool mcp__briareu__ask_leader/)).toBeInTheDocument();
+  });
+
+  it("names the allowlist and the user's permission rules as what could allow a denied command under Mine, with an empty list", async () => {
+    await panel({ config_source: "mine", denials: [denial] });
+    expect(screen.getByText(/allowlist is empty and your permission rules do not allow it, so it was denied/)).toBeInTheDocument();
+  });
+
+  it("keeps the allowlist-only sentence for an Isolated worker", async () => {
+    await panel({ config_source: "isolated", denials: [denial] });
+    expect(screen.getByText(/has no allowed commands, so it was denied/)).toBeInTheDocument();
+    expect(screen.queryByText(/your permission rules/)).toBeNull();
+  });
+
+  it("names the orchestration's list in the Mine sentence, in the plural too", async () => {
+    await panel({ config_source: "mine", denials: [denial, denial] }, vi.fn(), { summary: { allowed_commands: ["npm test"] } });
+    expect(screen.getByText("Neither this orchestration's allowlist (npm test) nor your permission rules allow them, so they were denied and the worker went on without them. The list cannot change while workers run; add them for your next run.")).toBeInTheDocument();
   });
 });

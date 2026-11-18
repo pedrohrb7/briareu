@@ -27,3 +27,7 @@ Not diagnosed yet.
 ## Fix
 
 Not diagnosed yet.
+
+## Seen again
+
+2026-11-18: seen again in agent run: agent-configuration, task 2 (prototype), frontend agent.

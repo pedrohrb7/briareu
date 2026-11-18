@@ -14,14 +14,16 @@ use tokio::task::JoinHandle;
 
 use super::prompts::{LeaderBriefInput, LeaderNotice, RestartCause, SubtaskRef, leader_brief};
 use super::{Conductor, ConductorCommand, LeaderError, Res};
-use crate::adapter::{AgentRole, LaunchRequest, PermissionMode};
+use crate::adapter::{AgentRole, ConfigSource, GuardAttachment, LaunchRequest, PermissionMode};
 use crate::id::InboxId;
 use crate::live::SessionTotals;
 use crate::log::OrchestratorRecord;
 use crate::mcp::auth::Caller;
 use crate::orchestrator::dispatch::repo_present;
+use crate::orchestrator::guard::WorkerSpec;
 use crate::runner::{
-    LeaderLink, LeaderSignal, StopSignal, WorkerContext, WorkerOutcome, run_worker,
+    LeaderLink, LeaderSignal, RunExtras, StopSignal, WorkerContext, WorkerOutcome, run_worker,
+    run_worker_with,
 };
 use crate::state::{StateReason, StopReason, WorkerFailureReason, WorkerState};
 use crate::store::rows::{InboxPatch, InboxRow, WorkerPatch};
@@ -176,7 +178,50 @@ impl Conductor {
             )
             .await?;
 
+        // The source chosen at creation, never the current default (rule 18). A Mine leader
+        // carries the guard for its subagent gate: the same token authenticates its hooks.
+        let config_source = orchestration.leader_config.unwrap_or_default();
+        let guard = (config_source == ConfigSource::Mine).then(|| GuardAttachment {
+            hook_url: format!(
+                "{}/hooks",
+                attachment
+                    .url
+                    .strip_suffix(crate::mcp::PATH)
+                    .unwrap_or(&attachment.url)
+            ),
+            bearer_token: attachment.bearer_token.clone(),
+            settings_path: self
+                .inner
+                .config
+                .data_dir
+                .join("run")
+                .join(format!("{}-{run}.settings.json", leader.id)),
+            allow_remotes: orchestration.allow_git_remotes,
+        });
+
+        // The Mine leader's `Agent` hook is answered by the guard under the leader's own token:
+        // registered for the length of the run, with the observer that hands it the session's
+        // plugins. Dropped with the token, before the run's end is announced.
+        let registration = guard.as_ref().map(|_| {
+            self.inner.guard.register(WorkerSpec {
+                orchestration_id: self.id,
+                worker_id: leader.id,
+                worktree: PathBuf::from(&worktree),
+                repo_root: PathBuf::from(&orchestration.repo_path),
+                branch: branch.clone(),
+                allow_remotes: orchestration.allow_git_remotes,
+            })
+        });
+        let extras = RunExtras {
+            observer: registration
+                .as_ref()
+                .map(|registration| registration.observer()),
+            snapshot_path: None,
+        };
+
         let mut request = LaunchRequest::new(brief, &worktree);
+        request.config_source = config_source;
+        request.guard = guard;
         request.model.clone_from(&leader.model);
         // The adapter ignores the choice for a leader (it has no edit tool), but rejects bypass.
         request.permission_mode = PermissionMode::AcceptEdits;
@@ -217,7 +262,12 @@ impl Conductor {
         let task_stop = stop.clone();
         let mailbox = self.mailbox.clone();
         let task = self.inner.runtime.spawn(async move {
-            let run_future = run_worker(context, task_stop);
+            let run_future = async {
+                match extras.observer {
+                    Some(_) => run_worker_with(context, task_stop, extras).await.outcome,
+                    None => run_worker(context, task_stop).await,
+                }
+            };
             tokio::pin!(run_future);
             let outcome: WorkerOutcome = loop {
                 tokio::select! {
@@ -230,6 +280,7 @@ impl Conductor {
             };
             // The run is over: its token stops working before anybody hears about it.
             drop(token);
+            drop(registration);
             while let Ok(signal) = signal_rx.try_recv() {
                 let _ = mailbox.send(ConductorCommand::Signal { run, signal }).await;
             }

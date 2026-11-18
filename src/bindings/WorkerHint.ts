@@ -3,4 +3,4 @@
 /**
  * Advice the worker panel shows next to a failure.
  */
-export type WorkerHint = { "kind": "install_cli" } | { "kind": "log_in" } | { "kind": "may_still_be_running", pid: number, };
+export type WorkerHint = { "kind": "install_cli" } | { "kind": "log_in" } | { "kind": "may_still_be_running", pid: number, } | { "kind": "used_your_configuration" } | { "kind": "briareu_tool_denied", tool: string, };

@@ -47,6 +47,8 @@ fn config(data: &Path) -> OrchestratorConfig {
     config.watcher_interval = Duration::from_millis(100);
     // Workers' private temporary folders never go under the real home.
     config.temp_root = data.join("tmp-root");
+    // The user's agents come from a folder of the test, never from the real home.
+    config.claude_config_dir = Some(data.join("claude-config"));
     config
 }
 
@@ -92,6 +94,7 @@ impl Harness {
             bypass_permissions: false,
             allow_git_remotes: false,
             confirm_dirty: false,
+            workers_config: crate::adapter::ConfigSource::Isolated,
         }
     }
 
@@ -794,11 +797,12 @@ fn valid_input() -> NewOrchestration {
         bypass_permissions: false,
         allow_git_remotes: false,
         confirm_dirty: false,
+        workers_config: crate::adapter::ConfigSource::Isolated,
     }
 }
 
 fn problems(input: &NewOrchestration) -> Vec<String> {
-    validate(input, &Limits::default())
+    validate(input, &Limits::default(), &ClaudeCodeAdapter::new())
         .into_iter()
         .map(|error| error.field)
         .collect()
@@ -901,6 +905,7 @@ fn titles_are_present_short_and_unique_after_trimming() {
     let errors = validate(
         &with_tasks(&[("A", "b"), ("B", "b"), (" A ", "b")]),
         &Limits::default(),
+        &ClaudeCodeAdapter::new(),
     );
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].field, "tasks[2].title");
@@ -1026,6 +1031,7 @@ fn several_problems_are_reported_together_with_their_field_paths() {
         bypass_permissions: false,
         allow_git_remotes: false,
         confirm_dirty: false,
+        workers_config: crate::adapter::ConfigSource::Isolated,
     };
 
     assert_eq!(
@@ -4556,5 +4562,453 @@ mod first_commit_cache {
         assert!(second_token.is_cancelled());
         state.finish(folder, second);
         assert!(!state.cancel(folder));
+    }
+}
+
+// ---- agent configuration: sources, defaults, what Mine leaves out -----------------------------
+
+mod agent_configuration {
+    use super::*;
+    use crate::adapter::ConfigSource;
+    use crate::store::rows::AgentDefaults;
+
+    /// The arguments of every spawn of `worker`.
+    fn spawn_args(entries: &[LogEntry], worker: WorkerId) -> Vec<Vec<String>> {
+        records(entries, worker)
+            .into_iter()
+            .filter_map(|record| match record {
+                RunnerRecord::Spawned { args, .. } => Some(args.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn loads_user_configuration(args: &[String]) -> bool {
+        args.iter()
+            .any(|arg| arg == "--setting-sources=user,project,local")
+    }
+
+    /// A launch that cannot load the user's configuration.
+    struct NoUserConfig;
+
+    impl AgentAdapter for NoUserConfig {
+        fn provider(&self) -> Provider {
+            Provider::ClaudeCode
+        }
+
+        fn launch_spec(&self, _request: &LaunchRequest) -> Result<LaunchSpec, LaunchError> {
+            unreachable!("never launched")
+        }
+
+        fn parser(&self) -> Box<dyn StreamParser> {
+            unreachable!("never launched")
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = crate::support::repo::git_output(dir, args, None);
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+
+    fn mine() -> AgentDefaults {
+        AgentDefaults {
+            leader: ConfigSource::Mine,
+            workers: ConfigSource::Mine,
+        }
+    }
+
+    #[test]
+    fn mine_is_refused_for_an_adapter_without_support_on_the_workers_field() {
+        let mut input = valid_input();
+        input.workers_config = ConfigSource::Mine;
+        let errors = validate(&input, &Limits::default(), &NoUserConfig);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].field, "workers_config");
+        assert_eq!(
+            errors[0].message,
+            "Claude Code cannot load your configuration yet; this role runs isolated."
+        );
+        // Isolated is untouched, and a supporting adapter accepts Mine.
+        input.workers_config = ConfigSource::Isolated;
+        assert!(validate(&input, &Limits::default(), &NoUserConfig).is_empty());
+        input.workers_config = ConfigSource::Mine;
+        assert!(validate(&input, &Limits::default(), &ClaudeCodeAdapter::new()).is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn create_refuses_mine_before_touching_git_or_the_store() {
+        let data = tempfile::tempdir().expect("data");
+        let orch = Orchestrator::open_with_adapter(
+            config(data.path()),
+            Handle::current(),
+            Arc::new(NoUserConfig),
+        )
+        .await
+        .expect("opens");
+        let conn = orch.reader().expect("reader");
+        let h = Harness {
+            data,
+            repo: temp_repo(),
+            rx: orch.subscribe().expect("subscribe"),
+            orch,
+            conn,
+        };
+        let mut input = h.input(hanging_tasks(1), 1);
+        input.workers_config = ConfigSource::Mine;
+        match h.orch.create(input).await {
+            Err(OrchestratorError::InvalidInput(errors)) => {
+                assert_eq!(errors[0].field, "workers_config");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(read::max_event_id(&h.conn).expect("cursor"), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn defaults_start_isolated_and_are_stored_and_returned() {
+        let h = Harness::new().await;
+        assert_eq!(
+            h.orch.agent_defaults().await.expect("defaults"),
+            AgentDefaults::default()
+        );
+        let stored = h.orch.set_agent_defaults(mine()).await.expect("stored");
+        assert_eq!(stored, mine());
+        assert_eq!(h.orch.agent_defaults().await.expect("defaults"), mine());
+        let again = AgentDefaults {
+            leader: ConfigSource::Isolated,
+            workers: ConfigSource::Mine,
+        };
+        h.orch.set_agent_defaults(again).await.expect("stored");
+        assert_eq!(h.orch.agent_defaults().await.expect("defaults"), again);
+        assert_eq!(
+            read::max_event_id(&h.conn).expect("cursor"),
+            0,
+            "a preference writes no log entry"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_manual_worker_launches_with_the_stored_source_whatever_the_defaults_say_later() {
+        let mut h = Harness::new().await;
+        let mut input = h.input(vec![task("quick", &quick("mine_worker_init.jsonl"))], 1);
+        input.workers_config = ConfigSource::Mine;
+        let mine_run = h.orch.create(input).await.expect("created");
+        // The defaults change after creation: the stored source stays.
+        h.orch
+            .set_agent_defaults(AgentDefaults::default())
+            .await
+            .expect("stored");
+        h.wait_all_final(&mine_run).await;
+        let log = h.log(mine_run.orchestration.id);
+        let worker = mine_run.workers[0].id;
+        let spawns = spawn_args(&log, worker);
+        assert_eq!(spawns.len(), 1);
+        assert!(loads_user_configuration(&spawns[0]), "{:?}", spawns[0]);
+        assert_eq!(
+            state_of(&h.conn, worker),
+            WorkerState::Succeeded,
+            "the fixture replays"
+        );
+        assert_eq!(
+            h.orchestration(mine_run.orchestration.id).workers_config,
+            ConfigSource::Mine
+        );
+
+        // And the other way round: Isolated stays Isolated under Mine defaults.
+        h.orch.set_agent_defaults(mine()).await.expect("stored");
+        let isolated_run = h
+            .create(vec![task("quick", &quick("mine_worker_init.jsonl"))], 1)
+            .await;
+        h.wait_all_final(&isolated_run).await;
+        let log = h.log(isolated_run.orchestration.id);
+        let spawns = spawn_args(&log, isolated_run.workers[0].id);
+        assert_eq!(
+            state_of(&h.conn, isolated_run.workers[0].id),
+            WorkerState::Succeeded,
+            "the fixture replays"
+        );
+        assert!(!loads_user_configuration(&spawns[0]), "{:?}", spawns[0]);
+    }
+
+    // ---- what Mine leaves out ----------------------------------------------------------------
+
+    fn env_for(home: Option<&Path>, data: &Path) -> PreflightEnv {
+        PreflightEnv {
+            home: home.map(Path::to_path_buf),
+            data_dir: data.to_path_buf(),
+            claude_config_dir: None,
+        }
+    }
+
+    async fn notes(repo: &Path, env: &PreflightEnv) -> UserConfigNotes {
+        preflight_repository(&Git::default(), repo, env)
+            .await
+            .expect("preflight")
+            .user_config
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn left_out_lists_untracked_and_ignored_instruction_files() {
+        let repo = temp_repo();
+        let data = tempfile::tempdir().expect("data");
+        let env = env_for(None, data.path());
+        repo.write(".gitignore", b"CLAUDE.local.md\n");
+        repo.write("CLAUDE.md", b"tracked\n");
+        repo.write(".claude/skills/tracked/SKILL.md", b"s\n");
+        repo.write(".claude/agents/kept.md", b"a\n");
+        repo.commit_all("tracked");
+
+        let none = notes(repo.path(), &env).await;
+        assert!(none.left_out.is_empty(), "{none:?}");
+        assert_eq!(none.left_out_more, 0);
+
+        repo.write("CLAUDE.local.md", b"ignored\n");
+        repo.write("pkg/CLAUDE.md", b"untracked in a subfolder\n");
+        repo.write(".claude/CLAUDE.md", b"c\n");
+        repo.write(".claude/rules/style.md", b"r\n");
+        repo.write(
+            ".claude/skills/mine/SKILL.md",
+            b"untracked beside a tracked one\n",
+        );
+        repo.write(
+            ".claude/agents/mine.md",
+            b"untracked beside a tracked one\n",
+        );
+        // No tracked file in `.claude/commands/`: the worktree has no such folder, so the
+        // main checkout's is read and nothing is left out.
+        repo.write(".claude/commands/deploy.md", b"c\n");
+        // The main checkout's local settings always load.
+        repo.write(".claude/settings.local.json", b"{}\n");
+        repo.write("docs/notes.md", b"not an instruction file\n");
+
+        let mut listed = notes(repo.path(), &env).await.left_out;
+        listed.sort();
+        assert_eq!(
+            listed,
+            [
+                ".claude/CLAUDE.md",
+                ".claude/agents/mine.md",
+                ".claude/rules/style.md",
+                ".claude/skills/mine/SKILL.md",
+                "CLAUDE.local.md",
+                "pkg/CLAUDE.md",
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ignored_instruction_files_count_only_at_the_root_and_under_claude() {
+        let repo = temp_repo();
+        let data = tempfile::tempdir().expect("data");
+        let env = env_for(None, data.path());
+        repo.write(
+            ".gitignore",
+            b"node_modules/\nvendor/\n.claude/rules/\nCLAUDE.local.md\n",
+        );
+        repo.write("f.txt", b"x\n");
+        repo.commit_all("init");
+        repo.write("node_modules/dep/CLAUDE.md", b"a dependency's\n");
+        repo.write("vendor/lib/CLAUDE.local.md", b"vendored\n");
+        repo.write("CLAUDE.local.md", b"ignored at the root\n");
+        repo.write(".claude/rules/r.md", b"ignored under .claude\n");
+        repo.write("pkg/CLAUDE.md", b"untracked, not ignored, deeper\n");
+
+        let mut listed = notes(repo.path(), &env).await.left_out;
+        listed.sort();
+
+        assert_eq!(
+            listed,
+            [".claude/rules/r.md", "CLAUDE.local.md", "pkg/CLAUDE.md"]
+        );
+    }
+
+    #[test]
+    fn a_failure_computing_the_notes_is_logged_and_gives_empty_notes() {
+        let notes = notes_or_empty(
+            Err(OrchestratorError::Task("boom".into())),
+            Path::new("/repo"),
+        );
+
+        assert!(notes.left_out.is_empty() && notes.isolated_agents.is_empty());
+        assert_eq!((notes.left_out_more, notes.isolated_agents_more), (0, 0));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn settings_local_json_is_never_left_out_even_with_a_tracked_claude_folder() {
+        let repo = temp_repo();
+        let data = tempfile::tempdir().expect("data");
+        repo.write(".claude/skills/tracked/SKILL.md", b"s\n");
+        repo.write(".claude/settings.json", b"{}\n");
+        repo.commit_all("a tracked .claude folder");
+        repo.write(".claude/settings.local.json", b"{}\n");
+        let notes = notes(repo.path(), &env_for(None, data.path())).await;
+        assert!(notes.left_out.is_empty(), "{notes:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn left_out_is_capped_at_twenty_with_the_count_of_the_rest() {
+        let repo = temp_repo();
+        let data = tempfile::tempdir().expect("data");
+        for i in 0..27 {
+            repo.write(&format!(".claude/rules/rule-{i:02}.md"), b"r\n");
+        }
+        let notes = notes(repo.path(), &env_for(None, data.path())).await;
+        assert_eq!(notes.left_out.len(), LEFT_OUT_MAX);
+        assert_eq!(notes.left_out_more, 7);
+        assert_eq!(notes.left_out[0], ".claude/rules/rule-00.md");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn instruction_files_above_the_repository_count_unless_they_are_above_the_worktrees_too()
+    {
+        // outer/            CLAUDE.md  (above the repository and the data directory)
+        //   data/                      (worktrees go to outer/data/worktrees)
+        //   inner/          CLAUDE.local.md (above the repository only)
+        //     repo/
+        let outer = tempfile::tempdir().expect("outer");
+        let outer_path = outer.path().canonicalize().expect("canonical");
+        let data = outer_path.join("data");
+        let inner = outer_path.join("inner");
+        let repo = inner.join("repo");
+        std::fs::create_dir_all(&data).expect("data");
+        std::fs::create_dir_all(&repo).expect("repo");
+        git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        std::fs::write(repo.join("README.md"), "x").expect("file");
+        git(&repo, &["add", "."]);
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@localhost",
+                "commit",
+                "--quiet",
+                "-m",
+                "first",
+            ],
+        );
+        std::fs::write(outer_path.join("CLAUDE.md"), "above both").expect("file");
+        std::fs::write(inner.join("CLAUDE.local.md"), "above the repository").expect("file");
+        std::fs::create_dir_all(inner.join(".claude")).expect("dir");
+        std::fs::write(inner.join(".claude/CLAUDE.md"), "above the repository").expect("file");
+
+        let notes = notes(&repo, &env_for(None, &data)).await;
+        let mut listed = notes.left_out.clone();
+        listed.sort();
+        let mut expected = vec![
+            inner
+                .join(".claude/CLAUDE.md")
+                .to_string_lossy()
+                .into_owned(),
+            inner.join("CLAUDE.local.md").to_string_lossy().into_owned(),
+        ];
+        expected.sort();
+        assert_eq!(listed, expected);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn local_settings_do_not_load_for_a_repository_at_the_home_folder() {
+        let repo = temp_repo();
+        let data = tempfile::tempdir().expect("data");
+        let at_home = notes(repo.path(), &env_for(Some(repo.path()), data.path())).await;
+        assert!(!at_home.local_settings_load);
+        let elsewhere = tempfile::tempdir().expect("home");
+        let away = notes(repo.path(), &env_for(Some(elsewhere.path()), data.path())).await;
+        assert!(away.local_settings_load);
+        let unknown = notes(repo.path(), &env_for(None, data.path())).await;
+        assert!(unknown.local_settings_load);
+    }
+
+    #[test]
+    fn the_owner_comparison_decides_local_settings_for_a_foreign_root() {
+        let root = Path::new("/work/repo");
+        let home = Path::new("/home/user");
+        assert!(local_settings_load(root, Some(home), Some(true)));
+        assert!(!local_settings_load(root, Some(home), Some(false)));
+        assert!(local_settings_load(root, Some(home), None));
+        assert!(!local_settings_load(home, Some(home), Some(true)));
+        assert!(same_owner(1000, 1000));
+        assert!(!same_owner(0, 1000));
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn preflight_lists_the_user_and_project_agents_that_ask_for_a_worktree() {
+        let repo = temp_repo();
+        let data = tempfile::tempdir().expect("data");
+        let config = data.path().join("claude-config");
+        let agent = |name: &str, isolation: bool| {
+            let line = if isolation {
+                "isolation: worktree\n"
+            } else {
+                ""
+            };
+            format!("---\nname: {name}\n{line}---\nbody\n").into_bytes()
+        };
+        repo.write(".claude/agents/p.md", &agent("project-one", true));
+        repo.write(".claude/agents/calm.md", &agent("calm", false));
+        repo.commit_all("agents");
+        std::fs::create_dir_all(config.join("agents")).expect("user agents");
+        std::fs::write(config.join("agents/u.md"), agent("user-one", true)).expect("write");
+        let mut env = env_for(None, data.path());
+        env.claude_config_dir = Some(config);
+
+        let listed = notes(repo.path(), &env).await;
+        assert_eq!(listed.isolated_agents, ["project-one", "user-one"]);
+        assert_eq!(listed.isolated_agents_more, 0);
+
+        env.claude_config_dir = None;
+        let project_only = notes(repo.path(), &env).await;
+        assert_eq!(project_only.isolated_agents, ["project-one"]);
+    }
+
+    /// A tracked project agent that asks for its own worktree, committed so the worker's
+    /// worktree has it.
+    fn commit_isolated_agent(repo: &TempRepo, name: &str) {
+        repo.write(
+            &format!(".claude/agents/{name}.md"),
+            format!("---\nname: {name}\nisolation: worktree\n---\nbody\n").as_bytes(),
+        );
+        repo.commit_all("an agent with its own worktree");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_mine_workers_agent_step_for_an_isolated_definition_is_denied_and_the_worker_goes_on()
+    {
+        let mut h = Harness::new().await;
+        commit_isolated_agent(&h.repo, "wt");
+        let scenario = json!({ "steps": [
+            { "agent": { "subagent_type": "wt", "description": "d", "prompt": "p" } },
+            { "agent": { "subagent_type": "Explore", "description": "d", "prompt": "p" } },
+            { "agent": { "subagent_type": "ghost", "description": "d", "prompt": "p" } },
+            { "agent": { "subagent_type": "Plan", "isolation": "worktree" } },
+            { "say": { "text": "carried on" } },
+            { "end_turn": {} },
+        ]});
+        let mut input = h.input(vec![task("agents", &scenario)], 1);
+        input.workers_config = ConfigSource::Mine;
+        let created = h.orch.create(input).await.expect("created");
+        h.wait_all_final(&created).await;
+
+        let worker = created.workers[0].id;
+        assert_eq!(state_of(&h.conn, worker), WorkerState::Succeeded);
+        let refused: Vec<(String, crate::log::SubagentRefusal)> =
+            orch_records(&h.log(created.orchestration.id), worker)
+                .into_iter()
+                .filter_map(|record| match record {
+                    OrchestratorRecord::SubagentRefused { agent, reason, .. } => {
+                        Some((agent, reason))
+                    }
+                    _ => None,
+                })
+                .collect();
+        use crate::log::SubagentRefusal::{UnknownDefinition, Worktree};
+        assert_eq!(
+            refused,
+            [
+                ("wt".to_owned(), Worktree),
+                ("ghost".to_owned(), UnknownDefinition),
+                ("Plan".to_owned(), Worktree),
+            ]
+        );
     }
 }

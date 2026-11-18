@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use briareu_core::api::{ApiResponse, NewLeaderOrchestration};
 
+use super::ConfigArg;
 use crate::error::CliError;
 use crate::leader;
 use crate::session;
@@ -15,6 +16,10 @@ pub struct LeadArgs {
     pub yes: bool,
     /// Agents may use git remotes (`allow_git_remotes`).
     pub allow_git_remotes: bool,
+    /// Overrides the file's `leader_config` when given.
+    pub leader_config: Option<ConfigArg>,
+    /// Overrides the file's `workers_config` when given.
+    pub workers_config: Option<ConfigArg>,
     pub json: bool,
     pub data_dir: PathBuf,
     pub claude_program: Option<String>,
@@ -24,6 +29,12 @@ pub async fn execute(args: LeadArgs) -> Result<(), CliError> {
     let mut input = read_input(&args.file).await?;
     input.confirm_dirty |= args.yes;
     input.allow_git_remotes |= args.allow_git_remotes;
+    if let Some(source) = args.leader_config {
+        input.leader_config = source.into();
+    }
+    if let Some(source) = args.workers_config {
+        input.workers_config = source.into();
+    }
 
     // Handlers first: a signal that arrives while the core opens still ends the run cleanly.
     let mut interrupt = Interrupt::install()

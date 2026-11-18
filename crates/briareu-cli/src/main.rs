@@ -22,6 +22,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
+use commands::ConfigArg;
 use commands::apply::ApplyArgs;
 use commands::first_commit::FirstCommitArgs;
 use commands::lead::LeadArgs;
@@ -74,6 +75,11 @@ enum Command {
         /// Off by default; the same as `allow_git_remotes` in the file.
         #[arg(long)]
         allow_git_remotes: bool,
+        /// Which configuration the workers load: `isolated` (the repository's own settings
+        /// only) or `mine` (your Claude Code configuration, as in your terminal). Overrides
+        /// `workers_config` in the file; both default to isolated.
+        #[arg(long, value_enum, value_name = "SOURCE")]
+        workers_config: Option<ConfigArg>,
         /// Print one stream message as JSON per line on stdout, and nothing else.
         #[arg(long)]
         json: bool,
@@ -96,6 +102,15 @@ enum Command {
         /// Off by default; the same as `allow_git_remotes` in the file.
         #[arg(long)]
         allow_git_remotes: bool,
+        /// Which configuration the leader loads: `isolated` or `mine`. Overrides
+        /// `leader_config` in the file; both default to isolated.
+        #[arg(long, value_enum, value_name = "SOURCE")]
+        leader_config: Option<ConfigArg>,
+        /// Which configuration the workers load: `isolated` (the repository's own settings
+        /// only) or `mine` (your Claude Code configuration, as in your terminal). Overrides
+        /// `workers_config` in the file; both default to isolated.
+        #[arg(long, value_enum, value_name = "SOURCE")]
+        workers_config: Option<ConfigArg>,
         /// Print one stream message as JSON per line on stdout; each stdin line is an
         /// ApiRequest, answered as {"response": ...}.
         #[arg(long)]
@@ -268,6 +283,7 @@ async fn execute(command: Command) -> Result<(), CliError> {
             file,
             yes,
             allow_git_remotes,
+            workers_config,
             json,
             data,
             claude_program,
@@ -277,6 +293,7 @@ async fn execute(command: Command) -> Result<(), CliError> {
                 file,
                 yes,
                 allow_git_remotes,
+                workers_config,
                 json,
                 data_dir,
                 claude_program,
@@ -287,6 +304,8 @@ async fn execute(command: Command) -> Result<(), CliError> {
             file,
             yes,
             allow_git_remotes,
+            leader_config,
+            workers_config,
             json,
             data,
             claude_program,
@@ -296,6 +315,8 @@ async fn execute(command: Command) -> Result<(), CliError> {
                 file,
                 yes,
                 allow_git_remotes,
+                leader_config,
+                workers_config,
                 json,
                 data_dir,
                 claude_program,

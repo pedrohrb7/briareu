@@ -32,6 +32,7 @@
 //! Dropping the orchestrator without `shutdown` stops the work (best effort, without blocking)
 //! and lets the store close once the dispatchers finished settling their workers.
 
+pub(crate) mod agent_defs;
 pub(crate) mod apply;
 pub(crate) mod diff;
 mod dispatch;
@@ -82,8 +83,8 @@ use crate::runner::Timing;
 use crate::slug;
 use crate::state::{InterruptReason, StateReason, StopReason, WorkerRole, WorkerState};
 use crate::store::rows::{
-    OrchestrationInsert, OrchestrationRow, PermissionMode, TaskRow, WorkerInsert, WorkerPatch,
-    WorkerRow,
+    AGENT_DEFAULTS_KEY, AgentDefaults, OrchestrationInsert, OrchestrationRow, PermissionMode,
+    TaskRow, WorkerInsert, WorkerPatch, WorkerRow,
 };
 use crate::store::writer::{WriteError, WriteMsg};
 use crate::store::{CommittedBatch, OpenError, Store, StoreConfig, read, unix_millis};
@@ -193,6 +194,10 @@ pub struct NewOrchestration {
     /// The user saw the dirty working tree warning and wants to go on (rule 4).
     #[serde(default)]
     pub confirm_dirty: bool,
+    /// Whether the workers load the user's configuration (rule 19: Isolated when left out).
+    /// Stored once with the orchestration; the Settings default is the form's business.
+    #[serde(default)]
+    pub workers_config: crate::adapter::ConfigSource,
 }
 
 /// One problem with the input, next to the field it belongs to.
@@ -216,6 +221,43 @@ pub(crate) struct RepoPreflight {
     pub(crate) dirty_count: usize,
     /// The first 50 of them.
     pub(crate) dirty_paths: Vec<String>,
+    /// What Mine leaves out for this repository (rule 10, the Mine warning).
+    pub(crate) user_config: UserConfigNotes,
+}
+
+/// The most paths [`UserConfigNotes::left_out`] lists; the rest is only counted.
+pub(crate) const LEFT_OUT_MAX: usize = 20;
+
+/// What an agent that loads the user's configuration ([`ConfigSource::Mine`]) would not read
+/// in its worktree for one repository (spec 6, "What Mine leaves out"). Read-only and cheap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct UserConfigNotes {
+    /// Instruction files git does not track (ignored ones included) that the worktree lacks,
+    /// at most [`LEFT_OUT_MAX`], relative to the repository root (absolute above it).
+    /// `.claude/settings.local.json` is never listed: the main checkout's file always loads.
+    pub(crate) left_out: Vec<String>,
+    /// How many more there are beyond [`left_out`](Self::left_out).
+    pub(crate) left_out_more: usize,
+    /// Whether the repository's `.claude/settings.local.json` loads: false on Windows, for a
+    /// repository at the user's home folder and for one the user does not own.
+    pub(crate) local_settings_load: bool,
+    /// The user and project agents whose definition sets `isolation: worktree` (refused while
+    /// the orchestration runs), at most [`agent_defs::ISOLATED_MAX`]; plugin agents are not
+    /// listed.
+    pub(crate) isolated_agents: Vec<String>,
+    /// How many more there are beyond [`isolated_agents`](Self::isolated_agents).
+    pub(crate) isolated_agents_more: usize,
+}
+
+/// What the preflight reads from the machine besides git.
+#[derive(Debug, Clone)]
+pub(crate) struct PreflightEnv {
+    /// The user's home folder; `None` when unknown.
+    pub(crate) home: Option<PathBuf>,
+    /// The data directory, whose `worktrees/` folder holds the agents' worktrees.
+    pub(crate) data_dir: PathBuf,
+    /// The user's Claude Code folder; `None` reads no user agents.
+    pub(crate) claude_config_dir: Option<PathBuf>,
 }
 
 /// An orchestration as [`Orchestrator::create`] left it: re-read after the writer acknowledged,
@@ -244,6 +286,13 @@ pub(crate) struct OrchestratorConfig {
     pub(crate) temp_root: PathBuf,
     /// Overrides the sandbox detection (tests); `None` looks at the machine at each creation.
     pub(crate) sandbox_support: Option<sandbox::SandboxSupport>,
+    /// The user's home folder for the preflight of Mine (local settings do not load for a
+    /// repository at the home folder); `None` reads `std::env::home_dir()`.
+    pub(crate) home_dir: Option<PathBuf>,
+    /// The user's Claude Code folder (`CLAUDE_CONFIG_DIR`, else `<home>/.claude`), set by the
+    /// CLI and the desktop app; the core never reads the environment for it. `None` reads no
+    /// user agents, so the subagent gate refuses them as unknown.
+    pub(crate) claude_config_dir: Option<PathBuf>,
 }
 
 impl OrchestratorConfig {
@@ -259,6 +308,8 @@ impl OrchestratorConfig {
             watcher_interval: Duration::from_secs(5),
             limits: Limits::default(),
             sandbox_support: None,
+            home_dir: None,
+            claude_config_dir: None,
         }
     }
 }
@@ -360,6 +411,7 @@ fn repo_error(error: GitError) -> OrchestratorError {
 pub(crate) async fn preflight_repository(
     git: &Git,
     path: &Path,
+    env: &PreflightEnv,
 ) -> Result<RepoPreflight, OrchestratorError> {
     let repo_root = git.repo_root(path).await.map_err(repo_error)?;
     let head_commit =
@@ -371,13 +423,188 @@ pub(crate) async fn preflight_repository(
             })?;
     let head_ref = git.head_ref(&repo_root).await?;
     let (dirty_count, dirty_paths) = git.dirty_paths(&repo_root, DIRTY_PATH_LIMIT).await?;
+    // Only a note for the Mine warning: a failure to compute it must not fail the preflight or
+    // the creation that runs it.
+    let user_config = notes_or_empty(user_config_notes(git, &repo_root, env).await, &repo_root);
     Ok(RepoPreflight {
         repo_root,
         head_commit,
         head_ref,
         dirty_count,
         dirty_paths,
+        user_config,
     })
+}
+
+/// The notes, or empty ones (logged) when they could not be worked out.
+fn notes_or_empty(
+    notes: Result<UserConfigNotes, OrchestratorError>,
+    repo_root: &Path,
+) -> UserConfigNotes {
+    notes.unwrap_or_else(|error| {
+        tracing::warn!(%error, repo = %repo_root.display(), "could not work out what Mine leaves out");
+        UserConfigNotes {
+            left_out: Vec::new(),
+            left_out_more: 0,
+            local_settings_load: true,
+            isolated_agents: Vec::new(),
+            isolated_agents_more: 0,
+        }
+    })
+}
+
+/// The per-kind folders of the CLI's configuration: the main checkout's folder is read only
+/// when the worktree has none, so an untracked entry matters only while git tracks files in
+/// the same folder (rule 10).
+const KIND_FOLDERS: [&str; 3] = ["skills", "agents", "commands"];
+
+/// Computes [`UserConfigNotes`]: one `git ls-files --others` call for the files in the
+/// repository, one more per kind folder that has untracked entries, and a few `stat` calls
+/// for the folders above the repository.
+async fn user_config_notes(
+    git: &Git,
+    repo_root: &Path,
+    env: &PreflightEnv,
+) -> Result<UserConfigNotes, OrchestratorError> {
+    let always = [
+        ":(glob)**/CLAUDE.md",
+        ":(glob)**/CLAUDE.local.md",
+        ":(glob).claude/CLAUDE.md",
+        ":(glob).claude/rules/**",
+    ];
+    let kind_specs: Vec<String> = KIND_FOLDERS
+        .iter()
+        .map(|kind| format!(":(glob).claude/{kind}/**"))
+        .collect();
+    let mut specs: Vec<&str> = always.to_vec();
+    specs.extend(kind_specs.iter().map(String::as_str));
+    // Ignored matches count only where the CLI would load them: at the repository root and under
+    // `.claude/`. Deeper, an ignored `CLAUDE.md` is a dependency's (`node_modules`, `vendor`), so
+    // the query that lists ignored files gets only those two places and git never walks the
+    // ignored trees. Untracked files that are not ignored count anywhere.
+    let mut root_specs: Vec<&str> = vec![":(glob)CLAUDE.md", ":(glob)CLAUDE.local.md"];
+    root_specs.extend(
+        specs
+            .iter()
+            .filter(|spec| spec.starts_with(":(glob).claude/")),
+    );
+    let mut found = git.untracked_matching(repo_root, &root_specs).await?;
+    for path in git.untracked_unignored_matching(repo_root, &specs).await? {
+        if !found.contains(&path) {
+            found.push(path);
+        }
+    }
+    found.sort();
+    let found = found.into_iter();
+
+    let mut left_out = Vec::new();
+    // Per kind folder: does git track files in it (asked once, only for kinds with a match)?
+    let mut tracked_kinds: Vec<(&str, bool)> = Vec::new();
+    for path in found {
+        let kind = KIND_FOLDERS
+            .iter()
+            .find(|kind| path.starts_with(&format!(".claude/{kind}/")));
+        if let Some(kind) = kind {
+            let tracked = match tracked_kinds.iter().find(|(known, _)| known == kind) {
+                Some((_, tracked)) => *tracked,
+                None => {
+                    let spec = format!(":(glob).claude/{kind}/**");
+                    let tracked = !git
+                        .tracked_matching(repo_root, &[spec.as_str()])
+                        .await?
+                        .is_empty();
+                    tracked_kinds.push((kind, tracked));
+                    tracked
+                }
+            };
+            if !tracked {
+                continue;
+            }
+        }
+        left_out.push(path);
+    }
+
+    left_out.extend(above_repository(repo_root, &env.data_dir).await);
+    let left_out_more = left_out.len().saturating_sub(LEFT_OUT_MAX);
+    left_out.truncate(LEFT_OUT_MAX);
+
+    let root = tokio::fs::canonicalize(repo_root)
+        .await
+        .unwrap_or_else(|_| repo_root.to_path_buf());
+    let home = match &env.home {
+        Some(home) => tokio::fs::canonicalize(home).await.ok(),
+        None => None,
+    };
+    let owned = owned_by_user(repo_root, &env.data_dir).await;
+    let (agents_root, config_dir) = (repo_root.to_path_buf(), env.claude_config_dir.clone());
+    let (isolated_agents, isolated_agents_more) = tokio::task::spawn_blocking(move || {
+        agent_defs::isolated_agents(&agents_root, config_dir.as_deref())
+    })
+    .await
+    .map_err(|error| OrchestratorError::Task(error.to_string()))?;
+    Ok(UserConfigNotes {
+        left_out,
+        left_out_more,
+        local_settings_load: local_settings_load(&root, home.as_deref(), owned),
+        isolated_agents,
+        isolated_agents_more,
+    })
+}
+
+/// Instruction files in the folders above `repo_root` that do not also sit above the
+/// worktrees folder: those load in the worktree too, so they are not left out. Absolute paths,
+/// nearest folder first.
+async fn above_repository(repo_root: &Path, data_dir: &Path) -> Vec<String> {
+    let worktrees = data_dir.join("worktrees");
+    let worktrees = tokio::fs::canonicalize(data_dir)
+        .await
+        .map_or(worktrees, |data| data.join("worktrees"));
+    let mut found = Vec::new();
+    for folder in repo_root.ancestors().skip(1) {
+        if worktrees.starts_with(folder) {
+            continue;
+        }
+        for name in ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"] {
+            let candidate = folder.join(name);
+            if tokio::fs::metadata(&candidate)
+                .await
+                .is_ok_and(|meta| meta.is_file())
+            {
+                found.push(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    found
+}
+
+/// Whether the user owns `repo_root`. The process's uid is the owner of the data directory,
+/// which this process created (the standard library has no uid call and `unsafe` is
+/// forbidden). `None` when the owner cannot be read.
+#[cfg(unix)]
+async fn owned_by_user(repo_root: &Path, data_dir: &Path) -> Option<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let root = tokio::fs::metadata(repo_root).await.ok()?.uid();
+    let user = tokio::fs::metadata(data_dir).await.ok()?.uid();
+    Some(same_owner(root, user))
+}
+
+#[cfg(not(unix))]
+async fn owned_by_user(_repo_root: &Path, _data_dir: &Path) -> Option<bool> {
+    None
+}
+
+/// The owner comparison: the user owns the repository root when the uids are the same.
+#[cfg(unix)]
+const fn same_owner(root_uid: u32, user_uid: u32) -> bool {
+    root_uid == user_uid
+}
+
+/// Claude Code keeps `.claude/settings.local.json` with the worktree (so it does not load from
+/// the main checkout) on Windows, for a repository at the home folder and, on Unix, for one
+/// the user does not own. An unreadable owner counts as the user's own (the documented
+/// default).
+fn local_settings_load(root: &Path, home: Option<&Path>, owned: Option<bool>) -> bool {
+    !cfg!(windows) && home != Some(root) && owned.unwrap_or(true)
 }
 
 /// State shared by the handle, the dispatchers and the watchers.
@@ -682,7 +909,7 @@ impl Orchestrator {
             .map_err(|error| OrchestratorError::Task(error.to_string()))??;
         let tx = store.sender();
 
-        let guard = guard::Guard::new(tx.clone());
+        let guard = guard::Guard::new(tx.clone(), config.claude_config_dir.clone());
         let mut inner = Inner {
             config,
             runtime,
@@ -800,13 +1027,51 @@ impl Orchestrator {
             .reader()?)
     }
 
+    /// The configuration source a new orchestration starts with, per role (spec 6): the
+    /// stored preference, Isolated for both when none (or an unreadable one) is stored.
+    pub(crate) async fn agent_defaults(&self) -> Result<AgentDefaults, OrchestratorError> {
+        self.inner.read(read::agent_defaults).await
+    }
+
+    /// Stores the defaults and returns them. The value is only a preference: orchestrations
+    /// already created keep the sources they were created with (rule 18).
+    pub(crate) async fn set_agent_defaults(
+        &self,
+        defaults: AgentDefaults,
+    ) -> Result<AgentDefaults, OrchestratorError> {
+        let inner = &self.inner;
+        inner.ensure_running()?;
+        let value = serde_json::to_string(&defaults)
+            .map_err(|error| OrchestratorError::Task(error.to_string()))?;
+        let (ack, answer) = oneshot::channel();
+        inner
+            .send(WriteMsg::SetPreference {
+                key: AGENT_DEFAULTS_KEY.to_owned(),
+                value,
+                ack,
+            })
+            .await?;
+        answer.await.map_err(|_| OrchestratorError::ShutDown)??;
+        Ok(defaults)
+    }
+
     /// [`preflight_repository`] with a timeout on git.
     pub(crate) async fn preflight_repository(
         &self,
         path: &Path,
     ) -> Result<RepoPreflight, OrchestratorError> {
         let limit = self.inner.config.timing.git_timeout;
-        let result = tokio::time::timeout(limit, preflight_repository(&self.inner.git, path))
+        let env = PreflightEnv {
+            home: self
+                .inner
+                .config
+                .home_dir
+                .clone()
+                .or_else(std::env::home_dir),
+            data_dir: self.inner.config.data_dir.clone(),
+            claude_config_dir: self.inner.config.claude_config_dir.clone(),
+        };
+        let result = tokio::time::timeout(limit, preflight_repository(&self.inner.git, path, &env))
             .await
             .map_err(|_| OrchestratorError::GitTimeout(limit))?;
         match result {
@@ -844,7 +1109,7 @@ impl Orchestrator {
     ) -> Result<CreatedOrchestration, OrchestratorError> {
         let inner = &self.inner;
         inner.ensure_running()?;
-        let errors = validate::validate(&input, &inner.config.limits);
+        let errors = validate::validate(&input, &inner.config.limits, inner.adapter.as_ref());
         if !errors.is_empty() {
             return Err(OrchestratorError::InvalidInput(errors));
         }
@@ -887,7 +1152,7 @@ impl Orchestrator {
             },
             allowed_commands: input.allowed_commands,
             allow_git_remotes: input.allow_git_remotes,
-            workers_config: crate::adapter::ConfigSource::Isolated,
+            workers_config: input.workers_config,
             leader_config: None,
             created_at,
             leader: None,

@@ -20,3 +20,5 @@ Planned refactors that aren't urgent bugs but are worth doing deliberately, one 
 | [Audit the crates added by apply-to-my-folder and trace the first commit Tauri commands](2026-11-16-audit-new-crates-and-first-commit-commands.md) | Proposed |
 | [Re-verify the Claude Code Launch and Stream-format contracts on the newer version](2026-11-16-reverify-claude-code-contracts-on-newer-version.md) | Proposed |
 | [Run a worker's done checks in Briareu instead of ad hoc shell scripts](2026-11-10-worker-done-checks-run-by-briareu.md) | Proposed (after v1) |
+| [Share the claude_config_dir resolution between the CLI and the desktop shell](2026-11-18-claude-config-dir-duplicated-cli-and-shell.md) | Proposed |
+| [Split the frontend index bundle that Vite warns about](2026-11-18-frontend-bundle-over-500kb.md) | Proposed |

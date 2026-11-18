@@ -82,7 +82,7 @@ use tracing::Instrument;
 use crate::adapter::{
     AgentAdapter, AgentRole, ConfigSource, LaunchRequest, LaunchSpec, StreamParser,
 };
-use crate::event::{AgentEvent, LoadedConfig, McpOrigin, RunResult};
+use crate::event::{AgentEvent, LoadedConfig, McpOrigin, McpState, RunResult, SubagentStatus};
 use crate::git::{Git, GitError};
 use crate::id::{OrchestrationId, WorkerId};
 use crate::live::{LiveState, SessionTotals};
@@ -447,8 +447,7 @@ pub(crate) trait ToolObserver: Send + Sync {
     fn bash_result(&self, call_id: &str) -> Seen;
 
     /// What the session reported it loaded: handed over for each `ConfigLoaded` of the stream,
-    /// the newest last. The guard's subagent gate reads the plugin folders from it; nothing
-    /// uses it yet.
+    /// the newest last. The guard's subagent gate reads the plugin folders from it.
     fn config_loaded(&self, _config: &LoadedConfig) {}
 }
 
@@ -530,8 +529,8 @@ pub(crate) async fn run_worker_with(
 struct SelfStop {
     token: CancellationToken,
     failure: OnceLock<(WorkerFailureReason, String)>,
-    /// The `tool_use_id` of the call that proved the guard inactive.
-    guard_call: OnceLock<String>,
+    /// The `tool_use_id` and tool of the call that proved the guard inactive.
+    guard_call: OnceLock<(String, String)>,
 }
 
 impl SelfStop {
@@ -545,8 +544,8 @@ impl SelfStop {
     }
 
     /// A `Bash` call ran that the guard never saw, or that it had refused (spec 7.4).
-    fn guard_bypassed(&self, call_id: &str) {
-        let _ = self.guard_call.set(call_id.to_owned());
+    fn guard_bypassed(&self, call_id: &str, tool: &str) {
+        let _ = self.guard_call.set((call_id.to_owned(), tool.to_owned()));
         self.trigger(
             WorkerFailureReason::GuardBypassed,
             GUARD_BYPASSED_MESSAGE.to_owned(),
@@ -568,14 +567,39 @@ struct StreamWatch {
     sandbox_tmpdir: Option<String>,
     /// The ids of the `Bash` calls seen, to tell their results from other tools'.
     shell_calls: std::collections::HashSet<String>,
+    /// The ids of the subagent (`Agent`/`Task`) calls seen. Only a Mine agent has the `Agent`
+    /// hook, so only its stream is checked against it.
+    agent_calls: std::collections::HashSet<String>,
+    /// The guard's records of the `Agent` hook calls: set for a Mine worker and a Mine leader.
+    agent_observer: Option<Arc<dyn ToolObserver>>,
     /// The guard's records of the hook calls; `None` for a run without a guard.
     observer: Option<Arc<dyn ToolObserver>>,
+    /// Who is handed each `ConfigLoaded`: the worker's observer, and a Mine leader's too (its
+    /// `Agent` gate reads the plugin folders), which is why it is not filtered like `observer`.
+    config_observer: Option<Arc<dyn ToolObserver>>,
     /// The name of Briareu's own MCP server in a run that loads the user's configuration (Mine
     /// with an MCP attachment): the first `ConfigLoaded` must list exactly that one server under
     /// that name, from the launch. `None` for any other run: nothing is checked.
     briareu_server: Option<String>,
     /// The first `ConfigLoaded` was looked at.
     config_checked: bool,
+    /// Briareu's MCP tools as the CLI lists them, the server's name and the agent's role and
+    /// source, for the check that none is hidden. `None`: the launch attaches no server, or the
+    /// adapter cannot name its MCP tools.
+    briareu_tools: Option<BriareuTools>,
+    /// The tools of the newest `SessionStarted`.
+    tools_seen: Vec<String>,
+    /// The tools check judged a report already.
+    tools_judged: bool,
+}
+
+/// What a launch that attaches Briareu's server must find in the session's tool list.
+struct BriareuTools {
+    server: String,
+    /// The CLI's names of the tools of the agent's role, in catalog order.
+    expected: Vec<String>,
+    role: &'static str,
+    source: ConfigSource,
 }
 
 impl StreamWatch {
@@ -610,6 +634,62 @@ impl StreamWatch {
         }
     }
 
+    /// A deny rule (the user's, the repository's or a managed policy's) hides a tool from the
+    /// model without any denial in the stream: the `init` line lists the server connected and the
+    /// tool missing. An agent that cannot call Briareu's tools cannot do its job (a leader cannot
+    /// plan, a worker cannot ask), so the run stops at `init`, before the first model request.
+    /// Judged once, on the first report that has Briareu's own server connected; a pending or
+    /// failed server is missing its tools for another reason.
+    fn check_briareu_tools(&mut self, config: &LoadedConfig) {
+        let Some(tools) = &self.briareu_tools else {
+            return;
+        };
+        if self.tools_judged {
+            return;
+        }
+        let connected = config.mcp_servers.iter().any(|server| {
+            server.name == tools.server
+                && server.origin == McpOrigin::Launch
+                && server.state == McpState::Connected
+        });
+        if !connected {
+            return;
+        }
+        self.tools_judged = true;
+        let hidden: Vec<&str> = tools
+            .expected
+            .iter()
+            .filter(|name| !self.tools_seen.contains(name))
+            .map(String::as_str)
+            .collect();
+        if hidden.is_empty() {
+            return;
+        }
+        let list = hidden
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        tracing::warn!(role = tools.role, hidden = %hidden.join(", "), "the settings hide Briareu's tools from the agent");
+        let message = match tools.source {
+            ConfigSource::Mine => format!(
+                "Your configuration hides Briareu's tools from this agent: {list}. A deny rule \
+                 for `mcp__{server}` or one of its tools does this. Allow `mcp__{server}` in your \
+                 settings, or start a new orchestration with Isolated.",
+                server = tools.server
+            ),
+            ConfigSource::Isolated => format!(
+                "The settings this agent loads hide Briareu's tools from it: {list}. A deny rule \
+                 for `mcp__{server}` or one of its tools in the repository's \
+                 `.claude/settings.json`, or in a managed policy, does this; remove it and run \
+                 again.",
+                server = tools.server
+            ),
+        };
+        self.stop
+            .trigger(WorkerFailureReason::BriareuToolsHidden, message);
+    }
+
     /// `blocked` holds the call ids the adapter reports as rejected by the CLI before running: no
     /// hook fired for them, so the missing guard record is expected, not a bypass. The adapter
     /// decides that (it is fail-closed and needs the provider's wire format).
@@ -628,10 +708,11 @@ impl StreamWatch {
         for event in events {
             match event {
                 AgentEvent::SessionStarted {
-                    cli_version: Some(version),
-                    ..
+                    cli_version, tools, ..
                 } => {
-                    if let Some(floor) = self.floor
+                    self.tools_seen.clone_from(tools);
+                    if let Some(version) = cli_version
+                        && let Some(floor) = self.floor
                         && crate::adapter::version_is_older(version, floor)
                     {
                         self.stop.trigger(
@@ -645,12 +726,47 @@ impl StreamWatch {
                 }
                 AgentEvent::ConfigLoaded { config } => {
                     self.check_briareu_server(config);
-                    if let Some(observer) = &self.observer {
+                    self.check_briareu_tools(config);
+                    if let Some(observer) = &self.config_observer {
                         observer.config_loaded(config);
                     }
                 }
                 AgentEvent::Command { call_id, .. } => {
                     self.shell_calls.insert(call_id.clone());
+                }
+                AgentEvent::ToolCall { call_id, tool, .. }
+                    if crate::adapter::claude_code::SUBAGENT_TOOLS.contains(&tool.as_str()) =>
+                {
+                    self.agent_calls.insert(call_id.clone());
+                }
+                // A subagent that started for a call the hook did not allow: the hook did not
+                // fire (or was refused and ran anyway).
+                AgentEvent::Subagent {
+                    call_id,
+                    status: SubagentStatus::Started,
+                    ..
+                } if let Some(observer) = &self.agent_observer
+                    && observer.bash_result(call_id) != Seen::Allowed =>
+                {
+                    self.stop.guard_bypassed(call_id, "Agent");
+                }
+                // The result of a subagent call the hook never saw. A refused call's result is the
+                // hook's own error, so only a result that is not an error counts for it.
+                AgentEvent::ToolResult {
+                    call_id, is_error, ..
+                } if self.agent_calls.contains(call_id)
+                    && !denied.contains(call_id.as_str())
+                    && !blocked.iter().any(|id| id == call_id)
+                    && let Some(observer) = &self.agent_observer
+                    && match observer.bash_result(call_id) {
+                        Seen::Allowed => false,
+                        // An error result of a call the hook never saw may be the CLI
+                        // rejecting the input before any hook ran; a subagent that really
+                        // started is caught by the `Started` arm.
+                        Seen::Unseen | Seen::Refused => !is_error,
+                    } =>
+                {
+                    self.stop.guard_bypassed(call_id, "Agent");
                 }
                 AgentEvent::ToolResult { call_id, .. }
                     if self.shell_calls.contains(call_id)
@@ -659,7 +775,7 @@ impl StreamWatch {
                         && let Some(observer) = &self.observer
                         && observer.bash_result(call_id) != Seen::Allowed =>
                 {
-                    self.stop.guard_bypassed(call_id);
+                    self.stop.guard_bypassed(call_id, "Bash");
                 }
                 AgentEvent::ToolResult {
                     call_id,
@@ -1235,9 +1351,36 @@ impl Run {
             .then(|| self.request.mcp.as_ref().map(|mcp| mcp.server_name.clone()))
             .flatten();
         let is_leader = self.is_leader();
-        // The leader is watched for the name clash only: it has no guard, sandbox or version
+        let briareu_tools = self.request.mcp.as_ref().and_then(|mcp| {
+            let role = if is_leader {
+                crate::mcp::auth::CallerRole::Leader
+            } else {
+                crate::mcp::auth::CallerRole::Worker
+            };
+            let expected = crate::mcp::tools::tools_for(role)
+                .iter()
+                .map(|tool| self.adapter.mcp_tool_name(&mcp.server_name, &tool.name))
+                .collect::<Option<Vec<_>>>()?;
+            Some(BriareuTools {
+                server: mcp.server_name.clone(),
+                expected,
+                role: role.as_str(),
+                source: self.request.config_source,
+            })
+        });
+        // The leader is watched for the name clash and the hidden tools only: it has no guard, sandbox or version
         // floor of its own here.
-        let watch = (!is_leader || briareu_server.is_some()).then(|| StreamWatch {
+        // The `Agent` hook is configured for every Mine launch, a leader's included.
+        let agent_observer = self
+            .extras
+            .observer
+            .clone()
+            .filter(|_| self.request.config_source == ConfigSource::Mine);
+        let watch = (!is_leader
+            || briareu_server.is_some()
+            || briareu_tools.is_some()
+            || agent_observer.is_some())
+        .then(|| StreamWatch {
             stop: Arc::clone(&self.self_stop),
             floor: self.adapter.minimum_version().filter(|_| !is_leader),
             sandbox_tmpdir: sandboxed
@@ -1250,9 +1393,15 @@ impl Run {
                 })
                 .flatten(),
             shell_calls: std::collections::HashSet::new(),
+            agent_calls: std::collections::HashSet::new(),
+            agent_observer,
             observer: self.extras.observer.clone().filter(|_| !is_leader),
+            config_observer: self.extras.observer.clone(),
             briareu_server,
             config_checked: false,
+            briareu_tools,
+            tools_seen: Vec::new(),
+            tools_judged: false,
         });
         let startup_error = Arc::new(Mutex::new(None::<String>));
         let mut pipes = Pipes {
@@ -1468,7 +1617,7 @@ impl Run {
 
     /// The `guard_bypassed` entry of a worker the observer stopped (spec 7.4).
     async fn record_guard_bypassed(&self) -> Result<(), StoreError> {
-        let Some(tool_use_id) = self.self_stop.guard_call.get().cloned() else {
+        let Some((tool_use_id, tool)) = self.self_stop.guard_call.get().cloned() else {
             return Ok(());
         };
         self.link
@@ -1477,10 +1626,7 @@ impl Run {
                 entries: vec![NewEntry {
                     worker_id: self.link.worker_id,
                     body: EntryBody::Orchestrator {
-                        record: OrchestratorRecord::GuardBypassed {
-                            tool_use_id,
-                            tool: "Bash".to_owned(),
-                        },
+                        record: OrchestratorRecord::GuardBypassed { tool_use_id, tool },
                     },
                 }],
                 changes: Vec::new(),

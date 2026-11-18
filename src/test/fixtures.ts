@@ -86,6 +86,7 @@ export function summary(id: string, overrides: Partial<OrchestrationSummary> = {
     orchestration_worktree: null,
     allow_git_remotes: false,
     apply: noApply,
+    config: { leader: null, workers: "isolated" },
     ...overrides,
   };
 }
@@ -131,6 +132,8 @@ export function worker(id: string, orchestrationId: string, overrides: Partial<W
     leftover_commit: null,
     applied_by: null,
     worktree_exists: true,
+    config_source: "isolated",
+    loaded: null,
     ...overrides,
   };
 }
@@ -373,6 +376,11 @@ export function appInfo(overrides: Partial<AppInfo> = {}): AppInfo {
       { provider: "codex", label: "Codex", installed: false, supports_tools: false },
     ],
     last_leader: null,
+    agent_defaults: { leader: "isolated", workers: "isolated" },
+    user_config: [
+      { provider: "claude_code", supported: true },
+      { provider: "codex", supported: false },
+    ],
     ...overrides,
   };
 }

@@ -450,6 +450,12 @@ pub trait AgentAdapter: Send + Sync {
     fn minimum_version(&self) -> Option<&'static str> {
         None
     }
+    /// The name under which the CLI lists an MCP server's tool in its session's tool list, or
+    /// `None` when the adapter cannot tell (the runner then does not check that Briareu's tools
+    /// are present).
+    fn mcp_tool_name(&self, _server: &str, _tool: &str) -> Option<String> {
+        None
+    }
     /// Whether the CLI can load the user's own configuration ([`ConfigSource::Mine`]).
     fn supports_user_config(&self) -> bool {
         false
@@ -546,6 +552,11 @@ mod tests {
             request.validate_for(&Plain),
             Err(LaunchError::UserConfigUnsupported)
         );
+    }
+
+    #[test]
+    fn an_adapter_names_no_mcp_tools_by_default() {
+        assert_eq!(Plain.mcp_tool_name("briareu", "propose_plan"), None);
     }
 
     #[test]

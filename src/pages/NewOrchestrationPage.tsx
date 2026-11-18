@@ -4,6 +4,7 @@ import type { ApiError } from "../bindings/ApiError";
 import type { RepoPreflight } from "../bindings/RepoPreflight";
 import { FirstCommitDialog } from "../components/first-commit/FirstCommitDialog";
 import { AllowlistEditor } from "../components/new-orchestration/AllowlistEditor";
+import { ConfigurationField } from "../components/new-orchestration/ConfigurationField";
 import { DirtyTreeDialog } from "../components/new-orchestration/DirtyTreeDialog";
 import { PermissionSettings } from "../components/new-orchestration/PermissionSettings";
 import { RepositoryField } from "../components/new-orchestration/RepositoryField";
@@ -24,11 +25,13 @@ import {
 } from "../components/new-orchestration/messages";
 import {
   defaultLeader,
+  effectiveSources,
   formReducer,
   initialForm,
   leaderModelShown,
   toNewLeaderOrchestration,
   toNewOrchestration,
+  WORKER_PROVIDER,
 } from "../lib/newOrchestrationForm";
 import type { FirstCommitBrief } from "../bindings/FirstCommitBrief";
 import type { View } from "../lib/appState";
@@ -85,10 +88,21 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
   const limits = useAppStore((state) => state.appInfo?.limits) ?? DEFAULT_LIMITS;
   const leaders = useAppStore((state) => state.appInfo?.leaders) ?? NO_LEADERS;
   const lastLeader = useAppStore((state) => state.appInfo?.last_leader) ?? null;
+  const info = useAppStore((state) => state.appInfo);
+  const defaults = info?.agent_defaults ?? null;
   const view = useAppStore((state) => state.view);
   const [form, dispatch] = useReducer(formReducer, DEFAULT_LIMITS, (limits) =>
-    modeOf(view) === "manual" ? formReducer(initialForm(limits), { type: "mode", value: "manual" }) : initialForm(limits),
+    modeOf(view) === "manual"
+      ? formReducer(initialForm(limits, defaults), { type: "mode", value: "manual" })
+      : initialForm(limits, defaults),
   );
+  // The Settings defaults seed the configuration once, when the app info lands; a choice made on
+  // the form before that is never overwritten (the reducer keeps it).
+  useEffect(() => {
+    if (defaults !== null) {
+      dispatch({ type: "agent_defaults", defaults });
+    }
+  }, [defaults]);
   // Every selection of this view (the sidebar's "New", Home's second action) sets the mode, even
   // while the form is already open; what was typed stays.
   const seenView = useRef(view);
@@ -118,11 +132,12 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
 
   // --- Validation: the client's checks, shown once a field is left or holds something wrong ---
 
-  const request = useMemo(() => toNewOrchestration(form, false), [form]);
+  const request = useMemo(() => toNewOrchestration(form, false, info), [form, info]);
   const leaderRequest = useMemo(
-    () => toNewLeaderOrchestration(form, { provider, model: leaderModel }, false),
-    [form, provider, leaderModel],
+    () => toNewLeaderOrchestration(form, { provider, model: leaderModel }, false, info),
+    [form, provider, leaderModel, info],
   );
+  const sources = useMemo(() => effectiveSources(form, info, provider), [form, info, provider]);
   const problems = useMemo(
     () =>
       errorsByField(
@@ -184,7 +199,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
     try {
       const detail = leaderMode
         ? await store.createLeaderOrchestration({ ...leaderRequest, confirm_dirty: confirmDirty })
-        : await store.createOrchestration(toNewOrchestration(form, confirmDirty));
+        : await store.createOrchestration(toNewOrchestration(form, confirmDirty, info));
       store.selectView({ kind: "orchestration", id: detail.summary.id });
     } catch (raw) {
       handleFailure(toApiCallError(raw).error);
@@ -361,6 +376,36 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
     />
   );
 
+  const labelOf = (cliProvider: string): string =>
+    leaders.find((option) => option.provider === cliProvider)?.label ?? cliProvider;
+  const configurationErrors = (role: "leader" | "workers"): string | undefined => visibleError(`${role}_config`, true);
+  const leaderConfigError = configurationErrors("leader");
+  const workersConfigError = configurationErrors("workers");
+  const configuration = (
+    <ConfigurationField
+      variant={form.mode}
+      config={form.config}
+      sources={sources}
+      loading={info === null}
+      cli={{ leader: labelOf(provider), workers: labelOf(WORKER_PROVIDER) }}
+      errors={{
+        ...(leaderConfigError === undefined || !leaderMode ? {} : { leader: leaderConfigError }),
+        ...(workersConfigError === undefined ? {} : { workers: workersConfigError }),
+      }}
+      notes={preflight.status === "ok" ? preflight.repository.user_config : null}
+      gitRemotes={form.allowGitRemotes}
+      onChange={(role, value) => {
+        dispatch({ type: "config_source", role, value });
+      }}
+      onSplit={() => {
+        dispatch({ type: "config_split" });
+      }}
+      onJoin={() => {
+        dispatch({ type: "config_join" });
+      }}
+    />
+  );
+
   const modeChoice = (
     <ModeChoice
       mode={form.mode}
@@ -429,6 +474,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
                   {parallel}
                   <LeaderNote option={chosenLeader} />
                 </div>
+                {configuration}
                 {commands}
                 {permissions}
               </>
@@ -468,6 +514,7 @@ export function NewOrchestrationPage({ preflightDelayMs = PREFLIGHT_DELAY_MS }: 
                   {parallel}
                   {commands}
                 </div>
+                {configuration}
                 {permissions}
               </>
             )}

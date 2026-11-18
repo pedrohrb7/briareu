@@ -577,6 +577,21 @@ impl Model {
             OrchestratorRecord::RepositoryUnchecked { reason } => lines.push(
                 apply_text::repository_unchecked(&self.subject(worker_id), reason),
             ),
+            OrchestratorRecord::SubagentRefused { agent, reason, .. } => {
+                let is_leader = self
+                    .workers
+                    .get(&worker_id)
+                    .is_some_and(|worker| worker.role == WorkerRole::Leader);
+                let subject = if is_leader {
+                    "the leader".to_owned()
+                } else {
+                    self.subject(worker_id)
+                };
+                lines.push(format!(
+                    "{subject}: {}",
+                    format::subagent_refused(agent, *reason)
+                ));
+            }
             other => free_record_line(other, lines),
         }
     }

@@ -19,6 +19,7 @@ export const cleanRepository: RepoPreflight = {
   head_ref: "main",
   dirty_count: 0,
   dirty_paths: [],
+  user_config: { left_out: [], left_out_more: 0, local_settings_load: false, isolated_agents: [], isolated_agents_more: 0 },
 };
 
 export function detail(id: string, goal = "goal"): OrchestrationDetail {

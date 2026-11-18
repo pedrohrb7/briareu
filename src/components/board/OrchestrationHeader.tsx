@@ -11,12 +11,14 @@ import { StatusText } from "../../ui/StateText";
 import { firstCommitLine } from "../activity/messages";
 import { ApplyBar } from "../apply/ApplyBar";
 import { costTitle } from "./costTitle";
+import { configSentence } from "../orchestrations/messages";
 import { orchestrationStatus } from "../orchestrations/status";
 import styles from "./OrchestrationHeader.module.css";
 import {
   ACTIVITY_OPEN,
   BYPASS_NOTICE_TEXT,
   BYPASS_NOTICE_TITLE,
+  CONFIG_NOTICE_TITLE,
   FIRST_COMMIT_NOTE,
   HEADER_LABELS,
   MANUAL_META,
@@ -57,7 +59,7 @@ function baseText(summary: OrchestrationSummary): string {
 /**
  * The title, the state, the quiet monospace line and the small totals, as running.html draws them,
  * and the two callouts the prototype leaves out but the product needs: bypass permissions (rule 9)
- * and a repository that is gone.
+ * a repository that is gone, and the one for an orchestration whose roles load the user's configuration.
  */
 export function OrchestrationHeader({ summary, goalId, planVersion = null, activity, actions, statusWords, apply }: OrchestrationHeaderProps) {
   const status = orchestrationStatus(summary);
@@ -66,6 +68,7 @@ export function OrchestrationHeader({ summary, goalId, planVersion = null, activ
   // Nothing spent yet: no totals at all, instead of "- spent  0 tokens".
   const spent = (totals.cost_usd !== null && totals.cost_usd > 0) || formatTokensShort(totals.usage) !== "0";
   const title = costTitle(totals);
+  const configNotice = configSentence(summary.config);
   // Only when the base is that very commit: a later base commit is no longer "your first commit".
   const first = summary.first_commit !== null && summary.first_commit.commit === summary.base_commit ? summary.first_commit : null;
   const firstLine =
@@ -162,13 +165,18 @@ export function OrchestrationHeader({ summary, goalId, planVersion = null, activ
         </div>
       </header>
       {apply === undefined ? null : <ApplyBar summary={summary} {...apply} />}
-      {summary.permission_mode === "bypass_permissions" || summary.repo_missing ? (
+      {summary.permission_mode === "bypass_permissions" || configNotice !== null || summary.repo_missing ? (
         <div className={styles.callouts}>
           {summary.permission_mode === "bypass_permissions" ? (
             <Notice tone="warning" title={BYPASS_NOTICE_TITLE}>
               <p>{BYPASS_NOTICE_TEXT}</p>
             </Notice>
           ) : null}
+          {configNotice === null ? null : (
+            <Notice tone="info" title={CONFIG_NOTICE_TITLE} role="status">
+              <p>{configNotice}</p>
+            </Notice>
+          )}
           {summary.repo_missing ? (
             <Notice tone="danger" title={REPO_MISSING_TITLE} role="status">
               <p>{repoMissingText(summary.repo_path)}</p>

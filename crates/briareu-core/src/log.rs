@@ -286,6 +286,17 @@ pub struct HeadChange {
     pub to: String,
 }
 
+/// Why the guard refused an `Agent` call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum SubagentRefusal {
+    /// The call or the agent's definition asks for its own worktree.
+    Worktree,
+    /// No definition was found and the name is not a built-in agent, or it could not be read.
+    UnknownDefinition,
+}
+
 /// A decision or event of the orchestrator itself (spec 3.4), written by the conductor with the
 /// state it changes. Orchestration-level records go in the leader row's log, subtask-level ones
 /// in the worker's. Additive like [`RunnerRecord`]: a new `kind` never breaks an old reader.
@@ -512,6 +523,14 @@ pub enum OrchestratorRecord {
         tool_use_id: String,
         tool: String,
     },
+    /// An `Agent` call was refused before the subagent started (spec 4, subagents with their own
+    /// worktree). Written in the log of the agent that made the call.
+    SubagentRefused {
+        tool_use_id: String,
+        /// The `subagent_type` of the call, cut to a sensible length.
+        agent: String,
+        reason: SubagentRefusal,
+    },
     /// The repository check after a worker found changes outside the orchestration's namespace
     /// (Design 8.2), written with its notice.
     RepositoryChanged {
@@ -566,6 +585,7 @@ impl OrchestratorRecord {
             Self::GitCommandRefused { .. } => "git_command_refused",
             Self::GitRemoteCommand { .. } => "git_remote_command",
             Self::GuardBypassed { .. } => "guard_bypassed",
+            Self::SubagentRefused { .. } => "subagent_refused",
             Self::RepositoryChanged { .. } => "repository_changed",
             Self::RepositoryUnchecked { .. } => "repository_unchecked",
         }
@@ -684,6 +704,12 @@ pub enum WorkerHint {
     LogIn,
     /// Recovery could not verify whether the process still runs.
     MayStillBeRunning { pid: u32 },
+    /// A failed agent whose role loaded the user's configuration (Mine): the configuration may
+    /// be the cause. Computed when the view is built, never stored.
+    UsedYourConfiguration,
+    /// A Mine agent was denied one of Briareu's own MCP tools, which the user's settings must
+    /// allow. Computed when the view is built, never stored.
+    BriareuToolDenied { tool: String },
 }
 
 #[cfg(test)]

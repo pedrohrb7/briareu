@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AgentEvent } from "../../bindings/AgentEvent";
+import type { LoadedConfig } from "../../bindings/LoadedConfig";
 import type { LogEntryView } from "../../bindings/LogEntryView";
 import type { RunnerRecord } from "../../bindings/RunnerRecord";
 import type { WorkerView } from "../../bindings/WorkerView";
@@ -102,7 +103,7 @@ describe("EventStream, entry kinds (rule 14)", () => {
     ]);
     expect(await screen.findByText("read src/client/SalesReport.tsx")).toBeInTheDocument();
     expect(screen.getByText('grep "showArchived" src/')).toBeInTheDocument();
-    expect(screen.getByText("list_issues bug")).toBeInTheDocument();
+    expect(screen.getByText("github \u00b7 list_issues bug")).toBeInTheDocument();
     // The whole input is in the headline: no JSON under it.
     expect(screen.queryByText(/"pattern"/)).toBeNull();
   });
@@ -346,5 +347,75 @@ describe("EventStream, loading, empty and error", () => {
     transport.on("get_worker_log", { entries: [entry(1, "w1", 1)], last_seq: 1, more: false });
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("entry 1")).toBeInTheDocument();
+  });
+});
+
+describe("EventStream, agent configuration", () => {
+  const config: LoadedConfig = {
+    skills: ["deploy", "review-pr", "changelog"],
+    agents: ["reviewer", "db-expert"],
+    plugins: [{ name: "team-tools", builtin: false, path: null }],
+    mcp_servers: [
+      { name: "github", origin: "user", state: "connected", status: "connected" },
+      { name: "sentry", origin: "user", state: "failed", status: "failed" },
+      { name: "linear", origin: "account", state: "needs_auth", status: "needs-auth" },
+      { name: "briareu", origin: "launch", state: "connected", status: "connected" },
+    ],
+  };
+  const loaded = agent(1, { kind: "config_loaded", config });
+
+  it("shows what a Mine agent loaded as one quiet row", async () => {
+    stream([loaded], { config_source: "mine" });
+    expect(await screen.findByText("Loaded 3 skills, 2 agents, 1 plugin and 4 MCP servers, 1 failed")).toBeInTheDocument();
+  });
+
+  it("has no Loaded row for an Isolated worker, whatever its session listed", async () => {
+    stream([loaded, agent(2, { kind: "message", text: "Working." })], { config_source: "isolated" });
+    expect(await screen.findByText("Working.")).toBeInTheDocument();
+    expect(screen.queryByText(/^Loaded /)).toBeNull();
+  });
+
+  it("shows the subagent's start and end, and tags what it did with its name", async () => {
+    stream([
+      agent(1, { kind: "subagent", call_id: "ag1", agent: "reviewer", description: "Check the quoting rules", status: "started", message: null }),
+      agent(2, { kind: "tool_call", call_id: "t1", tool: "Read", input: { file_path: "src/a.ts" }, parent_call_id: "ag1" }),
+      agent(3, { kind: "tool_result", call_id: "t1", is_error: false, output: "export const a = 1;", parent_call_id: "ag1" }),
+      agent(4, { kind: "tool_call", call_id: "t2", tool: "mcp__github__search_issues", input: {}, parent_call_id: "ag1" }),
+      agent(5, { kind: "subagent", call_id: "ag1", agent: "reviewer", description: null, status: "failed", message: "ran out of turns" }),
+      agent(6, { kind: "message", text: "Back to me." }),
+    ]);
+    const start = (await screen.findByText(/Check the quoting rules/)).closest("li");
+    expect(start).toHaveTextContent("Subagent reviewer started: Check the quoting rules");
+    expect(within(start as HTMLElement).getByText("reviewer")).toHaveClass("mono");
+    expect(start).not.toHaveTextContent("subagent reviewer");
+
+    const read = screen.getByText("read src/a.ts").closest("li") as HTMLElement;
+    expect(within(read).getByText("subagent")).toBeInTheDocument();
+    expect(within(read).getByText("reviewer")).toBeInTheDocument();
+    expect(within(read).getByText("export const a = 1;")).toBeInTheDocument();
+
+    const call = screen.getByText("github \u00b7 search_issues").closest("li") as HTMLElement;
+    expect(within(call).getByText("subagent")).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem").some((item) => item.textContent.includes("Subagent reviewer failed: ran out of turns"))).toBe(true);
+    const own = screen.getByText("Back to me.").closest("li") as HTMLElement;
+    expect(within(own).queryByText("subagent")).toBeNull();
+  });
+
+  it("tags a subagent's event without a name when the log never named it", async () => {
+    stream([agent(1, { kind: "message", text: "Working.", parent_call_id: "unknown" })]);
+    const row = (await screen.findByText("Working.")).closest("li") as HTMLElement;
+    expect(within(row).getByText("subagent")).toBeInTheDocument();
+  });
+
+  it("says a subagent the guard refused, for the two reasons", async () => {
+    stream([
+      entryWith(1, { source: "orchestrator", record: { kind: "subagent_refused", tool_use_id: "tu1", agent: "builder", reason: "worktree" } }),
+      entryWith(2, { source: "orchestrator", record: { kind: "subagent_refused", tool_use_id: "tu1", agent: "ghost", reason: "unknown_definition" } }),
+    ]);
+    const items = await screen.findAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining("Refused subagent builder: it asks for its own worktree."),
+      expect.stringContaining("Refused subagent ghost: its definition could not be read."),
+    ]);
   });
 });

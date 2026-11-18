@@ -23,6 +23,7 @@ import { useOpenFolder } from "../diff/useOpenFolder";
 import { focusNeedsItem } from "../leader/needsFocus";
 import { ChangedFiles } from "./ChangedFiles";
 import { EventStream } from "./EventStream";
+import { LoadedSection } from "./LoadedSection";
 import {
   ANSWER_ABOVE,
   appliedLine,
@@ -252,7 +253,7 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
           )}
           {worker.state === "interrupted" ? <p className={styles.quiet}>{interruptedText(neverStarted(worker))}</p> : null}
           {worker.hints.map((hint) => (
-            <p key={hint.kind} className={styles.quiet}>
+            <p key={hint.kind === "briareu_tool_denied" ? `${hint.kind}:${hint.tool}` : hint.kind} className={styles.quiet}>
               {hintText(hint)}
             </p>
           ))}
@@ -277,7 +278,7 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
                 </li>
               ))}
             </ul>
-            <p className={styles.quiet}>{deniedExplanation(worker.denials.length, summary?.allowed_commands ?? [])}</p>
+            <p className={styles.quiet}>{deniedExplanation(worker.denials.length, summary?.allowed_commands ?? [], worker.config_source === "mine")}</p>
           </div>
         )}
 
@@ -333,6 +334,8 @@ function Loaded({ worker, titleId, title, onClose }: LoadedProps) {
             </>
           ) : null}
         </dl>
+
+        <LoadedSection worker={worker} />
       </div>
 
       <Tabs label={TAB_LIST_LABEL} tabs={tabs} value={tab} onValueChange={setTab}>

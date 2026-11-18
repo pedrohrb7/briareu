@@ -1203,6 +1203,59 @@ impl Git {
         nul_fields(&output.stdout)
     }
 
+    /// Files git does not track, ignored ones included, that match one of `pathspecs` (glob
+    /// pathspec magic, `:(glob)...`): `git ls-files --others -z -- <pathspecs>`, relative to
+    /// `dir` (the repository root), in git's order. Without `--exclude-standard` git lists the
+    /// ignored files too. Nothing is listed for an empty `pathspecs`.
+    pub(crate) async fn untracked_matching(
+        &self,
+        dir: &Path,
+        pathspecs: &[&str],
+    ) -> Result<Vec<String>, GitError> {
+        self.ls_files_matching(dir, &["ls-files", "--others", "-z", "--"], pathspecs)
+            .await
+    }
+
+    /// [`Git::untracked_matching`] without the ignored files (`--exclude-standard`).
+    pub(crate) async fn untracked_unignored_matching(
+        &self,
+        dir: &Path,
+        pathspecs: &[&str],
+    ) -> Result<Vec<String>, GitError> {
+        self.ls_files_matching(
+            dir,
+            &["ls-files", "--others", "--exclude-standard", "-z", "--"],
+            pathspecs,
+        )
+        .await
+    }
+
+    /// Files git tracks that match one of `pathspecs` (glob pathspec magic): `git ls-files -z
+    /// -- <pathspecs>`, relative to `dir`. Nothing is listed for an empty `pathspecs`.
+    pub(crate) async fn tracked_matching(
+        &self,
+        dir: &Path,
+        pathspecs: &[&str],
+    ) -> Result<Vec<String>, GitError> {
+        self.ls_files_matching(dir, &["ls-files", "-z", "--"], pathspecs)
+            .await
+    }
+
+    async fn ls_files_matching(
+        &self,
+        dir: &Path,
+        head: &[&str],
+        pathspecs: &[&str],
+    ) -> Result<Vec<String>, GitError> {
+        if pathspecs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut args = head.to_vec();
+        args.extend_from_slice(pathspecs);
+        let output = self.read(dir, &args).await?;
+        nul_fields(&output.stdout)
+    }
+
     /// The index entries of `paths` (taken literally): `git ls-files -s -z`. A path that is not
     /// in the index has no entry; a path with an unresolved merge has one per stage.
     pub(crate) async fn index_entries(

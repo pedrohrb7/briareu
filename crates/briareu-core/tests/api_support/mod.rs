@@ -29,6 +29,8 @@ pub fn core_config(data: &Path) -> CoreConfig {
     config.watcher_interval = Duration::from_millis(100);
     // Workers' private temporary folders never go under the real home.
     config.temp_root = data.join("tmp-root");
+    // The user's agents come from a folder of the test, never from the real home.
+    config.claude_config_dir = Some(data.join("claude-config"));
     config
 }
 
@@ -68,6 +70,7 @@ impl Env {
             bypass_permissions: false,
             allow_git_remotes: false,
             confirm_dirty: false,
+            workers_config: briareu_core::adapter::ConfigSource::Isolated,
         }
     }
 
@@ -340,6 +343,8 @@ impl Env {
             bypass_permissions: false,
             allow_git_remotes: false,
             confirm_dirty: false,
+            leader_config: briareu_core::adapter::ConfigSource::Isolated,
+            workers_config: briareu_core::adapter::ConfigSource::Isolated,
         }
     }
 

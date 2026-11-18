@@ -92,7 +92,7 @@ impl Progress {
                 if let Some(line) = self
                     .workers
                     .get(&entry.worker_id)
-                    .and_then(|worker| repository_line(&worker.slug, record))
+                    .and_then(|worker| record_line(worker, record))
                 {
                     lines.push(line);
                 }
@@ -156,9 +156,16 @@ impl Progress {
     }
 }
 
-/// The sentence of a repository record (Design 8.2): what the check found after a worker ran.
-fn repository_line(slug: &str, record: &OrchestratorRecord) -> Option<String> {
+/// The line of an orchestrator record the live output tells: the repository records (Design 8.2)
+/// and a refused subagent.
+fn record_line(worker: &Tracked, record: &OrchestratorRecord) -> Option<String> {
+    let slug = &worker.slug;
     match record {
+        OrchestratorRecord::SubagentRefused { agent, reason, .. } => Some(format!(
+            "{} {}",
+            worker.label,
+            format::subagent_refused(agent, *reason)
+        )),
         OrchestratorRecord::RepositoryChanged { refs, head } => {
             Some(apply_text::repository_changed(slug, refs, head.as_ref()))
         }
@@ -222,7 +229,7 @@ mod tests {
             "denials": [], "changed_files": null, "exit": null, "bypass_permissions": false,
             "last_event_id": 0, "role": "worker", "attempt": 1, "base_commit": null,
             "cancellation": null, "waiting": null, "leftover_commit": null,
-            "applied_by": null, "worktree_exists": true
+            "applied_by": null, "worktree_exists": true, "config_source": "isolated"
         });
         serde_json::from_value(json).expect("a worker view")
     }
@@ -256,6 +263,7 @@ mod tests {
             "allow_git_remotes": false,
             "apply": {"pending_subtasks": 0, "pending_results": 0, "in_flight": false,
                       "last": null, "undoable_apply_id": null},
+            "config": {"leader": null, "workers": "isolated"},
             "merge": null, "cleanup": null
         }))
         .expect("a summary");

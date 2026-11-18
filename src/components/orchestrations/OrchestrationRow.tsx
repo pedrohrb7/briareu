@@ -5,7 +5,7 @@ import type { OrchestrationSummary } from "../../bindings/OrchestrationSummary";
 import { formatNumber, formatPlural } from "../../lib/format";
 import { cx } from "../../ui/cx";
 import { Dot } from "../../ui/Dot";
-import { ROW_NEEDS, ROW_NOT_MERGED, ROW_REPO_MISSING, rowState } from "./messages";
+import { configSentence, ROW_NEEDS, ROW_NOT_MERGED, ROW_REPO_MISSING, rowState } from "./messages";
 import styles from "./OrchestrationRow.module.css";
 import { orchestrationStatus } from "./status";
 
@@ -22,6 +22,7 @@ interface OrchestrationRowProps {
  */
 export const OrchestrationRow = memo(function OrchestrationRow({ summary, selected, onSelect }: OrchestrationRowProps) {
   const status = orchestrationStatus(summary);
+  const config = configSentence(summary.config);
   return (
     <button
       type="button"
@@ -51,6 +52,12 @@ export const OrchestrationRow = memo(function OrchestrationRow({ summary, select
           <span className={styles.count}>{ROW_NOT_MERGED}</span>
         </>
       ) : null}
+      {config === null ? null : (
+        <>
+          {" "}
+          <span className="visually-hidden">{config}</span>
+        </>
+      )}
       {summary.repo_missing ? (
         <>
           {" "}

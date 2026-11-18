@@ -351,7 +351,21 @@ fn list_show_and_log_agree_with_what_the_run_recorded() {
         // start with eight spaces.
         .filter(|line| line.as_bytes().get(4).is_some_and(u8::is_ascii_digit))
         .count();
-    assert_eq!(headers, entries.len());
+    // Plain `log` omits `config_loaded` for an Isolated agent (rule 21); `--json` keeps it.
+    let omitted = entries
+        .iter()
+        .filter(|entry| {
+            matches!(
+                &entry.body,
+                briareu_core::api::EntryBody::Agent {
+                    event: briareu_core::event::AgentEvent::ConfigLoaded { .. }
+                }
+            )
+        })
+        .count();
+    assert!(omitted > 0, "the fixture reports what it loaded");
+    assert_eq!(headers, entries.len() - omitted);
+    assert!(!text(&plain.stdout).contains("agent/config_loaded"));
     assert!(text(&plain.stdout).contains("agent/session_started"));
     assert!(text(&plain.stdout).contains("runner/changed_files"));
 

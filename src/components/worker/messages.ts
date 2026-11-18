@@ -2,6 +2,10 @@
 // translated later (src/CLAUDE.md). Numbers in the text come from lib/format.ts.
 
 import type { CancelledBy } from "../../bindings/CancelledBy";
+import type { LoadedConfig } from "../../bindings/LoadedConfig";
+import type { LoadedMcpServer } from "../../bindings/LoadedMcpServer";
+import type { SubagentRefusal } from "../../bindings/SubagentRefusal";
+import type { SubagentStatus } from "../../bindings/SubagentStatus";
 import type { WorkerState } from "../../bindings/WorkerState";
 import { formatList, formatNumber, formatPlural, joinFacts } from "../../lib/format";
 import type { WorkerFailureReason } from "../../bindings/WorkerFailureReason";
@@ -54,6 +58,8 @@ export const FAILURE_TEXT: Record<WorkerFailureReason, string> = {
   guard_bypassed: "A git command ran without going through Briareu's check, so the worker was stopped.",
   sandbox_unavailable: "The sandbox for permission-free workers could not start, so the worker was stopped.",
   cli_too_old: "The installed Claude Code is too old to run workers safely. Update it and start again.",
+  config_conflict: "Your configuration clashes with the MCP server Briareu attaches, so the agent was stopped before it ran.",
+  briareu_tools_hidden: "A deny rule in the settings this agent loads hides Briareu's tools from it, so it was stopped before it ran.",
 };
 
 /** Who cancelled a worker (phase 2a), in words. */
@@ -101,6 +107,10 @@ export function hintText(hint: WorkerHint): string {
       return "Claude Code stopped before its session started, which usually means it is not signed in. Run claude in a terminal once and sign in, then run the task again. If it is signed in, the stderr lines in Events say what went wrong.";
     case "may_still_be_running":
       return `A process from an earlier run may still be running (process id ${String(hint.pid)}). Check your system's process list before starting it again.`;
+    case "used_your_configuration":
+      return "This agent loaded your configuration. A new orchestration with Isolated starts without it.";
+    case "briareu_tool_denied":
+      return `Your configuration denies Briareu's tool ${hint.tool}, so this agent cannot do its job. Allow mcp__briareu in your settings or use Isolated for a new orchestration.`;
   }
 }
 
@@ -127,8 +137,20 @@ export const DENIED_LIST_LABEL = "Denied commands";
 export const deniedHeading = (count: number): string =>
   formatPlural(count, { one: "denied a command", other: "denied {count} commands" });
 /** Why a command was denied and what to do, with the orchestration's list in it (rule 20). */
-export const deniedExplanation = (count: number, list: readonly string[]): string =>
-  list.length === 0
+export const deniedExplanation = (count: number, list: readonly string[], mine = false): string => {
+  if (mine) {
+    // With the user's configuration, their permission rules can allow a command as well as the list.
+    return list.length === 0
+      ? formatPlural(count, {
+          one: "This orchestration's allowlist is empty and your permission rules do not allow it, so it was denied and the worker went on without it. The list cannot change while workers run; add it for your next run.",
+          other: "This orchestration's allowlist is empty and your permission rules do not allow them, so they were denied and the worker went on without them. The list cannot change while workers run; add them for your next run.",
+        })
+      : formatPlural(count, {
+          one: `Neither this orchestration's allowlist (${list.join(", ")}) nor your permission rules allow it, so it was denied and the worker went on without it. The list cannot change while workers run; add it for your next run.`,
+          other: `Neither this orchestration's allowlist (${list.join(", ")}) nor your permission rules allow them, so they were denied and the worker went on without them. The list cannot change while workers run; add them for your next run.`,
+        });
+  }
+  return list.length === 0
     ? formatPlural(count, {
         one: "This orchestration has no allowed commands, so it was denied and the worker went on without it. The list cannot change while workers run; add it for your next run.",
         other: "This orchestration has no allowed commands, so they were denied and the worker went on without them. The list cannot change while workers run; add them for your next run.",
@@ -137,6 +159,7 @@ export const deniedExplanation = (count: number, list: readonly string[]): strin
         one: `It is not on this orchestration's list (${list.join(", ")}), so it was denied and the worker went on without it. The list cannot change while workers run; add it for your next run.`,
         other: `They are not on this orchestration's list (${list.join(", ")}), so they were denied and the worker went on without them. The list cannot change while workers run; add them for your next run.`,
       });
+};
 export const BRANCH_LABEL = "Branch";
 export const MODEL_LABEL = "Model";
 export const PROVIDER_LABEL = "Provider";
@@ -246,3 +269,80 @@ export const GUARD_BYPASSED = "A git command ran without Briareu's check";
 export const repositoryChanged = (changes: number): string =>
   formatPlural(changes, { one: "Repository changed: {count} change", other: "Repository changed: {count} changes" });
 export const REPOSITORY_UNCHECKED = "Repository not checked";
+
+// The Loaded section of the panel and the events of a Mine agent (agent configuration rule 21)
+export const LOADED_LABEL = "Loaded";
+/** The agent has not reported yet: it is queued or just started. */
+export const LOADED_NOT_STARTED = "Shown when the agent starts";
+/** An Isolated agent loads nothing of the user's: the session's own built-in items are not listed (rule 21). */
+export const LOADED_ISOLATED = "Nothing from your configuration";
+/** A Mine agent that ended before the CLI listed what it loaded. */
+export const LOADED_NOT_REPORTED = "Not reported";
+export const LOADED_EMPTY = "The agent reported nothing loaded";
+export const LOADED_SKILLS = "Skills";
+export const LOADED_AGENTS = "Agents";
+export const LOADED_PLUGINS = "Plugins";
+export const LOADED_SERVERS = "MCP servers";
+export const LOADED_BUILT_IN = "built in";
+/** Briareu's own MCP server, which the core attaches to every agent that talks to the orchestrator. */
+export const LOADED_BRIAREU = "Briareu";
+export const LOADED_SERVERS_NOTE = "Agents can call these servers' tools only where your permission rules allow them.";
+export const loadedShowAll = (count: number): string => `Show all ${formatNumber(count)}`;
+export const LOADED_SHOW_FEWER = "Show fewer";
+
+/** A server's state in words; the CLI's own text when the core did not recognize it. */
+export function mcpStateWords(server: LoadedMcpServer): string {
+  switch (server.state) {
+    case "connected":
+      return "connected";
+    case "pending":
+      return "connecting when the agent started";
+    case "needs_auth":
+      return "needs sign-in";
+    case "failed":
+      return "failed";
+    case "disabled":
+      return "disabled";
+    case "other":
+      return server.status === "" ? "unknown" : server.status;
+  }
+}
+
+/** The one quiet row of the stream when the agent reported what it loaded: "Loaded 3 skills, 2 agents, 1 plugin and 4 MCP servers, 1 failed". */
+export function configLoaded(config: LoadedConfig): string {
+  const skills = formatPlural(config.skills.length, { one: "{count} skill", other: "{count} skills" });
+  const agents = formatPlural(config.agents.length, { one: "{count} agent", other: "{count} agents" });
+  const plugins = formatPlural(config.plugins.length, { one: "{count} plugin", other: "{count} plugins" });
+  const servers = formatPlural(config.mcp_servers.length, { one: "{count} MCP server", other: "{count} MCP servers" });
+  const failed = config.mcp_servers.filter((server) => server.state === "failed").length;
+  return failed === 0
+    ? `Loaded ${skills}, ${agents}, ${plugins} and ${servers}`
+    : `Loaded ${skills}, ${agents}, ${plugins} and ${servers}, ${formatNumber(failed)} failed`;
+}
+
+/** The tag over an event a subagent produced. */
+export const SUBAGENT_TAG = "subagent";
+
+/** "Subagent reviewer started: Check the quoting rules"; the name and the description are left out when the CLI gave none. */
+export function subagentLine(status: SubagentStatus, name: string | null, description: string | null, message: string | null): string {
+  switch (status) {
+    case "started":
+      if (name === null) {
+        return description === null ? "Subagent started" : `Subagent started: ${description}`;
+      }
+      return description === null ? `Subagent ${name} started` : `Subagent ${name} started: ${description}`;
+    case "finished":
+      return name === null ? "Subagent finished" : `Subagent ${name} finished`;
+    case "failed":
+      if (name === null) {
+        return message === null ? "Subagent failed" : `Subagent failed: ${message}`;
+      }
+      return message === null ? `Subagent ${name} failed` : `Subagent ${name} failed: ${message}`;
+  }
+}
+
+/** The guard refused an `Agent` call (addendum 2026-11-16). */
+export const subagentRefused = (name: string, reason: SubagentRefusal): string =>
+  reason === "worktree"
+    ? `Refused subagent ${name}: it asks for its own worktree.`
+    : `Refused subagent ${name}: its definition could not be read.`;

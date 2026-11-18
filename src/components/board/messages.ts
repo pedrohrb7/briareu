@@ -116,6 +116,9 @@ export const BYPASS_NOTICE_TITLE = "Bypass permissions is on";
 export const BYPASS_NOTICE_TEXT =
   "Workers of this orchestration run every command and edit without asking for approval. Use it only in a repository you can reset.";
 
+/** The header notice of an orchestration where a role loads the user's configuration; its sentence is `configSentence`. */
+export const CONFIG_NOTICE_TITLE = "This orchestration loads your configuration";
+
 export const REPO_MISSING_TITLE = "Repository folder not found";
 export const repoMissingText = (path: string): string =>
   `The repository at ${path} no longer exists or is no longer a git repository. Workers that are still running will fail; finished work stays visible.`;

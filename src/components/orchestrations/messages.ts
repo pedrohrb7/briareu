@@ -1,5 +1,6 @@
 // Copy of the orchestration list and the stage words, whole sentences, one place (src/CLAUDE.md).
 
+import type { ConfigSources } from "../../bindings/ConfigSources";
 import type { OrchestrationStage } from "../../bindings/OrchestrationStage";
 
 /** The stage in the header (`words`) and in the lists (`listWords`, lower case). */
@@ -35,3 +36,18 @@ export const rowState = (state: string): string => `Status: ${state}.`;
 export const ROW_NEEDS = { one: "{count} item needs you.", other: "{count} items need you." } as const;
 export const ROW_NOT_MERGED = "not merged";
 export const ROW_REPO_MISSING = "The repository is missing.";
+
+/**
+ * Which roles load the user's configuration, as one whole sentence (agent configuration rule 20);
+ * `null` when none does. A manual orchestration has no leader, so it has one sentence of its own.
+ */
+export function configSentence(config: ConfigSources): string | null {
+  const workers = config.workers === "mine";
+  if (config.leader === null) {
+    return workers ? "Workers: your configuration" : null;
+  }
+  if (config.leader === "mine") {
+    return workers ? "Leader: your configuration \u00b7 Workers: your configuration" : "Leader: your configuration \u00b7 Workers: isolated";
+  }
+  return workers ? "Leader: isolated \u00b7 Workers: your configuration" : null;
+}

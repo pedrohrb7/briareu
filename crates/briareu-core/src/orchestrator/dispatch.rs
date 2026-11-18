@@ -233,6 +233,7 @@ async fn start_job(
         orchestration_id: orchestration.id,
         worker_id,
         worktree: PathBuf::from(&worker.worktree_path),
+        repo_root: repo_root.clone(),
         branch: worker.branch.clone(),
         allow_remotes: orchestration.allow_git_remotes,
     });
@@ -342,6 +343,8 @@ fn launch_request(
     let allow_remotes = guard.allow_remotes;
     let brief = manual_brief(&brief, allow_remotes);
     let mut request = LaunchRequest::new(brief, &worker.worktree_path);
+    // The source stored at creation, never the current default (rule 18).
+    request.config_source = orchestration.workers_config;
     request.sandbox = sandbox_spec(orchestration, allow_remotes);
     request.guard = Some(guard);
     request.model.clone_from(&worker.model);

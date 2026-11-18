@@ -1,5 +1,6 @@
 // Copy of the Settings screen: whole sentences, one place (src/CLAUDE.md).
 
+import type { ConfigSource } from "../../bindings/ConfigSource";
 import type { Mode, ThemeName } from "../../lib/appearance";
 
 export const SETTINGS_TITLE = "Settings";
@@ -17,4 +18,16 @@ export const MODE_TEXT: Record<Mode, string> = {
   system: "System",
   light: "Light",
   dark: "Dark",
+};
+
+export const AGENTS_LABEL = "Agents";
+export const AGENTS_LEADER_LABEL = "Leader";
+export const AGENTS_WORKERS_LABEL = "Workers";
+export const AGENTS_HINT = "New orchestrations start from these. You can change them on the form.";
+export const AGENTS_LOADING = "Loading the defaults.";
+export const AGENTS_SAVE_FAILED = "Could not save the default. Try again.";
+
+export const CONFIG_SOURCE_TEXT: Record<ConfigSource, string> = {
+  isolated: "Isolated",
+  mine: "Mine",
 };

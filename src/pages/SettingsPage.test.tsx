@@ -1,8 +1,9 @@
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { APPEARANCE_KEY } from "../lib/appearance";
 import { installMatchMedia, type FakeColorScheme } from "../test/matchMedia";
+import { appInfo } from "../test/fixtures";
 import { renderWithStore } from "../test/render";
 import { SettingsPage } from "./SettingsPage";
 
@@ -47,6 +48,17 @@ describe("SettingsPage", () => {
     expect(JSON.parse(localStorage.getItem(APPEARANCE_KEY) ?? "null")).toEqual({ v: 1, theme: "quiet", mode: "light" });
     expect(transport.windowThemes.at(-1)).toBe("light");
     expect(screen.queryByRole("button", { name: /save/i })).toBeNull();
+  });
+
+  it("shows the Agents section after Appearance with the stored defaults", async () => {
+    const { store, transport } = renderWithStore(<SettingsPage />);
+    transport.on("app_info", appInfo({ agent_defaults: { leader: "isolated", workers: "mine" } }));
+    await act(() => store.refreshAppInfo());
+
+    const agents = screen.getByRole("region", { name: "Agents" });
+    expect(within(agents).getByRole("radio", { name: "Mine", checked: true })).toBeInTheDocument();
+    expect(within(within(agents).getByRole("radiogroup", { name: "Leader" })).getByRole("radio", { name: "Isolated" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Appearance", "Agents"]);
   });
 
   it("previews both palettes in the mode in effect", async () => {

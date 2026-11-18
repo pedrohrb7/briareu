@@ -13,8 +13,8 @@ use super::first_commit::{
     PreviewFirstCommitParams,
 };
 use super::types::{
-    AnswerQuestionParams, AppInfo, ApplyOutcome, ApplyParams, ApplyPreview, ApplyView,
-    ApprovePlanParams, ApproveResultParams, CancelWorkerParams, DismissNoticeParams,
+    AgentDefaults, AnswerQuestionParams, AppInfo, ApplyOutcome, ApplyParams, ApplyPreview,
+    ApplyView, ApprovePlanParams, ApproveResultParams, CancelWorkerParams, DismissNoticeParams,
     GetLogEntryParams, GetOrchestrationParams, GetPlanVersionParams, GetRawLineParams,
     GetRawLinesParams, GetWorkerLogParams, LeaderMessageView, LogEntryView, LogPage,
     NewLeaderOrchestration, NoticeView, OrchestrationDetail, OrchestrationList,
@@ -60,6 +60,7 @@ pub enum ApiRequest {
     GetFirstCommitEntries(GetFirstCommitEntriesParams),
     CancelFirstCommitPreview(CancelFirstCommitPreviewParams),
     MakeFirstCommit(MakeFirstCommitParams),
+    SetAgentDefaults(AgentDefaults),
 }
 
 /// The answer to an [`ApiRequest`], with the same method name: `{ "method": ..., "result": ... }`.
@@ -97,6 +98,7 @@ pub enum ApiResponse {
     GetFirstCommitEntries(FirstCommitEntries),
     CancelFirstCommitPreview(CancelledPreview),
     MakeFirstCommit(FirstCommitOutcome),
+    SetAgentDefaults(AgentDefaults),
 }
 
 impl Briareu {
@@ -227,6 +229,9 @@ impl Briareu {
             ),
             ApiRequest::MakeFirstCommit(params) => {
                 ApiResponse::MakeFirstCommit(self.make_first_commit(params).await?)
+            }
+            ApiRequest::SetAgentDefaults(defaults) => {
+                ApiResponse::SetAgentDefaults(self.set_agent_defaults(defaults).await?)
             }
         })
     }

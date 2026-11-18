@@ -376,6 +376,8 @@ describe("actions", () => {
       bypass_permissions: false,
       allow_git_remotes: false,
       confirm_dirty: false,
+      leader_config: "isolated",
+      workers_config: "isolated",
     });
     expect(created.summary.id).toBe("o9");
     expect(store.getState().details.get("o9")?.status).toBe("ready");

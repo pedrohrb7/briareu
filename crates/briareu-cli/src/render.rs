@@ -2,7 +2,10 @@
 
 use std::collections::HashMap;
 
-use briareu_core::api::{OrchestrationDetail, OrchestrationMode, TaskId, WorkerRole, WorkerView};
+use briareu_core::api::{
+    OrchestrationDetail, OrchestrationMode, SubagentRefusal, TaskId, WorkerId, WorkerRole,
+    WorkerView,
+};
 
 use crate::apply_text;
 use crate::first_commit_text;
@@ -103,8 +106,16 @@ pub fn run_summary(detail: &OrchestrationDetail, worktree_root: &str) -> Vec<Str
     lines
 }
 
-/// Everything `show` prints for one orchestration.
-pub fn show(detail: &OrchestrationDetail) -> Vec<String> {
+/// A subagent the guard refused, read from a worker's log (`SubagentRefused`).
+pub struct Refusal {
+    pub worker: WorkerId,
+    pub agent: String,
+    pub reason: SubagentRefusal,
+}
+
+/// Everything `show` prints for one orchestration, with the subagents the guard refused (they
+/// live in the workers' logs).
+pub fn show(detail: &OrchestrationDetail, refusals: &[Refusal]) -> Vec<String> {
     let tasks = tasks_by_id(detail);
     let summary = &detail.summary;
     let mut lines = vec![
@@ -145,6 +156,10 @@ pub fn show(detail: &OrchestrationDetail) -> Vec<String> {
         ));
     }
     lines.push(format!("Permissions: {}", summary.permission_mode));
+    lines.push(format!(
+        "Config:      {}",
+        format::config_sources(&summary.config)
+    ));
     lines.push(format!(
         "Git remotes: {}",
         apply_text::git_remotes(summary.allow_git_remotes)
@@ -196,12 +211,16 @@ pub fn show(detail: &OrchestrationDetail) -> Vec<String> {
 
     for worker in &detail.workers {
         lines.push(String::new());
-        lines.extend(worker_block(&tasks, worker));
+        lines.extend(worker_block(&tasks, worker, refusals));
     }
     lines
 }
 
-fn worker_block(tasks: &HashMap<TaskId, &str>, worker: &WorkerView) -> Vec<String> {
+fn worker_block(
+    tasks: &HashMap<TaskId, &str>,
+    worker: &WorkerView,
+    refusals: &[Refusal],
+) -> Vec<String> {
     let mut lines = vec![format!(
         "Worker {} - {} ({})",
         slug(tasks, worker),
@@ -221,6 +240,16 @@ fn worker_block(tasks: &HashMap<TaskId, &str>, worker: &WorkerView) -> Vec<Strin
     }
     lines.push(format!("  branch:    {}", worker.branch));
     lines.push(format!("  worktree:  {}", worker.worktree_path));
+    lines.extend(format::loaded_lines(
+        worker.config_source,
+        worker.loaded.as_ref(),
+    ));
+    for refusal in refusals.iter().filter(|r| r.worker == worker.id) {
+        lines.push(format!(
+            "  {}",
+            format::subagent_refused(&refusal.agent, refusal.reason)
+        ));
+    }
     lines.push(format!(
         "  model:     {}",
         worker.model.as_deref().unwrap_or("(default)")

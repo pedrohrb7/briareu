@@ -108,6 +108,15 @@ fn setup(app: &mut App) {
     if let Some(root) = temp_root {
         config.temp_root = root;
     }
+    config.claude_config_dir =
+        match claude_config_dir(std::env::var_os("CLAUDE_CONFIG_DIR"), std::env::home_dir()) {
+            Ok(dir) => dir,
+            Err(error) => {
+                app.manage(Desktop::new(None));
+                fail_startup(app.handle(), &format!("Briareu cannot start.\n\n{error}"));
+                return;
+            }
+        };
     match tauri::async_runtime::block_on(Briareu::open(config, runtime)) {
         Ok(core) => {
             app.manage(Desktop::new(Some(core)));
@@ -122,6 +131,30 @@ fn setup(app: &mut App) {
                 &messages::open_failed(&data_dir, &error, &hint),
             );
         }
+    }
+}
+
+/// The user's Claude Code folder: `CLAUDE_CONFIG_DIR` when set and not empty, else
+/// `<home>/.claude`; `None` when neither is known. The core never reads the environment. A
+/// relative `CLAUDE_CONFIG_DIR` is refused, like `BRIAREU_TMP_ROOT`: the agent resolves it from
+/// its own working directory (a worktree), not from this process's.
+fn claude_config_dir(
+    env: Option<std::ffi::OsString>,
+    home: Option<std::path::PathBuf>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    match env.filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let path = std::path::PathBuf::from(value);
+            if path.is_absolute() {
+                Ok(Some(path))
+            } else {
+                Err(format!(
+                    "CLAUDE_CONFIG_DIR must be an absolute path, got `{}`",
+                    path.display()
+                ))
+            }
+        }
+        None => Ok(home.map(|home| home.join(".claude"))),
     }
 }
 
@@ -346,6 +379,29 @@ mod tests {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| OsString::from(value))
         }
+    }
+
+    #[test]
+    fn the_claude_folder_is_the_variable_else_the_home_folder() {
+        let home = Some(std::path::PathBuf::from("/home/user"));
+        assert_eq!(
+            claude_config_dir(Some("/cfg".into()), home.clone()),
+            Ok(Some(std::path::PathBuf::from("/cfg")))
+        );
+        for unset in [None, Some(OsString::new())] {
+            assert_eq!(
+                claude_config_dir(unset, home.clone()),
+                Ok(Some(std::path::PathBuf::from("/home/user/.claude")))
+            );
+        }
+        assert_eq!(claude_config_dir(None, None), Ok(None));
+    }
+
+    #[test]
+    fn a_relative_claude_config_dir_is_refused() {
+        let error = claude_config_dir(Some("rel/cfg".into()), None).expect_err("relative");
+        assert!(error.contains("CLAUDE_CONFIG_DIR must be an absolute path"));
+        assert!(error.contains("rel/cfg"));
     }
 
     #[test]

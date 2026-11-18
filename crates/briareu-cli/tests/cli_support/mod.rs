@@ -120,6 +120,12 @@ pub fn tmp_root() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join("briareu-tmp-root")
 }
 
+/// The folder every spawned `briareu` takes as the user's Claude Code folder, so no test reads
+/// the real `~/.claude`.
+pub fn claude_config_dir() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("briareu-claude-config")
+}
+
 /// The binary without any data directory argument, and without the variable the tests must
 /// never inherit. `BRIAREU_TMP_ROOT` always points at [`tmp_root`].
 pub fn bare() -> Command {
@@ -127,6 +133,7 @@ pub fn bare() -> Command {
     command
         .env_remove("BRIAREU_DATA_DIR")
         .env("BRIAREU_TMP_ROOT", tmp_root())
+        .env("CLAUDE_CONFIG_DIR", claude_config_dir())
         .stdin(Stdio::null());
     command
 }

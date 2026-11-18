@@ -42,6 +42,12 @@ pub(crate) struct NewLeaderOrchestration {
     /// Agents may use git remotes (rule 2c); off by default.
     #[serde(default)]
     pub(crate) allow_git_remotes: bool,
+    /// Whether the leader loads the user's configuration (rule 19: Isolated when left out).
+    #[serde(default)]
+    pub(crate) leader_config: crate::adapter::ConfigSource,
+    /// Whether the workers do (rule 19: Isolated when left out).
+    #[serde(default)]
+    pub(crate) workers_config: crate::adapter::ConfigSource,
 }
 
 /// An orchestration as [`Orchestrator::create_leader_orchestration`] left it: re-read before the
@@ -82,8 +88,14 @@ impl Orchestrator {
             bypass_permissions: input.bypass_permissions,
             confirm_dirty: input.confirm_dirty,
             allow_git_remotes: input.allow_git_remotes,
+            workers_config: input.workers_config,
         };
-        let mut errors = validate::validate(&shared, &limits);
+        let mut errors = validate::validate(&shared, &limits, inner.adapter.as_ref());
+        errors.extend(validate::source_error(
+            "leader_config",
+            input.leader_config,
+            inner.adapter.as_ref(),
+        ));
         if input
             .leader_model
             .as_deref()
@@ -154,8 +166,8 @@ impl Orchestrator {
                 PermissionMode::AcceptEdits
             },
             allowed_commands: input.allowed_commands,
-            workers_config: crate::adapter::ConfigSource::Isolated,
-            leader_config: Some(crate::adapter::ConfigSource::Isolated),
+            workers_config: input.workers_config,
+            leader_config: Some(input.leader_config),
             allow_git_remotes: input.allow_git_remotes,
             created_at,
             leader: Some(LeaderSetup {

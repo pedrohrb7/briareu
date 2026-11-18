@@ -34,6 +34,7 @@ async fn every_invalid_field_is_reported_at_once() {
         bypass_permissions: false,
         allow_git_remotes: false,
         confirm_dirty: false,
+        workers_config: briareu_core::adapter::ConfigSource::Isolated,
     };
 
     let error = env.core.create_orchestration(input).await.unwrap_err();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentEvent } from "../../bindings/AgentEvent";
+import type { LoadedConfig } from "../../bindings/LoadedConfig";
 import type { RunnerRecord } from "../../bindings/RunnerRecord";
 import { entryWith } from "../../test/fixtures";
 import { displayEntry, previewOf, toolTarget } from "./entryDisplay";
@@ -224,5 +225,74 @@ describe("previewOf", () => {
 
   it("does not cut a text that fits exactly", () => {
     expect(previewOf("a\nb\nc\n", 3, 100).cut).toBe(false);
+  });
+});
+
+describe("displayEntry, agent configuration", () => {
+  const config: LoadedConfig = {
+    skills: ["a", "b", "c"],
+    agents: ["reviewer", "db-expert"],
+    plugins: [{ name: "team-tools", builtin: false, path: null }],
+    mcp_servers: [
+      { name: "github", origin: "user", state: "connected", status: "connected" },
+      { name: "sentry", origin: "user", state: "failed", status: "failed" },
+      { name: "linear", origin: "account", state: "needs_auth", status: "needs-auth" },
+      { name: "briareu", origin: "launch", state: "connected", status: "connected" },
+    ],
+  };
+
+  it("reads config_loaded as one quiet row with plural forms and the failed servers", () => {
+    expect(agent({ kind: "config_loaded", config })).toMatchObject({
+      label: "Loaded",
+      tone: "muted",
+      headline: "Loaded 3 skills, 2 agents, 1 plugin and 4 MCP servers, 1 failed",
+    });
+    expect(
+      agent({ kind: "config_loaded", config: { skills: ["a"], agents: ["b"], plugins: [], mcp_servers: [{ name: "x", origin: "user", state: "connected", status: "connected" }] } }).headline,
+    ).toBe("Loaded 1 skill, 1 agent, 0 plugins and 1 MCP server");
+  });
+
+  it("says a subagent started, finished or failed, with its name marked for monospace", () => {
+    expect(agent({ kind: "subagent", call_id: "c", agent: "reviewer", description: "Check the quoting rules", status: "started", message: null })).toMatchObject({
+      headline: "Subagent reviewer started: Check the quoting rules",
+      mark: "reviewer",
+      tone: "default",
+    });
+    expect(agent({ kind: "subagent", call_id: "c", agent: "reviewer", description: null, status: "finished", message: null }).headline).toBe("Subagent reviewer finished");
+    expect(agent({ kind: "subagent", call_id: "c", agent: "reviewer", description: null, status: "failed", message: "out of turns" }).headline).toBe(
+      "Subagent reviewer failed: out of turns",
+    );
+    expect(agent({ kind: "subagent", call_id: "c", agent: null, description: "Look around", status: "started", message: null })).toMatchObject({
+      headline: "Subagent started: Look around",
+      mark: null,
+    });
+  });
+
+  it("makes control characters in a subagent's name visible and keeps its description to one line", () => {
+    const row = agent({ kind: "subagent", call_id: "c", agent: "bad\u001b[31mname", description: "first\nsecond", status: "started", message: null });
+    expect(row.headline).toBe("Subagent bad\u241b[31mname started: first...");
+    expect(row.mark).toBe("bad\u241b[31mname");
+  });
+
+  it("reads an MCP tool call as server and tool", () => {
+    expect(agent({ kind: "tool_call", call_id: "t", tool: "mcp__github__search_issues", input: { query: "bug" } })).toMatchObject({
+      label: "search_issues",
+      word: "github \u00b7 search_issues",
+      headline: "bug",
+    });
+    // The tool keeps its case, and a server name with a single underscore is not cut.
+    expect(agent({ kind: "tool_call", call_id: "t", tool: "mcp__plugin_team_tools__ListThings", input: {} }).word).toBe("plugin_team_tools \u00b7 ListThings");
+    expect(agent({ kind: "tool_call", call_id: "t", tool: "Read", input: { file_path: "a.ts" } }).word).toBe("read");
+  });
+
+  it("says a refused subagent and why", () => {
+    const refused = (reason: "worktree" | "unknown_definition") =>
+      displayEntry(entryWith(1, { source: "orchestrator", record: { kind: "subagent_refused", tool_use_id: "tu1", agent: "builder", reason } }));
+    expect(refused("worktree")).toMatchObject({
+      tone: "denied",
+      headline: "Refused subagent builder: it asks for its own worktree.",
+      mark: "builder",
+    });
+    expect(refused("unknown_definition").headline).toBe("Refused subagent builder: its definition could not be read.");
   });
 });

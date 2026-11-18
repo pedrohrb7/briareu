@@ -56,6 +56,9 @@ text_enum! {
         /// The user's configuration reaches an MCP server that is not Briareu's under the name
         /// Briareu's own server uses (agent configuration rule 2).
         ConfigConflict => "config_conflict",
+        /// The settings the agent loads hide Briareu's MCP tools from it (a deny rule), so it
+        /// could not do its job (agent configuration rule 2).
+        BriareuToolsHidden => "briareu_tools_hidden",
     }
 }
 
@@ -824,6 +827,24 @@ mod tests {
             assert_eq!(WorkerFailureReason::parse(reason.as_str()), Some(reason));
             assert!(failure_hints(reason, false).is_empty());
         }
+    }
+
+    #[test]
+    fn briareu_tools_hidden_is_a_failure_reason_with_its_wire_name() {
+        let reason = WorkerFailureReason::BriareuToolsHidden;
+        assert_eq!(reason.as_str(), "briareu_tools_hidden");
+        assert_eq!(
+            WorkerFailureReason::parse("briareu_tools_hidden"),
+            Some(reason)
+        );
+        assert_eq!(
+            serde_json::to_value(reason).unwrap(),
+            "briareu_tools_hidden"
+        );
+        assert_eq!(
+            serde_json::from_str::<StateReason>("\"briareu_tools_hidden\"").unwrap(),
+            StateReason::Failure(reason)
+        );
     }
 
     #[test]

@@ -24,6 +24,36 @@
   padding-top: 1px;
 }
 
+/* The tag over what a subagent did, and its name: the prototype's .stag. */
+.subagent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1h);
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-px) var(--space-1h);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text-secondary);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.subagentName {
+  min-width: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-mono-md);
+  overflow-wrap: anywhere;
+}
+
 .label {
   color: var(--color-text-tertiary);
   font-size: var(--text-xs);

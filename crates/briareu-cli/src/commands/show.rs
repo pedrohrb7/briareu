@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use briareu_core::api::{
-    Briareu, ChangeSource, OrchestrationDetail, OrchestrationId, OrchestrationMode, SubtaskView,
-    WorkerId, WorkerRole,
+    Briareu, ChangeSource, ConfigSource, EntryBody, OrchestrationDetail, OrchestrationId,
+    OrchestrationMode, OrchestratorRecord, SubtaskView, WorkerId, WorkerRole,
 };
 
 use super::{print_json, print_lines};
@@ -44,9 +44,46 @@ async fn run(core: &Briareu, id: &str, json: bool, diff: Option<DiffArgs>) -> Re
     if json {
         print_json(&detail)?;
     } else {
-        print_lines(&render::show(&detail))?;
+        let refusals = refusals(core, &detail).await?;
+        print_lines(&render::show(&detail, &refusals))?;
     }
     Ok(())
+}
+
+/// The subagents the guard refused, from the logs of the agents that loaded the user's
+/// configuration (only they can have any).
+async fn refusals(
+    core: &Briareu,
+    detail: &OrchestrationDetail,
+) -> Result<Vec<render::Refusal>, CliError> {
+    let mut found = Vec::new();
+    for worker in detail
+        .workers
+        .iter()
+        .filter(|worker| worker.config_source == ConfigSource::Mine)
+    {
+        let mut after_seq = 0;
+        loop {
+            let page = core.get_worker_log(worker.id, after_seq, 500).await?;
+            for entry in page.entries {
+                if let EntryBody::Orchestrator {
+                    record: OrchestratorRecord::SubagentRefused { agent, reason, .. },
+                } = entry.body
+                {
+                    found.push(render::Refusal {
+                        worker: worker.id,
+                        agent,
+                        reason,
+                    });
+                }
+            }
+            after_seq = page.last_seq;
+            if !page.more {
+                break;
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// What `--diff` names: where to read from and the files of its list.
