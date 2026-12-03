@@ -3,8 +3,8 @@
 - **Date:** 2026-11-10
 - **Revised:** 2026-11-16, rewritten in place from the user's decisions of that day, then split into three plans the same day: this one (the configuration source), [Protection settings](../protection-settings/plan.md) and [Leader with editing tools](../leader-editing/plan.md). See [Decisions](#decisions).
 - **Revised:** 2026-11-16, corrected after task 1 of the spec verified Claude Code 2.1.326 (rules 8, 10, 13a, 16 and the related edge cases); see the [Addendum](#addendum-2026-11-16-verified-with-claude-code-21326).
-- **Status:** Approved (by the user, 2026-11-16)
-- **Spec:** [spec.md](spec.md) (Draft, 2026-11-16)
+- **Status:** Implemented (2026-12-02)
+- **Spec:** [spec.md](spec.md) (Implemented, 2026-12-02)
 
 ## Goal
 

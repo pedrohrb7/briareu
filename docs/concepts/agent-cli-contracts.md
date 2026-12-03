@@ -34,21 +34,25 @@ The brief is written to stdin, then stdin is closed (verified: `printf 'brief' |
 
 Also available and relevant later: `--permission-prompt-tool` (route permission prompts to an MCP tool), `--json-schema` (structured final output), `--input-format stream-json` (multi-turn over stdin), `--include-partial-messages`, `--fork-session`, `-w/--worktree`, and `claude agents --json` (lists sessions, useful for importing outside sessions).
 
+**The command above is the Isolated launch.** The Mine launch (`--setting-sources=user,project,local`, no `--strict-mcp-config`, an explicit `--tools` list plus deny rules, a larger settings file) is verified in "Agent configuration: Mine" and its later sections below.
+
 **Do not use `--bare`:** it skips OAuth and keychain, so subscription users cannot authenticate. The docs say it will become the default for `-p`; see `OPEN_QUESTIONS.md`.
 
 ### Stream format
 
 | Line | What Briareu reads |
 | --- | --- |
-| `system` / `init` | `session_id`, `model`, `tools`, `claude_code_version`, `cwd`, `permissionMode` |
-| other `system` subtypes | ignored (`hook_started`, `hook_progress`, `hook_response`, `commands_changed`, ...) |
+| `system` / `init` | `session_id`, `model`, `tools`, `claude_code_version`, `cwd`, `permissionMode`; also the lists behind the `config_loaded` event: `mcp_servers` (name, source, status), `skills`, `agents`, `plugins` (name, source, path), `slash_commands` (see "Agent configuration: Mine") |
+| `system` / `task_started`, `task_updated` | the `subagent` event: `tool_use_id` is the Agent call, `patch.status` and `patch.error` the outcome |
+| other `system` subtypes | ignored (`hook_started`, `hook_progress`, `hook_response`, `commands_changed`, `task_progress`, `task_notification`, `background_tasks_changed`, ...) |
 | `assistant` | `message.id`, `message.content[]` blocks (`text`, `tool_use` with `id`/`name`/`input`, `thinking`), `message.usage` |
 | `user` | `message.content[]` `tool_result` blocks (`tool_use_id`, `is_error`, `content` as string or blocks) and top-level `tool_use_result` |
-| `result` | `is_error`, `result`, `session_id`, `total_cost_usd`, `usage`, `modelUsage` (per model, with `costUSD`), `num_turns`, `duration_ms`, `permission_denials` |
+| `result` | `is_error`, `result`, `session_id`, `total_cost_usd`, `usage`, `modelUsage` (per model, with `costUSD`), `num_turns`, `duration_ms`, `permission_denials` (a denied subagent call is named `Task` there, while the `tool_use` and the hook say `Agent`; the parser reports it as `Agent`) |
 | `rate_limit_event` | ignored for now (account-level quota status) |
 
 Gotchas found in real output:
 
+- **A Mine run can print several `result` lines** (a background `Monitor` task, or a background subagent in multi-turn input). The totals are cumulative; the last one wins and the run ends when the process exits. Subagent lines carry `parent_tool_use_id` (the Agent call's `tool_use_id`).
 - **`result.is_error` is authoritative.** An unknown model produced `subtype: "success"` with `is_error: true` and `api_error_status: 404`.
 - **API failures look like assistant messages.** The CLI writes an `assistant` line with `message.model: "<synthetic>"`, `is_api_error_message: true`, an `error` code (`model_not_found`) and zero usage under a made-up id. The adapter turns it into an `error` event, not a `message`.
 - **Denied commands are reported four ways.** The `tool_result` has `is_error: true` and an explanation; the `user` line's `tool_result_meta` has `permission_decision.decision: "reject"`; a `system` line with `subtype: "permission_denied"` carries `tool_name`, `tool_use_id`, `decision_reason` and a message, but not the input; the `result` line lists `{tool_name, tool_use_id, tool_input}` in `permission_denials`. The run goes on. The adapter uses `tool_result_meta` for the live signal and `permission_denials` for the final list, so a denial is counted once. Read-only commands (`git status`, `ls`) and file operations under `acceptEdits` never need a rule.
@@ -445,7 +449,7 @@ Not installed locally yet; from the [non-interactive docs](https://learn.chatgpt
 
 ## Recording fixtures
 
-Adapters are tested on real output. To record a new Claude Code fixture:
+Adapters are tested on real output. The fixtures of the Mine launch (`mine_*.jsonl`) are listed in the sections "Agent configuration: Mine" and "Agent configuration: Mine, second round", with what each shows. To record a new Claude Code fixture:
 
 1. Create a throwaway repo outside the project: `git init` and one empty commit.
 2. Run the worker command above in it with a cheap model (`--model haiku`) and a small `--max-budget-usd`, redirecting stdout to a `.jsonl` file.

@@ -203,3 +203,13 @@ Spec approved by the user on 2026-11-16 ("pode implementar"); plan Approved 2026
 - **Probes:** USD 0.04 (haiku, scratchpad config).
 - **Not fixed (logged for backlog):** `claude_config_dir` duplicated between `crates/briareu-cli/src/session.rs` and `src-tauri/src/lib.rs` (refactor, low priority).
 - **Open questions left for the user/docs:** whether Claude Code reads untracked agents from the common dir's main checkout when the registered repo is itself a linked worktree; `get_worker` stays Rust-only.
+
+## Run 2026-12-02 (resumed at task 16)
+
+### Task 16 - End-to-end check in the desktop app (done)
+- **Gate (test-runner, full):** passed. fmt; clippy core, cli, fake-agent and desktop; `cargo test --locked` (core and CLI 1301, fake agent 58 + 29); lint, typecheck, 1329 frontend tests, check:tokens; `export_bindings` with `src/bindings/` unchanged; `npm run build` (chunk of 583 kB, already in `docs/backlog/refactor/2026-11-18-frontend-bundle-over-500kb.md`).
+- **Headless steps 1 to 9:** run in tasks 11 and 19, not repeated.
+- **Desktop checks 1 to 12:** handed to the user with a probe setup (`scripts/mine-probe.sh setup`, plus `wt-agent`, a user `user-srv` and `CLAUDE.local.md` excluded in `repos/a`; check 12 last, with `user-srv` removed and a deny of `mcp__briareu`).
+- **Docs pass (docs-writer, run before the desktop checks by the user's choice):** `spec.md` (Design 8, 9, 12 and Testing as implemented), `docs/concepts/agent-cli-contracts.md` (pointers to the Mine sections and fixtures, stream table, several `result` lines gotcha), `docs/concepts/ui-mockups/README.md` (prototype approval). README, `architecture.md`, `crates/briareu-core/CLAUDE.md` checked, already complete. PRD skipped (no item for this feature).
+- **Still open:** whether Claude Code reads untracked agents from the common dir's main checkout when the registered repository is itself a linked worktree (needs a probe or the user's answer).
+- **Closed:** by the user on 2026-12-02 ("pode fechar e atualizar"), after the docs pass; the desktop check results were not reported item by item. Plan and spec set to Implemented.
