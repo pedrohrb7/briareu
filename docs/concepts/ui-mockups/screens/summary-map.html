@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Final summary: the run as a map - Briareu prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Final summary: the run as a map" data-scene="final" data-sel="none">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q run">
+  <aside class="side" data-sidebar data-selected="leader" data-leader-dot="accent" data-leader-count="1" data-leader-href="summary-map.html" data-workers="2"></aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st" style="color: var(--accent);"><span class="dot accent"></span>Result to review</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">briareu/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>at e71b5f0</span></p>
+      </div>
+      <div class="tally"><span><b class="num">$0.69</b> spent</span><span><b class="num">642k</b> tokens</span><span><b class="num">38</b> min</span></div>
+    </header>
+
+    <div class="row" style="flex: none; padding: 8px 24px 12px; gap: 12px;">
+      <h2 style="font-size: 15px; font-weight: 600;">The leader's summary</h2><span class="t3" style="font-size: 12px;">round 1 &middot; 5 subtasks accepted</span>
+      <span class="grow"></span><div class="seg" role="group" aria-label="Show the result as"><a href="summary.html">Summary</a><a href="summary-map.html" aria-current="page">Map</a></div>
+    </div>
+
+    <div class="mbody">
+      <div class="mapwrap">
+        <div class="m-tool">
+          <div class="seg" role="radiogroup" aria-label="Mode"><button type="button" role="radio" aria-checked="true" id="mLive">Final</button><button type="button" role="radio" aria-checked="false" id="mRep">Replay</button></div>
+          <span id="rep" hidden style="display: inline-flex; gap: 8px; align-items: center;"><button class="btn sm" type="button" id="play">Play</button><input type="range" id="t" min="0" max="900" value="900" aria-label="Replay time"><span class="mono num t3" id="tl">13:35:00</span></span>
+          <div class="seg sty" role="radiogroup" aria-label="Style"><button type="button" role="radio" aria-checked="true" data-style="puppet">Puppeteer</button><button type="button" role="radio" aria-checked="false" data-style="quiet">Quiet</button></div>
+          <span class="grow"></span><button class="btn sm ghost" type="button" id="reset">Reset view</button>
+        </div>
+        <div class="fig" id="fig" tabindex="0" aria-label="Map. Arrow keys rotate and tilt, Shift and arrow keys move, plus and minus zoom, 0 resets.">
+          <svg id="sv" aria-hidden="true"></svg>
+          <div class="bots" id="bots"></div><svg id="sv2" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50;"></svg>
+          <div class="legend"><span>Budget <b class="num" id="bud"></b></span><span>Slots <b class="num" id="slots"></b></span></div>
+          <div class="m-hint">Drag to rotate and tilt &middot; right-drag or Shift-drag to move &middot; scroll to zoom &middot; double-click to reset</div>
+        </div>
+        <div class="dock" aria-label="Events">
+          <div class="m-bar"><span style="font-size: 12px; font-weight: 500;">Events</span><span class="small">newest first</span><span id="chips" style="display: flex; gap: 6px; flex-wrap: wrap; margin-left: 8px;"></span></div>
+          <div class="rows"><table><thead><tr><th>Time</th><th>Worker</th><th>Kind</th><th>Detail</th></tr></thead><tbody id="evs"></tbody></table></div>
+        </div>
+      </div>
+      <aside class="inspector" id="insp" aria-labelledby="ins-title" hidden></aside>
+    </div>
+
+    <footer class="row" style="flex: none; padding: 14px 24px; gap: 8px;">
+      <span class="grow col" style="gap: 2px; font-size: 12px;"><span class="t2">Nothing is committed. s1 is already in your folder; Apply brings s2 to s5 as uncommitted changes.</span><span class="t3">Approving keeps the branch and cleans up the workers. You can still apply afterwards.</span></span>
+      <a class="btn" href="replan.html">Request changes</a>
+      <a class="btn" href="completed.html">Approve result</a>
+      <a class="btn primary" href="apply.html">Apply to my folder</a>
+    </footer>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+<script src="../assets/vendor/three.min.js"></script><script src="../assets/vendor/OrbitControls.js"></script>
+<script src="../assets/run.js"></script>
+</body>
+</html>

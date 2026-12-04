@@ -13,7 +13,7 @@
 </head>
 <body data-title="Settings: Integrations">
 <div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
-<div class="q">
+<div class="q run">
   <aside class="side" data-sidebar data-selected="settings" data-workers="3"></aside>
   <main class="main" style="flex-direction: row;">
     <nav class="subnav" aria-label="Settings">
@@ -30,19 +30,19 @@
           <h2 class="label" id="i-cli">Agent CLIs <span class="subhd t3">Each one signs in with its own subscription. Briareu stores no credentials.</span></h2>
           <div class="group">
             <div class="srow" style="align-items: flex-start;">
-              <span class="dot ok" style="margin-top: 6px;"></span>
+              <span class="robot" data-robot="succeeded" data-size="32"></span>
               <div class="grow col" style="gap: 2px;"><span class="sname">Claude Code</span><span class="sdesc"><span class="mono">2.1.319</span> &middot; <span class="mono">/home/user/.local/bin/claude</span></span><div class="row" style="gap: 10px; margin-top: 6px; font-size: 12px;"><span class="t3">5-hour window</span><div class="share" role="img" aria-label="10% of the 5-hour window used" style="width: 140px;"><i style="width: 10%;"></i></div><span class="t2 num">10% used</span></div></div>
               <span class="st ok" style="width: 64px; height: 20px; margin-top: 3px;">Signed in</span>
               <button class="btn sm" type="button" aria-label="Check Claude Code again">Check again</button>
             </div>
             <div class="srow">
-              <span class="dot idle"></span>
+              <span class="robot" data-robot="cancelled" data-size="32"></span>
               <div class="grow col" style="gap: 2px;"><span class="sname t2">Codex <span class="tag">Phase 2b</span></span><span class="sdesc">Run <span class="mono">npm install -g @openai/codex</span>, then <span class="mono">codex login</span>.</span></div>
               <button class="ib" type="button" aria-label="Copy the Codex install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button>
               <button class="btn sm" type="button" aria-label="Check Codex again">Check again</button>
             </div>
             <div class="srow">
-              <span class="dot idle"></span>
+              <span class="robot" data-robot="cancelled" data-size="32"></span>
               <div class="grow col" style="gap: 2px;"><span class="sname t2">Gemini CLI <span class="tag">Phase 2b</span></span><span class="sdesc">Run <span class="mono">npm install -g @google/gemini-cli</span>, then <span class="mono">gemini</span>.</span></div>
               <button class="ib" type="button" aria-label="Copy the Gemini CLI install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button>
               <button class="btn sm" type="button" aria-label="Check Gemini CLI again">Check again</button>
@@ -93,5 +93,6 @@
 </div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
+<script src="../assets/run.js"></script>
 </body>
 </html>

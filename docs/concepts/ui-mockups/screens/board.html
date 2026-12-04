@@ -7,9 +7,9 @@
 <link rel="stylesheet" href="../assets/app.css">
 <link rel="stylesheet" href="../assets/proto.css">
 </head>
-<body data-title="Board with the worker inspector">
+<body data-title="Board with the worker inspector" data-scene="live" data-sel="s3">
 <div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
-<div class="q">
+<div class="q run">
   <aside class="side" data-sidebar data-selected="leader" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
 
   <main class="main">
@@ -45,24 +45,24 @@
         <div class="views">
           <a class="view" href="running.html">Graph</a>
           <a class="view" href="board.html" aria-current="page">Board</a>
-          <a class="view" href="activity.html">Activity</a>
+          <a class="view" href="activity.html">Activity</a><a class="view" href="map.html">Map</a><a class="view" href="services-repo.html">Services</a>
         </div>
         <div class="board" style="grid-template-columns: repeat(3, 220px);">
           <section class="lane" aria-label="Queued">
             <h2 class="label" style="padding: 4px 2px;">Queued <span class="num" style="margin-left: 4px;">1</span></h2>
-            <button class="card" type="button" style="opacity: 0.7;" aria-label="s4 Endpoint tests, blocked by s3">
+            <button class="card" type="button" data-id="s4" style="opacity: 0.7;" aria-label="s4 Endpoint tests, blocked by s3">
               <span class="row"><span class="dot idle"></span><span class="grow ell" style="font-weight: 500;">Endpoint tests</span><span class="t3 mono">s4</span></span>
               <span class="st">blocked by s3</span>
             </button>
           </section>
           <section class="lane" aria-label="Running">
             <h2 class="label" style="padding: 4px 2px;">Running <span class="num" style="margin-left: 4px;">2</span></h2>
-            <button class="card" type="button" aria-label="s2 CSV formatter, running">
+            <button class="card" type="button" data-id="s2" aria-label="s2 CSV formatter, running">
               <span class="row"><span class="dot run"></span><span class="grow ell" style="font-weight: 500;">CSV formatter</span><span class="t3 mono">s2</span></span>
               <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>2m 31s</span><span>&middot;</span><span>$0.03</span></span>
               <span class="st run mono ell">npm test -- csv</span>
             </button>
-            <button class="card sel" type="button" aria-pressed="true" aria-label="s3 Export button, waiting for your answer">
+            <button class="card" type="button" data-id="s3" aria-label="s3 Export button, waiting for your answer">
               <span class="row"><span class="dot wait"></span><span class="grow ell" style="font-weight: 500;">Export button</span><span class="t3 mono">s3</span></span>
               <span class="node-sub num"><span class="mono">haiku</span><span>&middot;</span><span>4m 52s</span><span>&middot;</span><span>$0.01</span></span>
               <span class="st wait">waiting for your answer</span>
@@ -70,53 +70,25 @@
           </section>
           <section class="lane" aria-label="Done">
             <h2 class="label" style="padding: 4px 2px;">Done <span class="num" style="margin-left: 4px;">1</span></h2>
-            <button class="card" type="button" aria-label="s1 Export endpoint, accepted">
+            <button class="card" type="button" data-id="s1" aria-label="s1 Export endpoint, accepted">
               <span class="row"><span class="dot ok"></span><span class="grow ell" style="font-weight: 500;">Export endpoint</span><span class="t3 mono">s1</span></span>
               <span class="node-sub num"><span class="mono">sonnet</span><span>&middot;</span><span>4m 02s</span><span>&middot;</span><span>$0.16</span></span>
               <span class="st ok">accepted</span>
             </button>
           </section>
         </div>
+        <div class="dock" aria-label="Events">
+          <div class="m-bar"><span style="font-size: 12px; font-weight: 500;">Events</span><span class="small">newest first</span><span id="chips" style="display: flex; gap: 6px; flex-wrap: wrap; margin-left: 8px;"></span></div>
+          <div class="rows"><table><thead><tr><th>Time</th><th>Worker</th><th>Kind</th><th>Detail</th></tr></thead><tbody id="evs"></tbody></table></div>
+        </div>
       </div>
 
-      <aside class="inspector" aria-labelledby="ins-title">
-        <div class="col" style="gap: 14px; padding: 18px 20px 14px;">
-          <div class="row">
-            <span class="dot wait"></span>
-            <h2 id="ins-title" class="grow ell" style="font-size: 15px; font-weight: 600;">Export button</h2>
-            <span class="t3 mono">s3</span>
-            <button class="ib" type="button" aria-label="Stop this worker"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"></rect></svg></button>
-            <button class="ib" type="button" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"></path></svg></button>
-          </div>
-          <div class="col" style="gap: 8px; padding: 12px 14px; border-radius: 10px; background: var(--surface);">
-            <span class="st wait">waiting for your answer &middot; 3 min</span>
-            <p style="font-size: 13px; line-height: 20px;">Should the export include archived sales? The report hides them unless "Show archived" is on.</p>
-            <a class="link" href="running.html" style="align-self: flex-start;">Answer above</a>
-          </div>
-          <dl class="kv">
-            <dt>Model</dt><dd class="mono">claude-haiku-5-5</dd>
-            <dt>Attempt</dt><dd class="num">1</dd>
-            <dt>Started from</dt><dd><span class="mono">4c1e0b2</span><span class="t3">with s1</span></dd>
-            <dt>Branch</dt><dd><span class="mono ell">briareu/1a2b3c4d/export-button</span><button class="ib" type="button" aria-label="Copy branch name" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd>
-            <dt>Worktree</dt><dd><span class="mono ell" title="~/.local/share/dev.briareu.desktop/worktrees/1a2b3c4d/export-button">&hellip;/1a2b3c4d/export-button</span><button class="ib" type="button" aria-label="Open folder" title="Open folder" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg></button><button class="ib" type="button" aria-label="Copy worktree path" style="width: 22px; height: 22px;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg></button></dd>
-          </dl>
-        </div>
-        <div class="tabs" role="tablist" aria-label="Worker details">
-          <button class="tab" role="tab" aria-selected="true" type="button">Events</button>
-          <button class="tab" role="tab" aria-selected="false" type="button">Raw</button>
-          <button class="tab" role="tab" aria-selected="false" type="button">Files</button>
-        </div>
-        <div class="col" style="padding: 8px 0; gap: 2px;">
-          <div class="ev"><span class="time">13:30:52</span><span class="t2">I will read the report toolbar first to see how actions are wired.</span></div>
-          <div class="ev"><span class="time">13:30:53</span><span class="mono t2">read src/client/SalesReport.tsx</span></div>
-          <div class="ev"><span class="time">13:30:57</span><span class="mono t2">grep "showArchived" src/</span></div>
-          <div class="ev"><span class="time">13:32:30</span><span class="col" style="gap: 2px;"><span class="st wait">asked the leader</span><span>Should the export include archived sales?</span></span></div>
-        </div>
-      </aside>
+      <aside class="inspector" id="insp" aria-labelledby="ins-title" hidden></aside>
     </div>
   </main>
 </div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
+<script src="../assets/run.js"></script>
 </body>
 </html>

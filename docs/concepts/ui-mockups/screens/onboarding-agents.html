@@ -9,7 +9,7 @@
 </head>
 <body data-title="Connect your agents">
 <div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
-<div class="q">
+<div class="q run">
   <main class="main">
     <div class="wiz">
       <section class="wiz-in" aria-labelledby="oa-h">
@@ -20,11 +20,11 @@
         </div>
         <div class="group" role="list" aria-label="Detected tools">
           <div class="srow" role="listitem"><span class="dot ok"></span><div class="grow col"><span class="sname">git</span><span class="sdesc mono">2.47.0</span></div><span class="st ok">Found</span></div>
-          <div class="srow" role="listitem"><span class="dot ok"></span><div class="grow col"><span class="sname">Claude Code</span><span class="sdesc"><span class="mono">2.1.319</span> &middot; signed in</span></div>
+          <div class="srow" role="listitem"><span class="robot" data-robot="succeeded" data-size="32"></span><div class="grow col"><span class="sname">Claude Code</span><span class="sdesc"><span class="mono">2.1.319</span> &middot; signed in</span></div>
             <div class="col" style="gap: 6px; width: 168px;"><span class="row" style="justify-content: space-between; font-size: 12px;"><span class="t3">5-hour window</span><span class="t2 num">10% used</span></span><div class="share" role="img" aria-label="10% of the 5-hour window used"><i style="width: 10%;"></i></div></div>
           </div>
-          <div class="srow" role="listitem" style="align-items: flex-start;"><span class="dot idle" style="margin-top: 7px;"></span><div class="grow col" style="gap: 6px;"><span class="sname t2">Codex <span class="tag">Phase 2b</span></span><span class="sdesc">Not installed. To install it, run:</span><div class="cmd-line"><span>npm install -g @openai/codex</span><button class="ib" type="button" aria-label="Copy the Codex install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button></div></div></div>
-          <div class="srow" role="listitem" style="align-items: flex-start;"><span class="dot idle" style="margin-top: 7px;"></span><div class="grow col" style="gap: 6px;"><span class="sname t2">Gemini CLI <span class="tag">Phase 2b</span></span><span class="sdesc">Not installed. To install it, run:</span><div class="cmd-line"><span>npm install -g @google/gemini-cli</span><button class="ib" type="button" aria-label="Copy the Gemini CLI install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button></div></div></div>
+          <div class="srow" role="listitem" style="align-items: flex-start;"><span class="robot" data-robot="cancelled" data-size="32"></span><div class="grow col" style="gap: 6px;"><span class="sname t2">Codex <span class="tag">Phase 2b</span></span><span class="sdesc">Not installed. To install it, run:</span><div class="cmd-line"><span>npm install -g @openai/codex</span><button class="ib" type="button" aria-label="Copy the Codex install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button></div></div></div>
+          <div class="srow" role="listitem" style="align-items: flex-start;"><span class="robot" data-robot="cancelled" data-size="32"></span><div class="grow col" style="gap: 6px;"><span class="sname t2">Gemini CLI <span class="tag">Phase 2b</span></span><span class="sdesc">Not installed. To install it, run:</span><div class="cmd-line"><span>npm install -g @google/gemini-cli</span><button class="ib" type="button" aria-label="Copy the Gemini CLI install command"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-1a1 1 0 0 0-1-1h-5a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h1"/></svg></button></div></div></div>
           <div class="srow" role="listitem"><span class="dot idle"></span><div class="grow col"><span class="sname t2">Local model server <span class="tag">Phase 2b</span></span><span class="sdesc">Nothing found on localhost. Optional, for offline work.</span></div><span class="st">Not found</span></div>
         </div>
         <p class="hint">Workers run isolated: your global Claude Code hooks, plugins and MCP servers are not used by them.</p>
@@ -35,5 +35,6 @@
 </div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
+<script src="../assets/run.js"></script>
 </body>
 </html>

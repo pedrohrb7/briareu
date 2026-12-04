@@ -37,7 +37,8 @@
     home: svg('<path d="M2.5 7.3L8 2.7l5.5 4.6V12.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/><path d="M6.5 13.5V9.5h3v4"/>'),
     usage: svg('<path d="M3.5 13V8.5M8 13V3M12.5 13V6"/>'),
     settings: svg('<path d="M2.5 5h5.5M11.5 5h2M2.5 11h2M8 11h5.5"/><circle cx="9.75" cy="5" r="1.75"/><circle cx="6.25" cy="11" r="1.75"/>'),
-    swap: svg('<path d="M5 6.5L8 3.5l3 3M5 9.5l3 3 3-3"/>')
+    swap: svg('<path d="M5 6.5L8 3.5l3 3M5 9.5l3 3 3-3"/>'),
+    services: svg('<rect x="2.5" y="2.5" width="11" height="4.5" rx="1"/><rect x="2.5" y="9" width="11" height="4.5" rx="1"/><path d="M5 4.75h.01M5 11.25h.01"/>')
   };
 
   function renderSidebar(el) {
@@ -56,7 +57,9 @@
     var h = "";
     h += '<div class="row brand-row"><a class="brand" href="home.html"><span class="mark" aria-hidden="true">B</span>Briareu</a>';
     h += '<a class="btn sm' + (sel === "new" ? " cur" : "") + '" href="new.html"' + (sel === "new" ? ' aria-current="page"' : "") + ">" + ICON.plus + "New</a></div>";
-    h += '<nav class="side-section" aria-label="Home">' + item("home", "home.html", ICON.home + '<span class="grow">Home</span>') + "</nav>";
+    /* Services (proposal, docs/features/services-view/): the containers of each host, 2 hosts in this story */
+    h += '<nav class="side-section" aria-label="Home">' + item("home", "home.html", ICON.home + '<span class="grow">Home</span>') +
+      item("services", "services.html", ICON.services + '<span class="grow">Services</span><span class="t3 num side-count">2</span>') + "</nav>";
     h += '<nav class="side-section" aria-labelledby="side-orch"><span class="label" id="side-orch">Orchestrations</span>';
     if (empty) {
       h += '<p class="t3 side-none">None yet</p>';

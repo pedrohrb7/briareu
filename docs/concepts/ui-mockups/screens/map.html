@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map: the run as a 3D map - Briareu prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Map: the run as a 3D map" data-scene="live" data-sel="s3">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q run">
+  <aside class="side" data-sidebar data-selected="leader" data-leader-dot="accent" data-leader-count="1" data-leader-href="map.html" data-workers="3"></aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st run"><span class="dot run"></span>Running</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">briareu/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>plan v2</span></p>
+      </div>
+      <div class="tally">
+        <span><b class="num">$0.43</b> spent</span>
+        <span><b class="num">391k</b> tokens</span>
+        <a class="ib" href="activity.html" aria-label="Leader activity"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h3l2-5 3 10 2-5h3"></path></svg></a>
+        <button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button>
+      </div>
+    </header>
+
+    <div class="applybar" role="group" aria-label="Your folder">
+      <span class="count"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>s1 applied to your folder at <span class="num">13:31</span>. Nothing new to apply.</span></span>
+      <span class="grow"></span>
+      <span class="chip flag"><span class="dot warn"></span>Git remotes allowed</span>
+      <span class="acts"><button class="btn sm" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3L2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6"/></svg>Undo last apply</button><button class="btn sm ghost" type="button" aria-label="Open folder, the orchestration worktree"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg>Open folder</button><button class="btn sm ghost" type="button" aria-label="Copy path of the orchestration worktree"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg>Copy path</button></span>
+    </div>
+
+    <div class="inbox" style="flex-direction: row; align-items: center; padding: 10px 12px 10px 16px;" aria-label="Needs you">
+      <span class="dot accent"></span>
+      <span class="grow ell t2"><span style="color: var(--text); font-weight: 500;">Export button</span> asks: should the export include archived sales?</span>
+      <a class="btn sm primary" href="running.html">Answer</a>
+    </div>
+
+    <div class="views">
+      <a class="view" href="running.html">Graph</a>
+      <a class="view" href="board.html">Board</a>
+      <a class="view" href="activity.html">Activity</a>
+      <a class="view" href="map.html" aria-current="page">Map</a>
+      <a class="view" href="services-repo.html">Services</a>
+      <span class="grow"></span>
+      <span class="t3" style="font-size: 12px;">1 accepted &middot; 1 running &middot; 1 waiting &middot; 1 blocked</span>
+    </div>
+
+    <div class="mbody">
+      <div class="mapwrap">
+        <div class="m-tool">
+          <div class="seg" role="radiogroup" aria-label="Mode"><button type="button" role="radio" aria-checked="true" id="mLive">Live</button><button type="button" role="radio" aria-checked="false" id="mRep">Replay</button></div>
+          <span id="rep" hidden style="display: inline-flex; gap: 8px; align-items: center;"><button class="btn sm" type="button" id="play">Play</button><input type="range" id="t" min="0" max="900" value="900" aria-label="Replay time"><span class="mono num t3" id="tl">13:35:00</span></span>
+          <div class="seg sty" role="radiogroup" aria-label="Style"><button type="button" role="radio" aria-checked="true" data-style="puppet">Puppeteer</button><button type="button" role="radio" aria-checked="false" data-style="quiet">Quiet</button></div>
+          <span class="grow"></span><button class="btn sm ghost" type="button" id="reset">Reset view</button>
+        </div>
+        <div class="fig" id="fig" tabindex="0" aria-label="Map. Arrow keys rotate and tilt, Shift and arrow keys move, plus and minus zoom, 0 resets.">
+          <svg id="sv" aria-hidden="true"></svg>
+          <div class="bots" id="bots"></div><svg id="sv2" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50;"></svg>
+          <div class="legend"><span>Budget <b class="num" id="bud"></b></span><span>Slots <b class="num" id="slots"></b></span></div>
+          <div class="m-hint">Drag to rotate and tilt &middot; right-drag or Shift-drag to move &middot; scroll to zoom &middot; double-click to reset</div>
+        </div>
+        <div class="dock" aria-label="Events">
+          <div class="m-bar"><span style="font-size: 12px; font-weight: 500;">Events</span><span class="small">newest first</span><span id="chips" style="display: flex; gap: 6px; flex-wrap: wrap; margin-left: 8px;"></span></div>
+          <div class="rows"><table><thead><tr><th>Time</th><th>Worker</th><th>Kind</th><th>Detail</th></tr></thead><tbody id="evs"></tbody></table></div>
+        </div>
+      </div>
+      <aside class="inspector" id="insp" aria-labelledby="ins-title" hidden></aside>
+    </div>
+
+    <form class="composer" aria-label="Message the leader">
+      <input placeholder="Message the leader" aria-label="Message the leader">
+      <a class="ib" href="replan.html" aria-label="Send to the leader" style="background: var(--surface-2);"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5"></path></svg></a>
+    </form>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">The robots by state</h2><p class="t3">The pose says what the agent is doing, and the antenna repeats the shape of the design system's Dot, so the state reads without color. Color shows only in the eyes, the terminal lines and the antenna. Only running and starting move, as the Motion rule already says; the typing and the question bubble loop are the approved exception (map-view plan, 2026-12-03).</p></div>
+<div class="q sheet run"><div class="m-sheet" id="sheet"></div></div>
+<div class="q cap"><h2 class="heading">Where it fits in the screens that exist</h2>
+  <table class="fit"><thead><tr><th>Screen</th><th>What changes</th><th>Phase</th></tr></thead><tbody>
+    <tr><td><a class="link" href="map.html">Running: Map</a></td><td class="t2">A fourth view next to Graph, Board and Activity. The worker panel is the same inspector, and the selected worker stays selected when you switch view.</td><td>2a</td></tr>
+    <tr><td><a class="link" href="board.html">Board</a> and <a class="link" href="activity.html">Activity</a></td><td class="t2">The event dock below, with the kind filter; a row opens its worker. Cards keep the Dot; the robot stays out of the card to keep the density.</td><td>1</td></tr>
+    <tr><td><a class="link" href="plan-map.html">Plan review</a>, <a class="link" href="replan-map.html">Replan review</a></td><td class="t2">List or Map: the robots asleep (queued) on the rings by dependency, to see the shape of the plan before approving it. The replan marks what changes.</td><td>2a</td></tr>
+    <tr><td><a class="link" href="summary-map.html">Final summary</a>, <a class="link" href="completed-map.html">Completed</a></td><td class="t2">A still Map with every robot in its final state, and Replay from there.</td><td>3</td></tr>
+    <tr><td><a class="link" href="manual-map.html">Manual orchestration</a></td><td class="t2">Board or Map. No leader, so no puppeteer: the workers stand on one ring and the slots are the parallel limit.</td><td>2a</td></tr>
+    <tr><td><a class="link" href="home.html">Home</a></td><td class="t2">In a Needs you row, the robot that asks shows small beside the question, with its hand raised.</td><td>2a</td></tr>
+    <tr><td><a class="link" href="settings-agents.html">Settings: Defaults</a> and <a class="link" href="integrations.html">Integrations</a></td><td class="t2">Each detected CLI gets its robot: signed in, it smiles; not signed in or not installed, it is switched off (cancelled). Defaults shows the leader robot and a worker beside their rows. <a class="link" href="onboarding-agents.html">Connect your agents</a>, in the first run, shows the same robots.</td><td>2b</td></tr>
+    <tr><td><a class="link" href="services.html">Services</a>, <a class="link" href="services-repo.html">in an orchestration</a></td><td class="t2">A page per host from the sidebar, with every container grouped by compose project; inside an orchestration, the Services view shows the same page filtered by its repository.</td><td>2.5</td></tr>
+    <tr><td>Settings, Usage, Profiles, Storage</td><td class="t2">No change.</td><td>-</td></tr>
+  </tbody></table>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+<script src="../assets/vendor/three.min.js"></script><script src="../assets/vendor/OrbitControls.js"></script>
+<script src="../assets/run.js"></script>
+</body>
+</html>

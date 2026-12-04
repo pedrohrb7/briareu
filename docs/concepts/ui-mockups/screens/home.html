@@ -9,7 +9,7 @@
 </head>
 <body data-title="Home">
 <div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
-<div class="q">
+<div class="q run">
   <aside class="side" data-sidebar data-selected="home" data-workers="3" ></aside>
   <main class="main">
     <header class="top">
@@ -23,7 +23,9 @@
       <div class="col" style="gap: 28px; min-width: 0;">
         <section class="col" style="gap: 8px;" aria-labelledby="need-h">
           <h2 id="need-h" class="label" style="padding: 0 2px;">Needs you <span class="num" style="margin-left: 4px;">1</span></h2>
-          <div class="inbox" style="margin: 0;">
+          <div class="inbox" style="margin: 0; flex-direction: row; align-items: flex-start; gap: 14px;">
+            <span class="robot" data-robot="waiting" data-size="44"></span>
+            <div class="col grow" style="gap: 12px; min-width: 0;">
             <div class="inbox-head">
               <span class="dot wait"></span>
               <span class="t2"><span style="color: var(--text); font-weight: 500;">Export button</span> asks, through the leader</span>
@@ -33,6 +35,7 @@
             </div>
             <p class="quote">Should the export include archived sales? The report hides them unless "Show archived" is on.</p>
             <div class="row"><a class="btn primary" href="running.html">Answer</a><a class="btn ghost" href="running.html">Open the orchestration</a></div>
+            </div>
           </div>
         </section>
 
@@ -87,7 +90,7 @@
   </main>
 </div>
 <div class="q cap"><h2 class="heading">Agent configuration: the list row of an orchestration that uses Mine</h2><p class="t3">Nothing changes on screen (the header notice carries the sentence in the orchestration itself), so the row carries <b>visually hidden text</b>, the same sentence as the notice, and a screen reader reads it after the title (rule 20). The frame below is Home with the two Recent rows that use Mine. What a screen reader hears:</p><div class="col" style="gap: 8px; margin-top: 10px; align-items: flex-start;"><span class="tip" role="img" aria-label="Drawing of the spoken row">Add a CSV export to the sales report, Leader: your configuration &middot; Workers: your configuration, question waiting, $0.43, started 13:20</span><span class="tip" role="img" aria-label="Drawing of the spoken row">Rename the config keys, manual, Workers: your configuration, running, $0.72, started 13:48</span></div><p class="t3" style="margin-top: 8px;">The hidden text is <span class="mono">.sr</span> inside the title cell, after the title and its chip. An Isolated orchestration has no hidden text.</p></div>
-<div class="q">
+<div class="q run">
   <aside class="side" data-sidebar data-selected="home" data-workers="3" ></aside>
   <main class="main">
     <header class="top">
@@ -101,7 +104,9 @@
       <div class="col" style="gap: 28px; min-width: 0;">
         <section class="col" style="gap: 8px;" aria-labelledby="need-h-m">
           <h2 id="need-h-m" class="label" style="padding: 0 2px;">Needs you <span class="num" style="margin-left: 4px;">1</span></h2>
-          <div class="inbox" style="margin: 0;">
+          <div class="inbox" style="margin: 0; flex-direction: row; align-items: flex-start; gap: 14px;">
+            <span class="robot" data-robot="waiting" data-size="44"></span>
+            <div class="col grow" style="gap: 12px; min-width: 0;">
             <div class="inbox-head">
               <span class="dot wait"></span>
               <span class="t2"><span style="color: var(--text); font-weight: 500;">Export button</span> asks, through the leader</span>
@@ -111,6 +116,7 @@
             </div>
             <p class="quote">Should the export include archived sales? The report hides them unless "Show archived" is on.</p>
             <div class="row"><a class="btn primary" href="running.html">Answer</a><a class="btn ghost" href="running.html">Open the orchestration</a></div>
+            </div>
           </div>
         </section>
 
@@ -166,5 +172,6 @@
 </div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
+<script src="../assets/run.js"></script>
 </body>
 </html>

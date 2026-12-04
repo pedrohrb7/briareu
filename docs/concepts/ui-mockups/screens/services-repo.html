@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Services of the orchestration's repository - Briareu prototype</title>
+<link rel="stylesheet" href="../assets/app.css">
+<link rel="stylesheet" href="../assets/proto.css">
+</head>
+<body data-title="Services of the orchestration's repository" data-scene="services" data-repo="sales">
+<div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
+<div class="q run">
+  <aside class="side" data-sidebar data-selected="leader" data-leader-dot="accent" data-leader-count="1" data-leader-href="services-repo.html" data-workers="3"></aside>
+
+  <main class="main">
+    <header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st run"><span class="dot run"></span>Running</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">briareu/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>plan v2</span></p>
+      </div>
+      <div class="tally">
+        <span><b class="num">$0.43</b> spent</span>
+        <span><b class="num">391k</b> tokens</span>
+        <a class="ib" href="activity.html" aria-label="Leader activity"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h3l2-5 3 10 2-5h3"></path></svg></a>
+        <button class="ib" type="button" aria-label="More"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.2"></circle><circle cx="8" cy="8" r="1.2"></circle><circle cx="12.5" cy="8" r="1.2"></circle></svg></button>
+      </div>
+    </header>
+
+    <div class="applybar" role="group" aria-label="Your folder">
+      <span class="count"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>s1 applied to your folder at <span class="num">13:31</span>. Nothing new to apply.</span></span>
+      <span class="grow"></span>
+      <span class="chip flag"><span class="dot warn"></span>Git remotes allowed</span>
+      <span class="acts"><button class="btn sm" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3L2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6"/></svg>Undo last apply</button><button class="btn sm ghost" type="button" aria-label="Open folder, the orchestration worktree"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg>Open folder</button><button class="btn sm ghost" type="button" aria-label="Copy path of the orchestration worktree"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect><path d="M10.5 3.5v-.5A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"></path></svg>Copy path</button></span>
+    </div>
+
+    <div class="inbox" style="flex-direction: row; align-items: center; padding: 10px 12px 10px 16px;" aria-label="Needs you">
+      <span class="dot accent"></span>
+      <span class="grow ell t2"><span style="color: var(--text); font-weight: 500;">Export button</span> asks: should the export include archived sales?</span>
+      <a class="btn sm primary" href="running.html">Answer</a>
+    </div>
+
+    <div class="views">
+      <a class="view" href="running.html">Graph</a>
+      <a class="view" href="board.html">Board</a>
+      <a class="view" href="activity.html">Activity</a>
+      <a class="view" href="map.html">Map</a>
+      <a class="view" href="services-repo.html" aria-current="page">Services</a>
+      <span class="grow"></span>
+      <span class="m-sw s-running" id="dk"></span><span class="t3 num" style="font-size: 12px;" id="hcount"></span>
+    </div>
+
+    <div class="m-toolbar">
+      <div class="seg" role="radiogroup" aria-label="Host"><button type="button" role="radio" aria-checked="true" data-h="local">local</button><button type="button" role="radio" aria-checked="false" data-h="vps">vps</button></div>
+      <div class="seg" role="radiogroup" aria-label="View"><button type="button" role="radio" aria-checked="true" data-v="map">Map</button><button type="button" role="radio" aria-checked="false" data-v="list">List</button></div>
+      <div class="seg sty" role="radiogroup" aria-label="Style"><button type="button" role="radio" aria-checked="true" data-style="puppet">Puppeteer</button><button type="button" role="radio" aria-checked="false" data-style="quiet">Quiet</button></div>
+      <button class="m-chip" type="button" id="repoOnly" aria-pressed="false" style="text-decoration: none;">Only the sales repo</button>
+      <span class="grow"></span>
+      <span class="small">Read only &middot; from the docker CLI on this host</span>
+    </div>
+
+    <div class="mbody">
+      <div class="mapwrap">
+        <div class="fig" id="sfig" tabindex="0" aria-label="Containers map. Arrow keys rotate and tilt, Shift and arrow keys move, plus and minus zoom, 0 resets."><svg id="ssv" aria-hidden="true"></svg><div class="bots" id="sbots"></div><svg id="ssv2" aria-hidden="true" style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50;"></svg><div class="m-hint">Drag to rotate and tilt &middot; right-drag or Shift-drag to move &middot; scroll to zoom &middot; double-click to reset</div></div>
+        <div class="rows" id="slist" hidden><table><thead><tr><th>Name</th><th>Project</th><th>State</th><th>CPU</th><th>Memory</th><th>Ports</th><th>Up</th></tr></thead><tbody id="srows"></tbody></table></div>
+      </div>
+      <aside class="insp" id="sinsp" aria-label="Container panel"></aside>
+    </div>
+  </main>
+</div>
+</div></div></div>
+<script src="../assets/proto.js"></script>
+<script src="../assets/vendor/three.min.js"></script><script src="../assets/vendor/OrbitControls.js"></script>
+<script src="../assets/run.js"></script>
+</body>
+</html>

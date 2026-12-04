@@ -9,7 +9,7 @@
 </head>
 <body data-title="Settings: Defaults">
 <div class="poc-stage"><div class="poc-holder"><div class="poc-frame">
-<div class="q">
+<div class="q run">
   <aside class="side" data-sidebar data-selected="settings" data-workers="3" ></aside>
   <main class="main" style="flex-direction: row;">
     <nav class="subnav" aria-label="Settings">
@@ -26,7 +26,7 @@
           <h2 class="label" id="a-def">Defaults for new orchestrations <span class="tag">Proposal</span></h2>
           <div class="group">
             <div class="srow">
-              <label class="grow sname" for="d-leader">Leader</label>
+              <label class="grow sname row" for="d-leader" style="gap: 10px;"><span class="robot" data-robot="idle" data-leader data-size="28"></span>Leader</label>
               <div class="sctl"><select id="d-leader" class="input filled" style="width: 200px;"><option>Claude Code</option><option disabled>Codex (not installed, phase 2b)</option></select></div>
             </div>
             <div class="srow">
@@ -34,7 +34,7 @@
               <div class="sctl"><input id="d-lm" class="input filled mono" value="claude-opus-5-5" style="width: 200px; font-size: 12px;"></div>
             </div>
             <div class="srow">
-              <label class="grow sname" for="d-wm">Worker model</label>
+              <label class="grow sname row" for="d-wm" style="gap: 10px;"><span class="robot" data-robot="idle" data-size="28"></span>Worker model</label>
               <div class="sctl"><input id="d-wm" class="input filled mono" value="claude-sonnet-5-5" style="width: 200px; font-size: 12px;"></div>
             </div>
             <div class="srow">
@@ -54,5 +54,6 @@
 </div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
+<script src="../assets/run.js"></script>
 </body>
 </html>

@@ -685,3 +685,155 @@ button.switch[disabled] { opacity: 0.45; cursor: not-allowed; }
    (WorkerPanel.module.css, .summary). A frame draws it scrolled: --sumscroll hides what has scrolled off the top. */
 .sumcap { flex: none; max-height: 60%; overflow: hidden; }
 .sumcap > .sumin { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 14px; margin-top: calc(var(--sumscroll, 0px) * -1); }
+
+/* ---------------------------------------------------------------------------
+   Map and Services views (proposal, 2026-12-03): docs/features/map-view/ and
+   docs/features/services-view/, drawn in screens/map.html and its siblings. PROPOSED until the
+   user approves them: the floor, the pedestals and the robots of the 3D map.
+   --map-edge outlines robots and pedestals (3:1 or better on --surface, both
+   themes). The Puppeteer stage is dark in both themes.
+   The parts are drawn by assets/run.js on frames marked .q.run (Board, Activity,
+   the Map screens and Services): the event dock, the worker panel and the map.
+   --------------------------------------------------------------------------- */
+.q { --map-plane: #121316; --map-grid: #2a2c33; --map-ped: #202126; --map-ped-side: #17181c; --map-visor: #08090a;
+  --map-robot: #5d616b; --map-edge: #80858f; --map-halo: rgb(160 155 255 / 0.18);
+  --map-stage: #122230; --map-stage-edge: #05070a; --map-stage-text: #9fb3c4; }
+.q.light { --map-plane: #eeeef1; --map-grid: #d6d7dd; --map-ped: #e3e3e8; --map-ped-side: #cbccd3; --map-visor: #1c1d21;
+  --map-robot: #dcdde2; --map-edge: #767a84; --map-halo: rgb(79 70 229 / 0.16); }
+
+/* The names the scene script reads, as aliases of the tokens above */
+.q.run {
+  --ink: var(--text); --ink2: var(--text-2); --ink3: var(--text-3);
+  --surf: var(--surface); --raised: var(--surface-2); --strong: var(--surface-3);
+  --running: var(--st-run); --info: var(--st-wait); --success: var(--st-ok); --danger: var(--st-fail);
+  --warning: var(--st-warn); --idle: var(--st-idle);
+  --line2: var(--map-edge); --plane: var(--map-plane); --grid: var(--map-grid); --ped: var(--map-ped);
+  --pedside: var(--map-ped-side); --visor: var(--map-visor); --robot: var(--map-robot); --halo: var(--map-halo);
+}
+.q.run [hidden] { display: none !important; }
+.q.run .small { font-size: 12px; color: var(--text-3); }
+.q.run .seg > [aria-checked="true"] { background: var(--surface-3); color: var(--text); }
+.q.run input[type="range"] { accent-color: var(--accent); width: 240px; }
+/* A robot beside a row outside the map (Home, Integrations, Defaults): it replaces the row's Dot, its antenna has the Dot's shape */
+.robot { flex: none; display: inline-flex; line-height: 0; }
+
+/* Layout of a map view: tools, the map and the dock on the left, the panel on the right */
+.mbody { flex: 1; min-height: 0; display: flex; }
+.mapwrap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.m-tool, .m-toolbar { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 24px 8px; }
+.m-toolbar { padding: 4px 24px 12px; }
+.m-tool .grow, .m-toolbar .grow { flex: 1; }
+.inspector[hidden] { display: none; }
+.inspector .tabs { flex: none; }
+
+/* The map */
+.fig { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; cursor: grab; }
+.fig:active { cursor: grabbing; }
+.fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fig.puppet { background: radial-gradient(ellipse at 50% 30%, var(--map-stage), var(--map-stage-edge) 72%); }
+.fig.puppet .m-hint { color: var(--map-stage-text); }
+.is3d > svg { display: none; }
+.bots { position: absolute; inset: 0; pointer-events: none; }
+.bot { position: absolute; pointer-events: auto; border: 0; background: none; padding: 0; transform-origin: 50% 100%; display: flex; flex-direction: column; align-items: center; cursor: pointer; }
+.bot svg { display: block; overflow: visible; }
+.b3 { left: 0; top: 0; will-change: transform; }
+.bot .m-tag { margin-top: 2px; padding: 3px 7px; border-radius: 6px; border: 1px solid transparent; background: var(--surface);
+  font: 11px/16px var(--mono); text-align: left; white-space: nowrap; box-shadow: 0 1px 3px rgb(0 0 0 / 0.15); }
+.bot .m-tag b { font-weight: 500; color: var(--text); }
+.bot .m-tag i { font-style: normal; display: flex; align-items: center; gap: 6px; }
+.bot[aria-pressed="true"] .m-tag { border-color: var(--accent); }
+.grp { position: absolute; padding: 2px 6px; border-radius: 6px; background: var(--surface); color: var(--text-2); font: 11px/16px var(--mono); white-space: nowrap; pointer-events: none; }
+.m-hint { position: absolute; left: 16px; bottom: 10px; font-size: 12px; color: var(--text-3); pointer-events: none; }
+.legend { position: absolute; right: 14px; top: 10px; display: grid; gap: 4px; padding: 8px 10px; border-radius: 10px; background: var(--surface); color: var(--text-2); font-size: 12px; }
+.legend b { color: var(--text); font-weight: 600; }
+
+/* The full Dot of DESIGN_SYSTEM.md (the prototype's .dot draws part of it): the shape says the state, the color repeats it */
+.m-dot { width: 8px; height: 8px; flex: none; display: inline-block; position: relative; color: var(--st); }
+.m-dot::before { content: ""; position: absolute; inset: 0; border-radius: 50%; }
+.s-queued { --st: var(--idle); } .s-starting, .s-running { --st: var(--running); } .s-waiting { --st: var(--info); }
+.s-succeeded { --st: var(--success); } .s-failed { --st: var(--danger); } .s-cancelled { --st: var(--idle); }
+.s-interrupted { --st: var(--warning); } .s-idle, .s-dormant { --st: var(--idle); } .s-unhealthy { --st: var(--warning); }
+.m-dot.s-queued::before, .m-dot.s-idle::before { border: 1.5px solid currentColor; }
+.m-dot.s-dormant::before { border: 1.5px dashed currentColor; }
+.m-dot.s-starting::before { border: 1.5px solid currentColor; border-top-color: transparent; animation: mspin 1s linear infinite; }
+.m-dot.s-running::before { background: currentColor; box-shadow: 0 0 0 3px var(--halo); animation: mpulse 1.6s ease-in-out infinite; }
+.m-dot.s-waiting::before { border: 2.5px solid currentColor; }
+.m-dot.s-succeeded::before, .m-dot.s-unhealthy::before { background: currentColor; }
+.m-dot.s-failed::before { background: currentColor; border-radius: 1px; transform: rotate(45deg) scale(0.8); }
+.m-dot.s-cancelled::before { background: currentColor; border-radius: 1px; }
+.m-dot.s-interrupted::before { border-radius: 0; background: linear-gradient(90deg, currentColor 33%, transparent 33% 66%, currentColor 66%); }
+.m-sw { color: var(--st); font-size: 12px; }
+.s-queued.m-sw, .s-cancelled.m-sw, .s-idle.m-sw, .s-dormant.m-sw { color: var(--text-2); }
+@keyframes mspin { to { transform: rotate(360deg); } }
+@keyframes mpulse { 50% { box-shadow: 0 0 0 5px var(--halo); } }
+
+/* Robot parts: the pose and the antenna say the state; color only in the eyes, the terminal lines and the antenna */
+.shell { fill: var(--raised); stroke: var(--line2); stroke-width: 1.4; }
+.visor { fill: var(--visor); }
+.eye { fill: var(--st); }
+.eyel { stroke: var(--st); stroke-width: 2.4; stroke-linecap: round; fill: none; }
+.term { fill: var(--strong); stroke: var(--line2); stroke-width: 1.2; }
+.m-tl { stroke: var(--st); stroke-width: 1.6; stroke-linecap: round; }
+.ant { stroke: var(--line2); stroke-width: 1.6; }
+.arm { stroke: var(--line2); stroke-width: 4; stroke-linecap: round; fill: none; }
+.r-running .armL { animation: typeL 0.5s ease-in-out infinite alternate; transform-origin: 26px 47px; }
+.r-running .armR { animation: typeR 0.5s ease-in-out infinite alternate; transform-origin: 54px 47px; }
+.r-running .m-tl { animation: blink 1.2s steps(2) infinite; }
+.r-running .m-tl:nth-child(2) { animation-delay: 0.3s; }
+.r-running .m-tl:nth-child(3) { animation-delay: 0.6s; }
+.r-running .halo { animation: hp 1.6s ease-in-out infinite; transform-origin: 40px 6px; }
+.r-starting .arc { animation: mspin 1s linear infinite; transform-origin: 40px 6px; }
+.r-waiting .bub { animation: bob 2s ease-in-out infinite; }
+.r-cancelled, .r-queued { opacity: 0.62; }
+@keyframes typeL { to { transform: rotate(-14deg); } }
+@keyframes typeR { to { transform: rotate(14deg); } }
+@keyframes blink { 50% { opacity: 0.25; } }
+@keyframes hp { 50% { transform: scale(1.35); opacity: 0.5; } }
+@keyframes bob { 50% { transform: translateY(-2px); } }
+
+/* Services panel: the inspector's width, a container or the host */
+.insp { width: 440px; flex: none; overflow: auto; padding: 18px 20px; background: var(--side); }
+.insp h4 { display: flex; align-items: center; gap: 8px; font-size: 15px; line-height: 22px; font-weight: 600; }
+.lbl { padding: 12px 0 4px; font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-3); }
+.m-kv { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 4px 12px; margin: 12px 0; font-size: 12px; }
+.m-kv dt { color: var(--text-3); }
+.ctabs { display: flex; gap: 20px; margin: 12px 0 10px; border-bottom: 1px solid var(--line); }
+.ctabs button { height: 32px; padding: 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-3); font-weight: 500; cursor: pointer; }
+.ctabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.meter { height: 6px; margin-top: 3px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--text-2); }
+.log { max-height: 340px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--bg); font: 11.5px/18px var(--mono); white-space: pre-wrap; word-break: break-word; }
+.log .e { color: var(--st-fail); }
+.log .w { color: var(--st-warn); }
+.log time { margin-right: 8px; color: var(--text-3); }
+
+/* Event dock, under the Map, the Board and the Activity: newest first, a filter per kind, a row opens its worker */
+.dock { flex: none; height: 160px; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--surface); }
+.m-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 24px; }
+.m-chip { height: 22px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px;
+  background: var(--surface-2); color: var(--text-2); font-size: 12px; cursor: pointer; }
+.m-chip[aria-pressed="false"] { background: transparent; color: var(--text-3); text-decoration: line-through; }
+.rows { flex: 1; overflow: auto; }
+.dock table, #slist table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.dock th, #slist th { position: sticky; top: 0; padding: 4px 8px; background: var(--surface); color: var(--text-3); font-size: 11px; font-weight: 500; text-align: left; }
+.dock td, #slist td { padding: 4px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+.dock td:first-child, #slist td:first-child { padding-left: 24px; font-family: var(--mono); color: var(--text-3); white-space: nowrap; }
+.dock tr.hit, #slist tr.hit { cursor: pointer; }
+.dock tr.hit:hover td, #slist tr.hit:hover td { background: var(--surface-2); }
+.dock tr.hit.on td { background: var(--accent-soft); }
+#slist { background: var(--bg); padding: 4px 0; }
+#slist th { background: var(--bg); }
+
+/* Robot sheet and the "where it fits" table (screens/map.html) */
+.m-sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-top: 14px; }
+.m-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 10px 12px; border-radius: 10px; background: var(--surface); text-align: center; }
+.m-card p { font-size: 12px; color: var(--text-3); }
+.fit { width: 100%; margin-top: 12px; border-collapse: collapse; }
+.fit th, .fit td { padding: 9px 10px 9px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+.fit th { color: var(--text-3); font-size: 12px; font-weight: 500; }
+.fit td:first-child { width: 280px; font-weight: 500; }
+.fit td:last-child { width: 60px; font-family: var(--mono); color: var(--text-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  .q.run *, .q.run *::before { animation: none !important; transition: none !important; }
+}
