@@ -31,12 +31,14 @@ Above every frame, `assets/proto.js` renders: a Screens link back to the index, 
 | `assets/app.css` | The direction 2 tokens and every component (`.q` is the 1440 by 900 frame, `.q.light` the light variant). `DESIGN_SYSTEM.md` will adopt these tokens. |
 | `assets/proto.css` | Toolbar, stage and hotspot outline only. Nothing in it belongs to the app. |
 | `assets/proto.js` | The toolbar and the sidebar. A plain script: no modules, no fetch. |
+| `assets/run.js` | The run engine: the Map, the worker panel, the event dock and Services, plus the robots drawn elsewhere. Plain script, loaded after `proto.js` (see "Map and Services"). |
+| `assets/vendor/` | `three.min.js` (three.js r128, MIT) and `OrbitControls.js`, vendored because the prototype has no network resources. Only the Map and Services screens load them. |
 | `screens/*.html` | One screen each. Page-specific rules stay in a small `<style>` block in the page. |
 | `index.html` | The screen map. |
 
 The sidebar is rendered by `proto.js` into `<aside class="side" data-sidebar>`. Per-page attributes:
 
-- `data-selected`: `home`, `leader`, `manual`, `new`, `usage` or `settings`. The profile row at the bottom is always "Personal" in this story.
+- `data-selected`: `home`, `services`, `leader`, `manual`, `new`, `usage` or `settings`. The profile row at the bottom is always "Personal" in this story.
 - `data-leader-dot` (dot kind), `data-leader-count` (text on the right) and `data-leader-href`: the state of the leader orchestration row, which links to the screen that matches the page (`plan.html`, `running.html`, `replan.html`, `summary.html`, `completed.html`).
 - `data-workers`: the number in the "workers running" line. It counts the manual orchestration's 2 plus the leader orchestration's running workers. `0` hides it.
 - `data-empty`: the first-run sidebar with no orchestrations.
@@ -48,9 +50,10 @@ The sidebar is rendered by `proto.js` into `<aside class="side" data-sidebar>`. 
 | Group | Screens |
 |---|---|
 | Leader flow | `new`, `plan`, `running`, `board`, `activity`, `replan`, `summary`, `completed`, `apply` (the dialog behind every Apply to my folder) |
-| Manual flow | `new-manual`, `manual` |
+| Leader flow, Map and Services views | `map`, `plan-map`, `replan-map`, `summary-map`, `completed-map`, `services-repo` |
+| Manual flow | `new-manual`, `manual`, `manual-map` |
 | First run and profiles | `welcome` -> `profile-new` -> `onboarding-agents` -> `home-empty` -> `new`; `profiles` (startup picker, only with more than one profile); `settings-profile` |
-| App | `home`, `home-empty`, `usage`, `settings`, `settings-agents` (Defaults), `integrations`, `settings-storage` |
+| App | `home`, `services`, `home-empty`, `usage`, `settings`, `settings-agents` (Defaults), `integrations`, `settings-storage` |
 | Sheets | `states`, `dialogs`, `apply`, `first-commit` |
 
 The sidebar ends with a profile switcher (avatar and name, links to `profiles.html`). It always shows "Personal" in this story.
@@ -99,6 +102,66 @@ Plan and spec: `docs/features/agent-configuration/` (Design 8 and 12, task 2). A
 - `states.html`: the control while the app loads, the field error, the `config_conflict` failure, the two hints, a denial under Mine, a Loaded group with all names shown and the toast when a default cannot be saved. The texts of the field error, the clash failure heading and the denial were stand-ins; the app's `messages.ts` files hold the final texts.
 - No new token and no new measure: the new classes (`.cfg`, `.cfg-hints`, `.cfg-roles`, `.mwarn`, `.mlist`, `.mfiles`, `.hnotice`, `.loaded`, `.lgroup`, `.lnames`, `.lsrv`, `.sumcap`, `.fscroll`) only use the tokens above. `.fscroll` and `.sumcap` exist to draw a scrolled state in a fixed frame and are not app styles.
 
+## Map and Services (addendum 2026-12-03)
+
+Plans: `docs/features/map-view/plan.md` and `docs/features/services-view/plan.md`. Both are proposals (entries 27 to 35 of the index, tagged Proposal). The scene came from the claude.ai artifact "Briareu: Mapa com robôs" (2026-12-03), rebuilt on `app.css` and `proto.js` and translated to English. It uses the Quiet palette, not the artifact's brand palette.
+
+### Screens
+
+- `map.html`: the Map of the running leader orchestration (robots on rings by dependency, the limits as a wall, Live and Replay, Puppeteer and Quiet, the event dock, the worker panel). Below the first frame, two sheet frames: the robots by state, and the "where it fits" table that links to the other screens.
+- `plan-map.html`, `replan-map.html`, `summary-map.html`, `completed-map.html`: the Map at plan review, replan review, the final summary and a completed run. `manual-map.html`: the manual orchestration (four workers on one ring, no leader).
+- `services.html`: the host page, reached from the new sidebar row **Services** under Home (rendered by `proto.js`, `data-selected="services"`). `services-repo.html`: the Services view inside the leader orchestration, filtered by the sales repository.
+
+### Navigation added to existing screens
+
+- Running, Board and Activity: the view tabs are now Graph, Board, Activity, Map (`map.html`) and Services (`services-repo.html`).
+- `plan.html` and `replan.html`: a List | Map segmented control. `summary.html`: Summary | Map in every frame. `completed.html`: Overview | Map, and a "Replay it on the map" link (`completed-map.html#mode=replay&t=0`). `manual.html`: the view tabs are links, Board | Map.
+- Board and Activity load `run.js` too: Board cards carry `data-id` and select the worker, the panel is rendered by `run.js` and the dock sits under the lanes. Activity has the dock under the timeline and the panel opens on the right when a row is chosen.
+
+### The run engine (`assets/run.js`)
+
+One plain script (no modules, works from `file://`) for the Map (three.js 3D, with an SVG fallback when WebGL is unavailable), the worker panel (the same markup as the app's 440px inspector: status box, facts, tabs Events, Raw and Files), the event dock (newest first, a filter chip per kind, a row opens its worker) and Services (host or container panel, Map or List).
+
+A screen declares its scene on `<body data-scene>`: `live`, `plan`, `replan`, `final`, `manual` or `services`. Optional `data-sel` is the default selected worker id, or `none`; `data-repo` filters Services by repository. The script draws only the parts whose element ids exist; a missing part becomes a detached element. Frames that use it carry `class="q run"`.
+
+The story data (workers, events and timelines) lives in the `SCENES` object near the top of `run.js`:
+
+| Scene | Moment |
+|---|---|
+| `live` | 13:20 to 13:35: plan v2 approved at 13:25, s1 applied at 13:31, s3 asks at 13:32:30 |
+| `replan` | 13:41:40: the leader's change, s3 brief changed and s5 added |
+| `final` | to 14:00: every subtask accepted |
+| `plan` | 13:23: every subtask queued, before approval |
+| `manual` | 13:50:58 to 13:57:03: m1 to m4, 2 at a time, no budget |
+| `services` | the hosts and containers; no workers or events |
+
+**View state is in the URL hash**, so Back, Forward, reload and links land on the same state. Defaults are omitted.
+
+| Key | Meaning |
+|---|---|
+| `w` | Selected worker, or `none` |
+| `tab` | Panel tab: `events`, `raw`, `files` |
+| `mode=replay`, `t` | Replay, and seconds from the scene start |
+| `off` | Hidden event kinds, comma separated |
+| `style=quiet` | Quiet style (Puppeteer is the default) |
+| `host`, `view=list`, `repo` (0 or 1), `c`, `ctab` | Services: host, List view, repository filter, container (or `none`), panel tab (`status`, `logs`, `details`) |
+
+It uses fragment navigation (`location.hash`, `location.replace`) because `pushState` is refused on `file://`. Switching view (Board, Activity, Map, and the manual Board and Map links) carries the selected worker as `#w=`. Examples: `map.html#w=s2&tab=files`, `map.html#mode=replay&t=650`, `services.html#c=worker-1&ctab=logs`.
+
+**Robots elsewhere.** `<span class="robot" data-robot="waiting" data-size="44" data-leader></span>` is drawn by `run.js` (decorative, `aria-hidden`; `data-leader` draws the leader). It replaces the Dot on Home (Needs you: waiting, hand raised), Settings: Integrations and Connect your agents (Claude Code signed in is succeeded, Codex and Gemini not installed are cancelled; git and the local model server keep their Dot) and Settings: Defaults (the leader robot on Leader, a worker on Worker model).
+
+### Map controls
+
+- Drag rotates and tilts, scroll zooms, double-click, **Reset view** or key `0` resets. Right-drag, Shift-drag, two fingers or Shift plus the arrow keys move the view sideways without turning (3D: kept within 360 units of the disc centre; SVG: within half the view).
+- **Live** and **Replay** (labelled Final on the summary and completed maps); **Puppeteer** and **Quiet** style. The manual map has no style switch: no leader, no puppeteer.
+- **Puppeteer arms.** The leader has one arm per agent up to 4 agents (fewer than 4 agents: one arm each). 5 to 16 agents share 4 arms, and a new arm appears only once every arm holds 4 (17 agents: 5 arms). In Services the host has one arm per 4 containers (3 containers: 1 arm; 5: 2 arms; none: no arm). Agents or containers are split in order around the robot, and each arm aims at the middle of its items.
+
+### Tokens and classes
+
+At the end of `app.css`, marked PROPOSED until the user approves them: `--map-plane`, `--map-grid`, `--map-ped`, `--map-ped-side`, `--map-visor`, `--map-robot`, `--map-edge`, `--map-halo`, `--map-stage`, `--map-stage-edge` and `--map-stage-text`, with dark and light values (the Puppeteer stage is dark in both themes). `.q.run` aliases them, and the colors the scene code reads, to the existing tokens (`--ink`, `--plane`, `--running` and so on).
+
+Component classes: `.mbody`, `.mapwrap`, `.m-tool`, `.m-toolbar`, `.fig`, `.bot`, `.m-tag`, `.legend`, `.m-hint`, `.m-dot` (the full Dot set: shape says the state, color repeats it), `.m-sw`, the robot parts, `.insp` (the Services panel, 440px), `.dock` (160px), `.m-chip`, `.m-sheet`, `.m-card`, `.fit` and `.robot`.
+
 ## Proposals
 
 Marked "Proposal" in the index and on the screen. They are not planned yet: Home, Home first run, Usage, and the Settings screens (the manual theme choice, the defaults, the worktree cleanup on Storage). Language, notifications and About are decided.
@@ -113,5 +176,6 @@ The first-run and profile screens are proposals for local profiles (`PRD.md` O31
 - Use real `<a href>` for anything that navigates, styled like the button, tab, tile or card it stands in for. Everything else is a `<button>`. Icon-only controls need an `aria-label` and decorative SVG needs `aria-hidden`.
 - Keep the story consistent: the same repository, branch, subtasks, costs and times in every screen.
 - English copy, short and concrete. No em dash, use "-". No network resources: no CDN, no remote fonts.
+- A screen that shows the story's run (map, panel, dock, Services) loads `run.js` and its frame carries `class="q run"`; change the story in `SCENES`, not in the page. Load `assets/vendor/` only where a 3D map is drawn.
 - New screen: copy a similar one, set `data-title` on `<body>` and the sidebar attributes, add it to `index.html` and link it from where a user would reach it. Check it in both themes at 1440 by 900.
 - Do not copy code or look from other apps. The look is inspired by the principles of Alethe (AGPL), not its implementation.

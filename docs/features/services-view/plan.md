@@ -2,7 +2,7 @@
 
 - **Status:** proposal, 2026-12-03. Not started; review before any code.
 - **Requirements:** new O32 (proposed below), with O17 for the API, O18 and O20 for remote hosts.
-- **Prototype:** "Briareu: Mapa com robôs" (claude.ai artifact, version of 2026-12-03), `map.html#services` in the prototype folder.
+- **Prototype:** `services.html` (the host page, from the Services row in the sidebar) and `services-repo.html` (the Services view inside an orchestration, filtered by its repository) in `docs/concepts/ui-mockups/screens/`, no longer `map.html#services`.
 - **Depends on:** `docs/features/map-view/plan.md` for the 3D scene, the camera, the labels, the Puppeteer style and the SVG fallback.
 
 ## Goal
@@ -28,6 +28,8 @@ Principles stay true: Briareu does not need Docker. Without the Docker or Podman
 | 2026-12-03 | Two entry points: a Services page per host in the sidebar, and a Services tab inside an orchestration filtered by its repository. |
 | 2026-12-03 | Read only in the first version. |
 | 2026-12-03 | The host is a server rack in Quiet style and the puppeteer in Puppeteer style. |
+| 2026-12-03 | The host's puppeteer has as many arms as its containers need: a bar holds 4 cables, so one arm per 4 containers (3 containers: 1 arm; 5: 2 arms; none: no arm), with no idle arm. Containers are split in order around the robot and each arm aims at the middle of its containers. |
+| 2026-12-03 | The same sideways move as the Map (right-drag, Shift-drag, two fingers, Shift and the arrow keys). |
 
 ## Layout
 
@@ -40,7 +42,7 @@ Principles stay true: Briareu does not need Docker. Without the Docker or Podman
 
 | Element | What it shows |
 | --- | --- |
-| Host | In the middle. Quiet: a rack of 7 servers with blinking LEDs behind a glass door, on a plinth. Puppeteer: the robot puppeteer of the map plan, holding every container by a cable; its head turns to the container that needs attention (exited with an error, unhealthy, restarting) and its eyes take that state's color. Its label: host and kind, Online, CPU, memory and disk use. Clicking it opens the host panel. The page opens with the host selected. |
+| Host | In the middle. Quiet: a rack of 7 servers with blinking LEDs behind a glass door, on a plinth. Puppeteer: the robot puppeteer of the map plan, holding every container by a cable, with one arm per 4 containers (3 containers: 1 arm; 5: 2 arms; none: no arm), containers split in order around it and each arm aimed at the middle of its containers; its head turns to the container that needs attention (exited with an error, unhealthy, restarting) and its eyes take that state's color. Its label: host and kind, Online, CPU, memory and disk use. Clicking it opens the host panel. The page opens with the host selected. |
 | Resource rings | Three rings on the floor around the host: CPU, memory, disk, from the inside out; the filled arc is the use, in the warning color above 80%. |
 | Compose project | A tray with a glass case around its containers, labelled "PROJECT sales · 3 · repo sales" when it is the repository of an orchestration. |
 | Container | A shipping container with corrugated sides, a status band and a status lamp whose shape is the state's `Dot` shape. Containers outside a project stand on their own pedestal. |
@@ -101,7 +103,7 @@ Name, project, state, CPU, memory, ports, uptime; rows select the container. It 
 
 ## Accessibility and motion
 
-Same rules as the map plan: labels are buttons, keyboard orbit and reset, the list as the full view, reduced motion stops the LEDs, pulses and strings.
+Same rules as the map plan: labels are buttons, keyboard orbit and reset, the sideways move (right-drag, Shift-drag, two fingers, Shift and the arrow keys; it stays near the disc, and double-click, Reset view and 0 recentre), the list as the full view, reduced motion stops the LEDs, pulses and strings.
 
 ## Technical design
 

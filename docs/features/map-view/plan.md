@@ -2,7 +2,7 @@
 
 - **Status:** proposal, 2026-12-03. Not started; review before any code.
 - **Requirements:** O7 (live graph), with O4, O5, O16, O17 for the data, O3 and O10 for the limits, O11 and O14 for replay.
-- **Prototype:** "Briareu: Mapa com robôs" (claude.ai artifact, version of 2026-12-03), `map.html` in the prototype folder.
+- **Prototype:** `map.html` (and `plan-map.html`, `replan-map.html`, `summary-map.html`, `completed-map.html`, `manual-map.html`) in `docs/concepts/ui-mockups/screens/`, rebuilt from the claude.ai artifact "Briareu: Mapa com robôs" (version of 2026-12-03) on the prototype's shared styles; the event dock is also on `board.html` and `activity.html`.
 - **Shared with:** `docs/features/services-view/plan.md` reuses the 3D scene, the camera, the labels and the Puppeteer style defined here.
 
 ## Goal
@@ -14,6 +14,9 @@ A fourth view of an orchestration, next to Graph, Board and Activity, that shows
 In:
 
 - The Map view tab in a leader orchestration and in a manual one.
+- The map in the plan review and the replan review, as a List or Map choice (robots asleep on their rings; the replan marks "brief changed" and "added").
+- The map in the final summary (Summary or Map) and in Completed (Overview or Map, a still map with Replay).
+- The map in the manual orchestration (Board or Map): no leader, so no puppeteer and no style switch; workers on one ring; the slots are the parallel limit.
 - Robots with one pose per worker state.
 - Two styles: Puppeteer (default) and Quiet, with a switch.
 - The event dock with the kind filter, under Graph, Board, Activity and Map.
@@ -37,6 +40,10 @@ Out:
 | 2026-12-03 | The robots' typing and question bubble loop, an exception to Motion, approved. |
 | 2026-12-03 | Puppeteer is the default style: the leader holds each robot by a line. Quiet stays as the alternative. |
 | 2026-12-03 | The puppeteer is a robot of the same family as the workers, with cables instead of strings, and it reacts to the state of the run. |
+| 2026-12-03 | The puppeteer's arms follow the agents it holds: one agent per arm up to 4 agents (with fewer than 4 agents, one arm each, so no arm is idle); from 5 to 16 agents they share the 4 arms; a new arm comes only once every arm holds 4 (17 agents: 5 arms). Agents are split in order around the robot, so neighbours share an arm, and each arm aims at the middle of its agents. |
+| 2026-12-03 | Moving the view sideways without turning it: right-drag, Shift-drag, two fingers, or Shift and the arrow keys; the view stays near the disc; double-click, Reset view and 0 bring it back to the centre. |
+| 2026-12-03 | The map also appears as a List or Map choice in the plan review and the replan review (robots asleep on their rings; the replan marks "brief changed" and "added"), as Summary or Map in the final summary and Overview or Map in Completed (still map with Replay), and as Board or Map in the manual orchestration (no leader, so no puppeteer and no style switch; workers on one ring; the slots are the parallel limit). |
+| 2026-12-03 | The selected worker, the panel tab, Live or Replay with its time, the dock filter and the style are part of the view state: switching between Board, Activity and Map keeps the selected worker, and Back returns to the previous state. |
 
 ## Layout
 
@@ -81,8 +88,8 @@ Robots turn to face the camera. Color appears only in the eyes, the terminal lin
 
 | Part | How it is |
 | --- | --- |
-| Puppeteer | A large robot of the same family as the workers: a head with a wide visor and two eye bars, an antenna whose tip is the leader's state, a chassis with a glowing core, a hover skirt with a thruster, four jointed arms with three-finger claws, all attached at the sides of the chassis (two shoulders per side, the front arm higher than the back one, so no arm crosses the chest), each holding a metal control cross with four cable spools (a nod to Briareu's hundred hands). It hovers above the middle of the disc. Clicking it opens the leader. |
-| Cables | One per worker, from a free spool to a plug on the robot's head; data pulses run along the cables of running workers. |
+| Puppeteer | A large robot of the same family as the workers: a head with a wide visor and two eye bars, an antenna whose tip is the leader's state, a chassis with a glowing core, a hover skirt with a thruster, jointed arms with three-finger claws, all attached at the sides of the chassis (shoulders on both sides, the front arm higher than the back one, so no arm crosses the chest), each holding a metal control cross whose bar has four cable spools (a nod to Briareu's hundred hands). The number of arms follows the agents it holds: one agent per arm up to 4 agents (with fewer than 4 agents, one arm each, so no arm is idle); from 5 to 16 agents they share the 4 arms; a new arm comes only once every arm holds 4 (17 agents: 5 arms). It hovers above the middle of the disc. Clicking it opens the leader. |
+| Cables | One per worker, from a free spool on its arm's bar to a plug on the robot's head; agents are split in order around the robot, so neighbours share an arm, and each arm aims at the middle of its agents; data pulses run along the cables of running workers. |
 | Taut, colored | Active: running, starting, waiting, succeeded. Color of the state. |
 | Slack | Queued. |
 | Cut, hanging | Failed or cancelled; the cut end sparks in the danger color. |
@@ -113,8 +120,9 @@ Reduced motion keeps the head pointed at the worker that needs attention and the
 
 ## Interaction and accessibility
 
-- Mouse: drag to orbit and tilt, wheel to zoom, double-click to reset, click a robot or a label to select.
-- Keyboard: the map is one tab stop; arrows orbit and tilt, plus and minus zoom, 0 resets. Every label is a button in plan order (s1, s2, ...); Enter opens the inspector and Escape returns focus. Reset view is a button, so no action needs a shortcut.
+- Mouse: drag to orbit and tilt, wheel to zoom, right-drag or Shift-drag to move the view sideways without turning it (two fingers on a trackpad), double-click to reset, click a robot or a label to select.
+- Keyboard: the map is one tab stop; arrows orbit and tilt, Shift and the arrows move the view sideways, plus and minus zoom, 0 resets. Every label is a button in plan order (s1, s2, ...); Enter opens the inspector and Escape returns focus. Reset view is a button, so no action needs a shortcut.
+- The sideways move keeps the view near the disc; double-click, Reset view and 0 bring it back to the centre.
 - The Board stays the complete view for screen readers; the map region has a text summary ("4 subtasks: 1 succeeded, 1 running, 1 waiting, 1 queued").
 - `prefers-reduced-motion`: no typing, no bobbing, no sway, no halo pulse; the shapes still differ.
 - Live data does not animate positions: a state change swaps the pose at once.
