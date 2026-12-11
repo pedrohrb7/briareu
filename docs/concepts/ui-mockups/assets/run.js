@@ -309,7 +309,7 @@ function wall(g,hgt,hot,front){let o="";for(let a=0;a<360;a+=6){const [x0,y0]=po
 function beam(g,x,y,z){const a=P(g,x,y,z),b=P(g,x,y,z+120);const w=4*a.k/g.s;return `<polygon points="${a.x-w},${a.y} ${a.x+w},${a.y} ${b.x+w*.4},${b.y} ${b.x-w*.4},${b.y}" fill="url(#beam)"/>`}
 function liftLine(g,a,b,za,zb,lift){let p=[];for(let i=0;i<=24;i++){const t=i/24;p.push(P(g,a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,za+(zb-za)*t+Math.sin(Math.PI*t)*lift))}return pts(p)}
 const WALL=30;
-function draw(){
+function draw2d(){
  if(USE3D||!fig.clientWidth)return;
  const g=geom();let o=floor(g,SC.rings),fr="";
  const active=W.filter(w=>!w.leader&&["starting","running","waiting"].includes(stateAt(w,T))).length;
@@ -345,8 +345,10 @@ function rows(){
 }
 function insp(){renderInspector()}
 function chips(){$("chips").innerHTML=Object.keys(KINDS).map(k=>`<button class="m-chip" aria-pressed="${show[k]}" data-k="${k}">${k} <span class="num">${EV.filter(e=>e[2]==k&&e[0]<=T).length}</span></button>`).join("")}
-function render(){draw();rows();insp();chips()}
-const ro=new ResizeObserver(draw);ro.observe(fig);
+let drawImpl=draw2d;function draw(){drawImpl()}
+let renderImpl=renderBase;function render(){renderImpl()}
+function renderBase(){draw();rows();insp();chips()}
+const ro=new ResizeObserver(draw2d);ro.observe(fig);
 // interactions
 let drag=null;
 fig.addEventListener("contextmenu",e=>e.preventDefault());
@@ -398,7 +400,7 @@ const list=()=>HOSTS[host].c.filter(c=>!repoOnly||c.g=="sales");
 const cpos=c=>{if(!c.g)return[c.x,c.y];const g=HOSTS[host].groups.find(x=>x.id==c.g);return[g.x+c.dx,g.y+c.dy]};
 function crate(st){return `<svg width="44" height="34" viewBox="0 0 44 34" class="s-${st}" aria-hidden="true"><rect x="2" y="6" width="40" height="24" rx="3" class="shell"/><path d="M10 10v16M16 10v16M22 10v16M28 10v16M34 10v16" stroke="var(--line2)" stroke-width="1.2"/><circle cx="38" cy="4" r="3.4" fill="var(--st)" ${st=="cancelled"||st=="interrupted"?'opacity=".5"':""}/></svg>`}
 let SVv={yaw:-.2,el:.62,zoom:.95,px:0,py:0};const SV0={...SVv};
-function sdraw(){
+function sdraw2d(){
  if(USE3D)return sdraw3d();
  if(!sfig.isConnected||sview!="map"||!sfig.clientWidth)return;
  const keep=V;V=SVv;try{sdraw2()}finally{V=keep}}
@@ -432,7 +434,7 @@ function hostPanel(el){const H=HOSTS[host],r=H.res,pc=(a,b)=>Math.round(a/b*100)
  <p class="small" style="margin-top:14px">${PUP?"The host holds every container by a cable: taut and lit while it is up, slack while it waits, cut when it stopped. Its head turns to the container that needs attention.":"Each cable is a container; light runs along the cables of the containers that are up."} The three rings on the floor are CPU, memory and disk, from the inside out.</p>`;
  $("sx").onclick=()=>{ssel=null;srender()}}
 function sinsp(){const el=$("sinsp");if(ssel=="__host")return hostPanel(el);const c=HOSTS[host].c.find(x=>x.n==ssel);if(!c||!list().includes(c)){el.hidden=true;return}el.hidden=false;const [st,w]=SW[c.st],on=c.st=="running"||c.st=="unhealthy";
- let body="";
+ let body;
  if(stab=="status")body=`<dl class="m-kv" style="grid-template-columns:90px minmax(0,1fr)"><dt>State</dt><dd><span class="m-sw s-${st}"><span class="m-dot s-${st}"></span> ${w}</span></dd><dt>Health</dt><dd>${c.health}</dd><dt>Uptime</dt><dd>${c.up}</dd><dt>Restarts</dt><dd class="num">${c.rs}</dd><dt>Ports</dt><dd class="mono">${c.ports}</dd></dl>
   <div class="lbl" style="padding-left:0">CPU ${c.cpu}%</div>${spark(c.n.length*7+3,on)}
   <div class="lbl" style="padding-left:0">Memory <span class="num">${c.mem} of ${c.lim} MB</span></div><div class="meter"><i style="width:${Math.round(c.mem/c.lim*100)}%"></i></div>`;
@@ -445,10 +447,12 @@ function sinsp(){const el=$("sinsp");if(ssel=="__host")return hostPanel(el);cons
  $("sx").onclick=()=>{ssel=null;srender()};
  const lg=$("slog");if(lg)lg.scrollTop=lg.scrollHeight;
 }
-function srender(){const h=HOSTS[host],cs=list();$("stitle").textContent=repoOnly?"Services of the sales repo":"Services";$("dk").innerHTML=`<span class="m-dot s-running"></span> ${h.docker} detected`;$("hmeta").textContent=h.meta;
+let sdrawImpl=sdraw2d;function sdraw(){sdrawImpl()}
+let srenderImpl=srenderBase;function srender(){srenderImpl()}
+function srenderBase(){const h=HOSTS[host],cs=list();$("stitle").textContent=repoOnly?"Services of the sales repo":"Services";$("dk").innerHTML=`<span class="m-dot s-running"></span> ${h.docker} detected`;$("hmeta").textContent=h.meta;
  const n=k=>cs.filter(c=>c.st==k).length;$("hcount").textContent=`${cs.length} containers · ${n("running")+n("unhealthy")} running · ${n("unhealthy")} unhealthy · ${n("restarting")} restarting`;
  $("sfig").hidden=sview!="map";$("slist").hidden=sview!="list";sdraw();slistDraw();sinsp()}
-const sro=new ResizeObserver(sdraw);sro.observe(sfig);
+const sro=new ResizeObserver(sdraw2d);sro.observe(sfig);
 document.querySelectorAll("[data-h]").forEach(b=>b.onclick=()=>{host=b.dataset.h;if(host!="local")repoOnly=false;$("repoOnly").setAttribute("aria-pressed",repoOnly);ssel=HOSTS[host].c[1].n;document.querySelectorAll("[data-h]").forEach(x=>x.setAttribute("aria-checked",x==b));srender()});
 document.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{sview=b.dataset.v;document.querySelectorAll("[data-v]").forEach(x=>x.setAttribute("aria-checked",x==b));srender()});
 $("repoOnly").onclick=()=>{repoOnly=!repoOnly;if(repoOnly&&host!="local"){host="local";document.querySelectorAll("[data-h]").forEach(b=>b.setAttribute("aria-checked",b.dataset.h=="local"))}$("repoOnly").setAttribute("aria-pressed",repoOnly);srender()};
@@ -475,7 +479,7 @@ $("play").onclick=()=>{if(timer){clearInterval(timer);timer=null;$("play").textC
 const RM=matchMedia("(prefers-reduced-motion: reduce)");
 const tokEl=document.createElement("i");tokEl.style.display="none";document.querySelector(".q").appendChild(tokEl);
 const tok=n=>{tokEl.style.color=`var(${n})`;return new THREE.Color(getComputedStyle(tokEl).color).convertSRGBToLinear()};
-function glOK(){try{const c=document.createElement("canvas");return !!(window.THREE&&THREE.OrbitControls&&(c.getContext("webgl2")||c.getContext("webgl")))}catch(e){return false}}
+function glOK(){try{const c=document.createElement("canvas");return !!(window.THREE&&THREE.OrbitControls&&(c.getContext("webgl2")||c.getContext("webgl")))}catch{return false}}
 const D2R=Math.PI/180,WR=R+22;
 const STC={queued:"--idle",idle:"--idle",dormant:"--idle",cancelled:"--idle",starting:"--running",running:"--running",waiting:"--info",succeeded:"--success",failed:"--danger",interrupted:"--warning",unhealthy:"--warning"};
 function std(c,o={}){return new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.75,metalness:.05},o))}
@@ -497,8 +501,8 @@ let HEX=null,RIB=null;
 // state indicator: same shapes as the Dot
 function indicator(st,anims){const c=tok(STC[st]||"--idle"),g=new THREE.Group();let m;
  switch(st){
-  case "running":m=mesh(new THREE.SphereGeometry(3,16,12),glow(c,.9));const h=mesh(new THREE.SphereGeometry(6,16,12),new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:.22,depthWrite:false}));h.castShadow=false;g.add(h);
-   anims.push(t=>{if(RM.matches)return;const s=1+.35*Math.sin(t*3.9);h.scale.setScalar(s);h.material.opacity=.3-.12*s+.12});break;
+  case "running":{m=mesh(new THREE.SphereGeometry(3,16,12),glow(c,.9));const h=mesh(new THREE.SphereGeometry(6,16,12),new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:.22,depthWrite:false}));h.castShadow=false;g.add(h);
+   anims.push(t=>{if(RM.matches)return;const s=1+.35*Math.sin(t*3.9);h.scale.setScalar(s);h.material.opacity=.3-.12*s+.12});break}
   case "succeeded":m=mesh(new THREE.SphereGeometry(3.4,16,12),glow(c,.6));break;
   case "failed":m=mesh(new THREE.OctahedronGeometry(4),glow(c,.6));break;
   case "cancelled":m=mesh(new THREE.BoxGeometry(5.5,5.5,5.5),std(c));break;
@@ -572,7 +576,7 @@ function rack3d(anims){const g=new THREE.Group(),frame=std(tok("--visor"),{rough
  const beacon=mesh(new THREE.CylinderGeometry(3,3,4,16),glow(run,.9),W2/2-6,H2+2,D2/2-6);g.add(beacon);
  anims.push(t=>{if(RM.matches)return;leds.forEach((l,i)=>l.material.emissiveIntensity=Math.sin(t*(3+i%5)+i*2.1)>-.2?.9:.15)});
  g.userData.h=H2;return g}
-function gauge(root,r,frac,label,anims){const bg=new THREE.Mesh(new THREE.RingGeometry(r-2.5,r+2.5,96),new THREE.MeshBasicMaterial({color:tok("--grid"),side:THREE.DoubleSide}));bg.rotation.x=-Math.PI/2;bg.position.y=.7;root.add(bg);
+function gauge(root,r,frac){const bg=new THREE.Mesh(new THREE.RingGeometry(r-2.5,r+2.5,96),new THREE.MeshBasicMaterial({color:tok("--grid"),side:THREE.DoubleSide}));bg.rotation.x=-Math.PI/2;bg.position.y=.7;root.add(bg);
  const col=frac>.8?tok("--warning"):tok("--ink2");const f=new THREE.Mesh(new THREE.RingGeometry(r-2.5,r+2.5,96,1,Math.PI/2-frac*Math.PI*2,frac*Math.PI*2),new THREE.MeshStandardMaterial({color:col,emissive:col,emissiveIntensity:.35,side:THREE.DoubleSide}));
  f.rotation.x=-Math.PI/2;f.position.y=.9;root.add(f)}
 function cable(root,from,to,st,anims){const [x,y,z]=to,mid=new THREE.Vector3(x*.5,2,z*.5);
@@ -581,9 +585,6 @@ function cable(root,from,to,st,anims){const [x,y,z]=to,mid=new THREE.Vector3(x*.
  root.add(mesh(new THREE.TubeGeometry(cur,60,1.4,8,false),std(col,{roughness:.4,transparent:!live,opacity:live?1:.45,emissive:live?col:0x000000,emissiveIntensity:.15})));
  if(live&&st!=="starting"){for(let k=0;k<2;k++){const pk=mesh(new THREE.SphereGeometry(2.4,10,8),glow(col,1.2));pk.castShadow=false;root.add(pk);
   anims.push(t=>{const u=RM.matches?.5:((t*.35+k*.5)%1);pk.position.copy(cur.getPointAt(u));pk.position.y+=1.2})}}}
-function server3d(c,anims){const g=new THREE.Group();g.add(mesh(new THREE.BoxGeometry(26,44,22),std(tok("--robot"),{roughness:.5}),0,22,0));
- const leds=[];for(let i=0;i<5;i++){const l=mesh(new THREE.BoxGeometry(18,1.6,.6),glow(c,.8),0,8+i*7.5,11.3);l.castShadow=false;g.add(l);leds.push(l)}
- anims.push(t=>{if(!RM.matches)leds.forEach((l,i)=>l.material.emissiveIntensity=.4+.5*(Math.sin(t*4+i*1.3)>0))});return g}
 function hexPed(rad,h,selected){const g=new THREE.Group();const m=mesh(new THREE.CylinderGeometry(rad,rad*1.04,h,6),std(tok("--ped"),{roughness:.85}),0,h/2,0);g.add(m);
  const e=new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),new THREE.LineBasicMaterial({color:selected?tok("--accent"):tok("--line")}));e.position.y=h/2;g.add(e);return g}
 function beam3d(h0){const m=new THREE.Mesh(new THREE.CylinderGeometry(4,10,150,20,1,true),new THREE.MeshBasicMaterial({color:tok("--accent"),transparent:true,opacity:.16,depthWrite:false,side:THREE.DoubleSide}));m.position.y=h0+75;return m}
@@ -667,7 +668,7 @@ function puppeteer3d(anims,arms=4){
 const TAUT=["running","starting","waiting","succeeded","unhealthy","restarting"];
 const PREV={};
 function strings(root,pup,targets,anims){const a=new THREE.Vector3(),b=new THREE.Vector3(),m=new THREE.Vector3();root.updateMatrixWorld(true);
- const ends=pup.ends,key=targets.map(t=>t.id).join(",");
+ const ends=pup.ends;
  // reactions: who needs attention, eye color, tug on a fresh success
  const pri=["failed","exited1","waiting","unhealthy","restarting"];let focus=null,mood="idle";
  for(const p of pri){const f=targets.find(t=>t.st==p);if(f){focus=f;mood=p;break}}
@@ -830,12 +831,12 @@ function sdraw3d(){
 if(glOK()){try{
  const STUB={set(){},mood(){},frame(){},reset(){},key(){return false},onPick:null};ORCH3=fig.isConnected?Stage(fig,bots,{dist:1080,polar:.98,az:.5}):STUB;SVC3=sfig.isConnected?Stage(sfig,sbots,{dist:1300,polar:.95,az:.25}):STUB;
  ORCH3.onPick=id=>{sel=id;render()};SVC3.onPick=id=>{ssel=id;srender()};
- draw=draw3d;sdraw=sdraw3d;USE3D=true;fig.classList.add("is3d");sfig.classList.add("is3d");
+ drawImpl=draw3d;sdrawImpl=sdraw3d;USE3D=true;fig.classList.add("is3d");sfig.classList.add("is3d");
  const setStyle=p=>{PUP=p;[fig,sfig].forEach(f=>f.classList.toggle("puppet",p));[ORCH3,SVC3].forEach(S=>{S.mood(p);S.frame(p)});document.querySelectorAll("[data-style]").forEach(b=>b.setAttribute("aria-checked",(b.dataset.style=="puppet")==p))};
- document.querySelectorAll("[data-style]").forEach(b=>b.onclick=()=>{setStyle(b.dataset.style=="puppet");render();if(!!sfig.isConnected)srender()});
+ document.querySelectorAll("[data-style]").forEach(b=>b.onclick=()=>{setStyle(b.dataset.style=="puppet");render();if(sfig.isConnected)srender()});
  setStyleFn=setStyle;setStyle(PUP);
  new MutationObserver(()=>{render();srender()}).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
- matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{render();if(!!sfig.isConnected)srender()});
+ matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{render();if(sfig.isConnected)srender()});
 }catch(err){console.warn("3D off",err);USE3D=false}}
 if(!USE3D){document.querySelectorAll(".sty").forEach(e=>e.hidden=true);const n=document.createElement("div");n.className="small";n.style.cssText="position:absolute;left:16px;top:10px";n.textContent="WebGL is not available here: showing the SVG fallback.";fig.appendChild(n)}
 
@@ -922,9 +923,8 @@ function renderAll() { if (HAS_ORCH) render(); if (HAS_SVC) srender(); }
 function restore() { applying = true; try { applyState(); renderAll(); } finally { applying = false; } written = curHash(); lastKey = keyOf(stateHash()); syncViewLinks(); }
 /* Back, Forward and links to another state of this screen; the hash this page just wrote is skipped. */
 function onNavigate() { if (curHash() === written) return; restore(); }
-const baseRender = render, baseSrender = srender;
-render = function () { W = visible(T); baseRender(); syncSel(); commit(); };
-srender = function () { baseSrender(); commit(); };
+renderImpl = function () { W = visible(T); renderBase(); syncSel(); commit(); };
+srenderImpl = function () { srenderBase(); commit(); };
 addEventListener("popstate", onNavigate);
 addEventListener("hashchange", onNavigate);
 /* A robot anywhere else in the app: <span data-robot="waiting" data-size="44" data-leader></span> */

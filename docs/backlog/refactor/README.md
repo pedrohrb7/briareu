@@ -22,3 +22,4 @@ Planned refactors that aren't urgent bugs but are worth doing deliberately, one 
 | [Run a worker's done checks in Briareu instead of ad hoc shell scripts](2026-11-10-worker-done-checks-run-by-briareu.md) | Proposed (after v1) |
 | [Share the claude_config_dir resolution between the CLI and the desktop shell](2026-11-18-claude-config-dir-duplicated-cli-and-shell.md) | Proposed |
 | [Split the frontend index bundle that Vite warns about](2026-11-18-frontend-bundle-over-500kb.md) | Proposed |
+| [Keep the UI mockups prototype out of the app lint run](2026-12-11-eslint-lints-ui-mockups-prototype.md) | Done |
