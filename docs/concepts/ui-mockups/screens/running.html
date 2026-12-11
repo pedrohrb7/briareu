@@ -343,6 +343,90 @@
       <span class="acts"><a class="btn sm" href="apply.html">Apply to my folder</a></span>
     </div>
     <div class="hnotice"><div class="callout" role="status"><span class="dot wait"></span><div class="col" style="gap: 2px; min-width: 0;"><p class="ctitle">This orchestration loads your configuration</p><p class="ctext">Leader: isolated &middot; Workers: your configuration</p></div></div></div></div>
+<div class="q cap"><h2 class="heading">Protection settings: the header notice with differences (leader)</h2><p class="t3">The source notice and the protection differences are one notice. With any difference the title is "This orchestration changes Briareu's protections" (warning dot); with only Mine sources it stays "This orchestration loads your configuration" (info dot, the strip at the end, for comparison). The first line joins whole strings with a middle dot: the sources, then the differences in the core's order. Then one consequence line for each high-impact difference, in this order: sandbox off, permission prompts skipped, git guard off, orchestration tools on. The difference labels ("Git guard off", "Sandbox off", "Skips permission prompts", "Orchestration tools on", plus "Git remotes allowed" and "Permission mode: your settings", which have no consequence line) are proposals. The first strip is the leader orchestration with Mine workers.</p></div>
+<div class="q cap strip" aria-label="Orchestration notice with differences"><header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st run"><span class="dot run"></span>Running</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">briareu/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>plan v2</span></p>
+      </div>
+      <div class="tally"><span><b class="num">$0.43</b> spent</span><span><b class="num">391k</b> tokens</span></div>
+    </header>
+    <div class="applybar" role="group" aria-label="Your folder">
+      <span class="count"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg><span><b class="num">1</b> accepted subtask not applied</span></span>
+      <span class="grow"></span>
+      <span class="acts"><a class="btn sm" href="apply.html">Apply to my folder</a></span>
+    </div>
+    <div class="hnotice"><div class="callout" role="status"><span class="dot warn"></span><div class="col" style="gap: 2px; min-width: 0;"><p class="ctitle">This orchestration changes Briareu's protections</p><p class="ctext">Workers: your configuration &middot; Git guard off &middot; Sandbox off</p><div class="clines"><p>Agents can write anywhere your user can, your folder included.</p><p>Git runs as in your terminal; changed refs are reported after each run.</p></div></div></div></div></div>
+<div class="q cap"><h2 class="heading">Protection settings: all four high-impact differences, both roles Mine</h2><p class="t3">The longest notice: four consequence lines under the first line.</p></div>
+<div class="q cap strip" aria-label="Orchestration notice with four differences"><header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st run"><span class="dot run"></span>Running</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">briareu/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>plan v2</span></p>
+      </div>
+      <div class="tally"><span><b class="num">$0.43</b> spent</span><span><b class="num">391k</b> tokens</span></div>
+    </header>
+    <div class="applybar" role="group" aria-label="Your folder">
+      <span class="count"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg><span><b class="num">1</b> accepted subtask not applied</span></span>
+      <span class="grow"></span>
+      <span class="acts"><a class="btn sm" href="apply.html">Apply to my folder</a></span>
+    </div>
+    <div class="hnotice"><div class="callout" role="status"><span class="dot warn"></span><div class="col" style="gap: 2px; min-width: 0;"><p class="ctitle">This orchestration changes Briareu's protections</p><p class="ctext">Leader: your configuration &middot; Workers: your configuration &middot; Git guard off &middot; Sandbox off &middot; Skips permission prompts &middot; Orchestration tools on</p><div class="clines"><p>Agents can write anywhere your user can, your folder included.</p><p>Workers of this orchestration run every command and edit without asking for approval. Use it only in a repository you can reset.</p><p>Git runs as in your terminal; changed refs are reported after each run.</p><p>Work started with the CLI's orchestration tools is not on the board, not stopped by Cancel and not counted.</p></div></div></div></div></div>
+<div class="q cap"><h2 class="heading">Protection settings: a difference with no Mine source, and one with no consequence line</h2><p class="t3">Both roles are Isolated, so there is no source sentence: the first line is the differences alone. Git remotes allowed and Permission mode: your settings are differences without a consequence line (their consequence is in the form).</p></div>
+<div class="q cap strip" aria-label="Orchestration notice, remotes allowed"><header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st run"><span class="dot run"></span>Running</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">briareu/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>plan v2</span></p>
+      </div>
+      <div class="tally"><span><b class="num">$0.43</b> spent</span><span><b class="num">391k</b> tokens</span></div>
+    </header>
+    <div class="applybar" role="group" aria-label="Your folder">
+      <span class="count"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg><span><b class="num">1</b> accepted subtask not applied</span></span>
+      <span class="grow"></span>
+      <span class="acts"><a class="btn sm" href="apply.html">Apply to my folder</a></span>
+    </div>
+    <div class="hnotice"><div class="callout" role="status"><span class="dot warn"></span><div class="col" style="gap: 2px; min-width: 0;"><p class="ctitle">This orchestration changes Briareu's protections</p><p class="ctext">Git remotes allowed</p></div></div></div></div>
+<div class="q cap strip" aria-label="Orchestration notice, permission mode from the user's settings"><header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st run"><span class="dot run"></span>Running</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">briareu/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>plan v2</span></p>
+      </div>
+      <div class="tally"><span><b class="num">$0.43</b> spent</span><span><b class="num">391k</b> tokens</span></div>
+    </header>
+    <div class="applybar" role="group" aria-label="Your folder">
+      <span class="count"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg><span><b class="num">1</b> accepted subtask not applied</span></span>
+      <span class="grow"></span>
+      <span class="acts"><a class="btn sm" href="apply.html">Apply to my folder</a></span>
+    </div>
+    <div class="hnotice"><div class="callout" role="status"><span class="dot warn"></span><div class="col" style="gap: 2px; min-width: 0;"><p class="ctitle">This orchestration changes Briareu's protections</p><p class="ctext">Workers: your configuration &middot; Permission mode: your settings</p></div></div></div></div>
+<div class="q cap"><h2 class="heading">Protection settings: the info-only notice, for comparison</h2><p class="t3">Only Mine sources and no difference: today's notice, unchanged (the frames of Agent configuration above).</p></div>
+<div class="q cap strip" aria-label="Orchestration notice, Mine only"><header class="top">
+      <div class="grow col" style="gap: 4px;">
+        <div class="row" style="gap: 12px;">
+          <h1 class="title ell">Add a CSV export to the sales report</h1>
+          <span class="st run"><span class="dot run"></span>Running</span>
+        </div>
+        <p class="meta"><span>main@4f2a91c</span><span class="sep">&rarr;</span><span class="ell">briareu/add-csv-export-to-the-sales-report-1a2b3c4d</span><span class="sep">&middot;</span><span>plan v2</span></p>
+      </div>
+      <div class="tally"><span><b class="num">$0.43</b> spent</span><span><b class="num">391k</b> tokens</span></div>
+    </header>
+    <div class="applybar" role="group" aria-label="Your folder">
+      <span class="count"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1z"/></svg><span><b class="num">1</b> accepted subtask not applied</span></span>
+      <span class="grow"></span>
+      <span class="acts"><a class="btn sm" href="apply.html">Apply to my folder</a></span>
+    </div>
+    <div class="hnotice"><div class="callout" role="status"><span class="dot wait"></span><div class="col" style="gap: 2px; min-width: 0;"><p class="ctitle">This orchestration loads your configuration</p><p class="ctext">Workers: your configuration</p></div></div></div></div>
 </div></div></div>
 <script src="../assets/proto.js"></script>
 </body>

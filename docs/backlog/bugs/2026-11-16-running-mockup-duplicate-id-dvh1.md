@@ -31,3 +31,5 @@ Not diagnosed yet.
 ## Seen again
 
 2026-11-18: seen again in agent run: agent-configuration, task 2 (prototype), frontend agent.
+
+2026-12-10: seen again in agent run: protection-settings, task 2, frontend-react (pre-existing at HEAD; `grep -c 'id="dvh1"'` gives 2).

@@ -30,3 +30,6 @@ Confirmed bugs that need fixing, one file per bug.
 | [The orchestration temp folder is left behind after a worker fails with cli_too_old](2026-11-16-orchestration-temp-owner-left-after-cli-too-old.md) | low | Open |
 | [The running mockup declares the id dvh1 twice](2026-11-16-running-mockup-duplicate-id-dvh1.md) | low | Open |
 | [A runner test for a background child failed once under load](2026-11-18-background-child-runner-test-flaky-under-load.md) | low | Open |
+| [The board mockup references the id ins-title but no element has it](2026-12-10-board-mockup-aria-ref-ins-title-missing.md) | low | Open |
+| [With "allow git remotes" on, git fetch, clone, push and submodule can change the user's repository](2026-12-10-git-remotes-allowed-guard-and-sandbox-reach-user-repo.md) | high | Open |
+| [Sandbox placeholder files show up in the worktree's git status](2026-12-10-sandbox-placeholder-files-in-worktree-git-status.md) | medium | Open |

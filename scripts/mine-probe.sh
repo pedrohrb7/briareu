@@ -80,6 +80,7 @@ S
   ;;
 run)
   cwd=${3:?cwd}; shift 3
+  dir=$(cd "$dir" && pwd)   # CLAUDE_CONFIG_DIR must be absolute: the CLI runs from $cwd
   cd "$cwd"
   # Connectors of the account are switched off: they inflate the context and cost.
   CLAUDE_CONFIG_DIR="$dir/cfg" ENABLE_CLAUDEAI_MCP_SERVERS=false \

@@ -15,7 +15,7 @@
 <div class="q">
   <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
   <main class="main">
-    <div class="fscroll" style="--top: 24px; --scrolled: 120px;">
+    <div class="fscroll" style="--top: 24px; --scrolled: 72px;">
       <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h">
         <div class="col" style="gap: 4px;">
           <h1 id="new-h" class="title">New orchestration</h1>
@@ -117,16 +117,7 @@
         </div>
 
         <div class="cfg" role="group" aria-labelledby="cfg-l"><div class="cfg-head"><span class="flabel" id="cfg-l">Agent configuration</span><span class="grow"></span></div><div class="seg" role="group" aria-labelledby="cfg-l" aria-describedby="cfg-d"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div><div class="cfg-hints" id="cfg-d"><p class="cur"><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
-        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l" aria-describedby="skip-d" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l">Let workers skip permission prompts</span><span id="skip-d" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
-          </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l" aria-describedby="rem-d" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l">Let agents use git remotes</span><span id="rem-d" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
-          </div>
-        </div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum" aria-live="polite">Briareu defaults</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
@@ -243,16 +234,7 @@
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-b" aria-describedby="skip-d-b" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l-b">Let workers skip permission prompts</span><span id="skip-d-b" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
-          </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l-b" aria-describedby="rem-d-b" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l-b">Let agents use git remotes</span><span id="rem-d-b" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
-          </div>
-        </div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum" aria-live="polite">Briareu defaults</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
@@ -371,16 +353,7 @@
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-b-c" aria-describedby="skip-d-b-c" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l-b-c">Let workers skip permission prompts</span><span id="skip-d-b-c" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
-          </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l-b-c" aria-describedby="rem-d-b-c" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l-b-c">Let agents use git remotes</span><span id="rem-d-b-c" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
-          </div>
-        </div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum" aria-live="polite">Briareu defaults</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
@@ -396,7 +369,7 @@
 <div class="q">
   <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
   <main class="main">
-    <div class="fscroll" style="--top: 24px; --scrolled: 560px;">
+    <div class="fscroll" style="--top: 24px; --scrolled: 512px;">
       <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-m">
         <div class="col" style="gap: 4px;">
           <h1 id="new-h-m" class="title">New orchestration</h1>
@@ -498,17 +471,830 @@
         </div>
 
         <div class="cfg" role="group" aria-labelledby="cfg-l-m"><div class="cfg-head"><span class="flabel" id="cfg-l-m">Agent configuration</span><span class="grow"></span></div><div class="seg" role="group" aria-labelledby="cfg-l-m" aria-describedby="cfg-d-m"><button type="button" aria-pressed="false">Isolated</button><button type="button" aria-pressed="true" class="is-focus">Mine</button></div><div class="cfg-hints" id="cfg-d-m"><p><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p class="cur"><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
-        <div class="callout mwarn" role="status" id="mw-m"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>A permission mode in your settings does not apply: Briareu sets it for this orchestration.</li><li>Briareu still refuses git commands that reach beyond an agent's folder, and keeps file edits inside each copy; your settings cannot lift that.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li><li>docs/CLAUDE.local.md</li><li>.claude/agents/db-expert.md</li><li class="more">and 3 more</li></ul></li><li>Here Claude Code keeps local settings with each copy, so your <span class="mono">.claude/settings.local.json</span> does not load.</li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
-        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-m" aria-describedby="skip-d-m" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l-m">Let workers skip permission prompts</span><span id="skip-d-m" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
+        <div class="callout mwarn" role="status" id="mw-m"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>A permission mode in your settings does not apply: Briareu sets it for this orchestration.</li><li>Briareu still refuses git commands that reach beyond an agent's folder; your settings cannot lift that.</li><li>Briareu keeps file edits inside each copy; your settings cannot lift that.</li><li>A hook of yours that rewrites a git command is caught after the command runs once, and the agent is stopped.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li><li>docs/CLAUDE.local.md</li><li>.claude/agents/db-expert.md</li><li class="more">and 3 more</li></ul></li><li>Here Claude Code keeps local settings with each copy, so your <span class="mono">.claude/settings.local.json</span> does not load.</li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum" aria-live="polite">Briareu defaults</span></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <a class="btn primary" href="manual.html" style="height: 34px; padding: 0 18px;">Start 4 workers</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: Advanced collapsed, with two differences</h2><p class="t3">Advanced is collapsed by default and its summary line says "Briareu defaults" (the first frame of this page). With changes it names each difference, joined with a middle dot, in a polite live region, so a change is read once while the section is collapsed. Here the Git guard and the sandbox are off (Isolated workers). The summary is the only place the differences show before Start.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div class="fscroll" style="--top: 24px; --scrolled: 72px;">
+      <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-p1">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-p1" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name-p1">Name</label>
+            <input id="name-p1" class="input filled" value="Rename the config keys">
           </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l-m" aria-describedby="rem-d-m" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l-m">Let agents use git remotes</span><span id="rem-d-m" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
+          <div class="field">
+            <label for="repo-p1">Repository</label>
+            <input id="repo-p1" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+          </div>
+          <div style="grid-column: 1 / -1; margin-top: -4px;">
+            <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
           </div>
         </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l-p1">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l-p1">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Config loader" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename db_url to database_url and api_key to apiKey in src/config/load.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="YAML fixtures" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in fixtures/*.yml. Keep the comments and the key order.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the keys in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Env variables" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename DB_URL and API_KEY in .env.example and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 240px 90px minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="model-p1">Model</label>
+            <input id="model-p1" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-p1">Parallel</label>
+            <input id="conc-p1" class="input filled num" value="2">
+          </div>
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px; height: 34px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-p1"><div class="cfg-head"><span class="flabel" id="cfg-l-p1">Agent configuration</span><span class="grow"></span></div><div class="seg" role="group" aria-labelledby="cfg-l-p1" aria-describedby="cfg-d-p1"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div><div class="cfg-hints" id="cfg-d-p1"><p class="cur"><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum diff" aria-live="polite">Git guard off &middot; Sandbox off</span></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <a class="btn primary" href="manual.html" style="height: 34px; padding: 0 18px;">Start 4 workers</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: Advanced expanded at the defaults, Isolated workers</h2><p class="t3">Each setting is a radio group (a segmented control, the model of Agent configuration) and every value has its one-line consequence under the control; the current one is highlighted and read with the value. <b>From your settings</b> is disabled while the workers are Isolated, with its reason under the group. <b>Permission prompts</b> is read-only text ("Ask in Briareu comes later"). The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div class="fscroll" style="--top: 24px; --scrolled: 800px;">
+      <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-p2">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-p2" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name-p2">Name</label>
+            <input id="name-p2" class="input filled" value="Rename the config keys">
+          </div>
+          <div class="field">
+            <label for="repo-p2">Repository</label>
+            <input id="repo-p2" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+          </div>
+          <div style="grid-column: 1 / -1; margin-top: -4px;">
+            <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l-p2">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l-p2">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Config loader" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename db_url to database_url and api_key to apiKey in src/config/load.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="YAML fixtures" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in fixtures/*.yml. Keep the comments and the key order.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the keys in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Env variables" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename DB_URL and API_KEY in .env.example and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 240px 90px minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="model-p2">Model</label>
+            <input id="model-p2" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-p2">Parallel</label>
+            <input id="conc-p2" class="input filled num" value="2">
+          </div>
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px; height: 34px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-p2"><div class="cfg-head"><span class="flabel" id="cfg-l-p2">Agent configuration</span><span class="grow"></span></div><div class="seg" role="group" aria-labelledby="cfg-l-p2" aria-describedby="cfg-d-p2"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div><div class="cfg-hints" id="cfg-d-p2"><p class="cur"><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="true" aria-controls="adv-p2-b"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span>Advanced</span></button></div><div class="group adv-body" id="adv-p2-b"><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-g-l">Git guard</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p2-g-l" aria-describedby="adv-p2-g-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">On, remotes allowed</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p2-g-d"><p class="cur"><b>On</b> Git commands that reach a remote, another folder or another branch are refused.</p><p><b>On, remotes allowed</b> Agents can push, pull and fetch with your remotes, and each such command shows in Needs you. Other folders and branches stay refused.</p><p><b>Off</b> Git runs as in your terminal, with your remotes, credentials and SSH keys. Briareu refuses nothing, its own branches included, and reports what changed after each run.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-s-l">Briareu's sandbox</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p2-s-l" aria-describedby="adv-p2-s-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p2-s-d"><p class="cur"><b>On</b> File tools write only inside each agent's copy, and agents that run commands without asking run them inside the OS sandbox.</p><p><b>Off</b> Agents can write anywhere your user can, your folder included.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-m-l">Permission mode</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p2-m-l" aria-describedby="adv-p2-m-d"><button type="button" role="radio" aria-checked="true">The orchestration's allowlist</button><button type="button" role="radio" aria-checked="false" aria-describedby="adv-why-1" disabled>From your settings</button><button type="button" role="radio" aria-checked="false">Skip permission prompts</button></div><div class="cfg-hints" id="adv-p2-m-d"><p class="cur"><b>The orchestration's allowlist</b> Edits inside each copy are accepted; commands run only when the allowlist grants them.</p><p><b>From your settings</b> Briareu sets no mode: the mode and rules in your Claude Code settings decide, as in your terminal. If your settings set no mode, anything that needs approval is refused and listed.</p><p><b>Skip permission prompts</b> Every action runs without asking, except what the git guard, the sandbox and deny rules refuse.</p></div><p class="adv-why" id="adv-why-1">Only when the workers load your configuration (Mine).</p></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-t-l">The CLI's orchestration tools</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p2-t-l" aria-describedby="adv-p2-t-d"><button type="button" role="radio" aria-checked="true">Off</button><button type="button" role="radio" aria-checked="false">On</button></div><div class="cfg-hints" id="adv-p2-t-d"><p class="cur"><b>Off</b> Agents cannot start worktrees, background agents, scheduled runs, workflows or messages to other sessions.</p><p><b>On</b> What they start is not on the board, Cancel and quitting Briareu do not stop it, and its cost is not counted. Subagents that ask for their own worktree get one inside your folder, on a branch of their own.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-p">Permission prompts</span><span class="tag">Read-only</span></div><div class="cfg-hints" role="group" aria-labelledby="adv-p2-p"><p class="cur"><b>Deny and list</b> Anything that would ask is refused at once and listed. Ask in Briareu comes later.</p></div></div></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <a class="btn primary" href="manual.html" style="height: 34px; padding: 0 18px;">Start 4 workers</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: Git guard off, Sandbox off and Skip permission prompts</h2><p class="t3">The three changes that matter most. With Sandbox off and Skip permission prompts chosen, a warning-toned line under Permission mode adds "Agents can write anywhere your user can, your folder included." The Git guard Off consequence names the credentials and SSH keys it exposes. The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div class="fscroll" style="--top: 24px; --scrolled: 800px;">
+      <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-p3">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-p3" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name-p3">Name</label>
+            <input id="name-p3" class="input filled" value="Rename the config keys">
+          </div>
+          <div class="field">
+            <label for="repo-p3">Repository</label>
+            <input id="repo-p3" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+          </div>
+          <div style="grid-column: 1 / -1; margin-top: -4px;">
+            <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l-p3">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l-p3">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Config loader" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename db_url to database_url and api_key to apiKey in src/config/load.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="YAML fixtures" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in fixtures/*.yml. Keep the comments and the key order.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the keys in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Env variables" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename DB_URL and API_KEY in .env.example and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 240px 90px minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="model-p3">Model</label>
+            <input id="model-p3" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-p3">Parallel</label>
+            <input id="conc-p3" class="input filled num" value="2">
+          </div>
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px; height: 34px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-p3"><div class="cfg-head"><span class="flabel" id="cfg-l-p3">Agent configuration</span><span class="grow"></span></div><div class="seg" role="group" aria-labelledby="cfg-l-p3" aria-describedby="cfg-d-p3"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div><div class="cfg-hints" id="cfg-d-p3"><p class="cur"><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="true" aria-controls="adv-p3-b"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span>Advanced</span></button></div><div class="group adv-body" id="adv-p3-b"><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-g-l">Git guard</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p3-g-l" aria-describedby="adv-p3-g-d"><button type="button" role="radio" aria-checked="false">On</button><button type="button" role="radio" aria-checked="false">On, remotes allowed</button><button type="button" role="radio" aria-checked="true">Off</button></div><div class="cfg-hints" id="adv-p3-g-d"><p><b>On</b> Git commands that reach a remote, another folder or another branch are refused.</p><p><b>On, remotes allowed</b> Agents can push, pull and fetch with your remotes, and each such command shows in Needs you. Other folders and branches stay refused.</p><p class="cur"><b>Off</b> Git runs as in your terminal, with your remotes, credentials and SSH keys. Briareu refuses nothing, its own branches included, and reports what changed after each run.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-s-l">Briareu's sandbox</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p3-s-l" aria-describedby="adv-p3-s-d"><button type="button" role="radio" aria-checked="false">On</button><button type="button" role="radio" aria-checked="true">Off</button></div><div class="cfg-hints" id="adv-p3-s-d"><p><b>On</b> File tools write only inside each agent's copy, and agents that run commands without asking run them inside the OS sandbox.</p><p class="cur"><b>Off</b> Agents can write anywhere your user can, your folder included.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-m-l">Permission mode</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p3-m-l" aria-describedby="adv-p3-m-d"><button type="button" role="radio" aria-checked="false">The orchestration's allowlist</button><button type="button" role="radio" aria-checked="false" aria-describedby="adv-why-2" disabled>From your settings</button><button type="button" role="radio" aria-checked="true">Skip permission prompts</button></div><div class="cfg-hints" id="adv-p3-m-d"><p><b>The orchestration's allowlist</b> Edits inside each copy are accepted; commands run only when the allowlist grants them.</p><p><b>From your settings</b> Briareu sets no mode: the mode and rules in your Claude Code settings decide, as in your terminal. If your settings set no mode, anything that needs approval is refused and listed.</p><p class="cur"><b>Skip permission prompts</b> Every action runs without asking, except what the git guard, the sandbox and deny rules refuse.</p></div><p class="adv-why" id="adv-why-2">Only when the workers load your configuration (Mine).</p><p class="adv-line warn"><span class="dot warn"></span><span>Agents can write anywhere your user can, your folder included.</span></p></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-t-l">The CLI's orchestration tools</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p3-t-l" aria-describedby="adv-p3-t-d"><button type="button" role="radio" aria-checked="true">Off</button><button type="button" role="radio" aria-checked="false">On</button></div><div class="cfg-hints" id="adv-p3-t-d"><p class="cur"><b>Off</b> Agents cannot start worktrees, background agents, scheduled runs, workflows or messages to other sessions.</p><p><b>On</b> What they start is not on the board, Cancel and quitting Briareu do not stop it, and its cost is not counted. Subagents that ask for their own worktree get one inside your folder, on a branch of their own.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-p">Permission prompts</span><span class="tag">Read-only</span></div><div class="cfg-hints" role="group" aria-labelledby="adv-p3-p"><p class="cur"><b>Deny and list</b> Anything that would ask is refused at once and listed. Ask in Briareu comes later.</p></div></div></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <a class="btn primary" href="manual.html" style="height: 34px; padding: 0 18px;">Start 4 workers</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: the permission mode went back to the allowlist</h2><p class="t3">The workers were Mine with <b>From your settings</b> chosen; choosing Isolated sets the mode back to the orchestration's allowlist and says so in a polite live region under Permission mode. The line stays until the next change to a protection setting. The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div class="fscroll" style="--top: 24px; --scrolled: 800px;">
+      <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-p7">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-p7" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name-p7">Name</label>
+            <input id="name-p7" class="input filled" value="Rename the config keys">
+          </div>
+          <div class="field">
+            <label for="repo-p7">Repository</label>
+            <input id="repo-p7" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+          </div>
+          <div style="grid-column: 1 / -1; margin-top: -4px;">
+            <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l-p7">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l-p7">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Config loader" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename db_url to database_url and api_key to apiKey in src/config/load.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="YAML fixtures" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in fixtures/*.yml. Keep the comments and the key order.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the keys in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Env variables" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename DB_URL and API_KEY in .env.example and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 240px 90px minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="model-p7">Model</label>
+            <input id="model-p7" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-p7">Parallel</label>
+            <input id="conc-p7" class="input filled num" value="2">
+          </div>
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px; height: 34px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-p7"><div class="cfg-head"><span class="flabel" id="cfg-l-p7">Agent configuration</span><span class="grow"></span></div><div class="seg" role="group" aria-labelledby="cfg-l-p7" aria-describedby="cfg-d-p7"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div><div class="cfg-hints" id="cfg-d-p7"><p class="cur"><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="true" aria-controls="adv-p7-b"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span>Advanced</span></button></div><div class="group adv-body" id="adv-p7-b"><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-g-l">Git guard</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p7-g-l" aria-describedby="adv-p7-g-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">On, remotes allowed</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p7-g-d"><p class="cur"><b>On</b> Git commands that reach a remote, another folder or another branch are refused.</p><p><b>On, remotes allowed</b> Agents can push, pull and fetch with your remotes, and each such command shows in Needs you. Other folders and branches stay refused.</p><p><b>Off</b> Git runs as in your terminal, with your remotes, credentials and SSH keys. Briareu refuses nothing, its own branches included, and reports what changed after each run.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-s-l">Briareu's sandbox</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p7-s-l" aria-describedby="adv-p7-s-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p7-s-d"><p class="cur"><b>On</b> File tools write only inside each agent's copy, and agents that run commands without asking run them inside the OS sandbox.</p><p><b>Off</b> Agents can write anywhere your user can, your folder included.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-m-l">Permission mode</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p7-m-l" aria-describedby="adv-p7-m-d"><button type="button" role="radio" aria-checked="true">The orchestration's allowlist</button><button type="button" role="radio" aria-checked="false" aria-describedby="adv-why-3" disabled>From your settings</button><button type="button" role="radio" aria-checked="false">Skip permission prompts</button></div><div class="cfg-hints" id="adv-p7-m-d"><p class="cur"><b>The orchestration's allowlist</b> Edits inside each copy are accepted; commands run only when the allowlist grants them.</p><p><b>From your settings</b> Briareu sets no mode: the mode and rules in your Claude Code settings decide, as in your terminal. If your settings set no mode, anything that needs approval is refused and listed.</p><p><b>Skip permission prompts</b> Every action runs without asking, except what the git guard, the sandbox and deny rules refuse.</p></div><p class="adv-why" id="adv-why-3">Only when the workers load your configuration (Mine).</p><p class="adv-line" role="status"><span class="dot wait"></span><span>Permission mode went back to the orchestration's allowlist: Isolated workers have no settings of yours to take it from.</span></p></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-t-l">The CLI's orchestration tools</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p7-t-l" aria-describedby="adv-p7-t-d"><button type="button" role="radio" aria-checked="true">Off</button><button type="button" role="radio" aria-checked="false">On</button></div><div class="cfg-hints" id="adv-p7-t-d"><p class="cur"><b>Off</b> Agents cannot start worktrees, background agents, scheduled runs, workflows or messages to other sessions.</p><p><b>On</b> What they start is not on the board, Cancel and quitting Briareu do not stop it, and its cost is not counted. Subagents that ask for their own worktree get one inside your folder, on a branch of their own.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-p">Permission prompts</span><span class="tag">Read-only</span></div><div class="cfg-hints" role="group" aria-labelledby="adv-p7-p"><p class="cur"><b>Deny and list</b> Anything that would ask is refused at once and listed. Ask in Briareu comes later.</p></div></div></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <a class="btn primary" href="manual.html" style="height: 34px; padding: 0 18px;">Start 4 workers</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: Mine selected, From your settings chosen, orchestration tools on</h2><p class="t3"><b>From your settings</b> is available once the workers load your configuration (Mine); its consequence says the mode and rules of the user's Claude Code settings decide, and that anything that needs approval is refused and listed when they set no mode. With Mine workers the allowlist value gains "Your permission rules apply too." <b>The CLI's orchestration tools: On</b> shows its consequence as a warning-toned line (dot and words). The frame is scrolled to Permission mode; above it are the Mine warning (next frames), the commands and the Advanced header with Git guard (On, remotes allowed) and the sandbox (On). The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div class="fscroll" style="--top: 24px; --scrolled: 1650px;">
+      <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-m-p4">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-m-p4" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name-m-p4">Name</label>
+            <input id="name-m-p4" class="input filled" value="Rename the config keys">
+          </div>
+          <div class="field">
+            <label for="repo-m-p4">Repository</label>
+            <input id="repo-m-p4" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+          </div>
+          <div style="grid-column: 1 / -1; margin-top: -4px;">
+            <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l-m-p4">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l-m-p4">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Config loader" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename db_url to database_url and api_key to apiKey in src/config/load.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="YAML fixtures" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in fixtures/*.yml. Keep the comments and the key order.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the keys in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Env variables" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename DB_URL and API_KEY in .env.example and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 240px 90px minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="model-m-p4">Model</label>
+            <input id="model-m-p4" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-m-p4">Parallel</label>
+            <input id="conc-m-p4" class="input filled num" value="2">
+          </div>
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px; height: 34px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-m-p4"><div class="cfg-head"><span class="flabel" id="cfg-l-m-p4">Agent configuration</span><span class="grow"></span></div><div class="seg" role="group" aria-labelledby="cfg-l-m-p4" aria-describedby="cfg-d-m-p4"><button type="button" aria-pressed="false">Isolated</button><button type="button" aria-pressed="true" class="is-focus">Mine</button></div><div class="cfg-hints" id="cfg-d-m-p4"><p><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p class="cur"><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="callout mwarn" role="status" id="mw-p4"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>Your permission mode decides what runs without asking, as in your terminal.</li><li>Briareu still refuses git commands aimed at another folder or branch; your settings cannot lift that.</li><li>Briareu keeps file edits inside each copy; your settings cannot lift that.</li><li>A hook of yours that rewrites a git command is caught after the command runs once, and the agent is stopped.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li></ul></li><li>Subagents that ask for their own worktree get one inside your folder, because the CLI's orchestration tools are on.</li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="true" aria-controls="adv-p4-b"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span>Advanced</span></button></div><div class="group adv-body" id="adv-p4-b"><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-g-l">Git guard</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p4-g-l" aria-describedby="adv-p4-g-d"><button type="button" role="radio" aria-checked="false">On</button><button type="button" role="radio" aria-checked="true">On, remotes allowed</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p4-g-d"><p><b>On</b> Git commands that reach a remote, another folder or another branch are refused.</p><p class="cur"><b>On, remotes allowed</b> Agents can push, pull and fetch with your remotes, and each such command shows in Needs you. Other folders and branches stay refused.</p><p><b>Off</b> Git runs as in your terminal, with your remotes, credentials and SSH keys. Briareu refuses nothing, its own branches included, and reports what changed after each run.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-s-l">Briareu's sandbox</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p4-s-l" aria-describedby="adv-p4-s-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p4-s-d"><p class="cur"><b>On</b> File tools write only inside each agent's copy, and agents that run commands without asking run them inside the OS sandbox.</p><p><b>Off</b> Agents can write anywhere your user can, your folder included.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-m-l">Permission mode</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p4-m-l" aria-describedby="adv-p4-m-d"><button type="button" role="radio" aria-checked="false">The orchestration's allowlist</button><button type="button" role="radio" aria-checked="true">From your settings</button><button type="button" role="radio" aria-checked="false">Skip permission prompts</button></div><div class="cfg-hints" id="adv-p4-m-d"><p><b>The orchestration's allowlist</b> Edits inside each copy are accepted; commands run only when the allowlist grants them. Your permission rules apply too.</p><p class="cur"><b>From your settings</b> Briareu sets no mode: the mode and rules in your Claude Code settings decide, as in your terminal. If your settings set no mode, anything that needs approval is refused and listed.</p><p><b>Skip permission prompts</b> Every action runs without asking, except what the git guard, the sandbox and deny rules refuse.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-t-l">The CLI's orchestration tools</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p4-t-l" aria-describedby="adv-p4-t-d"><button type="button" role="radio" aria-checked="false">Off</button><button type="button" role="radio" aria-checked="true">On</button></div><div class="cfg-hints" id="adv-p4-t-d"><p><b>Off</b> Agents cannot start worktrees, background agents, scheduled runs, workflows or messages to other sessions.</p><p class="cur warn"><span class="dot warn"></span><span><b>On</b> What they start is not on the board, Cancel and quitting Briareu do not stop it, and its cost is not counted. Subagents that ask for their own worktree get one inside your folder, on a branch of their own.</span></p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-p">Permission prompts</span><span class="tag">Read-only</span></div><div class="cfg-hints" role="group" aria-labelledby="adv-p4-p"><p class="cur"><b>Deny and list</b> Anything that would ask is refused at once and listed. Ask in Briareu comes later.</p></div></div></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <a class="btn primary" href="manual.html" style="height: 34px; padding: 0 18px;">Start 4 workers</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: the Mine warning follows the settings (remotes allowed, From your settings, tools on)</h2><p class="t3">Whole sentences chosen per setting. Item 3 keeps today's text (sandbox on). Item 6 becomes "Your permission mode decides what runs without asking, as in your terminal." Item 7 splits: 7a for the git guard (remotes allowed: aimed at another folder or branch) and 7b for the files (sandbox on: file edits stay inside each copy). Item 11 (a hook that rewrites a git command) shows because the git guard is not off. Item 12 becomes "Subagents that ask for their own worktree get one inside your folder, because the CLI's orchestration tools are on." Advanced is collapsed, and its summary names the three differences. The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div class="fscroll" style="--top: 24px; --scrolled: 650px;">
+      <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-m-p5">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-m-p5" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name-m-p5">Name</label>
+            <input id="name-m-p5" class="input filled" value="Rename the config keys">
+          </div>
+          <div class="field">
+            <label for="repo-m-p5">Repository</label>
+            <input id="repo-m-p5" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+          </div>
+          <div style="grid-column: 1 / -1; margin-top: -4px;">
+            <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l-m-p5">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l-m-p5">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Config loader" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename db_url to database_url and api_key to apiKey in src/config/load.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="YAML fixtures" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in fixtures/*.yml. Keep the comments and the key order.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the keys in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Env variables" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename DB_URL and API_KEY in .env.example and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 240px 90px minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="model-m-p5">Model</label>
+            <input id="model-m-p5" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-m-p5">Parallel</label>
+            <input id="conc-m-p5" class="input filled num" value="2">
+          </div>
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px; height: 34px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-m-p5"><div class="cfg-head"><span class="flabel" id="cfg-l-m-p5">Agent configuration</span><span class="grow"></span></div><div class="seg" role="group" aria-labelledby="cfg-l-m-p5" aria-describedby="cfg-d-m-p5"><button type="button" aria-pressed="false">Isolated</button><button type="button" aria-pressed="true" class="is-focus">Mine</button></div><div class="cfg-hints" id="cfg-d-m-p5"><p><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p class="cur"><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="callout mwarn" role="status" id="mw-p5"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>Your permission mode decides what runs without asking, as in your terminal.</li><li>Briareu still refuses git commands aimed at another folder or branch; your settings cannot lift that.</li><li>Briareu keeps file edits inside each copy; your settings cannot lift that.</li><li>A hook of yours that rewrites a git command is caught after the command runs once, and the agent is stopped.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li></ul></li><li>Subagents that ask for their own worktree get one inside your folder, because the CLI's orchestration tools are on.</li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum diff" aria-live="polite">Git remotes allowed &middot; Permission mode: your settings &middot; Orchestration tools on</span></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 760px; justify-content: flex-end; gap: 12px;">
+        <a class="btn ghost" href="new.html">Cancel</a>
+        <a class="btn primary" href="manual.html" style="height: 34px; padding: 0 18px;">Start 4 workers</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: the Mine warning with the git guard and the sandbox off</h2><p class="t3">Item 3 becomes "Briareu's sandbox is off, so your own sandbox settings apply as in your terminal." Item 6 keeps today's text (Skip permission prompts is the orchestration's own mode). Item 7a becomes "Briareu's git guard is off, so nothing refuses git commands." There is no 7b (sandbox off) and no item 11 (git guard off). Item 12 keeps today's text and list, with the tools off. The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-workers="3" ></aside>
+  <main class="main">
+    <div class="fscroll" style="--top: 24px; --scrolled: 650px;">
+      <form class="col" style="width: 760px; gap: 14px;" aria-labelledby="new-h-m-p6">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-m-p6" class="title">New orchestration</h1>
+          <p class="t3">You write the subtasks. Every worker starts from the base commit, and each result reaches your folder when you apply it.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="name-m-p6">Name</label>
+            <input id="name-m-p6" class="input filled" value="Rename the config keys">
+          </div>
+          <div class="field">
+            <label for="repo-m-p6">Repository</label>
+            <input id="repo-m-p6" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+          </div>
+          <div style="grid-column: 1 / -1; margin-top: -4px;">
+            <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <a class="tile" href="new.html">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </a>
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="flabel" id="subs-l-m-p6">Subtasks</span>
+          <ol class="col" style="gap: 8px;" aria-labelledby="subs-l-m-p6">
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">1</span>
+            <input class="input filled" value="Config loader" aria-label="Title of subtask 1" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 1">Rename db_url to database_url and api_key to apiKey in src/config/load.ts and its types.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 1 up" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 1 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 1"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">2</span>
+            <input class="input filled" value="YAML fixtures" aria-label="Title of subtask 2" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 2">Apply the same renames in fixtures/*.yml. Keep the comments and the key order.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 2 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 2 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">3</span>
+            <input class="input filled" value="Docs examples" aria-label="Title of subtask 3" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 3">Rename the keys in docs/ and README.md examples. Run npm test when done.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 3 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 3 down"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 3"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          <li class="sub-row">
+            <span class="t3 mono" style="padding-top: 8px;">4</span>
+            <input class="input filled" value="Env variables" aria-label="Title of subtask 4" style="font-weight: 500;">
+            <textarea class="input filled" rows="2" aria-label="Brief of subtask 4">Rename DB_URL and API_KEY in .env.example and in the CLI help text.</textarea>
+            <span class="row" style="gap: 0; align-items: flex-start;">
+              <button class="ib" type="button" aria-label="Move subtask 4 up"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5L8 5.5l4 4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Move subtask 4 down" disabled style="opacity: 0.35;"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.5l4 4 4-4"></path></svg></button>
+              <button class="ib" type="button" aria-label="Remove subtask 4"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"></path></svg></button>
+            </span>
+          </li>
+          </ol>
+          <button class="link" type="button" style="align-self: flex-start; font-size: 12px; padding-top: 2px;">+ Add subtask</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 240px 90px minmax(0, 1fr); gap: 12px;">
+          <div class="field">
+            <label for="model-m-p6">Model</label>
+            <input id="model-m-p6" class="input filled mono" value="claude-haiku-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-m-p6">Parallel</label>
+            <input id="conc-m-p6" class="input filled num" value="2">
+          </div>
+          <div class="field">
+            <span class="flabel">Commands workers may run</span>
+            <div class="row" style="flex-wrap: wrap; gap: 6px; height: 34px;">
+              <span class="chip mono">npm test</span>
+              <span class="chip mono">npm run lint</span>
+              <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-m-p6"><div class="cfg-head"><span class="flabel" id="cfg-l-m-p6">Agent configuration</span><span class="grow"></span></div><div class="seg" role="group" aria-labelledby="cfg-l-m-p6" aria-describedby="cfg-d-m-p6"><button type="button" aria-pressed="false">Isolated</button><button type="button" aria-pressed="true" class="is-focus">Mine</button></div><div class="cfg-hints" id="cfg-d-m-p6"><p><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p class="cur"><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="callout mwarn" role="status" id="mw-p6"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Briareu's sandbox is off, so your own sandbox settings apply as in your terminal.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>A permission mode in your settings does not apply: Briareu sets it for this orchestration.</li><li>Briareu's git guard is off, so nothing refuses git commands.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li></ul></li><li>These subagents ask for their own worktree, so Briareu refuses them in this orchestration:<ul class="mfiles"><li>db-expert</li></ul></li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum diff" aria-live="polite">Git guard off &middot; Sandbox off &middot; Skips permission prompts</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">

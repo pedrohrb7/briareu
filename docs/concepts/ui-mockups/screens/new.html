@@ -13,7 +13,7 @@
   <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
 
   <main class="main">
-    <div class="fscroll" style="--top: 40px; --scrolled: 130px;">
+    <div class="fscroll" style="--top: 40px; --scrolled: 0px;">
       <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h">
         <div class="col" style="gap: 4px;">
           <h1 id="new-h" class="title">New orchestration</h1>
@@ -74,16 +74,7 @@
           </div>
         </div>
 
-        <div class="col" style="gap: 14px;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l" aria-describedby="skip-d" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l">Let workers skip permission prompts</span><span id="skip-d" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree. Never the leader.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
-          </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l" aria-describedby="rem-d" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l">Let agents use git remotes</span><span id="rem-d" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
-          </div>
-        </div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum" aria-live="polite">Briareu defaults</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
@@ -159,16 +150,7 @@
           </div>
         </div>
 
-        <div class="col" style="gap: 14px;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-b" aria-describedby="skip-d-b" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l-b">Let workers skip permission prompts</span><span id="skip-d-b" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree. Never the leader.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
-          </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l-b" aria-describedby="rem-d-b" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l-b">Let agents use git remotes</span><span id="rem-d-b" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
-          </div>
-        </div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum" aria-live="polite">Briareu defaults</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
@@ -245,16 +227,7 @@
           </div>
         </div>
 
-        <div class="col" style="gap: 14px;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-b-c" aria-describedby="skip-d-b-c" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l-b-c">Let workers skip permission prompts</span><span id="skip-d-b-c" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree. Never the leader.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
-          </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l-b-c" aria-describedby="rem-d-b-c" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l-b-c">Let agents use git remotes</span><span id="rem-d-b-c" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
-          </div>
-        </div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum" aria-live="polite">Briareu defaults</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
@@ -265,12 +238,12 @@
     </footer>
   </main>
 <div class="ov"><div class="dialog fcd" role="dialog" aria-modal="false" aria-labelledby="fct16"><h2 id="fct16">Make the first commit</h2><div class="fc-body"><p class="t2">Briareu will run <span class="mono">git init</span> here and make the first commit.</p><dl class="kv"><dt>Folder</dt><dd class="mono ell" title="/home/user/projects/invoices">/home/user/projects/invoices</dd><dt>Branch</dt><dd class="mono">main</dd><dt>Message</dt><dd class="mono">Initial commit</dd></dl><div class="fc-id"><div class="field"><label for="f1">Name</label><input id="f1" class="input filled" value="Sam Rivera" autocomplete="off"></div><div class="field"><label for="f2">Email</label><input id="f2" class="input filled" value="sam@example.com" autocomplete="off"></div></div><p class="hint">Used for this commit only. To set them for every commit, use git config.</p><div class="fsum"><span class="lead num">128 files, 4.2 MB</span><span>No .gitignore in this folder: every file goes into the commit</span><span><span class="mono">vendor/pdf-kit/</span> Has its own git repository: left out</span></div><div class="etree"><div class="dlist-head"><span class="grow">As of 14:03</span><button class="btn sm ghost" type="button"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3.5v3h-3"/><path d="M12.6 6.5A5 5 0 1 0 13 8.5"/></svg> Refresh</button></div><div class="etree-body" role="tree" tabindex="0" aria-label="Files that go into the first commit"><div class="erow" role="treeitem" id="en3" aria-level="1" aria-expanded="false" aria-label="assets, folder, 9 files, 388 KB, collapsed" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">assets/</span></span><span class="c" aria-hidden="true">9 files</span><span class="c" aria-hidden="true">388 KB</span></div><div class="erow cur" role="treeitem" id="en4" aria-level="1" aria-expanded="true" aria-label="src, folder, 96 files, 3.1 MB, expanded" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span class="mono nm">src/</span></span><span class="c" aria-hidden="true">96 files</span><span class="c" aria-hidden="true">3.1 MB</span></div><div class="erow" role="treeitem" id="en5" aria-level="2" aria-expanded="false" aria-label="components, folder, 41 files, 1.2 MB, collapsed" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">components/</span></span><span class="c" aria-hidden="true">41 files</span><span class="c" aria-hidden="true">1.2 MB</span></div><div class="erow" role="treeitem" id="en6" aria-level="2" aria-expanded="false" aria-label="lib, folder, 22 files, 640 KB, collapsed" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">lib/</span></span><span class="c" aria-hidden="true">22 files</span><span class="c" aria-hidden="true">640 KB</span></div><div class="erow" role="treeitem" id="en7" aria-level="2" aria-expanded="false" aria-label="pdf, folder, 18 files, 968 KB, collapsed" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">pdf/</span></span><span class="c" aria-hidden="true">18 files</span><span class="c" aria-hidden="true">968 KB</span></div><div class="erow" role="treeitem" id="en8" aria-level="2" aria-expanded="false" aria-label="server, folder, 12 files, 300 KB, collapsed" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">server/</span></span><span class="c" aria-hidden="true">12 files</span><span class="c" aria-hidden="true">300 KB</span></div><div class="erow" role="treeitem" id="en9" aria-level="2" aria-label="index.ts, file, 1.4 KB" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">index.ts</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">1.4 KB</span></div><div class="erow" role="treeitem" id="en10" aria-level="2" aria-label="types.ts, file, 3.2 KB" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">types.ts</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">3.2 KB</span></div><div class="erow" role="treeitem" id="en11" aria-level="2" aria-label="vite-env.d.ts, file, 38 B" style="--lvl: 1;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">vite-env.d.ts</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">38 B</span></div><div class="erow" role="treeitem" id="en12" aria-level="1" aria-expanded="false" aria-label="templates, folder, 14 files, 612 KB, collapsed" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span class="mono nm">templates/</span></span><span class="c" aria-hidden="true">14 files</span><span class="c" aria-hidden="true">612 KB</span></div><div class="erow" role="treeitem" id="en13" aria-level="1" aria-label=".editorconfig, file, 214 B" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">.editorconfig</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">214 B</span></div><div class="erow" role="treeitem" id="en14" aria-level="1" aria-label=".prettierrc, file, 96 B" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">.prettierrc</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">96 B</span></div><div class="erow" role="treeitem" id="en15" aria-level="1" aria-label="LICENSE, file, 1.1 KB" style="--lvl: 0;"><span class="en" aria-hidden="true"><span class="chev"></span><span class="mono nm">LICENSE</span></span><span class="c" aria-hidden="true"></span><span class="c" aria-hidden="true">1.1 KB</span></div></div></div></div><div class="fc-foot"><button class="btn ghost is-focus" type="button">Cancel</button><button class="btn primary" type="button">Commit 128 files</button></div></div></div></div>
-<div class="q cap"><h2 class="heading">Agent configuration: Mine selected</h2><p class="t3">One value sets both roles. The warning appears under the control while any role is Mine; focus stays on the control (Mine is the focused segment) and the warning is a polite live region, so a screen reader hears its title once. Item 8 names the files the repository's preflight found that the agents' copies do not hold: an untracked <span class="mono">CLAUDE.local.md</span> and an untracked <span class="mono">.claude/skills/deploy/SKILL.md</span>. Let agents use git remotes is off, so item 7 is the first sentence. The form is drawn scrolled to the control; the real form scrolls under its sticky footer.</p></div>
+<div class="q cap"><h2 class="heading">Agent configuration: Mine selected</h2><p class="t3">One value sets both roles. The warning appears under the control while any role is Mine; focus stays on the control (Mine is the focused segment) and the warning is a polite live region, so a screen reader hears its title once. Item 8 names the files the repository's preflight found that the agents' copies do not hold: an untracked <span class="mono">CLAUDE.local.md</span> and an untracked <span class="mono">.claude/skills/deploy/SKILL.md</span>. Git guard is On, so item 7 is 7a (git commands beyond an agent's folder) followed by 7b (file edits stay inside each copy), and item 11 (a hook that rewrites a git command) follows. Advanced is collapsed at the Briareu defaults. The form is drawn scrolled to the control; the real form scrolls under its sticky footer.</p></div>
 <div class="q">
   <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
 
   <main class="main">
-    <div class="fscroll" style="--top: 40px; --scrolled: 440px;">
+    <div class="fscroll" style="--top: 40px; --scrolled: 304px;">
       <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-m">
         <div class="col" style="gap: 4px;">
           <h1 id="new-h-m" class="title">New orchestration</h1>
@@ -322,7 +295,7 @@
         </div>
 
         <div class="cfg" role="group" aria-labelledby="cfg-l-m"><div class="cfg-head"><span class="flabel" id="cfg-l-m">Agent configuration</span><span class="grow"></span><button class="link sm" type="button">Choose separately</button></div><div class="seg" role="group" aria-labelledby="cfg-l-m" aria-describedby="cfg-d-m"><button type="button" aria-pressed="false">Isolated</button><button type="button" aria-pressed="true" class="is-focus">Mine</button></div><div class="cfg-hints" id="cfg-d-m"><p><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p class="cur"><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
-        <div class="callout mwarn" role="status" id="mw-m"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>A permission mode in your settings does not apply: Briareu sets it for this orchestration.</li><li>Briareu still refuses git commands that reach beyond an agent's folder, and keeps file edits inside each copy; your settings cannot lift that.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li></ul></li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
+        <div class="callout mwarn" role="status" id="mw-m"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>A permission mode in your settings does not apply: Briareu sets it for this orchestration.</li><li>Briareu still refuses git commands that reach beyond an agent's folder; your settings cannot lift that.</li><li>Briareu keeps file edits inside each copy; your settings cannot lift that.</li><li>A hook of yours that rewrites a git command is caught after the command runs once, and the agent is stopped.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li></ul></li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
         <div class="field">
           <span class="flabel">Commands workers may run</span>
           <div class="row" style="flex-wrap: wrap; gap: 6px;">
@@ -332,16 +305,7 @@
           </div>
         </div>
 
-        <div class="col" style="gap: 14px;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-m" aria-describedby="skip-d-m" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l-m">Let workers skip permission prompts</span><span id="skip-d-m" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree. Never the leader.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
-          </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l-m" aria-describedby="rem-d-m" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l-m">Let agents use git remotes</span><span id="rem-d-m" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
-          </div>
-        </div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum" aria-live="polite">Briareu defaults</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
@@ -352,12 +316,12 @@
     </footer>
   </main>
 </div>
-<div class="q cap"><h2 class="heading">Agent configuration: Choose separately, the leader Mine and the workers Isolated</h2><p class="t3"><b>Choose separately</b> splits the control into Leader and Workers rows (<b>Use one for both</b> joins them again, taking the leader's value). The warning stays because the leader is Mine. Here the repository preflight has not landed (or found nothing), so item 8 is its generic sentence, and Let agents use git remotes is on, so item 7 is the second sentence.</p></div>
+<div class="q cap"><h2 class="heading">Agent configuration: Choose separately, the leader Mine and the workers Isolated</h2><p class="t3"><b>Choose separately</b> splits the control into Leader and Workers rows (<b>Use one for both</b> joins them again, taking the leader's value). The warning stays because the leader is Mine. Here the repository preflight has not landed (or found nothing), so item 8 is its generic sentence, and Git guard is On with remotes allowed (the Advanced summary names it), so item 7a is its second sentence: git commands aimed at another folder or branch.</p></div>
 <div class="q">
   <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
 
   <main class="main">
-    <div class="fscroll" style="--top: 40px; --scrolled: 440px;">
+    <div class="fscroll" style="--top: 40px; --scrolled: 304px;">
       <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-s">
         <div class="col" style="gap: 4px;">
           <h1 id="new-h-s" class="title">New orchestration</h1>
@@ -409,7 +373,7 @@
         </div>
 
         <div class="cfg" role="group" aria-labelledby="cfg-l-s"><div class="cfg-head"><span class="flabel" id="cfg-l-s">Agent configuration</span><span class="grow"></span><button class="link sm" type="button">Use one for both</button></div><div class="cfg-roles"><div class="cfg-role"><span class="rl" id="cfg-lr-s">Leader</span><div class="seg" role="group" aria-labelledby="cfg-lr-s"><button type="button" aria-pressed="false">Isolated</button><button type="button" aria-pressed="true">Mine</button></div></div><div class="cfg-role"><span class="rl" id="cfg-wr-s">Workers</span><div class="seg" role="group" aria-labelledby="cfg-wr-s"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div></div></div><div class="cfg-hints" id="cfg-d-s"><p><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p class="cur"><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
-        <div class="callout mwarn" role="status" id="mw-s"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>A permission mode in your settings does not apply: Briareu sets it for this orchestration.</li><li>Briareu still refuses git commands aimed at another folder or branch, and keeps file edits inside each copy; your settings cannot lift that.</li><li>Files you have not committed, and CLAUDE.md files above this folder, are not in the agents' copies, so they do not load.</li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
+        <div class="callout mwarn" role="status" id="mw-s"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>A permission mode in your settings does not apply: Briareu sets it for this orchestration.</li><li>Briareu still refuses git commands aimed at another folder or branch; your settings cannot lift that.</li><li>Briareu keeps file edits inside each copy; your settings cannot lift that.</li><li>A hook of yours that rewrites a git command is caught after the command runs once, and the agent is stopped.</li><li>Files you have not committed, and CLAUDE.md files above this folder, are not in the agents' copies, so they do not load.</li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
         <div class="field">
           <span class="flabel">Commands workers may run</span>
           <div class="row" style="flex-wrap: wrap; gap: 6px;">
@@ -419,16 +383,7 @@
           </div>
         </div>
 
-        <div class="col" style="gap: 14px;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-s" aria-describedby="skip-d-s" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l-s">Let workers skip permission prompts</span><span id="skip-d-s" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree. Never the leader.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
-          </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch on" type="button" role="switch" aria-checked="true" aria-labelledby="rem-l-s" aria-describedby="rem-d-s" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l-s">Let agents use git remotes</span><span id="rem-d-s" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
-          </div>
-        </div>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum diff" aria-live="polite">Git remotes allowed</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
@@ -444,7 +399,7 @@
   <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
 
   <main class="main">
-    <div class="fscroll" style="--top: 40px; --scrolled: 190px;">
+    <div class="fscroll" style="--top: 40px; --scrolled: 54px;">
       <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-f">
         <div class="col" style="gap: 4px;">
           <h1 id="new-h-f" class="title">New orchestration</h1>
@@ -505,16 +460,549 @@
           </div>
         </div>
 
-        <div class="col" style="gap: 14px;">
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="skip-l-f" aria-describedby="skip-d-f" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="skip-l-f">Let workers skip permission prompts</span><span id="skip-d-f" class="col" style="gap: 2px;"><span class="hint">Everything runs without asking, except the git commands Briareu blocks and writes outside the worktree. Never the leader.</span><span class="hint">Blocking works on the commands an agent asks to run. A script or another tool that reaches the same effect is not caught.</span></span></span>
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum" aria-live="polite">Briareu defaults</span></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 640px; justify-content: flex-end; gap: 12px;">
+        <span class="t3" style="font-size: 12px;">The leader reads the repository first</span>
+        <a class="btn primary" href="plan.html" style="height: 34px; padding: 0 18px;">Start</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: Advanced collapsed, with two differences</h2><p class="t3">Advanced is collapsed by default and its summary line says "Briareu defaults" (the first frame of this page). With changes it names each difference, joined with a middle dot, in a polite live region, so a change is read once while the section is collapsed. Here the Git guard and the sandbox are off (Isolated workers). The summary is the only place the differences show before Start.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
+
+  <main class="main">
+    <div class="fscroll" style="--top: 40px; --scrolled: 0px;">
+      <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-p1">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-p1" class="title">New orchestration</h1>
+          <p class="t3">Describe what you want done. Nothing runs until you approve a plan.</p>
+        </div>
+
+        <div class="field">
+          <label for="goal-p1">Goal</label>
+          <textarea id="goal-p1" class="input filled" rows="3" style="font-size: 14px; line-height: 22px;">Add a CSV export to the sales report. It should follow the active filters, and the existing tests must stay green.</textarea>
+        </div>
+
+        <div class="field">
+          <label for="repo-p1">Repository</label>
+          <div class="row">
+            <input id="repo-p1" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+            <button class="btn" type="button">Browse</button>
           </div>
-          <div class="row" style="gap: 10px; align-items: flex-start;">
-            <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="rem-l-f" aria-describedby="rem-d-f" style="margin-top: 1px;"></button>
-            <span class="col" style="gap: 2px;"><span id="rem-l-f">Let agents use git remotes</span><span id="rem-d-f" class="hint">Off by default. Lets push, pull, fetch, clone and remote changes follow the permissions above, and shows each one in Needs you. Git commands aimed at other folders or branches stay blocked.</span></span>
+          <span class="st ok" style="font-size: 12px;"><span class="dot ok"></span>main, clean working tree</span>
+          <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </button>
+            <a class="tile" href="new-manual.html">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </a>
           </div>
         </div>
+
+        <div style="display: grid; grid-template-columns: 200px minmax(0, 1fr) 110px; gap: 12px;">
+          <div class="field">
+            <label for="leader-p1">Leader</label>
+            <select id="leader-p1" class="input filled"><option>Claude Code</option><option disabled>Codex (not installed)</option></select>
+          </div>
+          <div class="field">
+            <label for="model-p1">Model</label>
+            <input id="model-p1" class="input filled mono" value="claude-opus-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-p1">Parallel</label>
+            <input id="conc-p1" class="input filled num" value="4">
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-p1"><div class="cfg-head"><span class="flabel" id="cfg-l-p1">Agent configuration</span><span class="grow"></span><button class="link sm" type="button">Choose separately</button></div><div class="seg" role="group" aria-labelledby="cfg-l-p1" aria-describedby="cfg-d-p1"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div><div class="cfg-hints" id="cfg-d-p1"><p class="cur"><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="field">
+          <span class="flabel">Commands workers may run</span>
+          <div class="row" style="flex-wrap: wrap; gap: 6px;">
+            <span class="chip mono">npm test</span>
+            <span class="chip mono">npm run lint</span>
+            <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+          </div>
+        </div>
+
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum diff" aria-live="polite">Git guard off &middot; Sandbox off</span></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 640px; justify-content: flex-end; gap: 12px;">
+        <span class="t3" style="font-size: 12px;">The leader reads the repository first</span>
+        <a class="btn primary" href="plan.html" style="height: 34px; padding: 0 18px;">Start</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: Advanced expanded at the defaults, Isolated workers</h2><p class="t3">Each setting is a radio group (a segmented control, the model of Agent configuration) and every value has its one-line consequence under the control; the current one is highlighted and read with the value. <b>From your settings</b> is disabled while the workers are Isolated, with its reason under the group. <b>Permission prompts</b> is read-only text ("Ask in Briareu comes later"). In the leader form a note under Permission mode says the leader never edits, so the mode applies to the workers. The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
+
+  <main class="main">
+    <div class="fscroll" style="--top: 40px; --scrolled: 740px;">
+      <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-p2">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-p2" class="title">New orchestration</h1>
+          <p class="t3">Describe what you want done. Nothing runs until you approve a plan.</p>
+        </div>
+
+        <div class="field">
+          <label for="goal-p2">Goal</label>
+          <textarea id="goal-p2" class="input filled" rows="3" style="font-size: 14px; line-height: 22px;">Add a CSV export to the sales report. It should follow the active filters, and the existing tests must stay green.</textarea>
+        </div>
+
+        <div class="field">
+          <label for="repo-p2">Repository</label>
+          <div class="row">
+            <input id="repo-p2" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+            <button class="btn" type="button">Browse</button>
+          </div>
+          <span class="st ok" style="font-size: 12px;"><span class="dot ok"></span>main, clean working tree</span>
+          <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </button>
+            <a class="tile" href="new-manual.html">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </a>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 200px minmax(0, 1fr) 110px; gap: 12px;">
+          <div class="field">
+            <label for="leader-p2">Leader</label>
+            <select id="leader-p2" class="input filled"><option>Claude Code</option><option disabled>Codex (not installed)</option></select>
+          </div>
+          <div class="field">
+            <label for="model-p2">Model</label>
+            <input id="model-p2" class="input filled mono" value="claude-opus-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-p2">Parallel</label>
+            <input id="conc-p2" class="input filled num" value="4">
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-p2"><div class="cfg-head"><span class="flabel" id="cfg-l-p2">Agent configuration</span><span class="grow"></span><button class="link sm" type="button">Choose separately</button></div><div class="seg" role="group" aria-labelledby="cfg-l-p2" aria-describedby="cfg-d-p2"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div><div class="cfg-hints" id="cfg-d-p2"><p class="cur"><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="field">
+          <span class="flabel">Commands workers may run</span>
+          <div class="row" style="flex-wrap: wrap; gap: 6px;">
+            <span class="chip mono">npm test</span>
+            <span class="chip mono">npm run lint</span>
+            <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+          </div>
+        </div>
+
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="true" aria-controls="adv-p2-b"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span>Advanced</span></button></div><div class="group adv-body" id="adv-p2-b"><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-g-l">Git guard</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p2-g-l" aria-describedby="adv-p2-g-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">On, remotes allowed</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p2-g-d"><p class="cur"><b>On</b> Git commands that reach a remote, another folder or another branch are refused.</p><p><b>On, remotes allowed</b> Agents can push, pull and fetch with your remotes, and each such command shows in Needs you. Other folders and branches stay refused.</p><p><b>Off</b> Git runs as in your terminal, with your remotes, credentials and SSH keys. Briareu refuses nothing, its own branches included, and reports what changed after each run.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-s-l">Briareu's sandbox</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p2-s-l" aria-describedby="adv-p2-s-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p2-s-d"><p class="cur"><b>On</b> File tools write only inside each agent's copy, and agents that run commands without asking run them inside the OS sandbox.</p><p><b>Off</b> Agents can write anywhere your user can, your folder included.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-m-l">Permission mode</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p2-m-l" aria-describedby="adv-p2-m-d"><button type="button" role="radio" aria-checked="true">The orchestration's allowlist</button><button type="button" role="radio" aria-checked="false" aria-describedby="adv-why-1" disabled>From your settings</button><button type="button" role="radio" aria-checked="false">Skip permission prompts</button></div><div class="cfg-hints" id="adv-p2-m-d"><p class="cur"><b>The orchestration's allowlist</b> Edits inside each copy are accepted; commands run only when the allowlist grants them.</p><p><b>From your settings</b> Briareu sets no mode: the mode and rules in your Claude Code settings decide, as in your terminal. If your settings set no mode, anything that needs approval is refused and listed.</p><p><b>Skip permission prompts</b> Every action runs without asking, except what the git guard, the sandbox and deny rules refuse.</p></div><p class="adv-why" id="adv-why-1">Only when the workers load your configuration (Mine).</p><p class="adv-why">The leader never edits or runs commands, so this applies to the workers.</p></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-t-l">The CLI's orchestration tools</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p2-t-l" aria-describedby="adv-p2-t-d"><button type="button" role="radio" aria-checked="true">Off</button><button type="button" role="radio" aria-checked="false">On</button></div><div class="cfg-hints" id="adv-p2-t-d"><p class="cur"><b>Off</b> Agents cannot start worktrees, background agents, scheduled runs, workflows or messages to other sessions.</p><p><b>On</b> What they start is not on the board, Cancel and quitting Briareu do not stop it, and its cost is not counted. Subagents that ask for their own worktree get one inside your folder, on a branch of their own.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p2-p">Permission prompts</span><span class="tag">Read-only</span></div><div class="cfg-hints" role="group" aria-labelledby="adv-p2-p"><p class="cur"><b>Deny and list</b> Anything that would ask is refused at once and listed. Ask in Briareu comes later.</p></div></div></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 640px; justify-content: flex-end; gap: 12px;">
+        <span class="t3" style="font-size: 12px;">The leader reads the repository first</span>
+        <a class="btn primary" href="plan.html" style="height: 34px; padding: 0 18px;">Start</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: Git guard off, Sandbox off and Skip permission prompts</h2><p class="t3">The three changes that matter most. With Sandbox off and Skip permission prompts chosen, a warning-toned line under Permission mode adds "Agents can write anywhere your user can, your folder included." The Git guard Off consequence names the credentials and SSH keys it exposes. The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
+
+  <main class="main">
+    <div class="fscroll" style="--top: 40px; --scrolled: 740px;">
+      <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-p3">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-p3" class="title">New orchestration</h1>
+          <p class="t3">Describe what you want done. Nothing runs until you approve a plan.</p>
+        </div>
+
+        <div class="field">
+          <label for="goal-p3">Goal</label>
+          <textarea id="goal-p3" class="input filled" rows="3" style="font-size: 14px; line-height: 22px;">Add a CSV export to the sales report. It should follow the active filters, and the existing tests must stay green.</textarea>
+        </div>
+
+        <div class="field">
+          <label for="repo-p3">Repository</label>
+          <div class="row">
+            <input id="repo-p3" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+            <button class="btn" type="button">Browse</button>
+          </div>
+          <span class="st ok" style="font-size: 12px;"><span class="dot ok"></span>main, clean working tree</span>
+          <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </button>
+            <a class="tile" href="new-manual.html">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </a>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 200px minmax(0, 1fr) 110px; gap: 12px;">
+          <div class="field">
+            <label for="leader-p3">Leader</label>
+            <select id="leader-p3" class="input filled"><option>Claude Code</option><option disabled>Codex (not installed)</option></select>
+          </div>
+          <div class="field">
+            <label for="model-p3">Model</label>
+            <input id="model-p3" class="input filled mono" value="claude-opus-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-p3">Parallel</label>
+            <input id="conc-p3" class="input filled num" value="4">
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-p3"><div class="cfg-head"><span class="flabel" id="cfg-l-p3">Agent configuration</span><span class="grow"></span><button class="link sm" type="button">Choose separately</button></div><div class="seg" role="group" aria-labelledby="cfg-l-p3" aria-describedby="cfg-d-p3"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div><div class="cfg-hints" id="cfg-d-p3"><p class="cur"><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="field">
+          <span class="flabel">Commands workers may run</span>
+          <div class="row" style="flex-wrap: wrap; gap: 6px;">
+            <span class="chip mono">npm test</span>
+            <span class="chip mono">npm run lint</span>
+            <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+          </div>
+        </div>
+
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="true" aria-controls="adv-p3-b"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span>Advanced</span></button></div><div class="group adv-body" id="adv-p3-b"><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-g-l">Git guard</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p3-g-l" aria-describedby="adv-p3-g-d"><button type="button" role="radio" aria-checked="false">On</button><button type="button" role="radio" aria-checked="false">On, remotes allowed</button><button type="button" role="radio" aria-checked="true">Off</button></div><div class="cfg-hints" id="adv-p3-g-d"><p><b>On</b> Git commands that reach a remote, another folder or another branch are refused.</p><p><b>On, remotes allowed</b> Agents can push, pull and fetch with your remotes, and each such command shows in Needs you. Other folders and branches stay refused.</p><p class="cur"><b>Off</b> Git runs as in your terminal, with your remotes, credentials and SSH keys. Briareu refuses nothing, its own branches included, and reports what changed after each run.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-s-l">Briareu's sandbox</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p3-s-l" aria-describedby="adv-p3-s-d"><button type="button" role="radio" aria-checked="false">On</button><button type="button" role="radio" aria-checked="true">Off</button></div><div class="cfg-hints" id="adv-p3-s-d"><p><b>On</b> File tools write only inside each agent's copy, and agents that run commands without asking run them inside the OS sandbox.</p><p class="cur"><b>Off</b> Agents can write anywhere your user can, your folder included.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-m-l">Permission mode</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p3-m-l" aria-describedby="adv-p3-m-d"><button type="button" role="radio" aria-checked="false">The orchestration's allowlist</button><button type="button" role="radio" aria-checked="false" aria-describedby="adv-why-2" disabled>From your settings</button><button type="button" role="radio" aria-checked="true">Skip permission prompts</button></div><div class="cfg-hints" id="adv-p3-m-d"><p><b>The orchestration's allowlist</b> Edits inside each copy are accepted; commands run only when the allowlist grants them.</p><p><b>From your settings</b> Briareu sets no mode: the mode and rules in your Claude Code settings decide, as in your terminal. If your settings set no mode, anything that needs approval is refused and listed.</p><p class="cur"><b>Skip permission prompts</b> Every action runs without asking, except what the git guard, the sandbox and deny rules refuse.</p></div><p class="adv-why" id="adv-why-2">Only when the workers load your configuration (Mine).</p><p class="adv-why">The leader never edits or runs commands, so this applies to the workers.</p><p class="adv-line warn"><span class="dot warn"></span><span>Agents can write anywhere your user can, your folder included.</span></p></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-t-l">The CLI's orchestration tools</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p3-t-l" aria-describedby="adv-p3-t-d"><button type="button" role="radio" aria-checked="true">Off</button><button type="button" role="radio" aria-checked="false">On</button></div><div class="cfg-hints" id="adv-p3-t-d"><p class="cur"><b>Off</b> Agents cannot start worktrees, background agents, scheduled runs, workflows or messages to other sessions.</p><p><b>On</b> What they start is not on the board, Cancel and quitting Briareu do not stop it, and its cost is not counted. Subagents that ask for their own worktree get one inside your folder, on a branch of their own.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p3-p">Permission prompts</span><span class="tag">Read-only</span></div><div class="cfg-hints" role="group" aria-labelledby="adv-p3-p"><p class="cur"><b>Deny and list</b> Anything that would ask is refused at once and listed. Ask in Briareu comes later.</p></div></div></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 640px; justify-content: flex-end; gap: 12px;">
+        <span class="t3" style="font-size: 12px;">The leader reads the repository first</span>
+        <a class="btn primary" href="plan.html" style="height: 34px; padding: 0 18px;">Start</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: the permission mode went back to the allowlist</h2><p class="t3">The workers were Mine with <b>From your settings</b> chosen; choosing Isolated sets the mode back to the orchestration's allowlist and says so in a polite live region under Permission mode. The line stays until the next change to a protection setting. The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
+
+  <main class="main">
+    <div class="fscroll" style="--top: 40px; --scrolled: 740px;">
+      <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-p7">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-p7" class="title">New orchestration</h1>
+          <p class="t3">Describe what you want done. Nothing runs until you approve a plan.</p>
+        </div>
+
+        <div class="field">
+          <label for="goal-p7">Goal</label>
+          <textarea id="goal-p7" class="input filled" rows="3" style="font-size: 14px; line-height: 22px;">Add a CSV export to the sales report. It should follow the active filters, and the existing tests must stay green.</textarea>
+        </div>
+
+        <div class="field">
+          <label for="repo-p7">Repository</label>
+          <div class="row">
+            <input id="repo-p7" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+            <button class="btn" type="button">Browse</button>
+          </div>
+          <span class="st ok" style="font-size: 12px;"><span class="dot ok"></span>main, clean working tree</span>
+          <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </button>
+            <a class="tile" href="new-manual.html">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </a>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 200px minmax(0, 1fr) 110px; gap: 12px;">
+          <div class="field">
+            <label for="leader-p7">Leader</label>
+            <select id="leader-p7" class="input filled"><option>Claude Code</option><option disabled>Codex (not installed)</option></select>
+          </div>
+          <div class="field">
+            <label for="model-p7">Model</label>
+            <input id="model-p7" class="input filled mono" value="claude-opus-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-p7">Parallel</label>
+            <input id="conc-p7" class="input filled num" value="4">
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-p7"><div class="cfg-head"><span class="flabel" id="cfg-l-p7">Agent configuration</span><span class="grow"></span><button class="link sm" type="button">Choose separately</button></div><div class="seg" role="group" aria-labelledby="cfg-l-p7" aria-describedby="cfg-d-p7"><button type="button" aria-pressed="true">Isolated</button><button type="button" aria-pressed="false">Mine</button></div><div class="cfg-hints" id="cfg-d-p7"><p class="cur"><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="field">
+          <span class="flabel">Commands workers may run</span>
+          <div class="row" style="flex-wrap: wrap; gap: 6px;">
+            <span class="chip mono">npm test</span>
+            <span class="chip mono">npm run lint</span>
+            <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+          </div>
+        </div>
+
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="true" aria-controls="adv-p7-b"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span>Advanced</span></button></div><div class="group adv-body" id="adv-p7-b"><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-g-l">Git guard</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p7-g-l" aria-describedby="adv-p7-g-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">On, remotes allowed</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p7-g-d"><p class="cur"><b>On</b> Git commands that reach a remote, another folder or another branch are refused.</p><p><b>On, remotes allowed</b> Agents can push, pull and fetch with your remotes, and each such command shows in Needs you. Other folders and branches stay refused.</p><p><b>Off</b> Git runs as in your terminal, with your remotes, credentials and SSH keys. Briareu refuses nothing, its own branches included, and reports what changed after each run.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-s-l">Briareu's sandbox</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p7-s-l" aria-describedby="adv-p7-s-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p7-s-d"><p class="cur"><b>On</b> File tools write only inside each agent's copy, and agents that run commands without asking run them inside the OS sandbox.</p><p><b>Off</b> Agents can write anywhere your user can, your folder included.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-m-l">Permission mode</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p7-m-l" aria-describedby="adv-p7-m-d"><button type="button" role="radio" aria-checked="true">The orchestration's allowlist</button><button type="button" role="radio" aria-checked="false" aria-describedby="adv-why-3" disabled>From your settings</button><button type="button" role="radio" aria-checked="false">Skip permission prompts</button></div><div class="cfg-hints" id="adv-p7-m-d"><p class="cur"><b>The orchestration's allowlist</b> Edits inside each copy are accepted; commands run only when the allowlist grants them.</p><p><b>From your settings</b> Briareu sets no mode: the mode and rules in your Claude Code settings decide, as in your terminal. If your settings set no mode, anything that needs approval is refused and listed.</p><p><b>Skip permission prompts</b> Every action runs without asking, except what the git guard, the sandbox and deny rules refuse.</p></div><p class="adv-why" id="adv-why-3">Only when the workers load your configuration (Mine).</p><p class="adv-line" role="status"><span class="dot wait"></span><span>Permission mode went back to the orchestration's allowlist: Isolated workers have no settings of yours to take it from.</span></p><p class="adv-why">The leader never edits or runs commands, so this applies to the workers.</p></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-t-l">The CLI's orchestration tools</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p7-t-l" aria-describedby="adv-p7-t-d"><button type="button" role="radio" aria-checked="true">Off</button><button type="button" role="radio" aria-checked="false">On</button></div><div class="cfg-hints" id="adv-p7-t-d"><p class="cur"><b>Off</b> Agents cannot start worktrees, background agents, scheduled runs, workflows or messages to other sessions.</p><p><b>On</b> What they start is not on the board, Cancel and quitting Briareu do not stop it, and its cost is not counted. Subagents that ask for their own worktree get one inside your folder, on a branch of their own.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p7-p">Permission prompts</span><span class="tag">Read-only</span></div><div class="cfg-hints" role="group" aria-labelledby="adv-p7-p"><p class="cur"><b>Deny and list</b> Anything that would ask is refused at once and listed. Ask in Briareu comes later.</p></div></div></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 640px; justify-content: flex-end; gap: 12px;">
+        <span class="t3" style="font-size: 12px;">The leader reads the repository first</span>
+        <a class="btn primary" href="plan.html" style="height: 34px; padding: 0 18px;">Start</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: Mine selected, From your settings chosen, orchestration tools on</h2><p class="t3"><b>From your settings</b> is available once the workers load your configuration (Mine); its consequence says the mode and rules of the user's Claude Code settings decide, and that anything that needs approval is refused and listed when they set no mode. With Mine workers the allowlist value gains "Your permission rules apply too." <b>The CLI's orchestration tools: On</b> shows its consequence as a warning-toned line (dot and words). The frame is scrolled to Permission mode; above it are the Mine warning (next frames), the commands and the Advanced header with Git guard (On, remotes allowed) and the sandbox (On). The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
+
+  <main class="main">
+    <div class="fscroll" style="--top: 40px; --scrolled: 1610px;">
+      <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-m-p4">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-m-p4" class="title">New orchestration</h1>
+          <p class="t3">Describe what you want done. Nothing runs until you approve a plan.</p>
+        </div>
+
+        <div class="field">
+          <label for="goal-m-p4">Goal</label>
+          <textarea id="goal-m-p4" class="input filled" rows="3" style="font-size: 14px; line-height: 22px;">Add a CSV export to the sales report. It should follow the active filters, and the existing tests must stay green.</textarea>
+        </div>
+
+        <div class="field">
+          <label for="repo-m-p4">Repository</label>
+          <div class="row">
+            <input id="repo-m-p4" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+            <button class="btn" type="button">Browse</button>
+          </div>
+          <span class="st ok" style="font-size: 12px;"><span class="dot ok"></span>main, clean working tree</span>
+          <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </button>
+            <a class="tile" href="new-manual.html">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </a>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 200px minmax(0, 1fr) 110px; gap: 12px;">
+          <div class="field">
+            <label for="leader-m-p4">Leader</label>
+            <select id="leader-m-p4" class="input filled"><option>Claude Code</option><option disabled>Codex (not installed)</option></select>
+          </div>
+          <div class="field">
+            <label for="model-m-p4">Model</label>
+            <input id="model-m-p4" class="input filled mono" value="claude-opus-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-m-p4">Parallel</label>
+            <input id="conc-m-p4" class="input filled num" value="4">
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-m-p4"><div class="cfg-head"><span class="flabel" id="cfg-l-m-p4">Agent configuration</span><span class="grow"></span><button class="link sm" type="button">Choose separately</button></div><div class="seg" role="group" aria-labelledby="cfg-l-m-p4" aria-describedby="cfg-d-m-p4"><button type="button" aria-pressed="false">Isolated</button><button type="button" aria-pressed="true" class="is-focus">Mine</button></div><div class="cfg-hints" id="cfg-d-m-p4"><p><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p class="cur"><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="callout mwarn" role="status" id="mw-p4"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>Your permission mode decides what runs without asking, as in your terminal.</li><li>Briareu still refuses git commands aimed at another folder or branch; your settings cannot lift that.</li><li>Briareu keeps file edits inside each copy; your settings cannot lift that.</li><li>A hook of yours that rewrites a git command is caught after the command runs once, and the agent is stopped.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li></ul></li><li>Subagents that ask for their own worktree get one inside your folder, because the CLI's orchestration tools are on.</li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
+        <div class="field">
+          <span class="flabel">Commands workers may run</span>
+          <div class="row" style="flex-wrap: wrap; gap: 6px;">
+            <span class="chip mono">npm test</span>
+            <span class="chip mono">npm run lint</span>
+            <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+          </div>
+        </div>
+
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="true" aria-controls="adv-p4-b"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6L8 10.5 12.5 6"/></svg></span><span>Advanced</span></button></div><div class="group adv-body" id="adv-p4-b"><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-g-l">Git guard</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p4-g-l" aria-describedby="adv-p4-g-d"><button type="button" role="radio" aria-checked="false">On</button><button type="button" role="radio" aria-checked="true">On, remotes allowed</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p4-g-d"><p><b>On</b> Git commands that reach a remote, another folder or another branch are refused.</p><p class="cur"><b>On, remotes allowed</b> Agents can push, pull and fetch with your remotes, and each such command shows in Needs you. Other folders and branches stay refused.</p><p><b>Off</b> Git runs as in your terminal, with your remotes, credentials and SSH keys. Briareu refuses nothing, its own branches included, and reports what changed after each run.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-s-l">Briareu's sandbox</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p4-s-l" aria-describedby="adv-p4-s-d"><button type="button" role="radio" aria-checked="true">On</button><button type="button" role="radio" aria-checked="false">Off</button></div><div class="cfg-hints" id="adv-p4-s-d"><p class="cur"><b>On</b> File tools write only inside each agent's copy, and agents that run commands without asking run them inside the OS sandbox.</p><p><b>Off</b> Agents can write anywhere your user can, your folder included.</p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-m-l">Permission mode</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p4-m-l" aria-describedby="adv-p4-m-d"><button type="button" role="radio" aria-checked="false">The orchestration's allowlist</button><button type="button" role="radio" aria-checked="true">From your settings</button><button type="button" role="radio" aria-checked="false">Skip permission prompts</button></div><div class="cfg-hints" id="adv-p4-m-d"><p><b>The orchestration's allowlist</b> Edits inside each copy are accepted; commands run only when the allowlist grants them. Your permission rules apply too.</p><p class="cur"><b>From your settings</b> Briareu sets no mode: the mode and rules in your Claude Code settings decide, as in your terminal. If your settings set no mode, anything that needs approval is refused and listed.</p><p><b>Skip permission prompts</b> Every action runs without asking, except what the git guard, the sandbox and deny rules refuse.</p></div><p class="adv-why">The leader never edits or runs commands, so this applies to the workers.</p></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-t-l">The CLI's orchestration tools</span></div><div class="seg" role="radiogroup" aria-labelledby="adv-p4-t-l" aria-describedby="adv-p4-t-d"><button type="button" role="radio" aria-checked="false">Off</button><button type="button" role="radio" aria-checked="true">On</button></div><div class="cfg-hints" id="adv-p4-t-d"><p><b>Off</b> Agents cannot start worktrees, background agents, scheduled runs, workflows or messages to other sessions.</p><p class="cur warn"><span class="dot warn"></span><span><b>On</b> What they start is not on the board, Cancel and quitting Briareu do not stop it, and its cost is not counted. Subagents that ask for their own worktree get one inside your folder, on a branch of their own.</span></p></div></div><div class="cfg"><div class="cfg-head"><span class="flabel" id="adv-p4-p">Permission prompts</span><span class="tag">Read-only</span></div><div class="cfg-hints" role="group" aria-labelledby="adv-p4-p"><p class="cur"><b>Deny and list</b> Anything that would ask is refused at once and listed. Ask in Briareu comes later.</p></div></div></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 640px; justify-content: flex-end; gap: 12px;">
+        <span class="t3" style="font-size: 12px;">The leader reads the repository first</span>
+        <a class="btn primary" href="plan.html" style="height: 34px; padding: 0 18px;">Start</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: the Mine warning follows the settings (remotes allowed, From your settings, tools on)</h2><p class="t3">Whole sentences chosen per setting. Item 3 keeps today's text (sandbox on). Item 6 becomes "Your permission mode decides what runs without asking, as in your terminal." Item 7 splits: 7a for the git guard (remotes allowed: aimed at another folder or branch) and 7b for the files (sandbox on: file edits stay inside each copy). Item 11 (a hook that rewrites a git command) shows because the git guard is not off. Item 12 becomes "Subagents that ask for their own worktree get one inside your folder, because the CLI's orchestration tools are on." Advanced is collapsed, and its summary names the three differences. The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
+
+  <main class="main">
+    <div class="fscroll" style="--top: 40px; --scrolled: 520px;">
+      <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-m-p5">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-m-p5" class="title">New orchestration</h1>
+          <p class="t3">Describe what you want done. Nothing runs until you approve a plan.</p>
+        </div>
+
+        <div class="field">
+          <label for="goal-m-p5">Goal</label>
+          <textarea id="goal-m-p5" class="input filled" rows="3" style="font-size: 14px; line-height: 22px;">Add a CSV export to the sales report. It should follow the active filters, and the existing tests must stay green.</textarea>
+        </div>
+
+        <div class="field">
+          <label for="repo-m-p5">Repository</label>
+          <div class="row">
+            <input id="repo-m-p5" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+            <button class="btn" type="button">Browse</button>
+          </div>
+          <span class="st ok" style="font-size: 12px;"><span class="dot ok"></span>main, clean working tree</span>
+          <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </button>
+            <a class="tile" href="new-manual.html">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </a>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 200px minmax(0, 1fr) 110px; gap: 12px;">
+          <div class="field">
+            <label for="leader-m-p5">Leader</label>
+            <select id="leader-m-p5" class="input filled"><option>Claude Code</option><option disabled>Codex (not installed)</option></select>
+          </div>
+          <div class="field">
+            <label for="model-m-p5">Model</label>
+            <input id="model-m-p5" class="input filled mono" value="claude-opus-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-m-p5">Parallel</label>
+            <input id="conc-m-p5" class="input filled num" value="4">
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-m-p5"><div class="cfg-head"><span class="flabel" id="cfg-l-m-p5">Agent configuration</span><span class="grow"></span><button class="link sm" type="button">Choose separately</button></div><div class="seg" role="group" aria-labelledby="cfg-l-m-p5" aria-describedby="cfg-d-m-p5"><button type="button" aria-pressed="false">Isolated</button><button type="button" aria-pressed="true" class="is-focus">Mine</button></div><div class="cfg-hints" id="cfg-d-m-p5"><p><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p class="cur"><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="callout mwarn" role="status" id="mw-p5"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Your sandbox settings add their paths to Briareu's sandbox when workers skip permission prompts.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>Your permission mode decides what runs without asking, as in your terminal.</li><li>Briareu still refuses git commands aimed at another folder or branch; your settings cannot lift that.</li><li>Briareu keeps file edits inside each copy; your settings cannot lift that.</li><li>A hook of yours that rewrites a git command is caught after the command runs once, and the agent is stopped.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li></ul></li><li>Subagents that ask for their own worktree get one inside your folder, because the CLI's orchestration tools are on.</li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
+        <div class="field">
+          <span class="flabel">Commands workers may run</span>
+          <div class="row" style="flex-wrap: wrap; gap: 6px;">
+            <span class="chip mono">npm test</span>
+            <span class="chip mono">npm run lint</span>
+            <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+          </div>
+        </div>
+
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum diff" aria-live="polite">Git remotes allowed &middot; Permission mode: your settings &middot; Orchestration tools on</span></div></div>
+      </form>
+    </div>
+    <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">
+      <div class="row" style="width: 640px; justify-content: flex-end; gap: 12px;">
+        <span class="t3" style="font-size: 12px;">The leader reads the repository first</span>
+        <a class="btn primary" href="plan.html" style="height: 34px; padding: 0 18px;">Start</a>
+      </div>
+    </footer>
+  </main>
+</div>
+<div class="q cap"><h2 class="heading">Protection settings: the Mine warning with the git guard and the sandbox off</h2><p class="t3">Item 3 becomes "Briareu's sandbox is off, so your own sandbox settings apply as in your terminal." Item 6 keeps today's text (Skip permission prompts is the orchestration's own mode). Item 7a becomes "Briareu's git guard is off, so nothing refuses git commands." There is no 7b (sandbox off) and no item 11 (git guard off). Item 12 keeps today's text and list, with the tools off. The form is drawn scrolled; the real form scrolls under its sticky footer.</p></div>
+<div class="q">
+  <aside class="side" data-sidebar data-selected="new" data-leader-dot="accent" data-leader-count="1" data-leader-href="running.html" data-workers="3"></aside>
+
+  <main class="main">
+    <div class="fscroll" style="--top: 40px; --scrolled: 520px;">
+      <form class="col" style="width: 640px; gap: 22px;" aria-labelledby="new-h-m-p6">
+        <div class="col" style="gap: 4px;">
+          <h1 id="new-h-m-p6" class="title">New orchestration</h1>
+          <p class="t3">Describe what you want done. Nothing runs until you approve a plan.</p>
+        </div>
+
+        <div class="field">
+          <label for="goal-m-p6">Goal</label>
+          <textarea id="goal-m-p6" class="input filled" rows="3" style="font-size: 14px; line-height: 22px;">Add a CSV export to the sales report. It should follow the active filters, and the existing tests must stay green.</textarea>
+        </div>
+
+        <div class="field">
+          <label for="repo-m-p6">Repository</label>
+          <div class="row">
+            <input id="repo-m-p6" class="input filled mono" value="/home/user/projects/sales" style="font-size: 13px;">
+            <button class="btn" type="button">Browse</button>
+          </div>
+          <span class="st ok" style="font-size: 12px;"><span class="dot ok"></span>main, clean working tree</span>
+          <p class="hint">Agents work in isolated copies. Their accepted work reaches this folder when you apply it, never as a commit.</p>
+        </div>
+
+        <div class="field">
+          <span class="flabel">Who splits the work</span>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;">
+            <button class="tile sel" type="button" aria-pressed="true">
+              <span class="row"><span style="font-weight: 500;">A leader agent</span></span>
+              <span class="t3" style="font-size: 12px;">Plans, coordinates and reviews. You approve.</span>
+            </button>
+            <a class="tile" href="new-manual.html">
+              <span class="row"><span style="font-weight: 500;">Me</span></span>
+              <span class="t3" style="font-size: 12px;">I write the subtasks myself.</span>
+            </a>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 200px minmax(0, 1fr) 110px; gap: 12px;">
+          <div class="field">
+            <label for="leader-m-p6">Leader</label>
+            <select id="leader-m-p6" class="input filled"><option>Claude Code</option><option disabled>Codex (not installed)</option></select>
+          </div>
+          <div class="field">
+            <label for="model-m-p6">Model</label>
+            <input id="model-m-p6" class="input filled mono" value="claude-opus-5-5" style="font-size: 13px;">
+          </div>
+          <div class="field">
+            <label for="conc-m-p6">Parallel</label>
+            <input id="conc-m-p6" class="input filled num" value="4">
+          </div>
+        </div>
+
+        <div class="cfg" role="group" aria-labelledby="cfg-l-m-p6"><div class="cfg-head"><span class="flabel" id="cfg-l-m-p6">Agent configuration</span><span class="grow"></span><button class="link sm" type="button">Choose separately</button></div><div class="seg" role="group" aria-labelledby="cfg-l-m-p6" aria-describedby="cfg-d-m-p6"><button type="button" aria-pressed="false">Isolated</button><button type="button" aria-pressed="true" class="is-focus">Mine</button></div><div class="cfg-hints" id="cfg-d-m-p6"><p><b>Isolated</b> Only the repository's own settings. Nothing from your Claude Code configuration.</p><p class="cur"><b>Mine</b> Your skills, agents, CLAUDE.md, plugins, hooks, MCP servers and settings, as in your terminal.</p></div></div>
+        <div class="callout mwarn" role="status" id="mw-p6"><span class="dot warn"></span><div class="mbody"><p class="mtitle">Your whole configuration loads with the same permissions as your terminal</p><ul class="mlist"><li>Your permission rules add to this orchestration's allowlist: allow rules let more run, deny rules refuse more, and ask rules are refused because nobody can answer them here.</li><li>Your hooks run in every agent. They can approve a command the allowlist would refuse, block any call, or make an agent wait.</li><li>Briareu's sandbox is off, so your own sandbox settings apply as in your terminal.</li><li>Every agent reads and writes your auto memory for this repository, shared with your own sessions.</li><li>Your MCP servers' tools are available to the agents, with whatever those servers can do. Your hooks, plugins and MCP servers run as your user, outside the sandbox.</li><li>A permission mode in your settings does not apply: Briareu sets it for this orchestration.</li><li>Briareu's git guard is off, so nothing refuses git commands.</li><li>These files are not in the agents' copies, so they do not load:<ul class="mfiles"><li>CLAUDE.local.md</li><li>.claude/skills/deploy/SKILL.md</li></ul></li><li>These subagents ask for their own worktree, so Briareu refuses them in this orchestration:<ul class="mfiles"><li>db-expert</li></ul></li><li>Your skills, plugins and MCP servers add to every agent's context, so each run can cost more.</li></ul></div></div>
+        <div class="field">
+          <span class="flabel">Commands workers may run</span>
+          <div class="row" style="flex-wrap: wrap; gap: 6px;">
+            <span class="chip mono">npm test</span>
+            <span class="chip mono">npm run lint</span>
+            <button class="link" type="button" style="font-size: 12px;">+ Add</button>
+          </div>
+        </div>
+
+        <div class="adv"><div class="adv-top"><button class="adv-head" type="button" aria-expanded="false"><span class="chev"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></span><span>Advanced</span></button><span class="adv-sum diff" aria-live="polite">Git guard off &middot; Sandbox off &middot; Skips permission prompts</span></div></div>
       </form>
     </div>
     <footer class="row" style="flex: none; justify-content: center; padding: 16px 24px 20px;">

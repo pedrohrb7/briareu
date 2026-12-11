@@ -2,8 +2,9 @@
 
 - **Date:** 2026-11-16
 - **Status:** Approved (by the user, 2026-11-16)
-- **Spec:** not written yet (`spec.md` in this folder), after this plan is approved and `CONSTRAINTS.md` is brought up to date (see [Precondition](#precondition-before-the-spec))
+- **Spec:** [spec.md](spec.md) (In progress since 2026-12-10, approved by the user that day; written after the [Precondition](#precondition-before-the-spec) was met)
 - **Depends on:** [Agent configuration](../agent-configuration/plan.md) (the Mine source; **From your settings** needs it)
+- **Addendum:** [2026-12-10 (after the spec's task 1)](#addendum-2026-12-10-after-the-specs-task-1) amends rules 2, 3, 7 and 10 and two edge cases; where it differs from the text above, it wins.
 
 ## Goal
 
@@ -198,3 +199,75 @@ Decided by the user on 2026-11-16:
 - Which Claude Code tools make up "the CLI's own orchestration tools" in the installed version (recorded today: `EnterWorktree`, `CronCreate`, `Workflow`, `SendMessage` and background agents), and what the write block removes on its own when the sandbox is on.
 - How a worktree the CLI creates can be told apart from the agent's changes. Answered for subagents with `isolation: worktree` on 2026-11-16 (`agent-cli-contracts.md`, "Agent configuration: Mine", item 7): the CLI puts it inside the user's main checkout, not the agent's folder.
 - That with the guard off and no guard hooks installed, the tripwire and the repository check behave as rules 4 and 5 say, on a real run.
+
+## Addendum 2026-12-10 (after the spec's task 1)
+
+The spec's task 1 verified the Claude Code contracts on 2026-12-10 with Claude Code 2.1.345 ([agent-cli-contracts.md](../../concepts/agent-cli-contracts.md), "Protection settings (task 1)"; [log.md](log.md), task 1 blocks and "Decisions after task 1"; [spec.md](spec.md), "Addendum 2026-12-10 (after task 1)"). Two edge cases do not happen as written, and the user decided two points on 2026-12-10. The plan stays Approved; the text above is unchanged, and where it differs from this addendum, this addendum wins.
+
+### 1. Two edge cases that do not happen with Claude Code 2.1.345
+
+| Edge case above | What the CLI does (2.1.345) | Expected behavior now |
+| --- | --- | --- |
+| The CLI's orchestration tools are on and the CLI creates a worktree inside the agent's folder | `EnterWorktree`, and a subagent with `isolation: worktree`, create the worktree in the user's main checkout (`.claude/worktrees/<name>`, on a new branch `worktree-<name>` from the agent's `HEAD`) and move the agent's session there. The agent's own worktree then shows none of that work. | The repository check reports the new `worktree-<name>` branch in Needs you, whatever the git guard (rule 5). The call is marked "in your folder" in the agent's events, saying the work is not this agent's, Apply does not bring it, and how to remove the worktree. The agent can end with fewer changes or none, which is not a failure. Apply never reads `.claude/worktrees/`: it is the user's own untracked content (rule 1). A subagent worktree the CLI removed before the run ended leaves nothing to report. |
+| The CLI's orchestration tools are on and a scheduled run starts after the orchestration ended | Nothing scheduled outlives the agent's process. `CronCreate` is session-only and dies with the process. `ScheduleWakeup` keeps the worker's process alive until the wakeup, which then runs one more turn in the same process. | A worker that called `ScheduleWakeup` stays running until its scheduled turn ends: the board shows the turn (started, ended), Cancel stops it, and its cost is counted (the newest result's cumulative cost). The call is marked "scheduled", not "outside the board". The leader never has these tools (section 2). |
+
+The original edge case still holds for what can sit inside an agent's worktree: a repository the agent made there (`git clone`, `git init`) is left out of its changes and Apply, and the agent's events name it ("Left out of the changes: `<path>` (a repository inside the worktree)").
+
+### 2. The leader never gets the CLI's scheduling tools (amends rules 2 and 10)
+
+Decided by the user on 2026-12-10:
+
+- `ScheduleWakeup`, `CronCreate`, `CronDelete` and `CronList` are never offered to the leader, with the orchestration tools setting on or off. A scheduled turn in the leader would be a turn nobody asked for, which breaks how the leader takes the user's messages.
+- With the setting **On**, the leader gets the other orchestration tools; workers get all of them, `ScheduleWakeup` and the Cron tools included.
+- A read-only leader cannot write files or run commands through these tools (verified), so the setting covers the leader as rule 2 says.
+- The form's note under the setting, for the leader, names the tools it does not get.
+
+### 3. Remote git commands and Briareu's sandbox (amends rules 3 and 7)
+
+Decided by the user on 2026-12-10. When the git guard is not **On** and the agent's commands run inside Briareu's sandbox (**Skip permission prompts**, or **From your settings** with the sandbox on):
+
+1. Only `git push` and `git ls-remote` leave the sandbox. `git fetch`, `git pull`, `git clone` and `git submodule` stay inside it: over SSH they fail, and the user's branches, tags and `HEAD` stay read-only to them. A fetch that brings new tags fails unless the agent passes `--no-tags`, and the agent's brief says so.
+2. The forms of those two commands that would escape the sandbox are refused by a narrow check that belongs to the sandbox setting: a program option (`--receive-pack`, `--exec`, `--upload-pack`), a local path or `file://` URL as the repository (the user's own repository included), and an environment variable or `-c` setting that makes git run another program. The refusal names the sandbox ("would run outside Briareu's sandbox, so it is refused while the sandbox is on"). It checks nothing else and records nothing.
+3. This check also applies with the git guard **Off**. Rule 3's "Off: the guard refuses nothing" still holds, since the refusal comes from the sandbox setting, as rule 7 promises. There is no tripwire: rule 4 holds, and a worker with the guard off is never stopped as guard bypassed. If a policy blocks the check, the repository check reports what changed (rule 5).
+4. With the sandbox off, or when commands do not run in the sandbox (the orchestration's allowlist), nothing changes: the git guard is the only barrier.
+
+**On, remotes allowed** (rule 3) now also reads the operands of remote commands, sandboxed or not, so "commands aimed at another folder or branch are still refused" holds for them too. Refused, naming the git guard: a fetch or pull refspec into a branch other than a remote-tracking one or the agent's own; `fetch --tags` or a refspec into tags; a local path or `file://` URL as the repository; a `clone` into a folder outside the worktree; a program option; the environment variables and `-c` settings above. Configured remote names stay allowed, local bare remotes included. A plain fetch that follows new tags is not refused; outside the sandbox the repository check reports the new tags.
+
+| Git guard | Commands in the sandbox | What reaches the remotes | What is refused |
+| --- | --- | --- | --- |
+| On (default) | either | nothing | every remote and out-of-folder command, by the guard (unchanged) |
+| On, remotes allowed | no | every remote command | out-of-folder and out-of-branch forms, by the guard |
+| On, remotes allowed | yes | `git push`, `git ls-remote`; fetch, pull and clone over SSH fail | as above, by the guard |
+| Off | no | everything, as in the user's terminal | nothing (unchanged) |
+| Off | yes | `git push`, `git ls-remote`; fetch, pull and clone over SSH fail | only the escaping forms of push and ls-remote, by the sandbox |
+
+**Behavior change for today's opt-in.** With **Skip permission prompts** and remotes allowed, `fetch`, `pull`, `clone` and `submodule update` over SSH run today and now fail inside the sandbox. The default orchestration is not affected (success criterion 1 holds). Under Git guard, the form shows, in warning tone, when the guard is not On and commands run in Briareu's sandbox: "Inside Briareu's sandbox only git push and git ls-remote reach your remotes; fetch, pull and clone over SSH fail." The Off consequence adds "except commands that would leave Briareu's sandbox".
+
+**Pre-existing hole.** Today, with **Let agents use git remotes** on, the guard does not read these commands' operands, and with prompts skipped the sandbox lets fetch, pull, clone and submodule run outside it, so a fetch can move a user branch or write tags. This is [2026-12-10 git remotes allowed: guard and sandbox reach the user's repository](../../backlog/bugs/2026-12-10-git-remotes-allowed-guard-and-sandbox-reach-user-repo.md); the points above fix it, and the spec plans the fix.
+
+### 4. Rule 10's consequence and the marks in the events
+
+The **On** consequence of the CLI's orchestration tools now names each kind of work:
+
+- agents can open worktrees in the user's folder (`.claude/worktrees/`, on `worktree-*` branches): their work then lands in the user's checkout instead of their copy, and Apply does not bring it;
+- a worker can schedule a later turn of itself (`ScheduleWakeup`) and stays running until then;
+- `SendMessage` reaches other Claude Code sessions on the user's machine, and `RemoteTrigger` the account's remote triggers: what they start is not on the board, not stopped by Cancel and not counted.
+
+The Mine warning and the header consequence name the worktrees in the user's folder, the other Claude Code sessions and the account's remote triggers. Each marked call in the agent's events (rule 10) carries its kind: "in your folder" (worktrees), "scheduled" (`ScheduleWakeup`, `CronCreate`), "outside the board" (`SendMessage`, `RemoteTrigger`, workflows) and "background" (a background subagent, which can add a turn after the agent's answer).
+
+### 5. Edge cases added
+
+| Situation | Expected behavior |
+| --- | --- |
+| Empty files the sandbox leaves at the worktree's root (`.bashrc`, `.gitconfig`, `.gitmodules`, `.mcp.json` ...) after a cancel or a crash | Left out of the agent's changes, its commits and Apply, and named in its events ("Left out of the changes: `<path>` (an empty file the sandbox left)"). A tracked file, a file with content or the same name in a subfolder stays a change. |
+| A launch asks for Briareu's sandbox and the CLI reports it started without one | The agent stops before running anything, as sandbox unavailable (fail closed, rule 8). |
+| An agent with the tools on calls `EnterWorktree` while the sandbox is on | Where its writes land, or how they fail, is not verified yet (the spec's task 13 records it); the repository check reports the new branch either way. |
+
+### 6. To verify in the spec: answers
+
+- The sandbox follows a bypass mode from the user's settings: the mode is known from the user's file before the agent starts, and `init` reports it.
+- The orchestration tools in 2.1.345 are `EnterWorktree`, `ExitWorktree`, `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup`, `RemoteTrigger`, `SendMessage`, `ListAgents`, `TaskStop` and `Workflow` (`Workflow` is not offered in headless runs).
+- A worktree the CLI creates is never inside the agent's folder (section 1).
+- The guard off with no hooks: verified on a real run in task 1 (push, branch, tag and ref changes run, nothing in the stream); the spec's task 13 checks the tripwire and the repository check end to end.
+
+No open questions from this addendum.

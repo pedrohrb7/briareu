@@ -212,7 +212,7 @@ textarea.input { height: auto; padding: 8px 12px; resize: none; line-height: 20p
 /* Segmented control */
 .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface); }
 .seg > * { height: 26px; padding: 0 12px; display: inline-flex; align-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); font-weight: 500; cursor: pointer; }
-.seg > [aria-pressed="true"], .seg > [aria-current="page"] { background: var(--surface-3); color: var(--text); }
+.seg > [aria-pressed="true"], .seg > [aria-current="page"], .seg > [aria-checked="true"] { background: var(--surface-3); color: var(--text); }
 .seg > [aria-disabled="true"] { color: var(--text-3); cursor: default; }
 
 /* Settings */
@@ -712,7 +712,6 @@ button.switch[disabled] { opacity: 0.45; cursor: not-allowed; }
 }
 .q.run [hidden] { display: none !important; }
 .q.run .small { font-size: 12px; color: var(--text-3); }
-.q.run .seg > [aria-checked="true"] { background: var(--surface-3); color: var(--text); }
 .q.run input[type="range"] { accent-color: var(--accent); width: 240px; }
 /* A robot beside a row outside the map (Home, Integrations, Defaults): it replaces the row's Dot, its antenna has the Dot's shape */
 .robot { flex: none; display: inline-flex; line-height: 0; }
@@ -833,6 +832,33 @@ button.switch[disabled] { opacity: 0.45; cursor: not-allowed; }
 .fit th { color: var(--text-3); font-size: 12px; font-weight: 500; }
 .fit td:first-child { width: 280px; font-weight: 500; }
 .fit td:last-child { width: 60px; font-family: var(--mono); color: var(--text-3); }
+
+/* Protection settings (addendum 2026-12-10): the Advanced section of the New orchestration forms, the
+   header notice with differences and the marks. No new token and no new measure: only existing tokens. */
+.adv { display: flex; flex-direction: column; gap: 8px; }
+.adv-top { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.adv-head { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--text); font-weight: 500; cursor: pointer; }
+.adv-head[disabled] { opacity: 0.45; cursor: not-allowed; }
+.adv-head .chev { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-3); }
+.adv-head .chev svg { width: 12px; height: 12px; }
+.adv-sum { min-width: 0; font-size: 12px; color: var(--text-3); }
+.adv-sum.diff { color: var(--text-2); }
+.adv-body { gap: 20px; padding: 16px; }
+.adv-why { font-size: 12px; line-height: 18px; color: var(--text-2); }
+.adv-line { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 18px; color: var(--text-2); }
+.adv-line .dot { margin-top: 5px; }
+.adv-line.warn { color: var(--st-warn); }
+.adv-line .link { margin-left: 4px; }
+.cfg-hints p.warn { display: flex; align-items: flex-start; gap: 8px; }
+.cfg-hints p.warn .dot { margin-top: 5px; }
+.cfg-hints p.cur.warn, .cfg-hints p.cur.warn b { color: var(--st-warn); }
+/* The header notice with differences: the title line, the first line, then one consequence line each */
+.hnotice .clines { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+.hnotice .clines p { color: var(--text-2); }
+/* The mark on a card and the tag on an event row: shape words, not color alone */
+.card .mk { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--st-warn); }
+.card .mk svg { width: 12px; height: 12px; flex: none; }
+.ev .tag.out { color: var(--st-warn); }
 
 @media (prefers-reduced-motion: reduce) {
   .q.run *, .q.run *::before { animation: none !important; transition: none !important; }
