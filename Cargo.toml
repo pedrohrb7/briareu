@@ -54,13 +54,13 @@ tauri-build = { version = "2.7.4", features = [] }
 tauri-plugin-dialog = "2.8.4"
 # System notifications for the leader's needs_user items (spec 2a addendum, Notifications). Used from
 # a Rust command only; the frontend gets no plugin permission and no npm package.
-tauri-plugin-notification = "=2.7.0"
+tauri-plugin-notification = "=2.8.1"
 # Opens a recorded worktree in the system's file manager (spec 9). Used from a Rust command only
 # (`open_worktree`); the frontend gets no plugin permission and no npm package.
-tauri-plugin-opener = "=2.7.2"
+tauri-plugin-opener = "=2.7.3"
 # Line diffs for the code viewer (spec 16.1): patience with a deadline. `std` and `text` only (no
 # unicode, inline or bytes extras).
-similar = { version = "=3.2.1", default-features = false, features = ["std", "text"] }
+similar = { version = "=3.3.0", default-features = false, features = ["std", "text"] }
 tempfile = "3.27.0"
 # The fake agent's MCP client (spec 4, Testing): blocking HTTP with chunked bodies and SSE reads. Plain HTTP
 # only (the server is on loopback), so no TLS or compression features.
